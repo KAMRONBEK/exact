@@ -727,6 +727,7 @@ impl Links {
                 .or_else(|| metadata(selected & HIDDEN_TEXT != 0 && key == support::VISIBILITY_KEY))
                 // A row with no unit is in the table of the links that select it.
                 .or_else(|| metadata(support::unread_key::<SELECT>(self.property_mask, key)))
+                .or_else(|| metadata(preview && self.native.is_some_and(|t| t.unpainted) && support::moves_no_box(key)))
         }
     }
 

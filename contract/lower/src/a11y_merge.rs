@@ -51,7 +51,10 @@ pub(crate) fn lower_a11y_merge_with_templates(
 /// component (`LLP 1243.002` D4): returns `Ok(Some(expr))` for text-bearing bodies,
 /// `Ok(None)` for silent bodies (e.g. decorative `<svg>`), or `Err` when extraction
 /// cannot be summarized cleanly (caller keeps `a11y-merge` uses of this component inline).
-pub(crate) fn component_template(c: &Component) -> Result<Option<Expr>, LowerError> {
+pub(crate) fn component_template(
+    file: &contract_syntax::File,
+    c: &Component,
+) -> Result<Option<Expr>, LowerError> {
     let resolved = contract_syntax::inline::resolved_derives(c).map_err(|e| LowerError {
         id: e.id,
         message: e.message,
@@ -63,7 +66,10 @@ pub(crate) fn component_template(c: &Component) -> Result<Option<Expr>, LowerErr
         .collect();
     let mut view = c.view.clone();
     let extracted = extract_nodes(&mut view, c.span, None)?;
-    Ok(extracted.map(|expr| contract_syntax::inline::subst_values(&expr, &derive_map)))
+    Ok(extracted.map(|expr| {
+        let label = contract_syntax::inline::subst_values(&expr, &derive_map);
+        file.bind_data(label, Some(c))
+    }))
 }
 
 /// Mark passive text/accessible leaves inside a compiled-once component view as

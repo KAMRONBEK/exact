@@ -173,7 +173,10 @@ fn seeded_account_shape_admits_access_token() {
     let app = App::new("token", &source, Some(MANIFEST));
     let refused = compile_path_collection_mapped(&app.source()).err().unwrap();
     assert!(
-        refused.message.contains("accessToken") && refused.message.contains("LLP 1172.009 E5"),
+        refused.message.contains("accessToken")
+            && refused
+                .message
+                .contains("secrets never enter Contract values"),
         "{refused:?}"
     );
     assert_eq!(refused.file.as_deref(), Some(app.source().as_path()));
@@ -287,7 +290,7 @@ fn account_declarations_refuse_unavailable_forms_before_output() {
             "mutation-token",
             "  retryable: bool,",
             "  retryable: bool,\n  refreshToken: string,",
-            "LLP 1172.009 E5",
+            "secrets never enter Contract values",
         ),
         (
             "secret-grant",

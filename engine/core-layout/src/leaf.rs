@@ -742,26 +742,22 @@ pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
 
 impl super::CoreLayoutDriver {
     fn is_fixed_text(&self, meta: &super::NodeMeta, changed: &DriverText, had_runs: bool) -> bool {
-        let definite = |v: exact_core::style_ir::StyleValue| {
-            matches!(
-                v,
-                exact_core::style_ir::StyleValue::Length(_)
-                    | exact_core::style_ir::StyleValue::Points(_)
-            )
-        };
+        use exact_core::style_ir::{Align, StyleValue};
+        let definite = |v| matches!(v, StyleValue::Length(_) | StyleValue::Points(_));
         !had_runs
             && meta.kind == LayoutKind::Text
             && meta.key.is_some()
             && definite(meta.style.width)
             && definite(meta.style.height)
+            && !meta.style.has_intrinsic_bounds()
             && meta.style.shrink() == 0.0
-            && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
+            && meta.style.flex_basis == StyleValue::Auto
             && meta.style.align_self == 0
             // Text that shows past its box extends the scroller around it.
             && !meta.style.overflow.contains(&0)
             // A baseline-aligned parent can read a different baseline at the same size.
             && !meta.parent.and_then(|p| self.nodes.find(&super::slot_key(p)))
-                .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline)
+                .is_some_and(|pm| pm.style.align == Align::Baseline)
             && !meta.text.is_empty()
             && !changed.is_empty()
             && !meta.text.contains('\n')

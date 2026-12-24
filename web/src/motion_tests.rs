@@ -318,3 +318,162 @@ fn web_scale_exits_require_a_literal_on_a_leaving_box() {
     assert_eq!(result.exit_code, 1);
     assert!(result.findings[0].message.contains("--embed"));
 }
+
+#[test]
+fn seeded_gesture_handlers_need_a_gesture_on_the_same_element() {
+    for (event, gesture) in [
+        ("dblclick", "tap(taps=2)"),
+        ("longpress", "long-press"),
+        ("swipeleft", "swipe(left)"),
+        ("swiperight", "swipe(right)"),
+        ("detentrelease", "detents(translate, 0, 200)"),
+    ] {
+        let values = match event {
+            "detentrelease" => "(target: number, velocity: number)",
+            _ => "",
+        };
+        let source = |attrs: &str| {
+            format!(
+                r#"component App:
+  state count = 0
+  action tap:
+    count = 0
+  action hit{values}:
+    count = count + 1
+  view:
+    column gesture="tap(taps=2)":
+      button "Hold" press=tap {attrs}testId="target"
+      text `${{count}}`
+"#
+            )
+        };
+        let bare = source(&format!("{event}=hit "));
+        let (_dir, request) = fixture(&bare);
+        let check = crate::check_source(&request.app.join("app.contract"), &bare);
+        let built = build_unmeasured(&request);
+        assert_eq!(built.exit_code, 1, "{event} {:?}", built.findings);
+        assert!(!request.out.exists());
+        for findings in [check, built.findings] {
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            let error = &findings[0];
+            assert_eq!(error.id, "web.static-required");
+            assert!(error.message.contains(&format!("`{event}`")), "{error:?}");
+            let range = error.range.as_ref().unwrap();
+            assert!(bare[range.start..range.end].contains(event), "{error:?}");
+            assert!(error.fixes[0].title.contains(gesture), "{error:?}");
+        }
+        let fixed = source(&format!("gesture=\"{gesture}\" {event}=hit "));
+        let findings = crate::check_source(&request.app.join("app.contract"), &fixed);
+        assert!(findings.is_empty(), "{event} {findings:?}");
+    }
+}
+
+#[test]
+fn a_gesture_handler_in_an_arm_the_web_never_shows_is_accepted() {
+    let source = |held: &str, shown: &str| {
+        format!(
+            r#"type Window = {{ arrangementAvailable: bool }}
+component App:
+  resource window = exactViewport() as shape Window
+  state count = 0
+  action hit:
+    count = count + 1
+  view:
+    column:
+      if window.arrangementAvailable:
+        button "Arrange" {held}=hit
+      else:
+        button "Count" {shown}=hit
+      text `${{count}}`
+"#
+        )
+    };
+    let (_dir, request) = fixture(&source(r#"gesture="long-press" longpress"#, "press"));
+    let entry = request.app.join("app.contract");
+    let shown = crate::check_source(&entry, &source("press", "longpress"));
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].message.contains("`longpress`"), "{shown:?}");
+    let hidden = crate::check_source(&entry, &source("longpress", "press"));
+    assert!(hidden.is_empty(), "{hidden:?}");
+    let page = crate::prepare(&request).unwrap();
+    assert!(!page.files.keys().any(|file| file.starts_with("motion.")));
+}
+
+#[test]
+fn seeded_transform_geometry_needs_a_drag_handle() {
+    let source = |attrs: &str| {
+        format!(
+            r#"component App:
+  state width = 0
+  state x = 0
+  action measure(bw: number, bh: number, pw: number, ph: number):
+    width = bw
+  action place(px: number, py: number, scale: number, vx: number, vy: number, vscale: number):
+    x = px
+  view:
+    column width=200 height=200 overflow="hidden":
+      column id="photo" width="100%" height="100%" box-sizing="border-box" translate=`${{x}}px 0px`:
+        column {attrs}transformgeometry=measure transformrelease=place width="100%" height="100%":
+          text `${{width}}`
+"#
+        )
+    };
+    let findings = |attrs: &str| {
+        let source = source(attrs);
+        let (_dir, request) = fixture(&source);
+        crate::check_source(&request.app.join("app.contract"), &source)
+    };
+    // The gesture sends the release, but nothing measures the box.
+    for attrs in ["", "gesture=\"photo-transform()\" "] {
+        let findings = findings(attrs);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        let error = &findings[0];
+        assert!(error.message.contains("`transformgeometry`"), "{error:?}");
+        assert!(
+            error.fixes[0].title.contains("transformDragFor"),
+            "{error:?}"
+        );
+    }
+    let both = findings(r#"transformDragFor="photo" gesture="photo-transform()" "#);
+    assert_eq!(both.len(), 1, "{both:?}");
+    assert!(both[0].message.contains("transformrelease"), "{both:?}");
+    let handle = findings("transformDragFor=\"photo\" ");
+    assert!(handle.is_empty(), "{handle:?}");
+}
+
+#[test]
+fn seeded_gesture_key_is_distinct_from_an_ordinary_data_value() {
+    let source = r#"component App:
+  state count = 0
+  action hit:
+    count = count + 1
+  view:
+    column:
+      button "Count" data-title="exact-gesture" press=hit
+      text count.toString()
+"#;
+    let (_dir, request) = fixture(source);
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"data":["title"]}"#,
+    )
+    .unwrap();
+    let entry = request.app.join("app.contract");
+    let missing = source.replace("press=hit", "longpress=hit dblclick=hit");
+    let errors = crate::check_source(&entry, &missing);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for event in ["longpress", "dblclick"] {
+        assert!(
+            errors.iter().any(|e| e.message.contains(event)),
+            "{errors:?}"
+        );
+    }
+    let fixed = missing.replace(
+        "longpress=hit",
+        r#"gesture=(count > 0 ? "long-press; tap(taps=2)" : "tap(taps=2); long-press") longpress=hit"#,
+    );
+    let errors = crate::check_source(&entry, &fixed);
+    assert!(errors.is_empty(), "{errors:?}");
+    let page = crate::prepare(&request).unwrap();
+    assert!(!page.files.keys().any(|file| file.starts_with("motion.")));
+}

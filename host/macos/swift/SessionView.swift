@@ -214,7 +214,7 @@ final class SessionView: SessionViewBase {
   }
 
   override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
+  override var acceptsFirstResponder: Bool { !macRetainsPress(self) }
 
   /// AppKit propagates the window's appearance on the next display pass.
   var isDarkAppearance: Bool {

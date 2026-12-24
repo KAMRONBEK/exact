@@ -47,7 +47,7 @@ impl Lowerer<'_> {
                 return Err(err_one(
                     "tool-root",
                     format!(
-                        "`tool {}` is in component `{}`: a tool names a root action, so only the root component declares one (LLP 1111 D2)",
+                        "`tool {}` is in component `{}`: a tool names a root action, so only the root component declares one",
                         t.name, c.name
                     ),
                     t.span,
@@ -115,7 +115,7 @@ impl Lowerer<'_> {
                 return Err(err_one(
                     "tool-command",
                     format!(
-                        "`tool {}` reaches `{name}`, which acts in the person's name, waits for them or reaches outside the app, and a caller is not the person (LLP 1111 D4a): write the tool's own action without it",
+                        "`tool {}` reaches `{name}`, which acts in the person's name, waits for them or reaches outside the app, and a caller is not the person: write the tool's own action without it",
                         t.name
                     ),
                     span,

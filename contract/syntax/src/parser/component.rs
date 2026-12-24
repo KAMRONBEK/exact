@@ -58,7 +58,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` component bodies were retired in Contract Slate v1 (LLP 1248): write `component Name:` with an indented body",
+                "braced `{ ... }` component bodies were retired in Contract Slate v1: write `component Name:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -166,7 +166,7 @@ impl Parser<'_> {
                             format!(
                                 "a `members` block holds `state`, `derive`, `resource`, \
                                  `mutation`, `action`, `task` and `sequence`; write `{w}` in \
-                                 the component's own body (LLP 1091.002 D3)"
+                                 the component's own body"
                             ),
                         );
                     }
@@ -305,7 +305,7 @@ impl Parser<'_> {
                             if self.at_punct("{") {
                                 return self.err(
                                     "syntax-legacy-brace-block",
-                                    "braced `view { ... }` was retired in Contract Slate v1 (LLP 1248): write `view:` with an indented body",
+                                    "braced `view { ... }` was retired in Contract Slate v1: write `view:` with an indented body",
                                 );
                             }
                             self.eat_block_colon_newline()?;
@@ -356,8 +356,7 @@ impl Parser<'_> {
                             return self.err(
                                 "syntax-contract-block",
                                 "a component's `contract` section is not part of Contract: \
-                                 write the assertions as `test` blocks in `app.test.contract` \
-                                 (LLP 1017 P7)",
+                                 write the assertions as `test` blocks in `app.test.contract`",
                             )
                         }
                         "timer" | "interval" => {

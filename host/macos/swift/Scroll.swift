@@ -166,6 +166,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       }
       rowImages?.active = isLiveScrolling
       if !isLiveScrolling {
+        lineWheel?.stop()
         wheelLive = false
         pendingRest = nil
         settleTimer?.invalidate()
@@ -231,6 +232,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   var pull: MacPull?
   var wheelState = MacWheelState()
+  var lineWheel: MacLineWheel?
   let swipe = MacSwipe()
   private var quietReveal = false
   private var wheelLive = false
@@ -293,6 +295,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     hasHorizontalScroller = true
     autohidesScrollers = true
     scrollerStyle = .overlay
+    lineScroll = NSEvent.macWheelLine
     automaticallyAdjustsContentInsets = false
     flippedDoc.translatesAutoresizingMaskIntoConstraints = false
     flippedDoc.wantsLayer = true
@@ -317,6 +320,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func viewDidHide() {
     super.viewDidHide()
+    lineWheel?.stop()
     pull?.cancel()
     rowImages = nil
   }
@@ -383,11 +387,24 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if !momentum.isEmpty || phase == .began { pull?.cancel() }
     if phase.isEmpty && momentum.isEmpty {
       // A mouse wheel has no gesture lifetime and can interleave with a trackpad.
-      if let target = wheelParent(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY) {
+      let coarse =
+        !event.hasPreciseScrollingDeltas
+        && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+      if let target = wheelParent(
+        dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, coarse: coarse)
+      {
         target.scrollWheel(with: event)
         return
       }
       if !isLiveScrolling || pendingRest != nil { handleWillStartLiveScroll(nil) }
+      if coarse {
+        let wheel = lineWheel ?? MacLineWheel(self)
+        lineWheel = wheel
+        let remaining = wheel.turn(event)
+        if wheelLive { scheduleDeferredSettle(max(0.12, remaining + 0.07)) }
+        return
+      }
+      lineWheel?.stop()
       super.scrollWheel(with: event)
       if wheelLive { scheduleDeferredSettle(0.12) }
       return
@@ -428,20 +445,22 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       target.scrollWheel(with: event)
       return
     }
+    if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
     super.scrollWheel(with: event)
     pull?.update(event)
   }
 
-  func canConsumeWheel(dx: CGFloat, dy: CGFloat) -> Bool {
+  func canConsumeWheel(dx: CGFloat, dy: CGFloat, coarse: Bool = false) -> Bool {
     let (m, vertical) = (contentView.scrollMetrics(), abs(dy) >= abs(dx))
+    let position = coarse ? lineWheel?.target ?? m.position : m.position
     let (delta, origin, limit) =
-      vertical ? (dy, m.position.y, m.range.height) : (dx, m.position.x, m.range.width)
+      vertical ? (dy, position.y, m.range.height) : (dx, position.x, m.range.width)
     let tolerance = contentView.scrollPixel / 2
     return limit > tolerance && (delta > 0 ? origin : limit - origin) > tolerance
   }
 
-  private func wheelParent(dx: CGFloat, dy: CGFloat) -> SceneScrollView? {
-    canConsumeWheel(dx: dx, dy: dy) ? nil : macScrollOwner(self)
+  private func wheelParent(dx: CGFloat, dy: CGFloat, coarse: Bool = false) -> SceneScrollView? {
+    canConsumeWheel(dx: dx, dy: dy, coarse: coarse) ? nil : macScrollOwner(self)
   }
 
   // Keep the document's toolbar credit independent of authored indicator margins.
@@ -778,6 +797,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   // A request selects the specified position even when AppKit already clamped to it.
   func acceptScrollRequest(_ axes: UInt32) {
+    lineWheel?.stop()
     if axes & 1 != 0 { stripReader.cancel() }
     if axes & 2 != 0 {
       paneClamp = nil
@@ -787,6 +807,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   // Key repeat and wheel steps have no matching live-scroll end notification.
   func revealPosition(_ point: CGPoint) {
+    lineWheel?.stop()
     // Core needs an end crossing before the next append, even inside the quiet interval.
     quietReveal =
       (listAnchor?.endSlack ?? 0) <= 0
@@ -813,6 +834,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         if let rest = self.pendingRest {
           self.finishScrollSettle(scripted: rest.scripted)
         } else if self.wheelLive {
+          // A covered window may stop receiving display frames.
+          self.lineWheel?.advance(to: .infinity)
           self.handleDidEndLiveScroll(nil)
         } else if !self.isLiveScrolling, host.scrollReports.due[self.nodeId] == .quiet {
           host.flushMacScrollSettled(self)

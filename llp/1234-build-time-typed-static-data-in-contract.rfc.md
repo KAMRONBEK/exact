@@ -90,7 +90,10 @@ JSON files are decoded at compile time against the resolved Contract type `<Type
 - **Module scoping (`contract/syntax/src/scope.rs` + `contract/cli/src/sources.rs`):**
   - `data` lives in the top-level value/call namespace (`Kind::Call`, sharing collision checks with `shape`, `enum`, `fn`, and module declarations so a file cannot declare both `shape products` and `data products`).
   - Re-exported and imported across `.contract` files via ordinary `use products from "./catalog.contract"` or `use { products as allProducts } from "./catalog.contract"`.
-  - Shadowing rules match `fn`/component declarations (local component members/params shadow or refuse cleanly via existing `type-duplicate-name` / `scope.rs` checks).
+  - A local declaration hides file data only in its own scope. Inlining a component or merging its text into a caller’s accessible label preserves the binding at the read. The root and each route’s component see the router under its declared name. Other components can read file data of that name.
+  - Both forms of `contract lean` substitute the checked value and type for a free data read in a function or component body. Style names, canvas surface names and the keywords in `scroll document`, `input switch` and `input multiple` keep their spelling. Class conditions and surface arguments can read data.
+  - An empty bounded list still needs its element’s shape so Lean can check field reads. A value containing `unit` is refused because Lean’s Contract expressions have no `unit` literal.
+  - `cargo test -p contract --test all vnext::component_data` checks both embeddings, the merged label, request URLs and the values read by inline and shared components.
 - **Build inputs and incremental invalidation (`SourceGraph` + `web` `inputs_sha256`):**
   - Every resolved `.json`/`.md`/`.txt` file read by a `data` declaration is appended to `Sources` (`paths`, `origins`, `digests`, `texts`), automatically entering:
     - `contract::load_source_graph` (`SourceGraph.sources`), so dev watchers and `exact check` rebuild on data file edits.

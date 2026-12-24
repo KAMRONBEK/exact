@@ -324,15 +324,14 @@ output = '''
 
 [[operation]]
 verb = "explain"
-summary = "Explain a diagnostic id, with a failing and a repaired example."
+summary = "List diagnostic ids or explain one."
 description = """
-Without a target, lists every diagnostic id with its class and title. With an
-id, prints its rule, the failing input of its fixture, the record that input
-produces and, when the record has a machine-applicable fix, the repaired
-input."""
+With no id, list all ids. For a compiler id, show its reference entry
+with an example or messages when available. Other ids show the rule,
+failing input, report and any automatic repair."""
 handler = "crate::ops::explain::run"
 hosts = []
-target = { name = "id", required = false, help = "A diagnostic id, such as cli.unknown-verb." }
+target = { name = "id", required = false, help = "For example, cli.unknown-verb or type-unknown-name." }
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -348,7 +347,11 @@ output = '''
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "layer", "class", "severity", "title"],
+        "required": ["id", "layer", "class", "title"],
+        "anyOf": [
+          { "required": ["severity"] },
+          { "properties": { "layer": { "const": "contract" } }, "required": ["doc"] }
+        ],
         "properties": {
           "id": { "type": "string" },
           "layer": { "type": "string" },
@@ -358,7 +361,11 @@ output = '''
           "rule": { "type": "string" },
           "failing": { "$ref": "#/$defs/files" },
           "record": { "$ref": "#/$defs/record" },
-          "repaired": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/files" }] }
+          "repaired": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/files" }] },
+          "example": { "$ref": "#/$defs/files" },
+          "note": { "type": "string" },
+          "messages": { "type": "array", "items": { "type": "string" } },
+          "doc": { "type": "string" }
         }
       }
     }

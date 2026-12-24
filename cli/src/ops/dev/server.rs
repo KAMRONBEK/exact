@@ -4,6 +4,7 @@
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
+    collections::BTreeSet,
     fs::{self, OpenOptions},
     io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
@@ -71,6 +72,8 @@ pub struct BuildOutcome {
     pub revision: String,
     pub summary: String,
     pub warnings: Vec<String>,
+    /// The site and its warnings are what the last build reported.
+    pub repeated: bool,
 }
 
 pub struct DevServer {
@@ -81,6 +84,7 @@ pub struct DevServer {
     generation: u64,
     session: exact_static_web::DevSession,
     state: Arc<Publication>,
+    warnings: Vec<String>,
     worker: Option<(Wake, JoinHandle<()>)>,
 }
 
@@ -128,6 +132,7 @@ impl DevServer {
             generation: 0,
             session: Default::default(),
             state,
+            warnings: Vec::new(),
             worker: Some((wake, worker)),
         })
     }
@@ -145,10 +150,21 @@ impl DevServer {
         self.generation
     }
 
+    /// Build again and reload every open page.
     pub fn rebuild(&mut self) -> BuildOutcome {
+        self.publish(true)
+    }
+
+    /// Build again, and reload the open pages only if the site changed. A change to a file that
+    /// the site does not use leaves them, and what is typed in them, as they are.
+    pub fn refresh(&mut self) -> BuildOutcome {
+        self.publish(false)
+    }
+
+    fn publish(&mut self, force: bool) -> BuildOutcome {
         self.generation += 1;
         let gen = self.generation;
-        let revision = format!("{}-{gen}", self.run_id);
+        let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
         let (envelope, source_paths) = self.session.build_observed(&exact_static_web::Build {
             app: self.app.clone(),
@@ -159,14 +175,16 @@ impl DevServer {
         let passed = envelope.verdict == Verdict::Pass;
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
         let mut summary = envelope.text;
+        let active = Arc::clone(&self.state.active.lock().unwrap());
         let mut next = ActiveState {
             revision: revision.clone(),
-            retained: self.state.active.lock().unwrap().retained.clone(),
+            retained: active.retained.clone(),
             ..ActiveState::default()
         };
-        if passed {
-            next.routes = read_routes(&out);
-            next.retained.push(out);
+        let same = if passed {
+            let shown = active.retained.last();
+            active.error_html.is_none()
+                && shown.is_some_and(|shown| same_tree(shown, &out).unwrap_or(false))
         } else {
             let _ = fs::remove_dir_all(&out);
             if !warnings.is_empty() {
@@ -174,12 +192,24 @@ impl DevServer {
                 warnings.clear();
             }
             next.error_html = Some(render_error_page(&summary));
-        }
-        let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
-        *self.state.active.lock().unwrap() = Arc::new(next);
-        self.state.changed.notify_all();
-        if let Some(dir) = expired {
-            let _ = fs::remove_dir_all(dir);
+            next.error_html == active.error_html
+        };
+        let repeated = same && !force && warnings == self.warnings;
+        self.warnings.clone_from(&warnings);
+        if same && !force {
+            let _ = fs::remove_dir_all(&out);
+            revision.clone_from(&active.revision);
+        } else {
+            if passed {
+                next.routes = read_routes(&out);
+                next.retained.push(out);
+            }
+            let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
+            *self.state.active.lock().unwrap() = Arc::new(next);
+            self.state.changed.notify_all();
+            if let Some(dir) = expired {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
         BuildOutcome {
             source_paths,
@@ -187,6 +217,7 @@ impl DevServer {
             revision,
             summary,
             warnings,
+            repeated,
         }
     }
 
@@ -217,6 +248,23 @@ fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, Stri
         "no free port on {address} in {from}..={to}: {}",
         last.map_or_else(|| "unavailable".into(), |e| e.to_string())
     ))
+}
+
+/// Whether two folders hold the same files with the same bytes.
+fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
+    if !a.is_dir() || !b.is_dir() {
+        return Ok(fs::read(a)? == fs::read(b)?);
+    }
+    let names = |dir| -> io::Result<BTreeSet<_>> {
+        let entries = fs::read_dir(dir)?;
+        entries.map(|entry| Ok(entry?.file_name())).collect()
+    };
+    let entries = names(a)?;
+    let mut same = entries == names(b)?;
+    for name in entries {
+        same = same && same_tree(&a.join(&name), &b.join(&name))?;
+    }
+    Ok(same)
 }
 
 fn read_routes(dir: &Path) -> Vec<RouteRow> {

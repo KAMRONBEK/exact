@@ -572,7 +572,10 @@ impl<
         prepared.sends.try_reserve(changes.opens.len())?;
         #[cfg(exact_live_reads)]
         {
-            prepared.write_ended = changes.ended || !changes.drops.is_empty();
+            // Member reads share the send list, but only mutations supersede quiet polls.
+            let settled = changes.opens.is_empty();
+            prepared.write_settled =
+                (!settled || changes.ended || !changes.drops.is_empty()).then_some(settled);
         }
         for cap in changes.drops {
             prepared.retire(turn, cap)?;

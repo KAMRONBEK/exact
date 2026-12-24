@@ -27,12 +27,12 @@ use leaf_cross::measure_leaf_cross;
 use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
-    block_has_only_abs_children, child_layout_space, cold_child_intrinsic, content_minimum,
-    fill_deferred_minimums, fill_minimum, held_max_content_width, item_max_content_width,
-    leaf_widths, ratio_minimum, ratio_transfer, reads_incoming_percent, reads_main,
-    resolve_line_flex, root_container_is_simple, sides_along, stands_at_its_size,
-    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem,
-    SimpleLine, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    block_has_only_abs_children, child_layout_space, content_minimum, fill_deferred_minimums,
+    fill_minimum, held_max_content_width, item_max_content_width, leaf_widths, ratio_minimum,
+    ratio_transfer, reads_incoming_percent, reads_main, resolve_line_flex,
+    root_container_is_simple, sides_along, stands_at_its_size, validate_flex_children,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK,
+    ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -895,7 +895,7 @@ fn solve_simple_flex_items(
         cold_path();
         s.scrollport(size)
     });
-    let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), space, n + m.abs_count);
+    let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), space, &|| n + m.abs_count);
     let mut placed = PlacedChildren::with_hint(ctx.arena, n + m.abs_count);
     let mut bounds = ScrollContent::default();
     let mut baselines = Baselines::default();

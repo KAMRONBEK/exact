@@ -52,6 +52,7 @@
       "slice": "audio"
     },
     {
+      "activation": true,
       "answers": null,
       "grants": [
         {

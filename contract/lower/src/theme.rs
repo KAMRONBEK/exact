@@ -303,7 +303,7 @@ impl Lowerer<'_> {
             if t.name.value.starts_with(crate::params::PREFIX) {
                 self.push(LowerError {
                     id: "forma-param-name",
-                    message: format!("`{}`: a token named `param.…` is a component's param, which its component's `params` section declares (D15); name this token otherwise", t.name.value),
+                    message: format!("`{}`: a token named `param.…` is a component's param, which its component's `params` section declares; name this token otherwise", t.name.value),
                     span: self.token_span(&origin, t.name.line, t.name.col),
                 });
             }
@@ -479,7 +479,7 @@ impl Lowerer<'_> {
         if let (Some(_), Some(theme)) = (&file.design, &file.theme) {
             self.errors.push(LowerError {
                 id: "forma-two-sources",
-                message: "this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block (LLP 1121 D2)".into(),
+                message: "this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block".into(),
                 span: theme.span,
             });
         }
@@ -1145,7 +1145,7 @@ pub(crate) fn measure_row(
             if measure_written(cx, text).is_some_and(|(_, written)| written.len() > 1)
                 && rows.iter().any(|r| r.inherited())
             {
-                return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value (LLP 1121 D7)", a.name, a.name));
+                return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value", a.name, a.name));
             }
             continue;
         };

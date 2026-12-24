@@ -285,7 +285,7 @@ pub(crate) fn length(
         }
         Item::Func(f, _, _) if f == "var" => fail(
             "forma-var",
-            "a token is named bare (`space.row`), not through `var()` (LLP 1121 D3)",
+            "a token is named bare (`space.row`), not through `var()`",
         ),
         Item::Func(_, _, text) => fail("forma-kind", format!("`{text}` is not a length")),
         Item::Percent(n) => fail(

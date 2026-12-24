@@ -388,3 +388,192 @@ component Search:
     session.dispatch(target, EventKind::Press, None).unwrap();
     assert_eq!(session.take_calls().len(), 2);
 }
+
+fn chat_session(plan: &Plan, path: &str) -> Session {
+    let mut session = boot_selected(
+        plan,
+        7,
+        Constraints::new(20480, 40960),
+        path,
+        0.,
+        crate::Links {
+            fetches: Some(exact_core_fetch::FETCHES),
+            ..crate::DYNAMIC
+        },
+    )
+    .unwrap();
+    let first = session.take_revision().unwrap();
+    session.acknowledge(first.epoch).unwrap();
+    session
+}
+
+fn status(session: &Session) -> String {
+    let id = session.target("status").unwrap();
+    session.reader().get(id).unwrap().text.try_string().unwrap()
+}
+
+#[test]
+fn an_equal_request_owes_one_read_per_visit_after_a_context_change() {
+    let source = r#"source load(seq: number) -> number:
+  url "https://chat.example/state"
+routes nav:
+  home "/" Other
+  chat "/chat" ?tab: string = "" Chat
+component App:
+  action another:
+    nav = push(nav, "/chat?tab=other")
+  action exitChat:
+    nav = back(nav)
+  view:
+    column:
+      button "Open" press=another testId="push"
+      button "Leave" press=exitChat testId="leave"
+      outlet
+component Other:
+  view:
+    text "Away"
+component Chat:
+  props:
+    tab: string
+  state seq = 0
+  resource messages = load() with seq as shape number
+  action advance:
+    seq = seq + 1
+  view:
+    column:
+      text `${messages} ${pending(messages)} ${failed(messages)}` testId="status"
+      button "Event" press=advance testId="advance"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.resources[0].context, 1);
+    assert!(!plan.resources[0].each.is_empty());
+    enum Case {
+        Leave,
+        Success,
+        EditRoute,
+        FailFirst,
+        FailNext,
+    }
+    use Case::*;
+    for case in [Leave, Success, EditRoute, FailFirst, FailNext] {
+        let mut session = chat_session(&plan, "/chat");
+        let [first] = session.take_http().try_into().ok().unwrap();
+        assert_eq!(status(&session), "0 true false");
+        for id in ["advance"; 3]
+            .into_iter()
+            .chain(matches!(case, Leave).then_some("leave"))
+        {
+            let target = session.target(id).unwrap();
+            session.dispatch(target, EventKind::Press, None).unwrap();
+            assert!(session.take_http().is_empty(), "{id}");
+        }
+        if matches!(case, Leave) {
+            assert!(session.target("advance").is_none());
+            assert_eq!(session.take_cancelled(), [first.capability.ticket()]);
+            assert!(session
+                .settle_work(first.capability, Some(Value::Number(1.)))
+                .is_err());
+        } else {
+            let mut cancelled = vec![];
+            if matches!(case, EditRoute) {
+                // Remove a second visit in the turn that accepts the first visit's reply.
+                let router = plan.router.unwrap();
+                let original = session.slot(router).unwrap().clone();
+                let push = session.target("push").unwrap();
+                session.dispatch(push, EventKind::Press, None).unwrap();
+                let [other] = session.take_http().try_into().ok().unwrap();
+                cancelled.push(other.capability.ticket());
+                session.set_slots_direct(&[(router, original)]);
+            }
+            let fail_first = matches!(case, FailFirst);
+            let fail_next = matches!(case, FailNext);
+            session
+                .settle_work(first.capability, (!fail_first).then_some(Value::Number(1.)))
+                .unwrap();
+            assert_eq!(
+                status(&session),
+                if fail_first {
+                    "0 true false"
+                } else {
+                    "1 true false"
+                }
+            );
+            let [second] = session.take_http().try_into().ok().expect("one follow-up");
+            assert!(second.work.request == first.work.request);
+            session
+                .settle_work(second.capability, (!fail_next).then_some(Value::Number(3.)))
+                .unwrap();
+            assert_eq!(
+                status(&session),
+                if fail_next {
+                    "1 false true"
+                } else {
+                    "3 false false"
+                }
+            );
+            assert_eq!(session.take_cancelled(), cancelled);
+        }
+        assert!(session.take_http().is_empty());
+    }
+}
+
+#[test]
+fn a_delivery_clock_change_keeps_the_latest_context() {
+    let plan = contract::compile(
+        r#"source load(seq: number, time: number) -> number:
+  url "https://chat.example/state"
+component App:
+  state seq = 0
+  resource answer = load() with seq, (performanceNow() < 5000 ? 0 : 1) as shape number
+  action advance:
+    seq = seq + 1
+  view:
+    column:
+      text `${answer} ${pending(answer)}` testId="status"
+      button "Event" press=advance testId="advance"
+"#,
+    )
+    .unwrap();
+    let mut session = chat_session(&plan, "/");
+    let [first] = session.take_http().try_into().ok().unwrap();
+    session
+        .dispatch(session.target("advance").unwrap(), EventKind::Press, None)
+        .unwrap();
+    assert!(session.take_http().is_empty());
+    session
+        .deliver_at(first.capability, Some(Value::Number(1.)), Some(5001.))
+        .unwrap();
+    let next = session.take_http();
+    assert!(session.take_cancelled().is_empty());
+    assert_eq!(
+        session.resource_asked(0).unwrap(),
+        &[Value::Number(1.), Value::Number(1.)]
+    );
+    assert_eq!(next.len(), 1);
+    assert_eq!(status(&session), "1 true");
+    session
+        .settle_work(next[0].capability, Some(Value::Number(2.)))
+        .unwrap();
+    assert_eq!(status(&session), "2 false");
+    assert!(session.take_http().is_empty());
+}
+
+#[test]
+fn an_ordinary_list_key_is_not_a_visit_context() {
+    let plan = contract::compile(
+        r#"component App:
+  state ids = [1, 2]
+  resource answers = read(id) for id in ids as shape number
+  view:
+    text pending(answers).toString()
+"#,
+    )
+    .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.set_resource_context(exact_plan::ResourcesId(0), 1);
+    let err = builder.finish().err();
+    assert!(matches!(
+        err,
+        Some(exact_plan::PlanError::BadReference { field: "each", .. })
+    ));
+}

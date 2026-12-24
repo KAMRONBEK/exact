@@ -166,6 +166,56 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
 }
 
 #[test]
+fn a_standard_package_import_calls_the_module_the_page_loads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"]}"#,
+    );
+    let source = r#"import {getCurrentPosition} from '@exact/location'
+export async function near():Promise<string> {
+  const place = await getCurrentPosition()
+  return place.coords === undefined ? place.status : "coords"
+}
+"#;
+    write("app.ts", source);
+    write(
+        "app.contract",
+        r#"component App:
+  resource result = near() as shape string else empty()
+  view:
+    text "Demo"
+"#,
+    );
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (_, m) = prepare(
+        &root,
+        &root.join("app.ts"),
+        source.into(),
+        &["near".into()],
+        &plan,
+        &mut |p| p.canonicalize(),
+        None,
+    )
+    .unwrap();
+    let text = std::str::from_utf8(&m.assets[&m.asset_path]).unwrap();
+    let check = r#"
+const app = bind((pkg, op) => Promise.resolve({status: pkg + "." + op, coords: null}));
+if (await app.near() !== "location.getCurrentPosition") throw Error(await app.near());
+const refused = await bind(async () => ({error: "GRANT_DENIED"})).near().catch(e => e.code);
+if (refused !== "GRANT_DENIED") throw Error("a refusal arrived as a result: " + refused);
+"#;
+    let out = std::process::Command::new("bun")
+        .args(["-e", &format!("{text}\n{check}")])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{error}");
+}
+
+#[test]
 fn the_turn_releases_its_jobs_beside_an_account_runtime() {
     let compiled = contract::compile(
         r#"component App:

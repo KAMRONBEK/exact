@@ -1072,13 +1072,13 @@ fn seeded_closed_helper_inputs_across_origins() {
 }
 
 #[test]
-fn seeded_method_key_spans_cross_origins_but_browser_bindings_do_not() {
+fn seeded_method_keys_and_browser_bindings_cross_origins() {
     let inputs = ["node_modules/pkg/index.mjs", "app.ts"];
     let map = simple_sourcemap(&inputs, &[Some(1), Some(0), Some(1), Some(0)]);
     let admit = |s: &str| admit_bundle_with_origins(s, &map, &inputs, Default::default());
-    let source = "const window = 1;\nconst x = {\nget process() { return 1 }, with() {}\n};";
+    let source = "const window = 1;\nconst x = {\nget process() { return window }, with() {}\n};";
     assert_eq!(admit(source).unwrap().0, source);
-    let err = admit(&source.replace("return 1", "return window")).unwrap_err();
+    let err = admit(&source.replace("const window = 1;", "{ const window = 1; }")).unwrap_err();
     assert!(err.message.contains("`window` in app"), "{err}");
 }
 

@@ -1,6 +1,10 @@
 # Two Apple text measurers give a wrong min-content width
 
-**Status** Open · 2026-12-24
+**Status** Closed · 2026-12-24
+
+**Resolution** Every Apple measurer takes this width from `fittingWidth` (`apple/swift/FittingWidth.swift`).
+`apple/tests/coretext_single_line_cache.rs` holds the measurers of iOS and macOS, on and off the main
+thread, to one table of labels. A definite width of 0 still counts as unbounded in the worker.
 
 **Systems** Apple hosts (`apple/worker/CoreTextMeasure.swift`, `host/macos/swift/Text.swift`)
 

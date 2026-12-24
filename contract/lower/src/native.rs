@@ -176,7 +176,7 @@ pub(crate) fn refused(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> Option<Lo
     Some(LowerError {
         id: "lower-native-attr",
         message: format!(
-            "`{}` on `{tag}` is {what}, which a native module's box never uses; a known attribute binds to the box, not the module (LLP 1024 D1), so give the module prop another name",
+            "`{}` on `{tag}` is {what}, which a native module's box never uses; a known attribute binds to the box, not the module, so give the module prop another name",
             a.name
         ),
         span: a.span,
@@ -196,7 +196,7 @@ pub(crate) fn name_the_fix(n: &Node, mut e: LowerError) -> LowerError {
         && attrs.iter().any(|a| a.span == e.span)
     {
         e.message.push_str(&format!(
-            "; on `{tag}` a name Contract knows binds to the box, not the module (LLP 1024 D1), so give the module prop another name"
+            "; on `{tag}` a name Contract knows binds to the box, not the module, so give the module prop another name"
         ));
     }
     e

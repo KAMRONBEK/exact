@@ -222,7 +222,7 @@ fn smallest_forma_dial_input_keeps_the_diagnostic() {
     assert_eq!(error.id, "forma-dial-inert");
     assert_eq!(
         error.message,
-        "`a` moves no token; every dial moves at least one (D4)"
+        "`a` moves no token; every dial moves at least one"
     );
     contract::compile(&std::fs::read_to_string(&path).unwrap()).unwrap();
     contract::compile_path(&path.parent().unwrap().join("literal/app.contract")).unwrap();

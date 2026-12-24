@@ -10,6 +10,11 @@ enum MacDrop {
     return result
   }
 
+  /// A single-line AppKit field inserts each line break scalar as a space.
+  static func singleLine(_ text: String) -> String {
+    String(text.unicodeScalars.map { CharacterSet.newlines.contains($0) ? " " : Character($0) })
+  }
+
   static func commit<T>(_ target: T?, text: String?, deliver: (T, String) -> Bool) -> Bool {
     guard let target, let text, !text.isEmpty else { return false }
     return deliver(target, text)

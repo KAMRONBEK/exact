@@ -629,8 +629,14 @@ component App:
         plan.facts.covered_regions.set(covered);
         plan.facts.cache_journal.set(covered);
         let template = crate::bindings::cache_turn(&plan, &template, true, false).unwrap();
-        let runtime =
-            super::super::spent(&plan, template, true, &Default::default(), false).unwrap();
+        let runtime = super::super::spent(
+            &plan,
+            template,
+            Some("gates();"),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
         let runtime = crate::bindings::rollback(&runtime, false).unwrap();
         let runtime = crate::app_data::esm::wire(&plan, runtime, true).unwrap();
         let app = crate::app_data::esm::runtime(&plan);

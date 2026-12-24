@@ -64,6 +64,9 @@ final class SessionView {
       precondition(target.target.revision == snapshot?.header.revision)
       precondition(target.authority === timeAuthority)
     }
+    if target.target.node == 7, target.target.revision != snapshot?.header.revision {
+      report("Stale date revision")
+    }
     if target.target.node == 8 {
       precondition(target.authority === fileAuthority)
       fileRevisions.append(target.target.revision)
@@ -477,6 +480,7 @@ final class SessionView {
     precondition(second.selectedDate == nil)
     picker.dateSelection(prior, didSelectDate: today)
     precondition(host.events.isEmpty)
+    scene.header.revision += 1
     picker.dateSelection(second, didSelectDate: today)
     picker.dateSelection(second, didSelectDate: today)
     precondition(host.events == ["controlinput " + label, "controlchange " + label])

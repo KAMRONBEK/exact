@@ -687,6 +687,47 @@ fn root_settings_survive_a_cold_start_before_dependent_initializers() {
 }
 
 #[test]
+fn root_settings_use_the_same_preference_for_both_bound_switches() {
+    let plan = contract::compile(
+        r#"component App:
+  state readings = false persist
+  view:
+    column:
+      Options(bind=readings)
+      Options(bind=readings)
+component Options(shown: bool, setShown: action(bool)):
+  bind shown = setShown
+  view:
+    button role="switch" aria-checked=shown press=setShown(!shown):
+      text (shown ? "On" : "Off")
+"#,
+    )
+    .unwrap();
+    let store = Store::default();
+    store
+        .lock()
+        .unwrap()
+        .insert("readings".into(), "true".into());
+    let check = |session: &Session, expected: &str| {
+        let labels = session.snapshot().rows::<exact_scene::Text>();
+        assert_eq!(labels.len(), 2);
+        assert!(
+            labels.values().all(|(_, label)| label == expected),
+            "{labels:?}"
+        );
+    };
+    for (before, after, saved) in [("On", "Off", "false"), ("Off", "On", "true")] {
+        let mut session = open_with_kept(&store, &plan, None);
+        // press acknowledges the opening frame and leaves the next delta pending.
+        press(&mut session, 1);
+        check(&session, before);
+        session.take_and_acknowledge_delta().unwrap();
+        check(&session, after);
+        assert_eq!(store.lock().unwrap()["readings"], saved);
+    }
+}
+
+#[test]
 fn root_settings_and_kept_answers_both_appear_on_the_first_frame() {
     use exact_core_plan::kept::{request_key, KeptImage};
     let plan = contract::compile(

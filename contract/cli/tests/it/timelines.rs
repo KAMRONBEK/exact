@@ -144,7 +144,6 @@ fn a_timeline_drives_paint_rows_only() {
                 contract::compile(&app(keyframes, &format!("{animation} {bound}"))).unwrap_err();
             assert_eq!(error.id, "lower-timeline-row", "{keyframes}: {error}");
             assert!(error.message.contains("paint rows only"), "{error}");
-            assert!(error.message.contains("LLP 1057.003"), "{error}");
         }
         // Unbound, or bound to the clock, the same keyframes play as ever.
         contract::compile(&app(keyframes, "animation=\"k 1s both\"")).unwrap();

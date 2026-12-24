@@ -379,6 +379,7 @@ impl TxnState {
 impl crate::job::JobState {
     pub(crate) fn discard_node_caches(&mut self, key: NodeKey) {
         self.leaf_memos.remove(&key);
+        self.declined.remove(&key);
         // A flex or grid item's anonymous text box has no removal record of its own.
         for node in [key, key.anonymous_text()] {
             self.caches.remove(&node);

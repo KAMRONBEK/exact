@@ -138,6 +138,7 @@ func macGlassContent(_ view: NSView) -> NSView? { nil }
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
+func macHitsEveryBox() -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }
 func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {}

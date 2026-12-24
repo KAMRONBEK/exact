@@ -156,7 +156,7 @@ impl Loader<'_, '_> {
         let (first, elsewhere) = &misses[0];
         let others = seen.len() - 1;
         let mut message = format!(
-            "`{}` is a {} declared in `{}`, which this file does not name (LLP 1091 D1)",
+            "`{}` is a {} declared in `{}`, which this file does not name",
             first.name,
             first.kind.what(),
             elsewhere.file
@@ -705,7 +705,11 @@ impl Loader<'_, '_> {
             {
                 // A view-only package has no operation row to carry its pinned schema.
                 if provider == MAPS_PROVIDER {
-                    view.extension = format!("schema:core:{}", self.sources.digests[index]);
+                    view.extension = format!(
+                        "{}{}",
+                        exact_module_schema::local::maps::CAMERA,
+                        self.sources.digests[index]
+                    );
                 }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call
@@ -811,7 +815,7 @@ impl Loader<'_, '_> {
                             name_error(
                                 "contract-module-bytes",
                                 format!(
-                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs (LLP 1133.006 D8)",
+                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs",
                                     m.declared, m.package
                                 ),
                                 n.span,
@@ -820,7 +824,7 @@ impl Loader<'_, '_> {
                             name_error(
                                 "module-name-data-only",
                                 format!(
-                                    "`{}` of `{}` is called from data code alone (LLP 1133.011 D12): its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
+                                    "`{}` of `{}` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
                                     m.declared, m.package
                                 ),
                                 n.span,
@@ -892,7 +896,7 @@ impl Loader<'_, '_> {
                             return Err(name_error(
                                 "contract-use-duplicate",
                                 format!(
-                                    "`use {}` brings the {} `{}` declared in {}, and another `use` already brought the one declared in {}: a declaration is its file's, however alike the two read (LLP 1091 D7); declare it once and `use` it from that file, or rename one with `as`",
+                                    "`use {}` brings the {} `{}` declared in {}, and another `use` already brought the one declared in {}: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`",
                                     n.name,
                                     kind.what(),
                                     n.local(),

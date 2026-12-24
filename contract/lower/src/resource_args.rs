@@ -140,7 +140,7 @@ impl Lowerer<'_> {
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {
             if !has_account_partition {
-                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
+                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying. Remove `keep`")));
             }
         }
         if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
@@ -162,7 +162,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`, LLP 1240.002 D4). Remove `keep`",
+                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`",
                         r.source
                     ),
                 ));

@@ -10,7 +10,7 @@ mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
-pub use native::{native_product, native_product_with_map};
+pub use native::{native_product, native_product_with_map, stateless_product};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
@@ -168,6 +168,8 @@ pub struct BundleManifest {
     /// Defined key names only: NODE_ENV, then sorted declared public keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defined_env: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runtime_keys: BTreeMap<String, usize>,
     pub bundle_sha256: String,
     pub tools: ToolDigests,
 }
@@ -289,7 +291,7 @@ pub fn build_with_public_env(
     build_snapshot(tools, req, public_env, output, None)
 }
 
-/// Build the app module used by native products and hostless tests with dependencies.
+/// Produce portable bytecode for callers without a stateless profile.
 pub fn app_bytecode(
     app: &Path,
     contract_dts: &str,
@@ -302,20 +304,20 @@ pub fn app_bytecode(
         expected_sources,
         mode,
         &PublicEnv::default(),
-        false,
+        native::Publication::Shared,
     )
     .map(|(bytes, _)| bytes)
 }
 
-/// The bytecode, and whether it can call a native module.
+/// Return the manifest alongside the bytecode for hosts that check its exports.
 fn app_bytecode_with_env(
     app: &Path,
     contract_dts: &str,
     expected_sources: &[String],
     mode: BuildMode,
     env: &PublicEnv,
-    actor: bool,
-) -> Result<(Vec<u8>, bool), String> {
+    publication: native::Publication,
+) -> Result<(Vec<u8>, String), String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
         app_dir: &app,
@@ -326,13 +328,9 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    let (_, manifest, bytes) =
-        native_product(&request, env, actor).map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
-    let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
-    Ok((
-        bytes,
-        manifest.exports.iter().any(|name| name == local::PUMP),
-    ))
+    native::product(&request, env, publication, None)
+        .map(|(_, manifest, bytes)| (bytes, manifest))
+        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
 /// Opt in to one application-level installation per package, searching the
@@ -363,7 +361,15 @@ fn build_snapshot(
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
-    build_staged(tools, req, public_env, output, roots.as_ref(), &snapshot)
+    build_staged(
+        tools,
+        req,
+        public_env,
+        output,
+        roots.as_ref(),
+        &snapshot,
+        false,
+    )
 }
 
 fn build_staged(
@@ -373,6 +379,7 @@ fn build_staged(
     output: &ToolOutput<'_>,
     roots: Option<&snapshot::PackageRoots>,
     snapshot: &snapshot::Snapshot,
+    confined: bool,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
@@ -411,7 +418,9 @@ fn build_staged(
             )
         })
         .transpose()?;
-    let mut built = bundle(tools, &snapshot, req, public_env, grants, checker, output)?;
+    let mut built = bundle(
+        tools, &snapshot, req, public_env, grants, checker, output, confined,
+    )?;
     if let Some(lines) = &mut built.fetch {
         *lines = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
@@ -449,10 +458,14 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
     };
     compiled
         .map(|module| {
-            module
+            let module = module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
-                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default())
-                .bytes
+                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default());
+            if built.bundle_mjs.runtime_keys.is_empty() {
+                module.bytes
+            } else {
+                module.confined_stateless().bytes
+            }
         })
         .map_err(|e| BuildError::new("contract-ts-bytecode", e.to_string()))
 }
@@ -605,6 +618,7 @@ fn bundle(
     grants: GrantedCapabilities,
     checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
+    confined: bool,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
@@ -655,7 +669,7 @@ fn bundle(
     let map = fs::read_to_string(stage.join(MAP))?;
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
     let (bundle_mjs, uses_intl, counts) =
-        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts)?;
+        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts, confined)?;
     // Lazy traps can grow the source after the initial check.
     if bundle_mjs.len() > limit {
         return Err(out.too_large(bundle_mjs.len() as u64, limit));
@@ -691,6 +705,7 @@ fn bundle(
             .chain(public_env.keys())
             .map(String::from)
             .collect(),
+        runtime_keys: bundle_mjs.runtime_keys.clone(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: tool_digest("esbuild", &tools.bundler, output)?,

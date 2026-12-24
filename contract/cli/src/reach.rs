@@ -104,13 +104,13 @@ pub(crate) fn from_manifest(
     if !root && (shortcuts.is_some() || uses("quick-actions")) {
         return Err(refused(
             "quick-actions-root",
-            "a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (LLP 1133.023 D1; docs/recipes/navigation-stack.md)".into(),
+            "a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)".into(),
         ));
     }
     if !root && uses("search-index") {
         return Err(refused(
             "search-index-root",
-            "a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (LLP 1133.023 D1; docs/recipes/navigation-stack.md)".into(),
+            "a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)".into(),
         ));
     }
     // The agent's substitute shows the manifest's items before the app's
@@ -189,7 +189,10 @@ fn faces(intents: &Value, plan: &mut Plan) -> Result<(), (&'static str, String)>
     };
     for (name, face) in tools {
         let Some(i) = (plan.tools.iter()).position(|t| plan.str(t.name) == name) else {
-            return Err(("intents-tool", format!("intents.tools names `{name}`, and the app has no `tool {name}` line (LLP 1133.023 D8)")));
+            return Err((
+                "intents-tool",
+                format!("intents.tools names `{name}`, and the app has no `tool {name}` line"),
+            ));
         };
         let signature = crate::faces::tool_signature(plan, i);
         let destroys = signature["consequence"] == "destroys";
@@ -206,7 +209,7 @@ fn faces(intents: &Value, plan: &mut Plan) -> Result<(), (&'static str, String)>
             return Err(("intents-door", format!("tool `{name}`'s face names door `{door}`; the doors are apple, android and web")));
         }
         if let Some(door) = doors.iter().find(|d| destroys && *d != "apple") {
-            return Err(("intents-destroys-door", format!("tool `{name}` destroys, and the {door} door has no confirmation the person answers, so its face may not name it (LLP 1133.023 D10)")));
+            return Err(("intents-destroys-door", format!("tool `{name}` destroys, and the {door} door has no confirmation the person answers, so its face may not name it")));
         }
         // WebMCP's limits (https://webmachinelearning.github.io/webmcp/);
         // App Intents takes an empty `IntentDescription` and any name. A
@@ -248,7 +251,7 @@ fn faces(intents: &Value, plan: &mut Plan) -> Result<(), (&'static str, String)>
             if let Some(why) = wrong {
                 return Err((
                     "intents-face-type",
-                    format!("tool `{name}`'s parameter `{pname}` ({ty}): {why} (LLP 1133.023 D5)"),
+                    format!("tool `{name}`'s parameter `{pname}` ({ty}): {why}"),
                 ));
             }
         }
@@ -261,7 +264,12 @@ fn faces(intents: &Value, plan: &mut Plan) -> Result<(), (&'static str, String)>
             .as_str()
             .filter(|t| !["string", "number", "bool"].contains(t))
         {
-            return Err(("intents-face-type", format!("tool `{name}` returns {ty}; a face's tool returns a string, number or bool (LLP 1133.023 D5)")));
+            return Err((
+                "intents-face-type",
+                format!(
+                    "tool `{name}` returns {ty}; a face's tool returns a string, number or bool"
+                ),
+            ));
         }
         let mut face = face.clone();
         face["doors"] = json!(doors);

@@ -10,6 +10,17 @@ use contract_syntax::inline::calls::{shown, MARK};
 use contract_syntax::{one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// An internal call cannot be captured by an authored function or action.
+pub const BUILTIN_FLAT: &str = "builtin flat";
+
+/// Resolve a call after authored names have been checked.
+pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
+    match name {
+        BUILTIN_FLAT => Some(Stdlib::Flat),
+        _ => Stdlib::from_name(name),
+    }
+}
+
 /// Root slots and guards run before the split resource settles. A file
 /// function can call other functions but cannot read the root's derives.
 pub(super) fn split_read(
@@ -140,9 +151,10 @@ pub(super) fn infer_call(
             span,
         );
     }
-    if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
+    let op = resolve_stdlib(name);
+    if let Some(f) = op.filter(|f| lists::is_list_op(*f)) {
         lists::infer_call(f, args, span, scope, shapes)
-    } else if let Some(f) = Stdlib::from_name(name) {
+    } else if let Some(f) = op {
         routes::not_the_router(f, args, scope, shapes, span)?;
         routes::require_table(f, shapes, span)?;
         geometry::check_call(f, args, scope, span)?;

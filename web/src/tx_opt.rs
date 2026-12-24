@@ -311,11 +311,12 @@ pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
-    keep_hydration: bool,
-    guards: bool,
+    first: &crate::tx_patch::First,
 ) {
-    let (kept, cold) = cold_values(guards);
-    if keep_hydration {
+    let (kept, cold) = cold_values(first.guards);
+    if first.begin(js, "") {
+        js.push_str("turn(()=>{});}finally{coldPatch=false;}");
+    } else if first.kept {
         let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
     } else {
         let _ = write!(

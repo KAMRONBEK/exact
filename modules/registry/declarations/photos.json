@@ -9,6 +9,7 @@
   "name": "@exact/photos",
   "operations": [
     {
+      "activation": true,
       "answers": "PhotoAsset[]",
       "grants": [],
       "name": "pickMedia",

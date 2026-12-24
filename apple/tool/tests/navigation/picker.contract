@@ -2,6 +2,8 @@ use { edit, Crop } from "local/cropper"
 routes nav:
   home "/":
     full "/full" fullscreen
+    bar "/bar" fullscreen
+    pane "/pane" modal detents="large"
     form "/form" modal detents="large":
       detail "/form/detail"
       options "/form/options" modal detents="50%,large"
@@ -30,6 +32,10 @@ component App:
     outcome = "new"
   action expand:
     nav = push(nav, "/full")
+  action expandBar:
+    nav = push(nav, "/bar")
+  action openPane:
+    nav = push(nav, "/pane")
   action open:
     send covered = edit()
     nav = push(nav, "/form")
@@ -48,9 +54,25 @@ component App:
             button "Banner" popovertarget="banner"
             button press=open:
               text "Open form"
+            button "Expand bar" press=expandBar
+            button "Open pane" press=openPane
         if e.name == "full":
-          column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 navigationBar="none" padding=80 background-color="white":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 navigationBar="none" padding=80 background-color="white" inert=pending(result):
             button "Choose" press=attach
+            text (failed(result) ? "Picker refused" : outcome)
+            button "Return" press=close
+        if e.name == "bar":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 navigationBar="auto" background-color="white":
+            header:
+              h1 "Bar"
+              button "Bar choose" press=attach
+            text (failed(result) ? "Picker refused" : outcome)
+            button "Return" press=close
+        if e.name == "pane":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto" background-color="white":
+            header:
+              h1 "Pane"
+              button "Bar choose" press=attach
             text (failed(result) ? "Picker refused" : outcome)
             button "Return" press=close
         if e.name == "form":

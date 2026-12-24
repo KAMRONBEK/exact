@@ -191,6 +191,7 @@ class PackHost(unittest.TestCase):
             pack.stage_android(core, kit, "expected")
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
             for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
+                         "android/hybrid/plan-features.sh",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())

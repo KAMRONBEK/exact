@@ -414,7 +414,9 @@ pub fn admitted(folding: &exact_forma::Folding) -> Result<(), String> {
             || mapped.starts_with(|c: char| c.is_ascii_digit())
             || mapped == "__proto__"
         {
-            refused.push(format!("`{name}` is `{mapped}` in camelCase, which no binding can name: rename it (LLP 1121 D12)"));
+            refused.push(format!(
+                "`{name}` is `{mapped}` in camelCase, which no binding can name: rename it"
+            ));
         }
     }
     for (scheme, map) in [
@@ -424,9 +426,9 @@ pub fn admitted(folding: &exact_forma::Folding) -> Result<(), String> {
         for (a, b) in collisions(&names, map) {
             refused.push(match a == b {
                 // Two components of one name, in two files, each with the param.
-                true => format!("`{a}` is a param of two components named alike (in two files), both `{}` in {scheme}: rename one component (LLP 1121 D12)", map(&a)),
+                true => format!("`{a}` is a param of two components named alike (in two files), both `{}` in {scheme}: rename one component", map(&a)),
                 false => format!(
-                    "`{a}` and `{b}` are both `{}` in {scheme}: rename one (LLP 1121 D12)",
+                    "`{a}` and `{b}` are both `{}` in {scheme}: rename one",
                     map(&a)
                 ),
             });

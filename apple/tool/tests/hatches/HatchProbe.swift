@@ -174,6 +174,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 @MainActor func drainHapticCommands(_ view: SessionView) { view.hapticDrains += 1 }
 
 func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
+func presentsTransforms(_: SessionView) -> Bool { true }
 func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
 
 func loadBundledPlan() throws -> Data { Data() }
@@ -283,8 +284,8 @@ final class SessionView: UIView {
   func viewShapeFlags() -> UInt32 { 0 }
   func isPoolableView(_ type: UIView.Type) -> Bool { true }
   func canPoolLayer(_ layer: CALayer) -> Bool { true }
-  func detachRecycledLayer(_ id: UInt32) -> CALayer? { nil }
-  func adoptRecycledLayer(_ id: UInt32, _ layer: CALayer) {}
+  func detachRecycledLayer(_ id: UInt32) -> CALayer? { layers.removeValue(forKey: id) }
+  func adoptRecycledLayer(_ id: UInt32, _ layer: CALayer) { layers[id] = layer }
   func worked(_ name: String, _ id: UInt32) {}
   func resetRecycledAccess(_ id: UInt32, _ view: UIView) {}
   func resetRecycledHover(_ view: UIView) {}
@@ -780,6 +781,13 @@ struct HatchProbeMain {
       sRecy.views[20] = inCtrl
       expect([], "no endHatch mid-apply during row replacement")
     }
+    let border = CALayer()
+    (border.transform, border.opacity) = (CATransform3DMakeScale(0.8, 0.8, 1), 0.5)
+    (sRecy.views[11], sRecy.layers[11]) = (UIView(), border)
+    sRecy.adoptRecycledViews(sRecy.detachRecycledViews([(old: 11, new: 21)]))
+    check(
+      sRecy.layers[21] === border && CATransform3DIsIdentity(border.transform)
+        && border.opacity == 1, "a recycled paint layer kept its transform or opacity")
     expect(["A:end:recycle-alpha:10"], "outgoing endHatch saw original tag 10")
     check(
       outCtrl.alpha == 1.0 && inCtrl.alpha == 0.5 && inCtrl.tag == 20,

@@ -62,6 +62,7 @@ const uint8_t *exact_snapshot_text(const void *, uint32_t, size_t *);
 const uint8_t *exact_snapshot_name(void *, uint32_t, size_t *);
 uint32_t exact_snapshot_role(const void *, uint32_t);
 bool exact_snapshot_inert(const void *, uint32_t);
+bool exact_snapshot_navigation_covered(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
 void exact_snapshot_scroll_extent(const void *, uint32_t, float *, float *);

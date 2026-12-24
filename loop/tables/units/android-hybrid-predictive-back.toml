@@ -5,6 +5,7 @@ paths = [
     "android/hybrid/Cargo.toml",
     "android/hybrid/app",
     "android/hybrid/build.sh",
+    "android/hybrid/plan-features.sh",
     "android/hybrid/src/core_engine.rs",
     "android/hybrid/src/delta.rs",
     "android/hybrid/src/delta/motion.rs",

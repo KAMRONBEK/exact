@@ -12,28 +12,43 @@ pub(super) fn bundle(
     assets: &mut BTreeMap<String, Vec<u8>>,
     grants: &mut BTreeSet<String>,
 ) -> Result<(String, bool), Refused> {
-    let slug = local::slug(pkg)?;
-    let schema = local::load(app, pkg, Target::Web)?;
+    let standard_map = pkg == local::MAPS_PROVIDER;
+    let layers = standard_map && local::maps::has_layers(plan);
+    let (slug, schema) = if standard_map {
+        ("maps", local::maps::projected(layers))
+    } else {
+        (local::slug(pkg)?, local::load(app, pkg, Target::Web)?)
+    };
     local::check_operation_modes(plan, &schema)?;
     for grant in &schema.slices[0].grants {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
             grants.insert(name.clone());
         }
     }
-    let entry = &schema.slices[0]
-        .adapter_sources(Target::Web)
-        .ok_or("missing web provider")?[0];
     let app = app.canonicalize().map_err(|e| e.to_string())?;
-    let file = format!("modules/{slug}/{entry}");
     let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
     let tools = crate::app_data::types::required(&app).map_err(in_package)?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
     let output = dir.path().join("index.mjs");
-    let result = Command::new(tools.bundler())
+    let mut command = Command::new(tools.bundler());
+    let file = if standard_map {
+        // Resolve the SDK inside the app without writing a provider into its source tree.
+        let input = dir.path().join("maps.mjs");
+        fs::write(&input, local::maps::web(layers)).map_err(|e| e.to_string())?;
+        command.stdin(fs::File::open(input).map_err(|e| e.to_string())?);
+        format!("{} (run npm install maplibre-gl in the app)", local::MAPS)
+    } else {
+        let entry = &schema.slices[0]
+            .adapter_sources(Target::Web)
+            .ok_or("missing web provider")?[0];
+        let file = format!("modules/{slug}/{entry}");
+        command.arg(format!("./{file}"));
+        file
+    };
+    let result = command
         .current_dir(&app)
         .env_remove("NODE_PATH")
-        .arg(format!("./{file}"))
         .args([
             "--bundle",
             "--format=esm",
@@ -57,6 +72,9 @@ pub(super) fn bundle(
         .ok_or("missing provider inputs")?
         .keys()
     {
+        if standard_map && name == "<stdin>" {
+            continue;
+        }
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if !path.starts_with(&app) {
             return Err(format!("{file}: dependency {name} is outside the app").into());

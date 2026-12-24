@@ -35,3 +35,25 @@ fn letter_spacing_literals_parse_signed_lengths() {
     assert_eq!(ls(Literal::Number(f64::MAX)), None);
     assert_eq!(ls(Literal::Str("wide")), None);
 }
+
+#[test]
+fn intrinsic_bound_literals_keep_their_kind_and_only_maxima_take_none() {
+    use literal::{value, Literal};
+    use StylePropId as P;
+    for property in [P::MIN_WIDTH, P::MAX_WIDTH, P::MIN_HEIGHT, P::MAX_HEIGHT] {
+        let read = |s| value(property, Literal::Str(s));
+        let maximum = matches!(property, P::MAX_WIDTH | P::MAX_HEIGHT);
+        assert_eq!(read("none"), maximum.then_some(StyleValue::Auto));
+        for (index, word) in ["min-content", "MAX-content", "fit-content"]
+            .iter()
+            .enumerate()
+        {
+            let keyword = StyleValue::Keyword(index as u16);
+            assert_eq!(read(word), Some(keyword));
+            assert!(property.accepts(keyword));
+        }
+        assert!(!property.accepts(StyleValue::Keyword(3)));
+    }
+    assert_eq!(value(P::LEFT, Literal::Str("max-content")), None);
+    assert!(!P::MARGIN_TOP.accepts(StyleValue::Keyword(1)));
+}

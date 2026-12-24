@@ -52,10 +52,10 @@ pub(crate) fn plan_digest12(plan: &Plan) -> String {
 }
 
 /// Select the scalar reply and its request gate on the transaction template.
-/// A paginated plan routes keyed and ordinary reads through pageScalarGate.
+/// Pages and reads with context share the same gate for keyed and ordinary requests.
 pub(crate) fn template(plan: &Plan, mut turn: String) -> Result<String, String> {
     use crate::active::events::replace_once;
-    if !plan.resource_pages.is_empty() {
+    if crate::resource::sources::tracks_inputs(plan) {
         let active = "row.active={resource:index,request,forced:refresh};";
         turn.after(active, "keptHydrate(row.family??index,row,request);")?;
     } else if crate::resource::sources::keyed(plan) {

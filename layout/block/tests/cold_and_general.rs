@@ -7,8 +7,12 @@ use std::rc::Rc;
 mod calculations;
 #[path = "cold_and_general/captions.rs"]
 mod captions;
+#[path = "cold_and_general/column_items.rs"]
+mod column_items;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/implicit_column.rs"]
+mod implicit_column;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/lanes.rs"]

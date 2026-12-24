@@ -484,7 +484,7 @@ fn member_decl(
         .and_then(|v| v.strip_prefix('@'));
     if pinned.is_none_or(|v| v.is_empty() || v.starts_with(['^', '~', '>', '<', '*'])) {
         return Err(format!(
-            "a member of `{owner}` needs `\"uses\": \"{owner_package}@<version>\"`, pinned exactly (LLP 1133.009 D3)"
+            "a member of `{owner}` needs `\"uses\": \"{owner_package}@<version>\"`, pinned exactly"
         ));
     }
     let shape = |key: &str| -> Result<String, String> {

@@ -301,6 +301,14 @@ pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> 
 }
 
 /// # Safety
+/// Consumer is live. Whether a later entry or a platform cover hides `node`.
+/// Unlike `exact_snapshot_inert`, this ignores authored `inert`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_navigation_covered(raw: *const c_void, node: u32) -> bool {
+    (*raw.cast::<Held>()).scene.navigation_covered(node)
+}
+
+/// # Safety
 /// Consumer is live. Reports coverage only. Input still requires an accepted target.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_native_chrome_control_exposed(

@@ -650,8 +650,10 @@ while the count is zero. When the count changes, the browser adds or removes
 the attribute on the same button.
 
 A covered entry's content is `inert`. Its
-navigation key differs from its outlet's. Only documents with entries carry the
-patch's `inert` assignment.
+navigation key differs from its outlet's. It takes no room beside the entry on
+top, and keeps its size, state and scroll positions. In a split, it still keeps
+its place in the flow. Only documents with entries carry the patch's `inert`
+assignment.
 
 The reset stylesheet supplies zero block margins to promoted headings and
 content-box sizing to pressable buttons that need those defaults. Each rule
@@ -664,9 +666,9 @@ To read where the last tap of `gesture="tap(taps=2)"` lifted, end the
 `dblclick` action's parameters with a `TapEvent`, as in
 `action zoom(e: TapEvent)`, and write `gesture` as a literal string.
 `e.offsetX` and `e.offsetY` are in CSS pixels from the top left of the
-control, before translation, rotation and scale. See
-[gestures](../docs/site/pages/motion.md#gestures) for a photo that zooms at
-the tapped point.
+control's padding box, just inside its border, before translation, rotation
+and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
+that zooms at the tapped point.
 
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the

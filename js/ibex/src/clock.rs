@@ -117,7 +117,7 @@ mod device {
         }
 
         fn display_name(&self, utc_ms: i64) -> String {
-            let minutes = offset(utc_ms) / 60;
+            let minutes = self.offset_seconds(utc_ms) / 60;
             let sign = if minutes < 0 { '-' } else { '+' };
             let abs = minutes.abs();
             format!("GMT{sign}{:02}:{:02}", abs / 60, abs % 60)

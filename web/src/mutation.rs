@@ -2,6 +2,7 @@
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
+use crate::tx_patch::First;
 use crate::{
     census::Census,
     projection::Page,
@@ -604,6 +605,7 @@ pub(crate) fn script(
         && cold_writer
         && !viewport_lists
         && crate::tx_opt::cold_patch_eligible(plan, census);
+    let first = cold_patch.then(|| First::new(plan, &mut page.boot, [routed, has_kept, guards]));
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -1100,7 +1102,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = plan.facts.replies.patch(dom, cold_patch)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));
@@ -1305,8 +1307,7 @@ pub(crate) fn script(
             page.cold.actions(),
             data_module && page.cold.shared,
             opening,
-            cold_patch,
-            has_kept,
+            first.as_ref(),
             locals,
             &controls,
         ));
@@ -1342,9 +1343,8 @@ pub(crate) fn script(
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }
-        if cold_patch {
-            let actions = page.cold.actions();
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, actions, has_kept, guards);
+        if let Some(first) = &first {
+            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), first);
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");

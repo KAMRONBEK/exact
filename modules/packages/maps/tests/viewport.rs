@@ -10,22 +10,26 @@ fn seeded_map_viewport_rejects_a_bad_coordinate_and_a_refused_host() {
     for target in Target::ALL {
         let mut door =
             ModuleDoor::new(1, 1, target, vec![schema()], Default::default(), false).unwrap();
+        let schema = schema();
+        let provider = schema
+            .default_provider(target)
+            .map_or(PROVIDER, |p| p.name.as_str());
         door.bind_package(
             PACKAGE_ID,
-            PROVIDER,
+            provider,
             Binding::Double,
             BTreeSet::from(["core".into()]),
             true,
             PermissionState::Granted,
         )
         .unwrap();
-        let supported = matches!(target, Target::Ios | Target::Macos);
+        let supported = matches!(target, Target::Ios | Target::Macos | Target::Web);
         assert_eq!(
             door.availability(PACKAGE_ID, "core", &BTreeMap::new())
                 .is_callable(),
             supported
         );
-        let mut host = L1SessionHost::new(PACKAGE_ID, PROVIDER, Binding::Double, MapReducer);
+        let mut host = L1SessionHost::new(PACKAGE_ID, provider, Binding::Double, MapReducer);
         let region = json!({
             "center": {"latitude": 12.5, "longitude": 179.5}, "zoom": 5.5,
             "bounds": {"north": 14, "south": 11, "west": 178, "east": -179}

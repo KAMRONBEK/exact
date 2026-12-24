@@ -8,9 +8,21 @@ import {webPublisher} from './browser.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 
+function late(html, wait) {
+  const at = html.lastIndexOf('<script'), text = new TextEncoder();
+  return new ReadableStream({async start(body) {
+    body.enqueue(text.encode(html.slice(0, at) + `<!--${' '.repeat(4096)}-->`));
+    await wait;
+    body.enqueue(text.encode(html.slice(at)));
+    body.close();
+  }});
+}
+
 // Bun keeps this module between files, so each file registers its own hooks here.
 export function publishedPages() {
   let browser, dir;
+  // While this is a promise, a page gets its last script only after it resolves.
+  let scripts = null;
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
     browser = await suiteBrowser();
@@ -42,6 +54,8 @@ export function publishedPages() {
         const server = path && Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
           const {pathname} = new URL(request.url);
           const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : documentFor(table, pathname).document));
+          if (scripts && file.type.startsWith('text/html')) return new Response(late(await file.text(), scripts), {
+            headers: {'content-type': file.type}});
           return await file.exists() ? new Response(file) : new Response(null, {status: 404});
         }});
         const context = await browser.newContext(), page = await context.newPage(), errors = [];
@@ -59,7 +73,16 @@ export function publishedPages() {
       }
     }, 120000);
   }
-  return {publish, published, newPage: () => browser.newPage()};
+  // Returns the function that lets the scripts through.
+  function holdScripts() {
+    let start;
+    scripts = new Promise(done => { start = done; });
+    return () => {
+      scripts = null;
+      start();
+    };
+  }
+  return {publish, published, holdScripts, newPage: () => browser.newPage()};
 }
 
 export const text = (page, id) => page.getByTestId(id).textContent();

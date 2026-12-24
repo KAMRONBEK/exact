@@ -18,7 +18,7 @@ pub struct Fragment {
     pub children: ChildList,
     pub lines: Option<LinesId>,
     pub overflow: LayoutRect,
-    pub scroll: Option<alloc::boxed::Box<crate::ScrollGeometry>>,
+    pub scroll: Option<alloc::rc::Rc<crate::ScrollGeometry>>,
     pub baselines: Baselines,
     pub padding: LayoutSides,
     pub border: LayoutSides,
@@ -36,10 +36,7 @@ pub struct Fragment {
 
 impl Fragment {
     fn clamp_baselines(&mut self, writing: Writing) {
-        let block = logical_size(writing, self.size)[1];
-        let clamp = |baseline: LayoutUnit| baseline.clamp(LayoutUnit::ZERO, block);
-        self.baselines.first = self.baselines.first.map(clamp);
-        self.baselines.last = self.baselines.last.map(clamp);
+        self.baselines = self.baselines.clamped(logical_size(writing, self.size)[1]);
     }
 
     /// The child's contribution to its parent's overflow (CSS Overflow 3 §2.2).
@@ -560,13 +557,7 @@ impl Storage {
                     }
                 }
             }
-            Release::Chunk(chunk, i) => {
-                let id = chunk[i].fragment;
-                if i + 1 < chunk.len() {
-                    self.pending.push_back(Release::Chunk(chunk, i + 1))
-                }
-                self.release(id);
-            }
+            Release::Chunk(..) => unreachable!("drained with its children"),
         }
     }
 }
@@ -639,12 +630,16 @@ impl FragmentArena {
         epoch: Epoch,
         node: NodeKey,
         size: LayoutSize,
+        scroll: Option<alloc::rc::Rc<crate::ScrollGeometry>>,
         padding: LayoutSides,
         border: LayoutSides,
-        baselines: Baselines,
+        mut baselines: Baselines,
         bfc_block_offset: Option<LayoutUnit>,
         proof: HeightProof,
     ) -> FragmentId {
+        if scroll.is_some() {
+            baselines = baselines.clamped(logical_size(space.writing, size)[1]);
+        }
         let mut s = self.store.borrow_mut();
         let space_id = s.intern_space(space, deps, hints);
         let id = FragmentId(s.next);
@@ -662,6 +657,7 @@ impl FragmentArena {
                     key: (space_id, epoch),
                     size,
                     overflow,
+                    scroll,
                     padding,
                     border,
                     baselines,
@@ -903,7 +899,9 @@ impl FragmentArena {
             return 0;
         }
         let mut next = None;
-        for i in 0..limit {
+        let mut i = 0;
+        while i < limit {
+            i += 1;
             if let Some(id) = next {
                 next = storage.release_fragment(id);
                 continue;
@@ -915,9 +913,20 @@ impl FragmentArena {
                 continue;
             }
             let Some(work) = storage.pending.pop_front() else {
-                return i;
+                return i - 1;
             };
-            if let Release::Items(mut items) = work {
+            if let Release::Chunk(chunk, from) = work {
+                let to = chunk.len().min((from + 1).saturating_add(limit - i));
+                i += to - from - 1;
+                for child in &chunk[from..to] {
+                    if let Some(last) = storage.release_fragment(child.fragment) {
+                        storage.release(last)
+                    }
+                }
+                if to < chunk.len() {
+                    storage.pending.push_back(Release::Chunk(chunk, to))
+                }
+            } else if let Release::Items(mut items) = work {
                 drop(storage);
                 let more = items.step();
                 storage = self.store.borrow_mut();
@@ -1067,21 +1076,14 @@ impl FragmentArena {
     /// Reads a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
     pub fn natural_flag(&self, node: NodeKey, gen: u64, slot: u8) -> Option<bool> {
-        self.natural_flag_pair(node, gen, [slot; 2])[0]
-    }
-    /// Two of the bits `natural_flag` reads, in one lookup.
-    #[inline]
-    pub fn natural_flag_pair(&self, node: NodeKey, gen: u64, slots: [u8; 2]) -> [Option<bool>; 2] {
         let store = self.store.borrow();
         let kept = store
             .natural_flags
             .get(&node)
             .filter(|entry| entry.0 == gen);
         let bits = kept.map_or(0, |entry| entry.1);
-        slots.map(|slot| {
-            let known = 1u32 << (slot * 2);
-            ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
-        })
+        let known = 1u32 << (slot * 2);
+        ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
     }
     /// Stores a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]

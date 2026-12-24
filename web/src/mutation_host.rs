@@ -634,6 +634,7 @@ pub(super) fn route_turn(
     }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
+    let hold = crate::output::hold_pages(plan);
     runtime.patch(prepare_hook, gates)?;
     if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
     {
@@ -695,7 +696,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{commit}}}"),
+            &format!("{paint}function commitView(){{{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",

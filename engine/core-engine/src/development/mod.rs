@@ -20,6 +20,7 @@ mod focus;
 mod menus;
 mod named;
 mod offline_images;
+mod unlaid;
 mod viewport;
 
 type Mount = (SlotId, u32);
@@ -115,7 +116,7 @@ impl Locations {
     }
 }
 
-type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2];
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
 
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
@@ -502,13 +503,21 @@ impl CoreEngine {
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        let index = usize::from(hostless);
-        let start = |column, native, cache: &Admissions| {
+        // A preview reports the styles that it cannot show, so its admission is its own.
+        let (tables, index) = match mode {
+            Mode::Preview => (&NativeTables::PREVIEW, 2),
+            _ => (&NativeTables::UNPAINTED, usize::from(hostless)),
+        };
+        let links = |column, native| {
             let mut links = exact_core_link::development(plan, column, accounts)
                 .with_clipboard_writer(writer)
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
+            links
+        };
+        let start = |column, native, cache: &Admissions| {
+            let mut links = links(column, native);
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
             }
@@ -526,12 +535,13 @@ impl CoreEngine {
                     .clone()
             })
         };
-        let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
+        let portable = start(StyleColumn::Web, tables, &app.portable);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
         let mut engine = match portable {
             Err(_) if test || refused => {
-                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?
+                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)
+                    .map_err(|why| app.unlaid_styles(links(StyleColumn::Web, tables), why))?
             }
             result => result?,
         };

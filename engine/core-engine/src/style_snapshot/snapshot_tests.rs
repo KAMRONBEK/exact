@@ -27,6 +27,91 @@ component Capture:
     assert!(open.find_by_test_id("initial-390").is_some());
 }
 
+/// Which of `ids` a page of `app` shows when it opens with `wanted`.
+fn opening<'a>(app: &str, wanted: &str, ids: &[&'a str]) -> Vec<&'a str> {
+    let read = "source read(key: string) -> string:\n  url \"https://rows.example/{key}\"\n";
+    let plan = contract::compile(&format!("{read}{app}")).unwrap();
+    let page = project_static_snapshot(&plan, &[("wanted", Value::str(wanted))]).unwrap();
+    let shown = |id: &&&str| page.find_by_test_id(id).is_some();
+    ids.iter().filter(shown).copied().collect()
+}
+
+#[test]
+fn a_read_that_state_holds_back_opens_without_pending() {
+    let app = r#"type Time = { now: number }
+component App:
+  state wanted = ""
+  derive ready = wanted != ""
+  resource rows = read(wanted) when ready as shape string
+  resource time = exactTime() when ready as shape Time
+  view:
+    column:
+      text "Rows" testId=`rows-${pending(rows)}`
+      text "Time" testId=`time-${pending(time)}`
+      Child(ready=ready, loading=pending(rows))
+component Child:
+  props:
+    ready: bool
+    loading: bool
+  state first = ready
+  state opened = loading
+  view:
+    text `${first}` testId=`opened-${opened}`
+"#;
+    for (wanted, pending) in [("", false), ("a", true)] {
+        let ids = ["rows", "opened"].map(|id| format!("{id}-{pending}"));
+        let ids = ids.each_ref().map(String::as_str);
+        assert_eq!(opening(app, wanted, &ids), ids, "{wanted}");
+        // The web restores this flag from the missing answer.
+        assert_eq!(
+            opening(app, wanted, &["time-true"]),
+            ["time-true"],
+            "{wanted}"
+        );
+    }
+}
+
+#[test]
+fn a_gate_that_only_the_app_can_settle_leaves_its_read_pending() {
+    for (gate, shown) in [
+        (r#"wanted == "never""#, "rows-false"),
+        (r#"copy == "never""#, "rows-false"),
+        (r#"wanted == "never" && !pending(other)"#, "rows-true"),
+        ("settled", "rows-true"),
+        ("saved", "rows-true"),
+        ("restored", "rows-true"),
+        (r#"searchParam(top(nav), "q") == "open""#, "rows-true"),
+        ("performanceNow() > 100", "rows-true"),
+        ("range(wanted.length - 1).length > 0", "rows-true"),
+    ] {
+        let app = format!(
+            r#"routes nav
+  home "/" Home
+component App:
+  state wanted = ""
+  state copy = "a"
+  state saved = false persist
+  state restored = saved
+  resource other = read("other") as shape string
+  derive settled = !pending(other)
+  resource rows = read("a") when {gate} as shape string
+  view:
+    column:
+      text "Rows" testId=`rows-${{pending(rows)}}`
+      outlet(nav)
+component Home:
+  view:
+    text "Home"
+"#
+        );
+        assert_eq!(
+            opening(&app, "", &["rows-false", "rows-true"]),
+            [shown],
+            "{gate}"
+        );
+    }
+}
+
 #[test]
 fn literal_values_match_the_evaluator_byte_for_byte() {
     let plan = contract::compile("component App:\n  view:\n    text \"literal\"\n").unwrap();

@@ -241,6 +241,15 @@ fn return_presses_links_only_for_plans_with_a_policy() {
 #[test]
 fn retain_focus_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keep");
+    // Only an app with a field looks for the container under a press.
+    for (field, needed) in [("", false), ("    input aria-label=\"Note\"\n", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n   column:\n    column retainFocus=true:\n      text \"Go\"\n{field}"
+        ))
+        .unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("enum MacHits"), needed, "{field}");
+    }
     for (attr, needed) in [
         ("", false),
         ("tabindex=0", false),

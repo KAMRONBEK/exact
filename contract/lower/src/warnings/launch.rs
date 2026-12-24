@@ -329,7 +329,7 @@ fn message(r: &ResourceDecl, identity: &[Expr], k: usize) -> String {
         )
     };
     format!(
-        "`{name}`'s kept answer is never shown at launch because `{said}` changes every launch: a store-reading resource's first frame shows the answer kept at the last launch only when its identifying arguments match (LLP 1027 D4). Pass it after `with` (`{declaration}`), which still reaches the source but is not counted; {order}",
+        "`{name}`'s kept answer is never shown at launch because `{said}` changes every launch: a store-reading resource's first frame shows the answer kept at the last launch only when its identifying arguments match. Pass it after `with` (`{declaration}`), which still reaches the source but is not counted; {order}",
     )
 }
 

@@ -89,18 +89,19 @@ where
     }
 
     /// The AppKit presenter applies an instant reveal with its scene or
-    /// discards it on refusal. Keep mixed effects in worker order.
+    /// discards it on refusal. Keep mixed effects in worker order. A reveal with an
+    /// offset is always instant.
     #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
     pub fn take_frame_reveals(&mut self, shown: Acknowledgement) -> Vec<HostCommand> {
         use HostCommand::{Reveal, RevealInsets};
-        use RevealPosition::Align;
+        use RevealPosition::{Align, Offset};
         let dialogs = &self.view.dialogs.in_flight;
         let flight = &mut self.window.in_flight_host_commands;
         if let Some((_, commands)) = flight {
             let instant = |cmd: &HostCommand| {
                 matches!(
                     cmd,
-                    RevealInsets(..) | Reveal(_, Align { smooth: false, .. })
+                    RevealInsets(..) | Reveal(_, Align { smooth: false, .. } | Offset(_))
                 )
             };
             if dialogs.as_ref().is_none_or(|(_, d)| d.is_empty())

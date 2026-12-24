@@ -58,6 +58,7 @@ impl IbexRuntime {
         signatures: BTreeMap<String, CallSignature>,
         config: EngineConfig,
     ) -> Result<Self, RuntimeFault> {
+        crate::check_profile(&bytes, Some(&config))?;
         verify_ibc_bytes(&bytes)?;
         let module = CompiledModule {
             name: name.to_string(),

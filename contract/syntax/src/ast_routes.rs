@@ -99,6 +99,14 @@ pub struct RoutesDecl {
 }
 
 impl RoutesDecl {
+    /// The router is in scope at the root and in the component named by each route.
+    pub(crate) fn visible_in(&self, component: &str, root: bool) -> bool {
+        root || self
+            .rows
+            .iter()
+            .any(|row| row.component.as_deref() == Some(component))
+    }
+
     /// Components the outlet can draw, with the route or field that names each one.
     pub fn components(&self) -> impl Iterator<Item = (&str, Span)> {
         let screens = self

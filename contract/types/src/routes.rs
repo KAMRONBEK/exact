@@ -529,6 +529,19 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     guard.span,
                 );
             }
+            // The redirect puts the refused address into the target's `next` query.
+            let next = (target.query_params.iter())
+                .find(|q| q.name == "next" && q.kind != RouteParamKindAst::Text);
+            if let Some(next) = next {
+                return err(
+                    "route-guard-next-type",
+                    format!(
+                        "guard on route `{}` redirects to `{}` and passes the refused address in its query `next`, so `next` must be a `string` and not `{}`. Rename the query if it means something else",
+                        row.name, target.name, next.kind
+                    ),
+                    guard.span,
+                );
+            }
         }
     }
     // Propagate parent guards onto nested descendants, verify acyclicity (DAG),
@@ -566,7 +579,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     return err(
                         "route-guard-static-render",
                         format!(
-                            "guarded route `{}` cannot use `render=build` or `render=cached` (P13)",
+                            "guarded route `{}` cannot use `render=build` or `render=cached`",
                             row.name
                         ),
                         field.span,
@@ -810,7 +823,7 @@ pub(super) fn not_the_router(
         Stdlib::Push if list() => {
             contract_syntax::idioms::refusal("push").expect("refused")
         }
-        Stdlib::Replace if args.len() == 3 => "`replace(nav, location)` is the router's; for text, write `s.replaceAll(find, with)`, the web's `String.prototype.replaceAll` (LLP 1088 D2)".into(),
+        Stdlib::Replace if args.len() == 3 => "`replace(nav, location)` is the router's; for text, write `s.replaceAll(find, with)`, the web's `String.prototype.replaceAll`".into(),
         _ => return Ok(()),
     };
     err("type-refused-idiom", why, span)

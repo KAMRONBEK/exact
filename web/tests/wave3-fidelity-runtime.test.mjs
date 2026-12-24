@@ -263,6 +263,29 @@ test('destroying the page reader cancels pending and later calls', async () => {
   await expect(open()).rejects.toThrow('Cancelled');
 });
 
+test('modules.js drops a queued call that its caller gave up on, and passes the signal to one that runs', async () => {
+  const ran = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const host = modules({}, {
+    ext: async () => ({implementation: () => ({
+      wait: () => gate,
+      post: (args, signal) => { ran.push([args.id, signal?.aborted]); },
+    })}),
+  });
+  const first = host.call('ext', 'wait', [{}]);
+  const lease = new AbortController();
+  const dropped = host.call('ext', 'post', [{id: 'dropped'}], lease.signal);
+  const kept = host.call('ext', 'post', [{id: 'kept'}], new AbortController().signal);
+  lease.abort();
+  release();
+  await first;
+  await expect(dropped).rejects.toThrow();
+  await kept;
+  expect(ran).toEqual([['kept', false]]);
+  host.destroy();
+});
+
 test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(

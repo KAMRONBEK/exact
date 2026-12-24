@@ -1218,6 +1218,39 @@ fn an_edit_that_changes_every_level_costs_a_few_layouts_of_them() {
     }
 }
 
+/// A grid lays out an item at its content height and again at its row's. Each level here is
+/// taller than the one inside it, so it lays out every level below it again, but only once.
+/// A first layout does so also around a box that the fast path declines.
+#[test]
+fn grids_inside_each_other_do_not_multiply_the_work() {
+    let mut reverse = flex(FlexDirection::Row);
+    reverse.flex_wrap = FlexWrap::WrapReverse;
+    let work = |levels: u8, declined: bool| {
+        let mut columns = grid(Display::Grid, 2);
+        columns.grid.columns[1] = GridTrackSize::Length(px(4.));
+        let mut tree = text(style(Display::Block), 9);
+        if declined {
+            tree = node(reverse.clone(), vec![tree, text(style(Display::Block), 2)]);
+        }
+        for level in 1..=levels {
+            let taller = node(sized(px(4.), px(200. + 20. * f32::from(level))), vec![]);
+            tree = node(columns.clone(), vec![tree, taller]);
+        }
+        let edit = Edit::Text(usize::from(levels) + 1 + usize::from(declined), 17);
+        assert_fresh(block(vec![tree]), &[edit])[0].clone()
+    };
+    for declined in [false, true] {
+        let (shallow, deep) = (work(8, declined), work(16, declined));
+        assert!(deep[0] <= 4 * shallow[0], "{shallow:?} {deep:?}");
+        if !declined {
+            assert!(deep[1] <= 2 * deep[0], "{deep:?}");
+        }
+        // In an edit the general solver lays out the grids around a declined box as well. It
+        // asks more than twice as much for four levels more, here and in a first layout alone.
+        assert!(deep[1] <= 8 * shallow[1], "{shallow:?} {deep:?}");
+    }
+}
+
 /// Its height is given, and `min-content` then limits it to the height of its rows.
 #[test]
 fn a_scroll_container_limited_to_its_content_keeps_that_limit_in_a_shorter_grid() {

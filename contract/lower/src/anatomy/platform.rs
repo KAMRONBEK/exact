@@ -107,7 +107,7 @@ pub(crate) fn check(file: &File, components: &[(&Component, bool)]) -> Vec<Lower
         let refuse = |what: String, span: Span| {
             LowerError {
             id: "lower-library-platform",
-            message: format!("{what} in `{comp}` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead (LLP 1139 D6)"),
+            message: format!("{what} in `{comp}` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead"),
             span,
         }
         };

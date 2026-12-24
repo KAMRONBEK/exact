@@ -109,9 +109,9 @@ fn host_app(name: &str, host: &str) -> Copy {
 }
 
 #[test]
-fn verify_reports_an_unsupported_outline_as_incomplete() {
-    let app = host_app("web-outline", "web");
-    let source = "component App:\n  view:\n    text \"Notes\" outline-style=\"solid\"\n";
+fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
+    let app = host_app("web-order", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" order=1\n";
     std::fs::write(app.0.join("app.contract"), source).unwrap();
     assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
     let receipt = run(&app.0, &["verify"]);
@@ -120,7 +120,7 @@ fn verify_reports_an_unsupported_outline_as_incomplete() {
     assert!(receipt["findings"][0]["actual"]
         .as_str()
         .unwrap()
-        .contains("value.style.outline_style"));
+        .contains("`order` (app.contract:3)"));
     assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
     assert!(receipt["result"].get("claims").is_none());
 }

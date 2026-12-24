@@ -164,10 +164,9 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
         };
         let why = match (state, row.name.as_str()) {
             ("active", "border-color" | "box-shadow") => {
-                " and is the host's press, whose paint draws no border or shadow yet (LLP 1061 D7)"
-                    .to_string()
+                " and is the host's press, whose paint draws no border or shadow yet".to_string()
             }
-            ("active", _) => " and is the host's press (LLP 1061 D7)".to_string(),
+            ("active", _) => " and is the host's press".to_string(),
             _ => String::new(),
         };
         return Some(LowerError {
@@ -539,7 +538,7 @@ impl Lowerer<'_> {
                 };
                 return err(
                     "lower-state-target",
-                    format!("a state part on {why}: its states are the platform's (LLP 1121 D8); style it with `accent-color`, or a box of your own"),
+                    format!("a state part on {why}: its states are the platform's; style it with `accent-color`, or a box of your own"),
                     row.span,
                 );
             }
@@ -568,7 +567,7 @@ impl Lowerer<'_> {
             if base.iter().any(|a| a.name == paint) {
                 return err(
                     "lower-state-press-paint",
-                    format!("`{}` in `:{state}` and `{paint}` both say the press's look: keep one spelling (LLP 1121 D8, LLP 1061 D7)", row.name),
+                    format!("`{}` in `:{state}` and `{paint}` both say the press's look: keep one spelling", row.name),
                     row.span,
                 );
             }

@@ -382,6 +382,20 @@ extension ExactMacAppDelegate {
       fatalError("accepted a stale drop")
     }
 
+    // AppKit shows a line break in a single-line field as a space. The posted text must agree.
+    let start = field.convert(NSPoint(x: 12, y: 8), to: nil)
+    deliver(HeldDrag(window, at: start), "one\ntwo\r\nthree")
+    until("single-line drop") { result()?.hasPrefix("1/4/") == true }
+    moveEdge(by: 0)
+    guard let shown = field.activeEditor?.string, shown.contains("one two  three"),
+      result() == "1/4/" + shown
+    else {
+      fatalError("shown \(field.activeEditor?.string ?? "-"), posted \(result() ?? "-")")
+    }
+    field.activeEditor?.insertText(
+      "notes", replacementRange: NSRange(location: 0, length: shown.utf16.count))
+    until("restored draft") { result() == "1/5/notes" }
+
     guard host.performAccessiblePress(find("pick")!) else { fatalError("picker refused") }
     until("picker sheet") {
       find("sheet-tile").flatMap { host.views[$0]?.window?.sheetParent } === window
@@ -442,7 +456,7 @@ extension ExactMacAppDelegate {
     let fieldPoint = title.convert(NSPoint(x: title.bounds.midX, y: title.bounds.midY), to: nil)
     deliver(HeldDrag(picker, at: fieldPoint), "Sheet")
     until("sheet text") { find("title").flatMap { host.snapshot?.text($0) } == "notesSheet" }
-    guard picker.firstResponder === (title as? NSTextField)?.currentEditor(), drops.dropCount == 4
+    guard picker.firstResponder === (title as? NSTextField)?.currentEditor(), drops.dropCount == 5
     else { fatalError("sheet did not keep the field editor") }
   }
 }

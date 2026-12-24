@@ -637,6 +637,22 @@ extension MacImageLoader {
       onNatural: nil)
     precondition(drawn!.contents != nil && drawn!.contentsScale == 2)
 
+    // A bundled SVG decodes from its 3x drawing and keeps its natural size when centred.
+    let tripled = CGContext(
+      data: nil, width: 60, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!.makeImage()!
+    let bundled = "https://example.org/bundled.svg"
+    remember(
+      MacLoadedImage(cgImage: tripled, natural: CGSize(width: 20, height: 20)),
+      CacheKey(bundled, retina, 4))
+    let mark = SceneImageView(nodeId: 9, frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+    mark.configure(
+      source: bundled, kind: 0, fit: 4, tint: nil, label: "Mark", scale: 2, loader: self,
+      onNatural: nil)
+    let marked = mark.layer!.sublayers!.first { $0.contents as AnyObject? === tripled }
+    precondition(marked!.contentsScale == 3, "a 3x drawing at natural size took one pixel a point")
+
     // A drawing that fits its box keeps one bitmap as the box grows, also at 1x.
     let wide = Data(
       "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'><path d='M0 0h9v9z'/></svg>"

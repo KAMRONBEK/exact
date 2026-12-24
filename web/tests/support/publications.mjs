@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { sharedSetting } from './component-values.mjs';
 import { countMagentaPixels } from '../routes/covering-descendants.mjs';
 import { registerRoutedForms } from './routed-forms.mjs';
 import { duoGuest } from './duo-guest.mjs';
@@ -425,6 +426,7 @@ component App:
     }
   });
   for (const dev of [false,true]) {
+    test(`two bound switches keep a root setting across publications (dev=${dev})`, () => sharedSetting(build, visit, dev));
     for (const [name, slots] of [['plain'], ['mixed', { large: {} }], ['named', { draft: {} }]]) {
       test(`changing zoom and reloading a stale tab preserves another tab's ${name} draft (dev=${dev})`, async () => {
         const source = `component App:

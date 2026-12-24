@@ -1254,3 +1254,107 @@ fn seeded_intl_cache_stays_bounded_across_high_cardinality_locales() {
     assert!(lists <= MAX_FORMATTER_CACHE_ENTRIES);
     assert!(rels <= MAX_FORMATTER_CACHE_ENTRIES);
 }
+
+/// A confined module must fail before even its first initializer runs.
+#[test]
+fn seeded_stateless_profile_is_part_of_the_artifact() {
+    use exact_js_api::ExecutionMode;
+    use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier, IbexRuntime};
+    use exact_plan::builder::PlanBuilder;
+
+    let source = "let n = 0; export function run(){ return ++n; }";
+    let module = compile_module("app.js", source)
+        .unwrap()
+        .with_grants(StatelessGrants::CLOCK)
+        .confined_stateless();
+    assert!(ibex_bc::verify_module_header(&module.bytes).is_err());
+    verify_ibc_bytes(&module.bytes).unwrap();
+    let failed = compile_module(
+        "init.js",
+        "Date.now(); throw new Error('initialized'); export function run(){}",
+    )
+    .unwrap()
+    .with_grants(StatelessGrants::CLOCK)
+    .confined_stateless();
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let call = |e: &mut IbexEngine, m: &CompiledModule| e.call_stateless(m, "run", &[], None);
+    let first = call(&mut engine, &module).unwrap();
+    assert_eq!(
+        PlanValue::from_bytes(&first.value_bytes).unwrap(),
+        PlanValue::Number(1.)
+    );
+    for i in [0, 3, 7, module.bytes.len() - 33, module.bytes.len() - 1] {
+        let mut stale = module.clone();
+        stale.bytes[i] ^= 1;
+        assert!(matches!(
+            call(&mut engine, &stale),
+            Err(RuntimeFault::InvalidBytecode { .. })
+        ));
+    }
+    let clock = compile_module(
+        "app.js",
+        "const now = Date.now; export function run(){return now();}",
+    )
+    .unwrap();
+    let allowed = clock
+        .clone()
+        .with_grants(StatelessGrants::CLOCK)
+        .confined_stateless();
+    let denied = clock.confined_stateless();
+    engine.set_fixed_now_ms(Some(1234));
+    let granted = call(&mut engine, &allowed).unwrap();
+    assert_eq!(granted.clock_reads, 1);
+    assert!(call(&mut engine, &denied)
+        .unwrap_err()
+        .to_string()
+        .contains("clock grant"));
+    assert_eq!(call(&mut engine, &allowed).unwrap(), granted);
+    let mut fresh = IbexEngine::new(EngineConfig::default())
+        .unwrap()
+        .with_fixed_now_ms(1234);
+    assert_eq!(call(&mut fresh, &allowed).unwrap(), granted);
+    for mode in [
+        ExecutionMode::StatelessCall,
+        ExecutionMode::StatefulActor,
+        ExecutionMode::BuildBake,
+        ExecutionMode::DrivenVerify,
+    ] {
+        let mut actor = IbexActorRuntime::new(EngineConfig::default(), 1, mode, []).unwrap();
+        let result = actor.call_turn(&actor.instance(), &failed, "run", &[], None);
+        let err = result.unwrap_err();
+        match (&err, mode) {
+            (RuntimeFault::RuntimeError { detail, .. }, ExecutionMode::StatelessCall)
+                if detail.contains("initialized") => {}
+            (RuntimeFault::InvalidBytecode { detail }, mode)
+                if mode != ExecutionMode::StatelessCall && detail.contains("stateless Ibex") => {}
+            _ => panic!("{mode:?}: {err}"),
+        }
+    }
+    for weak in [
+        EngineConfig {
+            disable_eval: false,
+            ..Default::default()
+        },
+        EngineConfig {
+            freeze_intrinsics: false,
+            ..Default::default()
+        },
+    ] {
+        let mut engine = IbexEngine::new(weak.clone()).unwrap();
+        assert!(matches!(
+            call(&mut engine, &failed),
+            Err(RuntimeFault::InvalidBytecode { .. })
+        ));
+        assert!(matches!(
+            engine.verify_callable_exports(&failed, &["run".into()]),
+            Err(RuntimeFault::InvalidBytecode { .. })
+        ));
+        assert_eq!(engine.live_vm_count(), 0);
+        let plan = PlanBuilder::new(0, 0).finish().unwrap();
+        assert!(IbexAppCarrier::from_plan(plan, module.bytes.clone(), weak.clone()).is_err());
+        assert!(
+            IbexRuntime::from_bytecode("app", module.bytes.clone(), Default::default(), weak)
+                .is_err()
+        );
+    }
+}

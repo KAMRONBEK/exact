@@ -311,6 +311,7 @@ release window and a virtualized list on the worker.
    - Keep ordinary buttons subject to AppKit's Keyboard Navigation setting. Explicit nonnegative ranks participate even when it is off. A custom pressable with its own key handler or an explicit rank can take focus on a click. If it or an ancestor sets `retainFocus=true`, leave focus where it was. Resolve this through the current scene so a group needs no view and a binding can change between clicks.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
+   - A press on blank space ends a field's edit, as in a browser, in the window, a sheet, a dialog and a popover. AppKit passes a press that no view handles up to the root view, and the root ends the edit there. In a popover, whose window has AppKit's own root, the view around its content does so. A press in the field's text, on an ordinary button, on a box with pointer handlers that takes no focus, or on the blank space of a container with `retainFocus=true` keeps it. A press on the bezel of a one-line field starts its edit again, as AppKit does. In an app with fields, give each such container a view, so that the root finds the container under the press. The root asks the host's hit test with every box counted. The view takes no press itself unless the container has a `hover` handler, and a binding can change the answer between presses. A field in an alert keeps AppKit's behavior. `blank_press_ends_editing_on_main` and `blank_press_ends_editing_on_worker` press these places in every surface except an alert.
    - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read the nearest ancestor's `-exact-return-presses` from the displayed scene, including groups with no native view. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
    - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
    - Select the native `KeyboardHints` rank reader when the plan uses `tabindex`. Keep negative ranks out of the key-view loop without changing explicit focus, click handling or accessibility order. Visit positive ranks first, in ascending order with ties in reading order. Follow with zero and implicit stops in reading order. Sort only the positive ranks. Adding, changing or removing a rank invalidates the loop for its next traversal. From a focused negative rank, resume at the next eligible stop in reading order in the requested direction. Leave native validation to AppKit.
@@ -1111,6 +1112,31 @@ event without phases chooses independently and leaves the gesture intact.
 The AppKit navigation scroll test sends wheel events through nested views
 and records them at the native boundary. This avoids starting a tracking
 loop that would wait for physical input on a Mac with a graphical login.
+
+#### Mouse wheel distance and motion
+
+Use 40 window points for each line reported by a mouse wheel. AppKit has
+already accelerated the line count. Report both axes in points with
+`deltaMode` zero. Keep precise deltas, gesture phases and momentum on
+AppKit's native path.
+
+For a phase-less line event, convert that distance to the scroll view's
+coordinates. Add it to the pending destination and clamp to the document.
+A nested view at its destination limit passes the next outward tick to
+its parent. Leave Command, Control and Option gestures to AppKit.
+
+Use the browser wheel curve from `cc/animation/scroll_offset_animation_curve.cc`.
+For a distance of *p* display pixels, take `(14 - p / 60) / 60` seconds,
+clamped to 100–200 ms. Subtract the delivery delay. Start with
+`cubic-bezier(0.42, 0, 0.58, 1)`. On another tick, sample position and
+velocity at its timestamp. Match that velocity with the new curve's
+initial slope. When moving toward the target, limit the duration to
+2.5 times the remaining distance divided by speed.
+
+With Reduce Motion, disabled scroll animation or an offscreen window,
+move immediately. The WheelLine fixture shows both the passive event
+and the resulting offset. Five lines down from the top give
+`deltaY 200, deltaMode 0, scrollTop 200`.
 
 #### Wheel handlers and history swipes
 
@@ -3414,9 +3440,10 @@ does not establish physical input latency.
 
 ## 11. Drawing and ordering during live scrolling
 
-For wheel events without a gesture phase or momentum, the receiving
-scroll view stays live until 120 ms after the last event. A native
-gesture takes over settlement if it begins during that interval.
+For wheel events without a gesture phase or momentum, keep the receiving
+scroll view live for at least 120 ms after the last event and through
+70 ms after the planned last frame. A native gesture takes over
+settlement if it begins during that interval.
 The navigation check moves the clip eight times inside the quiet
 band and expects one final report.
 

@@ -263,3 +263,69 @@ icons
     }
   });
 }
+
+export async function sharedSetting(build, visit, dev) {
+  const app = {id: 'org.example.reader', name: 'Reader'};
+  const publish = (name, source, readings) => {
+    const web_settings = readings && {version: 1, slots: {readings}};
+    const {result, out} = build(`readings-${name}-${dev}`, source, dev, {
+      'app.json': JSON.stringify({app, web_settings}),
+    });
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    return readFileSync(join(out, 'index.html'), 'utf8');
+  };
+  const fixture = name => readFileSync(join(import.meta.dir,
+    '../../../engine/core-plan/tests/fixtures', name), 'utf8');
+  const old = publish('root', fixture('readings-root.contract'));
+  const pair = publish('pair', `component App:
+  state readings = false persist
+  view:
+    column:
+      Options(bind=readings)
+      Options(bind=readings)
+component Options(shown: bool, setShown: action(bool)):
+  bind shown = setShown
+  view:
+    input type="checkbox" switch checked=shown change=setShown aria-label="Show readings"
+`, {from: [{key: 'exact:persist:v1:org.example.reader:readings'}]});
+  const sheet = publish('sheet', fixture('readings.contract'), {});
+  let current = old;
+  await visit(old, async (page, url) => {
+    const controls = page.locator('input[type=checkbox]');
+    const check = async (...values) => {
+      expect(await controls.evaluateAll(nodes => nodes.map(n => n.checked))).toEqual(values);
+    };
+    await page.goto(url.href);
+    await controls.click();
+    current = pair;
+    await page.reload();
+    await check(true, true);
+    await controls.first().click();
+    await check(false, false);
+    await page.reload();
+    await check(false, false);
+    await controls.last().click();
+    await check(true, true);
+    current = sheet;
+    await page.reload();
+    await check(true);
+    const open = () => page.getByRole('link', {name: 'Settings'}).click();
+    const close = () => page.getByRole('button', {name: 'Done'}).click();
+    await open();
+    await check(true, true);
+    await controls.last().click();
+    expect(await controls.last().isChecked()).toBe(false);
+    expect(await page.evaluate(() => localStorage.getItem('exact:settings:org.example.reader:1:readings'))).toBe('false');
+    // The covered reader presents the commit when the sheet closes.
+    await close();
+    await check(false);
+    await controls.click();
+    await open();
+    await check(true, true);
+    await close();
+    await page.reload();
+    await check(true);
+    await open();
+    await check(true, true);
+  }, path => path === '/' ? new Response(current, {headers: {'content-type': 'text/html'}}) : undefined);
+}

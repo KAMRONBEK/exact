@@ -151,7 +151,7 @@ pub(crate) fn split(ops: &Value) -> Result<(Value, Vec<Named>), Value> {
         let state_op = matches!(v["op"].as_str(), Some("set-state" | "unset-state"));
         if state_op && v.get("node").is_some() {
             return Err(
-                json!({"message": "a state part written under a node is `set-row`'s (LLP 1122 T5); `set-state` and `unset-state` edit a `style`'s"}),
+                json!({"message": "a state part written under a node is `set-row`'s; `set-state` and `unset-state` edit a `style`'s"}),
             );
         }
         let op = match v["op"].as_str() {
@@ -558,7 +558,7 @@ pub(crate) fn file_of(
         .map(|(p, _)| p)
         .collect();
     let node = match what {
-        "style" => " (a node's own row is `set-row`'s at its place, LLP 1122 T5)",
+        "style" => " (a node's own row is `set-row`'s at its place)",
         _ => "",
     };
     match declares.as_slice() {
@@ -658,7 +658,7 @@ pub(crate) fn plan(
                 if set.iter().any(|n| *n == full || *n == short) {
                     return Err(refuse(
                         path,
-                        format!("`{short}` has a value the app sets in `{design}`: unset it there first (or in the same transaction), then detach (LLP 1122 D6)").into(),
+                        format!("`{short}` has a value the app sets in `{design}`: unset it there first (or in the same transaction), then detach").into(),
                     ));
                 }
             }
@@ -697,7 +697,7 @@ pub(crate) fn plan(
                 .iter()
                 .any(|e| unread(&e) && ours.iter().any(|o| names(&e.message, o)))
                 .then_some(
-                    "a param is added or removed with the set-row that starts or stops reading it, in the same transaction (LLP 1122 D6)",
+                    "a param is added or removed with the set-row that starts or stops reading it, in the same transaction",
                 );
             let shown = |f: &Option<Box<Path>>| {
                 f.as_deref()

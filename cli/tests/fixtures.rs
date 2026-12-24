@@ -319,3 +319,119 @@ fn every_cli_id_is_produced_by_its_fixture() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
 }
+
+fn explain(id: &str) -> Envelope {
+    let args = ["explain", id].map(String::from);
+    exact_cli::run(&args, std::path::Path::new("."))
+}
+
+fn compiler_ids() -> impl Iterator<Item = &'static str> {
+    include_str!("../../contract/reference/DIAGNOSTICS.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix("### `")?.strip_suffix('`'))
+}
+
+#[test]
+fn explain_lists_each_id_once_in_text_and_json() {
+    let list = run("exact explain", &[]);
+    let expected: BTreeSet<_> = ENTRIES
+        .iter()
+        .map(|entry| entry.id.name)
+        .chain(compiler_ids())
+        .collect();
+    let entries = list.result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), expected.len());
+    let ids = entries.iter().map(|entry| entry["id"].as_str().unwrap());
+    assert!(ids.clone().eq(list
+        .text
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap())));
+    assert_eq!(ids.collect::<BTreeSet<_>>(), expected);
+}
+
+#[test]
+fn explain_reports_severity_only_for_examples() {
+    let warning = explain("lower-header-no-bar");
+    let entry = &warning.result["entries"][0];
+    assert_eq!(entry["severity"], "warning");
+    assert!(!warning.text.contains("Failing input"));
+    assert!(entry.get("failing").is_none());
+    assert!(entry["example"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("header"));
+    let message = explain("warn-open-window-activation");
+    let entry = &message.result["entries"][0];
+    assert!(entry.get("severity").is_none());
+    assert!(entry["messages"][0].is_string());
+}
+
+#[test]
+fn explain_shows_the_provider_version_remedy_from_preflight() {
+    let answer = explain("bake-implementation-mismatch");
+    assert_eq!(answer.verdict, Verdict::Pass);
+    assert!(answer.text.contains("write `…@<range>`"), "{}", answer.text);
+}
+
+#[test]
+fn explain_answers_every_compiler_id_within_its_schema() {
+    let schema = exact_cli::schema::output(exact_cli::operation("explain").unwrap());
+    let mut answered = 0;
+    for id in compiler_ids() {
+        let envelope = explain(id);
+        assert_eq!(envelope.verdict, Verdict::Pass, "{id}");
+        let json = serde_json::to_value(&envelope).unwrap();
+        let errors = validate(&schema, &json);
+        assert!(errors.is_empty(), "{id}: {errors:?}");
+        let shown = &json["result"]["entries"][0];
+        assert_eq!(shown["id"], id);
+        assert!(
+            shown["messages"][0].is_string() || shown["note"].is_string(),
+            "{id}"
+        );
+        let input = if shown["severity"] == "warning" {
+            "example"
+        } else {
+            "failing"
+        };
+        if let Some(source) = shown[input][0]["text"].as_str() {
+            assert!(!source.contains("```"), "{id}: {source}");
+            let report = shown["messages"][0].as_str().unwrap();
+            assert!(report.contains(&format!("[{id}]")), "{report}");
+            assert!(shown["severity"].is_string(), "{id}");
+        }
+        answered += 1;
+    }
+    assert!(answered >= 1000, "{answered} compiler ids");
+}
+
+#[test]
+fn explain_refuses_an_unknown_id_and_names_the_nearest() {
+    for (id, expected, nearest) in [
+        (
+            "type-unknown-nam",
+            "a diagnostic id",
+            Some("type-unknown-name"),
+        ),
+        (
+            "cli.unknown-verbb",
+            "a diagnostic id",
+            Some("cli.unknown-verb"),
+        ),
+        ("web.static-required", "web/REFERENCE.md#refusals", None),
+        ("type-projection-fallback", "a diagnostic id", None),
+    ] {
+        let envelope = explain(id);
+        assert_eq!(envelope.verdict, Verdict::Usage);
+        let json = serde_json::to_value(&envelope).unwrap();
+        let finding = &json["findings"][0];
+        assert_eq!(finding["id"], "explain.unknown-id");
+        let said = finding["expected"].as_str().unwrap();
+        assert!(said.contains(expected), "{id}: {said}");
+        let fixes = finding["fixes"].to_string();
+        match nearest {
+            Some(guess) => assert!(fixes.contains(guess), "{finding}"),
+            None => assert!(!fixes.contains("Did you mean"), "{finding}"),
+        }
+    }
+}

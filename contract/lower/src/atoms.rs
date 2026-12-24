@@ -227,7 +227,7 @@ impl Lowerer<'_> {
                     return err(
                         "lower-atom-duplicate",
                         format!(
-                            "`{other}` and `{name}` in one `atoms` list both match `{form}=\"{value}\"`: every span has at most one kind (LLP 1045.000 D1)"
+                            "`{other}` and `{name}` in one `atoms` list both match `{form}=\"{value}\"`: every span has at most one kind"
                         ),
                         attr.span,
                     );

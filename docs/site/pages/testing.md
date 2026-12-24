@@ -356,6 +356,8 @@ exact test failure.test.contract
 
 From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take a folder the same way.
 
+The app can use styles that only a host paints, such as `caret-color`. If it uses one that changes the layout and that `exact test` cannot apply, such as `grid-auto-flow`, the refusal names the style and its line. Run that file with `exact test web`.
+
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 
 ```text
@@ -525,7 +527,7 @@ Use `exact test` for those parts of the app.
 
 ## Preview a component
 
-A `preview` block sets up one component with fixed props. `contract previews` lists the previews. Add `--verify` to check their layout and accessibility without a host. Previews add nothing to the built app.
+A `preview` block sets up one component with fixed props. `contract previews` lists the previews. Add `--verify` to check their layout and accessibility without a host. Name `app.contract` or the file that holds the previews. They use the app's design and icons in both cases. Previews add nothing to the built app.
 
 ```contract
 type Item = {

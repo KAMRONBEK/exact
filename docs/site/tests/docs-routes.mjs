@@ -132,7 +132,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['cli', 'check', '/check-format-and-fix'],
       ['cli', 'studio-edit', '/studio-scenarios'],
       ['diagnostics', 'sessionno-target', '/sessions'],
-      ['compiler-diagnostics', 'type-unknown-name', '/types'],
+      ['compiler-diagnostics', 'type-unknown-name', '/types-s-to-z'],
       ['cli', 'build-for-the-web', ''],
       ['web', 'box-shadows', '/lengths-and-paint'],
     ]) {
@@ -144,6 +144,21 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       await headingInView(page, `h-${anchor}`);
     }
   }));
+
+  for (const fallback of ['static', 'not-found']) {
+    test(`the ${fallback} redirect keeps a bookmark to a split compiler section`, () => withPage({}, async page => {
+      const guide = '/docs/reference/compiler-diagnostics';
+      const old = guide + '/types';
+      if (fallback === 'not-found') {
+        const response = await page.request.get(getOrigin() + '/404.html');
+        await page.route(getOrigin() + old, route => route.fulfill({ response, status: 404 }));
+      }
+      await visit(page, old + '#type-unknown-name');
+      await page.waitForURL(url => url.pathname === guide + '/types-s-to-z');
+      expect(new URL(page.url()).hash).toBe('#type-unknown-name');
+      await headingInView(page, 'h-type-unknown-name');
+    }));
+  }
 
   test('a bookmark to a section that became a page opens that page and keeps the query', () => withPage({}, async page => {
     for (const [guide, anchor, section] of [

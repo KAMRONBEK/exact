@@ -26,10 +26,10 @@ pub enum Step {
         ticket: usize,
     },
 }
-fn press(id: &str) -> Step {
+pub(super) fn press(id: &str) -> Step {
     Step::Press { id: id.into() }
 }
-fn reply(ticket: usize, reply: Json) -> Step {
+pub(super) fn reply(ticket: usize, reply: Json) -> Step {
     Step::Reply { ticket, reply }
 }
 fn rows(rows: &[(&str, &str)]) -> Json {
@@ -39,7 +39,7 @@ fn rows(rows: &[(&str, &str)]) -> Json {
         .collect();
     json!({"status":200,"body":serde_json::to_string(&rows).unwrap()})
 }
-fn body(body: &str) -> Json {
+pub(super) fn body(body: &str) -> Json {
     json!({"status":200,"body":body})
 }
 

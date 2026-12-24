@@ -188,6 +188,16 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     }
 }
 
+/// A style that moves no box in a session with no presenter, which measures every font alike.
+/// A style that would move one stays refused, because an authored test can measure it.
+pub(crate) fn moves_no_box(key: &str) -> bool {
+    key == "value.style.outline_style"
+        || key
+            .strip_prefix("style.")
+            .and_then(crate::vocab::StyleId::from_name)
+            .is_some_and(|id| !id.affects_layout() || id.name().starts_with("font_"))
+}
+
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {
     let rows = match kind {
         exact_plan::BindingKind::Prop => PROP_RULES,

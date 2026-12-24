@@ -1226,9 +1226,7 @@ pub(crate) fn natural_fragment_matches(
         } else {
             target == frag.size.height && frag.proof != HeightProof::Unproved
         };
-        fits && frag.out_of_flow.is_empty()
-            && (frag.scroll.is_none()
-                || (style.gutter_extent(0) == ZERO && style.gutter_extent(1) == ZERO))
+        fits && frag.out_of_flow.is_empty() && (frag.scroll.is_none() || !style.has_gutter())
     })
 }
 

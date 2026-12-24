@@ -80,6 +80,9 @@ component App:
           if entry.name == "detail":
             text "Active detail"
 `;
+// A page out of the flow holds no size, whose custom properties would restyle its descendants.
+const absoluteDiscreteTransitionSource = discreteTransitionSource.replace(
+  'testId=`visit-${entry.name}`:', 'position="absolute" top=40 left=0 testId=`visit-${entry.name}`:');
 
 const collapsedTbodyPaneSource = `routes nav:
   home "/" render=build:
@@ -259,6 +262,7 @@ component App:
 export const coveringDescendantFixtures = [
   { id: 'visible-descendant', entries: ['/', '/detail'], source: visibleDescendantSource },
   { id: 'discrete-transition', entries: ['/', '/detail'], source: discreteTransitionSource },
+  { id: 'discrete-transition-absolute', entries: ['/', '/detail'], source: absoluteDiscreteTransitionSource },
   { id: 'authored-inert-discrete', entries: ['/', '/detail'], source: authoredInertDiscreteSource },
   { id: 'collapsed-tbody-pane', entries: ['/', '/detail'], source: collapsedTbodyPaneSource },
   { id: 'stylesheet-collapsed-tbody', entries: ['/', '/detail'], source: stylesheetCollapsedTbodySource },
@@ -441,7 +445,7 @@ export function coveringDescendantTests({ test, tab, modes, marker, node, settle
         assert.equal(expanded.collapsedVis, 'hidden', `${mode} universal-* seed overwrites collapse`);
         assert.ok(expanded.collapsedHeight >= 100, `${mode} universal-* seed expands collapsed row (${expanded.collapsedHeight}px)`);
         assert.ok(expanded.tableHeight > coldTableHeight + 80, `${mode} universal-* seed grows table`);
-        assert.ok(expanded.detailTop > coldDetailTop + 80, `${mode} universal-* seed shifts active detail`);
+        assert.equal(expanded.detailTop, coldDetailTop, `${mode} a covered page that grows leaves the active detail in place`);
       },
     });
 
@@ -741,7 +745,7 @@ export function coveringDescendantTests({ test, tab, modes, marker, node, settle
       },
     });
 
-    await observe('discrete-transition', mode, '/', {
+    for (const id of ['discrete-transition', 'discrete-transition-absolute']) await observe(id, mode, '/', {
       prepare: viewport, mutate: descendantDiscreteStyle,
       check: async page => {
         await page.evaluate(settle);
@@ -773,7 +777,7 @@ export function coveringDescendantTests({ test, tab, modes, marker, node, settle
         await fixtureReady(page, `${mode} descendant allow-discrete Back first click`, `${node('home-hits')}.textContent==='1'`);
       },
     });
-    await observe('discrete-transition', mode, '/', {
+    await observe('discrete-transition-absolute', mode, '/', {
       prepare: viewport, mutate: html => singlePassCancelSeed(descendantDiscreteStyle(html)),
       check: async page => {
         await page.evaluate(settle);

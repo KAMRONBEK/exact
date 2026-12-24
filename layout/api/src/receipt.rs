@@ -101,7 +101,7 @@ fn geometry_eq(a: &Fragment, b: &Fragment) -> bool {
 pub struct Geometry {
     pub size: LayoutSize,
     pub overflow: LayoutRect,
-    pub scroll: Option<alloc::boxed::Box<ScrollGeometry>>,
+    pub scroll: Option<alloc::rc::Rc<ScrollGeometry>>,
     pub padding: LayoutSides,
     pub border: LayoutSides,
     pub lines: Option<LinesId>,

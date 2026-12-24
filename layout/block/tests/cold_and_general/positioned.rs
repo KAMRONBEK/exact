@@ -260,3 +260,133 @@ fn a_fixed_box_is_placed_in_the_grid_area_of_the_grid_that_contains_it() {
         ],
     );
 }
+
+/// Automatic margins share the space that the insets leave (CSS Positioned Layout 3, 4.2 to 4.4).
+/// A box wider than that space stays at its start; one that is higher overflows it evenly.
+#[test]
+fn automatic_margins_centre_an_absolute_box_between_its_insets() {
+    let auto = LengthValue::Auto;
+    let absolute = |inset: [LengthValue; 4], margin: [LengthValue; 4], size: [f32; 2]| {
+        let mut s = style(Display::Block);
+        s.position = Position::Absolute;
+        (s.inset, s.margin, s.size) = (inset, margin, size.map(px));
+        s
+    };
+    let zero = [px(0.); 4];
+    let mut full = absolute(zero, [auto; 4], [0., 0.]);
+    full.min_size = [LengthValue::Percent(1.); 2];
+    full.max_size = full.min_size;
+    let mut filling = absolute(zero, [auto; 4], [0., 0.]);
+    filling.size = [auto; 2];
+    let crossed = [px(0.), px(150.), px(0.), px(150.)];
+    let children = [
+        absolute(zero, [auto; 4], [50., 40.]),
+        absolute(zero, [auto; 4], [300., 140.]),
+        absolute(
+            [px(10.), px(20.), px(30.), px(0.)],
+            [auto, px(10.), auto, auto],
+            [50., 40.],
+        ),
+        absolute(zero, [px(0.), auto, auto, px(0.)], [50., 40.]),
+        absolute([px(5.), auto, auto, px(5.)], [auto; 4], [50., 40.]),
+        absolute(crossed, [auto; 4], [20., 20.]),
+        full,
+        filling,
+    ];
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut s = style(display);
+        s.position = Position::Relative;
+        s.size = [px(200.), px(100.)];
+        let children = children.iter().map(|s| node(s.clone(), vec![])).collect();
+        assert_boxes(
+            node(s, children),
+            &[
+                [0., 0., 200., 100.],
+                [75., 30., 50., 40.],
+                [0., -20., 300., 140.],
+                [120., 20., 50., 40.],
+                [0., 0., 50., 40.],
+                [5., 5., 50., 40.],
+                [150., 40., 20., 20.],
+                [0., 0., 200., 100.],
+                [0., 0., 200., 100.],
+            ],
+        );
+    }
+}
+
+/// Beside an automatic inset an automatic width shrinks to fit (CSS Positioned Layout 3, 5.1).
+#[test]
+fn an_absolute_box_with_children_is_as_wide_as_they_are() {
+    let auto = LengthValue::Auto;
+    let absolute = |display, inset: [LengthValue; 4], edit: fn(&mut BoxStyle), children| {
+        let mut s = style(display);
+        (s.position, s.inset) = (Position::Absolute, inset);
+        edit(&mut s);
+        node(s, children)
+    };
+    let line = |width, height| {
+        let mut s = style(Display::Block);
+        (s.size, s.flex_shrink) = ([width, px(height)], 0.);
+        node(s, vec![])
+    };
+    let wide = || line(px(60.), 10.);
+    let block = Display::Block;
+    let left = |v| [auto, auto, auto, px(v)];
+    let children = vec![
+        absolute(
+            block,
+            [px(4.), auto, auto, px(10.)],
+            |s| s.padding = [px(3.); 4],
+            vec![wide()],
+        ),
+        absolute(
+            block,
+            [px(4.), px(10.), auto, auto],
+            |_| (),
+            vec![wide(), line(auto, 5.)],
+        ),
+        absolute(block, left(150.), |_| (), vec![wide()]),
+        absolute(
+            block,
+            left(20.),
+            |s| (s.min_size[0], s.margin[3]) = (px(90.), px(5.)),
+            vec![wide()],
+        ),
+        absolute(
+            Display::Flex,
+            left(20.),
+            |s| s.max_size[0] = px(70.),
+            vec![wide(), wide()],
+        ),
+        absolute(
+            block,
+            left(20.),
+            |_| (),
+            vec![line(LengthValue::Percent(0.5), 10.), wide()],
+        ),
+    ];
+    let mut s = style(block);
+    (s.position, s.size) = (Position::Relative, [px(200.), px(100.)]);
+    assert_boxes(
+        node(s, children),
+        &[
+            [0., 0., 200., 100.],
+            [10., 4., 66., 16.],
+            [3., 3., 60., 10.],
+            [130., 4., 60., 15.],
+            [0., 0., 60., 10.],
+            [0., 10., 60., 5.],
+            [150., 0., 60., 10.],
+            [0., 0., 60., 10.],
+            [25., 0., 90., 10.],
+            [0., 0., 60., 10.],
+            [20., 0., 70., 10.],
+            [0., 0., 60., 10.],
+            [60., 0., 60., 10.],
+            [20., 0., 60., 20.],
+            [0., 0., 30., 10.],
+            [0., 10., 60., 10.],
+        ],
+    );
+}

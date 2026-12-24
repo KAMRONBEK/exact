@@ -50,7 +50,10 @@ fn a_plain_app_omits_the_backdrop_pass() {
 
     let stub = include_str!("../app/src/main/java/exact/android/ExactBackdropBlurStub.kt");
     assert!(!stub.contains("RenderNode") && !stub.contains("RenderEffect"));
-    let build_sh = include_str!("../build.sh");
+    let build_sh = concat!(
+        include_str!("../build.sh"),
+        include_str!("../plan-features.sh")
+    );
     assert!(build_sh.contains("--has-backdrop-blur"));
     assert!(build_sh.contains("--cfg exact_backdrop_blur"));
     assert!(build_sh.contains("ExactBackdropBlurStubKt.class"));

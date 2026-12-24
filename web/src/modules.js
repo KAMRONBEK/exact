@@ -283,7 +283,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*}else{*//*}login*/if (!entry || destroyed) throw new Error("module-destroyed");
       const fn = entry.impl?.[op];
       if (typeof fn !== "function") throw new Error(`module-operation-missing: ${extension}.${op}`);
-      return args.length <= 1 ? fn(args[0]) : fn(...args);
+      // app.ts gave up on this call while it was queued.
+      signal?.throwIfAborted();
+      return signal ? fn(args[0], signal) : fn(...args);
     });
     callQueue = run.catch(() => {});
     return run;

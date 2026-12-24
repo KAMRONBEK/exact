@@ -5,6 +5,7 @@ import enum ExactModules.ModuleCallError
 
 @main struct Viewport {
   @MainActor static func main() throws {
+    NSApplication.shared.finishLaunching()
     let world = MKMapRect.world
     let width = world.size.width
     func visible(
@@ -19,23 +20,42 @@ import enum ExactModules.ModuleCallError
     let full = visible(world)!
     precondition(full.bounds.west == -180 && full.bounds.east == 180 && full.zoom == 0)
     let phone = visible(world, CGSize(width: 390, height: 320))!
+    var events: [String] = []
     var regions = [MapRegion]()
     let map = MapInstance(
       events: ExactNativeEvents(
         emit: { _, text in
+          events.append(text)
+          guard text.contains("onregionchange") else { return }
           struct Event: Decodable { let args: [MapRegion] }
           regions += try! JSONDecoder().decode(Event.self, from: Data(text.utf8)).args
         }, onIntrinsicSize: { _ in }))
-    try map.update(.init(center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil))
+    let outside = MapCenter(latitude: 91, longitude: 20)
+    let badPin = MapMarker(id: "flat", coordinate: outside, label: "$249")
+    let initial: Void? = try? map.update(
+      .init(
+        center: phone.center, zoom: 4, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+        markers: [badPin]))
+    precondition(initial == nil && events.isEmpty)
+    try map.update(
+      .init(
+        center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil, polylines: nil,
+        polygons: nil, markers: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
     precondition(close.zoom == 22)
     for zoom in [-1.0, 23.0] {
-      try map.update(.init(center: phone.center, zoom: zoom, cameraPaddingBottom: nil))
+      try map.update(
+        .init(
+          center: phone.center, zoom: zoom, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+          markers: nil))
     }
 
     // Two moves in a row: the app's answer to the first arrives after the second.
     map.view.frame = CGRect(x: 0, y: 0, width: 320, height: 300)
+    let window = NSWindow(
+      contentRect: map.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = map.view
     map.view.layoutSubtreeIfNeeded()
     let camera = map.view.subviews.compactMap { $0 as? MKMapView }.first!
     func move(_ longitude: Double) -> MapRegion {
@@ -49,23 +69,23 @@ import enum ExactModules.ModuleCallError
     }
     let first = move(20)
     let second = move(40)
-    try map.update(.init(center: first.center, zoom: first.zoom, cameraPaddingBottom: nil))
+    func request(_ center: MapCenter, _ zoom: Double) throws {
+      try map.update(
+        .init(
+          center: center, zoom: zoom, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+          markers: nil))
+    }
+    try request(first.center, first.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(.init(center: second.center, zoom: second.zoom, cameraPaddingBottom: nil))
+    try request(second.center, second.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(
-      .init(
-        center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom, cameraPaddingBottom: nil)
-    )
+
+    let center = MapCenter(latitude: 10, longitude: 60)
+    try request(center, second.zoom)
     precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001)
 
     // A store card can open after a pan, before the app echoes the new camera.
-    _ = NSApplication.shared
-    let window = NSWindow(
-      contentRect: map.view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.contentView = map.view
-    map.view.layoutSubtreeIfNeeded()
-    let panned = move(65)
+    let anchorRegion = move(65)
     let anchor = camera.centerCoordinate
     let scale = camera.visibleMapRect.size.width / camera.bounds.width
     func check(_ inset: CGFloat) {
@@ -108,7 +128,7 @@ import enum ExactModules.ModuleCallError
     check(34)
     map.view.additionalSafeAreaInsets = NSEdgeInsets()
     check(0)
-    precondition(abs(camera.centerCoordinate.longitude - panned.center.longitude) < 0.001)
+    precondition(abs(camera.centerCoordinate.longitude - anchorRegion.center.longitude) < 0.001)
 
     func setBottomInset(_ inset: CGFloat) {
       map.view.additionalSafeAreaInsets.bottom = inset
@@ -121,8 +141,11 @@ import enum ExactModules.ModuleCallError
     try map.update(
       .init(
         center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
-        cameraPaddingBottom: nil))
-    try map.update(.init(center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88))
+        cameraPaddingBottom: nil, polylines: nil, polygons: nil, markers: nil))
+    try map.update(
+      .init(
+        center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88, polylines: nil,
+        polygons: nil, markers: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001 && camera.safeAreaInsets.bottom == 88)
@@ -131,9 +154,13 @@ import enum ExactModules.ModuleCallError
     let current = regions.last!
     setBottomInset(map.view.bounds.height)
     let moveEast = MapInstance.Props(
-      center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88)
+      center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88,
+      polylines: nil, polygons: nil, markers: nil)
     try map.update(moveEast)
-    try map.update(.init(center: current.center, zoom: current.zoom, cameraPaddingBottom: 88))
+    try map.update(
+      .init(
+        center: current.center, zoom: current.zoom, cameraPaddingBottom: 88, polylines: nil,
+        polygons: nil, markers: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001)
@@ -145,6 +172,107 @@ import enum ExactModules.ModuleCallError
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 90) < 0.001)
     precondition(abs(regions.last!.zoom - 13) < 0.001)
+
+    window.makeKeyAndOrderFront(nil)
+    window.becomeKey()
+    defer { window.orderOut(nil) }
+    map.view.layoutSubtreeIfNeeded()
+    // Return immediately to the exact camera MapKit reported for the first request.
+    try request(center, second.zoom)
+    let home = MapRegion.visible(
+      center: camera.centerCoordinate, rect: camera.visibleMapRect, size: camera.bounds.size)!
+    try request(home.center, home.zoom)
+    try request(MapCenter(latitude: 10, longitude: 80), home.zoom)
+    precondition(abs(camera.centerCoordinate.longitude - 80) < 0.001)
+    try request(home.center, home.zoom)
+    precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001, "Return to home was lost")
+
+    let east = MapCenter(latitude: 10, longitude: 61)
+    let north = MapCenter(latitude: 11, longitude: 60)
+    let area = MapPolygon(
+      id: "area", coordinates: [center, east, north], color: "#164985",
+      width: 2, fillColor: "#64b5f680", zIndex: 0)
+    let pin = MapMarker(id: "flat", coordinate: center, label: "$249")
+    func edit(_ points: [MapCenter], z: Double) throws {
+      let line = MapPolyline(
+        id: "metro", coordinates: points, color: "#d42e12", width: 6, zIndex: z)
+      try map.update(
+        .init(
+          center: center, zoom: second.zoom, cameraPaddingBottom: nil,
+          polylines: points.isEmpty ? [] : [line],
+          polygons: [area], markers: [pin]))
+    }
+    func wait(line: UInt = #line, _ ready: () -> Bool) {
+      let deadline = Date().addingTimeInterval(10)
+      while !ready() && Date() < deadline {
+        if let event = NSApp.nextEvent(
+          matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true)
+        {
+          NSApp.sendEvent(event)
+        }
+      }
+      precondition(ready(), line: line)
+    }
+    try edit([center, east], z: 1)
+    let polygon = camera.overlays[0]
+    let line = camera.overlays[1]
+    let price = camera.annotations.first { $0.title == "$249" }!
+    wait { camera.view(for: price) != nil && camera.renderer(for: line) != nil }
+    let badge = camera.view(for: price)!
+    precondition((camera.renderer(for: line) as? MKPolylineRenderer)?.lineWidth == 6)
+    precondition((camera.renderer(for: polygon) as? MKPolygonRenderer)?.fillColor != nil)
+    let renderer = camera.renderer(for: line)!
+    try edit([center, east], z: -1)
+    precondition(camera.overlays[0] === line && camera.overlays[1] === polygon)
+    wait { camera.renderer(for: line) === renderer }
+    let panned = move(61)
+    let count = events.count
+    try map.update(
+      .init(
+        center: outside, zoom: 0, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+        markers: nil))
+    precondition(events.count == count + 1 && events.last!.contains("unavailable"))
+    precondition(
+      camera.centerCoordinate.longitude == panned.center.longitude && camera.overlays[0] === line)
+
+    try edit([center, north, east], z: -1)
+    precondition(
+      camera.overlays[1] === polygon && (camera.overlays[0] as? MKPolyline)?.pointCount == 3)
+    try edit([center, center], z: 1)
+    precondition(events.last!.contains("unavailable") && camera.overlays[1] === polygon)
+    try edit([], z: 1)
+    precondition(camera.overlays.count == 1 && camera.overlays[0] === polygon)
+    precondition(camera.centerCoordinate.longitude == panned.center.longitude)
+    precondition(camera.view(for: price) === badge)
+    try edit([center, east], z: 1)
+    precondition(camera.view(for: price) === badge && !badge.bounds.isEmpty)
+    let point = camera.convert(price.coordinate, toPointTo: nil)
+    func badgeCenter() -> CGPoint {
+      badge.convert(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
+    }
+    // MapKit can finish drawing the marker before it accepts clicks at the new position.
+    wait {
+      window.displayIfNeeded()
+      CATransaction.flush()
+      guard abs(badgeCenter().x - point.x) < 1,
+        map.view.hitTest(badgeCenter())?.isDescendant(of: badge) == true,
+        let layer = badge.layer, let drawn = layer.presentation(),
+        let root = camera.layer, let surface = root.presentation()
+      else { return false }
+      let target = layer.convert(layer.bounds, to: root)
+      let frame = drawn.convert(drawn.bounds, to: surface)
+      return drawn.opacity > 0 && abs(frame.midX - target.midX) < 1
+        && abs(frame.midY - target.midY) < 1
+    }
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let click = NSEvent.mouseEvent(
+        with: type, location: badgeCenter(), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+        pressure: type == .leftMouseDown ? 1 : 0)!
+      NSApp.postEvent(click, atStart: false)
+    }
+    wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
 
     window.contentView = nil
     map.destroy()

@@ -37,7 +37,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
             ),
         )?;
     }
-    let request = if !plan.resource_pages.is_empty() {
+    let request = if sources::tracks_inputs(plan) {
         "row.request(row.identity)"
     } else if sources::keyed(plan) {
         "row.request(JSON.parse(row.signature))"

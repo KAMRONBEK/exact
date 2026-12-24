@@ -394,6 +394,95 @@ fn install_driver(app: &App) -> std::path::PathBuf {
 
 #[cfg(unix)]
 #[test]
+fn stateless_bytecode_replaces_esm_only_on_supported_native_targets() {
+    let app = App::new("stateless-bytecode");
+    app.write(
+        "app.contract",
+        include_str!("../../../../apps/web-fixture/data/app.contract"),
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    let tools = install_driver(&app);
+    use sha2::{Digest, Sha256};
+    let mut profiled = b"XSC1IBC0\x02\x00ok".to_vec();
+    profiled.extend(Sha256::digest(&profiled));
+    let hex = profiled
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        format!(
+            r#"#!/bin/sh
+case "$(cat)" in
+  *'"stateless_native":true'*) echo '{{"Ok":[null,"{{}}","{hex}"]}}' ;;
+  *) echo '{{"Err":{{"code":"contract-ts-admission","message":"[<dynamic>]"}}}}' ;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .arg("build")
+            .args(PLAIN)
+            .args(args)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap()
+    };
+
+    for target in ["ios", "android", "macos"] {
+        let stale = app.write(BUNDLE, "stale");
+        assert!(diagnostics(&run(&["--target", target]), 0).is_empty());
+        assert!(!stale.exists(), "{target}");
+        assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), profiled);
+    }
+    let previous = app.write(BUNDLE, "previous");
+    for args in [
+        &[][..],
+        &["--target", "web"],
+        &["--target", "linux"],
+        &["--target", "windows"],
+        &["--target", "tvos"],
+        &["--target", "ios", "--map"],
+    ] {
+        let errors = diagnostics(&run(args), 1);
+        assert_eq!(errors[0]["id"], "contract-ts-admission", "{args:?}");
+        assert_eq!(fs::read(&previous).unwrap(), b"previous");
+    }
+    let driver = tools.join("bin/exact-ts-build");
+    let respond = |parts: &str| {
+        fs::write(
+            &driver,
+            format!("#!/bin/sh\ncat >/dev/null\necho '{{\"Ok\":{parts}}}'\n"),
+        )
+        .unwrap();
+    };
+    respond(r#"["","{}","4942433002006f6b"]"#);
+    for target in ["web", "ios"] {
+        app.write(BUNDLE, "previous");
+        assert!(diagnostics(&run(&["--target", target]), 0).is_empty());
+        assert_eq!(fs::read(&previous).unwrap(), b"");
+    }
+    app.write(BUNDLE, "previous");
+    let corrupt = format!(r#"[null,"{{}}","{hex}00"]"#);
+    for malformed in [
+        &corrupt,
+        r#"[null,"{}","4942433002006f6b"]"#,
+        r#"[null,"{}","585343314942433002006f6b"]"#,
+        r#"["","{}","585343314942433002006f6b"]"#,
+    ] {
+        respond(malformed);
+        let errors = diagnostics(&run(&["--target", "ios"]), 1);
+        assert_eq!(errors[0]["id"], "contract-ts-driver");
+        assert_eq!(fs::read(&previous).unwrap(), b"previous");
+        assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
     let app = App::new("stateless-fetch");
     let tools = install_driver(&app);
@@ -585,7 +674,7 @@ component App:
         [("@exact/maps".into(), "core".into())]
     );
     contract::check_plan_target(&plan, "ios", None, &file).unwrap();
-    for target in ["android", "linux", "windows", "tvos", "web"] {
+    for target in ["android", "linux", "windows", "tvos"] {
         let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert_eq!(saved[0].id, "contract-module-target-unsupported");
         let errors = diagnostics(&build(target), 1);
@@ -599,10 +688,52 @@ component App:
             "{errors:?}"
         );
     }
+    let layers = source.replace(
+        "onregionchange=moved",
+        r#"onregionchange=moved:
+        map-marker id="a" coordinate=MapCenter(latitude=10, longitude=20) label="$249"
+        if north > 0:
+          map-marker id="b" coordinate=MapCenter(latitude=10, longitude=21) label="$250""#,
+    );
+    app.write("app.contract", &layers);
+    assert!(String::from_utf8_lossy(&build("web").stdout).contains("styleUrl"));
+    app.write("app.json", r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
+    for target in ["ios", "macos", "web"] {
+        diagnostics(&build(target), 0);
+    }
+    let placed = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(placed.views.len(), 1);
+    use exact_module_schema::{local, Target};
+    let inspect = |plan, target| local::inspect(&app.0, plan, target).unwrap();
+    let web = inspect(&placed, Target::Web);
+    assert_eq!(web.surface.entries.first().unwrap().provider, "maplibre");
+    let camera = inspect(&plan, Target::Ios);
+    let full = inspect(&placed, Target::Ios);
+    assert_eq!(full.surface.entries.first().unwrap().provider, "mapkit");
+    assert!(camera.check(&full).is_err());
+    full.check(&camera).unwrap();
+    let bare_web = inspect(&plan, Target::Web);
+    let preview = layers.replace("component App:", "component Preview:");
+    let with_preview = |body| {
+        app.write("app.contract", &format!("{source}{body}\n{preview}"));
+        diagnostics(&build("web"), 0);
+        exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap()
+    };
+    let unused = with_preview("      if false:\n        Preview()\n");
+    assert_eq!(inspect(&unused, Target::Ios), camera);
+    assert_eq!(inspect(&unused, Target::Web), bare_web);
+    assert_ne!(bare_web.surface, web.surface);
+    assert_ne!(bare_web.implementations, web.implementations);
+    let used = with_preview("      Preview()\n");
+    assert_eq!(inspect(&used, Target::Web), web);
     plan.views[0].extension = plan.views[0].tag;
     let stale = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
     assert_eq!(stale[0].id, "contract-use-standard-unavailable");
     for invalid in [
+        layers.replace("map-marker", "map-circle"),
+        layers.replace("zoom=12", "zoom=12 markers=[]"),
+        layers.replace("coordinate=", "typo="),
+        layers.replace("label=\"$249\"", "label=249"),
         source.replace("zoom=12", ""),
         source.replace("zoom=12", "zoom=\"near\""),
         source
@@ -612,4 +743,40 @@ component App:
         app.write("app.contract", &invalid);
         diagnostics(&build("ios"), 1);
     }
+}
+
+fn conditional_markers(name: &str, declarations: &str, members: &str) {
+    let app = App::new(name);
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
+    );
+    app.write(
+        "app.contract",
+        &format!(
+            r#"use Map, MapCenter from "@exact/maps"
+{declarations}
+component App:
+  state show = true
+  derive point = MapCenter(latitude=10, longitude=20)
+  {members}
+  view:
+    map center=point zoom=12 width=300 height=320:
+      map-marker id="a" coordinate=point label="$249"
+      if show:
+        map-marker id="b" coordinate=point label="$250"
+"#
+        ),
+    );
+    contract::compile_path(&app.0.join("app.contract")).unwrap();
+}
+
+#[test]
+fn conditional_markers_with_fn_flat() {
+    conditional_markers("markers-fn", "fn flat(n: number) -> number = n", "");
+}
+
+#[test]
+fn conditional_markers_with_action_flat() {
+    conditional_markers("markers-action", "", "action flat:\n    show = false");
 }

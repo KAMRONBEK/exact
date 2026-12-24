@@ -121,6 +121,10 @@ lanes to compare.
 - 19 trees: a `box-sizing: border-box` with a ratio, padding or a border and no content is as wide as
   its padding and border when it is sized to its content (CSS Sizing 3 §5.1). In Chromium it is as wide
   as the ratio makes its vertical edges: `padding: 10px 0` at 2:1 gives 40px, and 0 here.
+  An item of a grid or lanes is an exception: such a box holds its column at the width from the ratio
+  here too. In a block it does not: `padding: 3px 1px 3px 2px` at 3:1, in a block in each column of
+  `2fr 1fr 2fr` in 54px, gives columns of 18px each in Chromium, and 21.6, 10.8 and 21.6px here and in
+  Firefox. Firefox gives these also without the block.
 - 15 trees: lanes and grids with a ratio can be higher than it gives, since they are no less high than
   their content (CSS Sizing 4 §4.3). `align-content` shares the space of that final height. Chromium
   uses the height from the ratio: 80px of text in lanes 60px wide at 3:2 starts at -40px with

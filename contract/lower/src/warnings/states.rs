@@ -62,7 +62,7 @@ pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerErr
                         out.push(LowerError {
                             id: "lower-state-dead",
                             message: format!(
-                                "`:{state}` never holds here: the node writes no {}, so its rows never show (LLP 1121 D8)",
+                                "`:{state}` never holds here: the node writes no {}, so its rows never show",
                                 reads.iter().map(|r| format!("`{r}`")).collect::<Vec<_>>().join(" or ")
                             ),
                             span: part.span,

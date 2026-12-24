@@ -1,6 +1,7 @@
 function controlEditor(n){
   /*control.ime*/
   if(n._editor)return;n._editor=true;
+  /*control.keys*/
   /*control.caret*/
   /*control.paste*/
   /*control.editor-input*/

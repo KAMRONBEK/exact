@@ -188,16 +188,14 @@
 "index.html" = [58400, 15947]
 "routes/1.html" = [58783, 16008]
 
-# Each release detail starts requests in its first script. The ordinary control
-# carries its own route URL, formatter and transport instead of borrowing them.
-# SHA-256 of the differing span, ordinary then early, at the fixture origin.
-# Both legs now carry the linked control writer, the resource gate cycle bound, and own-field record decoding.
-[route_requests.ordinary_launch_differences]
-controls = ["3398fd4b90eaf257df7fef482997d4fd996e7c9b7645e16fbb7ac8eb35ba32d1", "21c161e435f67ed0bda5dbbe9c643c32c1b3be72948ed1e160ee996a4cead6b1"]
-legacy = ["4601d4098b276cd6f6c918d18f81f5e508118efa057cf806939e9780c3ee4b80", "05d6442a1346b84ef1f5876745ef261f5780cb05a13a52715d262789dfb15d4f"]
-owners64 = ["1ea8e4b10e087bd6d29db868bb85b738afd4799047864c87e95b0103ca0c4345", "ef3d00eb387cd99a6ea79d9b700a0503bc31c07baafd5e7b58b76edcc1f5ff74"]
-owners8 = ["fa807447f3cdc25e015eb6455247d2a5f19c30072e2058447d76e739e0bd717e", "c29338e9fe94cd91da2c9e0881e065c76a84fda279367fad10ea561ca2717e15"]
-preparation = ["776eec741c2046a570487cc3f7f544f7d25231abf51f273cc211133ca476c8aa", "984182aa32b11ee52221f91e4fef795f203a67f724288c70dd83d03eaabf2f44"]
-route-gate = ["2397f9f33263aff2d1379e8f7ced8fcdd4c3b0cfea25063872aa4543ccab75ad", "9d8daa3abce261804bc0499219ecec781f208839ceac33d5ae88cb91ec6f1aae"]
-route-gate-reversed = ["d4b796e40c94502ffaaa7dbe563f141eae6809e2da5545fe7840d78dfff0528a", "2ebcebebe55afc2ffb90857051e254c0b39219ab346cb55d7715e08c603fa639"]
-state-preparation = ["758211b74d7b0e6f04a1601df5f2fddd0376abbebdd75a9cb4ab2d406cd638ae", "a61a9b85fe2fd5fdc23817d4c9875bdae0499f08878465ab172130ef2a54473d"]
+# The resources that each release detail starts in its first script. The ordinary control has no
+# such script.
+[route_requests.launch_rows]
+controls = [0, 1]
+legacy = [0, 1]
+owners64 = [0, 1]
+owners8 = [0, 1]
+preparation = [0, 1]
+route-gate = [0]
+route-gate-reversed = [0]
+state-preparation = [0, 1]

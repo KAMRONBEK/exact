@@ -64,6 +64,136 @@
         }
       }
     },
+    "MapMarker": {
+      "coordinate": {
+        "optional": false,
+        "type": "MapCenter",
+        "wire": {
+          "kind": "named",
+          "name": "MapCenter"
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "label": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "MapPolygon": {
+      "color": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "coordinates": {
+        "optional": false,
+        "type": "MapCenter[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "MapCenter"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "fillColor": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "zIndex": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "MapPolyline": {
+      "color": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "coordinates": {
+        "optional": false,
+        "type": "MapCenter[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "MapCenter"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "zIndex": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
     "MapRegion": {
       "bounds": {
         "optional": false,
@@ -96,23 +226,31 @@
     "core": {
       "adapterSources": {
         "ios": [
-          "swift/MapProvider.swift"
+          "swift/MapProvider.swift",
+          "swift/MapLayers.swift"
         ],
         "macos": [
-          "swift/MapProvider.swift"
+          "swift/MapProvider.swift",
+          "swift/MapLayers.swift"
         ]
       },
       "grants": [],
-      "linkUnit": "exact_pkg_maps_mapkit"
+      "linkUnit": ""
     }
   },
   "streams": {},
   "targetRefusals": {
-    "android": "MapLibre requires native libraries in Android packages. Use the map on iOS or macOS.",
-    "linux": "This host cannot embed a MapLibre Native surface. Use the map on iOS or macOS.",
-    "tvos": "The MapKit camera has no tvOS focus and remote binding. Use the map on iOS or macOS.",
-    "web": "The MapLibre GL JS provider is unavailable. Use the map on iOS or macOS.",
-    "windows": "This host cannot embed a MapLibre Native surface. Use the map on iOS or macOS."
+    "android": "MapLibre requires native libraries in Android packages. Use the map on iOS, macOS or web.",
+    "linux": "This host cannot embed a MapLibre Native surface. Use the map on iOS, macOS or web.",
+    "tvos": "The MapKit camera has no tvOS focus and remote binding. Use the map on iOS, macOS or web.",
+    "windows": "This host cannot embed a MapLibre Native surface. Use the map on iOS, macOS or web."
+  },
+  "targetRequirements": {
+    "web": {
+      "requiredConfigKeys": [
+        "styleUrl"
+      ]
+    }
   },
   "version": "0.1.0",
   "views": {
@@ -126,6 +264,22 @@
           "payload": {
             "kind": "named",
             "name": "MapRegion"
+          }
+        },
+        {
+          "doc": "",
+          "name": "markerpress",
+          "payload": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "unavailable",
+          "payload": {
+            "kind": "string",
+            "max_bytes": null
           }
         }
       ],
@@ -160,6 +314,54 @@
               "kind": "float",
               "max": null,
               "min": 0.0
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "polylines",
+          "optional": true,
+          "type": {
+            "inner": {
+              "item": {
+                "kind": "named",
+                "name": "MapPolyline"
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "polygons",
+          "optional": true,
+          "type": {
+            "inner": {
+              "item": {
+                "kind": "named",
+                "name": "MapPolygon"
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "markers",
+          "optional": true,
+          "type": {
+            "inner": {
+              "item": {
+                "kind": "named",
+                "name": "MapMarker"
+              },
+              "kind": "list",
+              "max_len": null
             },
             "kind": "option"
           }

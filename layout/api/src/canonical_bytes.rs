@@ -52,7 +52,7 @@ impl<T: Encode> Encode for Option<T> {
         }
     }
 }
-impl<T: Encode> Encode for alloc::boxed::Box<T> {
+impl<T: Encode> Encode for alloc::rc::Rc<T> {
     fn encode(&self, out: &mut Vec<u8>) {
         (**self).encode(out)
     }

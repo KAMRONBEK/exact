@@ -681,7 +681,7 @@ fn script_worker(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(table) = _faults {
         let mut names = HashMap::new();
-        for m in crate::test_faults::local_modules(plan).filter(|m| m.send) {
+        for m in crate::test_faults::imported_modules(plan) {
             let key = (
                 plan.str(m.package).to_owned(),
                 plan.str(m.declared).to_owned(),

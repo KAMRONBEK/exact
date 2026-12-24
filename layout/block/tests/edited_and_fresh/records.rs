@@ -374,4 +374,79 @@ fn an_edit_shows_where_a_column_passes_its_height_to_a_ratio() {
             assert_fresh(tree(&row, item), &edits);
         }
     }
+    // An item 220px wide shrinks to its minimum, the 162px of its height, and not to the 150px of
+    // the column.
+    let wide = BoxStyle {
+        size: [px(220.), LengthValue::Auto],
+        ..ratio
+    };
+    let narrow = BoxStyle {
+        size: [px(150.), LengthValue::Auto],
+        ..column
+    };
+    let content = block(vec![node(sized(LengthValue::Auto, px(162.)), vec![])]);
+    let inner = node(fixed, vec![node(wide, vec![content])]);
+    let tree = node(row.clone(), vec![node(narrow, vec![inner])]);
+    assert_fresh(tree, &[Edit::Style(2, row)]);
+}
+
+/// The fast path declines a box beside the edited one, in a grid of a given height.
+#[test]
+fn an_edit_stays_in_its_box_beside_one_the_fast_path_declines() {
+    let words = |n| text(style(Display::Block), n);
+    let column = |children| node(flex(FlexDirection::Column), children);
+    let reverse = BoxStyle {
+        flex_wrap: FlexWrap::WrapReverse,
+        ..flex(FlexDirection::Row)
+    };
+    let around = BoxStyle {
+        size: [LengthValue::Auto, px(200.)],
+        ..grid(Display::Grid, 2)
+    };
+    let tree = block(vec![node(
+        around,
+        vec![
+            column(vec![column(vec![words(3)])]),
+            node(reverse, vec![column(vec![words(4)]), words(5)]),
+        ],
+    )]);
+    // The first box holds the text at 4, the declined one those at 7 and 8.
+    let edits = [(8, 4), (4, 2), (7, 5), (4, 3), (8, 5), (4, 2), (4, 3)];
+    let [work, _] = assert_fresh(tree, &edits.map(|(at, words)| Edit::Text(at, words)));
+    let most = [2, 4, 6, 7].map(|n| work[n]).into_iter().max();
+    assert!(most < Some(work[1] / 8), "{work:?}");
+}
+
+/// The edited text is in a grid whose columns are automatic, or beside an absolute box with
+/// automatic margins. After an edit that grew the text, one that leaves its size as it is
+/// lays out nothing around it.
+#[test]
+fn an_edit_that_changes_no_size_stays_in_its_box_after_one_that_grew_it() {
+    let words = |n| text(style(Display::Block), n);
+    let grid = block(vec![words(3), words(2)]);
+    let grid = node(style(Display::Grid), vec![grid, words(4)]);
+    let centered = BoxStyle {
+        position: Position::Absolute,
+        inset: [px(0.), px(0.), LengthValue::Auto, px(0.)],
+        margin: [px(0.), LengthValue::Auto, px(0.), LengthValue::Auto],
+        ..sized(px(100.), LengthValue::Auto)
+    };
+    let relative = BoxStyle {
+        position: Position::Relative,
+        ..flex(FlexDirection::Row)
+    };
+    let beside = node(
+        relative,
+        vec![block(vec![words(4)]), node(centered, vec![words(3)])],
+    );
+    for (tree, at) in [
+        (
+            block(vec![node(flex(FlexDirection::Column), vec![grid])]),
+            4,
+        ),
+        (block(vec![beside]), 3),
+    ] {
+        let [work, _] = assert_fresh(tree, &[Edit::Text(at, 60), Edit::Text(at, 60)]);
+        assert!(work[2] * 8 < work[1], "{work:?}");
+    }
 }

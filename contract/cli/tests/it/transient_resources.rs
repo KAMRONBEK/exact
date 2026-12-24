@@ -121,7 +121,7 @@ fn refuses_a_kept_secret(headers: &str) {
         error.span.line as usize, line,
         "{headers}: located at the resource"
     );
-    for words in ["`own`", "`token`", "account keying", "LLP 1172.009 step 3"] {
+    for words in ["`own`", "`token`", "account keying"] {
         assert!(error.message.contains(words), "{words}: {}", error.message);
     }
 }

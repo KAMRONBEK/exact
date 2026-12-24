@@ -530,7 +530,7 @@ fn a_send_and_an_assignment_of_one_mutation_on_one_path_is_named_once_in_either_
     let (_, warnings) = contract::compile_warned(&after);
     assert_eq!(
         warnings[0].message,
-        "`go` both sends `saved` and assigns it on one path: it sends in `go` at line 11 and assigns in `go` at line 12. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `saved` keeps the assigned value (LLP 1016 D5), whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending(saved)`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
+        "`go` both sends `saved` and assigns it on one path: it sends in `go` at line 11 and assigns in `go` at line 12. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `saved` keeps the assigned value, whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending(saved)`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
     );
     // The reset written first drops the new request just the same.
     let before = go("saved = none\nsend saved = keep(count)");

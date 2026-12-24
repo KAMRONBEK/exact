@@ -278,20 +278,20 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
     };
     if found.is_empty() {
         out.push(refuse(
-            format!("`{comp}` declares `slot` and places no `children`: a library component places its slot once (LLP 1139 D4)"),
+            format!("`{comp}` declares `slot` and places no `children`: a library component places its slot once"),
             c.span,
         ));
         return None;
     }
     for f in &found[1..] {
         out.push(refuse(
-            format!("`{comp}` places `children` again (the first at line {}): a library component places its slot once (LLP 1139 D4)", found[0].span.line),
+            format!("`{comp}` places `children` again (the first at line {}): a library component places its slot once", found[0].span.line),
             f.span,
         ));
     }
     if let Some(why) = found[0].why {
         out.push(refuse(
-            format!("`children` in `{comp}` is {why}: a library component places its slot unconditionally (LLP 1139 D4)"),
+            format!("`children` in `{comp}` is {why}: a library component places its slot unconditionally"),
             found[0].span,
         ));
     }
@@ -435,7 +435,7 @@ pub(crate) fn check(
                 said.push((r.span, why.clone()));
                 out.push(LowerError {
                     id: "lower-anatomy-slot",
-                    message: format!("a `{tag}` on the slot's chain in `{comp}`: {why}, and the slot's fill would not show (LLP 1139 D4)"),
+                    message: format!("a `{tag}` on the slot's chain in `{comp}`: {why}, and the slot's fill would not show"),
                     span: r.span,
                 });
             }
@@ -592,7 +592,7 @@ pub fn check_slots(
                 }) {
                     out.push(exact_forma::Diagnostic {
                         id: "lower-anatomy-slot",
-                        message: format!("a `{tag}` on the slot's chain in `{}`: {why}, and the slot's fill would not show (LLP 1139 D4)", chain.component),
+                        message: format!("a `{tag}` on the slot's chain in `{}`: {why}, and the slot's fill would not show", chain.component),
                         line: at.0,
                         col: at.1,
                     });

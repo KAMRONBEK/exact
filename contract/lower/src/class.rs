@@ -70,7 +70,7 @@ impl Lowerer<'_> {
                     None => {
                         let hint = hidden_press_opacity
                             .then(|| {
-                                "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)"
+                                "; the press's opacity is `opacity` in an `:active` part"
                                     .to_string()
                             })
                             .or_else(|| crate::fields::placeholder_hint(&a.name))

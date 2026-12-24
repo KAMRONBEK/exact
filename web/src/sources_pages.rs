@@ -4,10 +4,12 @@ use crate::control_emission::optional;
 use crate::events::Template;
 
 const RUNTIME: &str = include_str!("sources-pages.js");
+pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
 pub(crate) fn page_helpers(app: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
-    let runtime = crate::routes::select_template(RUNTIME, "page-app", app);
+    let runtime =
+        crate::routes::select_template(RUNTIME, "page-app", app).replace("/*page.scalar*/", SCALAR);
     let measure = crate::expr::Helper::measure_value();
     let equality = crate::bindings::EQUALITY;
     format!(

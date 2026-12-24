@@ -316,14 +316,14 @@ fn emit(
         Expr::Hole(span) => {
             return err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             )
         }
         Expr::OutcomeIs { span, .. } => {
             return err(
                 "lower-unexpanded-outcome",
-                "`is` outcome test survived into lowering (`P13`)",
+                "`is` outcome test survived into lowering",
                 *span,
             )
         }
@@ -815,15 +815,14 @@ fn compile_call(
         }
         return Ok(l.types.shapes.fns[name].1.clone());
     }
-    if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) =
-        (Stdlib::from_name(name), args)
-    {
+    let op = contract_types::resolve_stdlib(name);
+    if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) = (op, args) {
         return callback_call(l, asm, f, list, callback, scope, locals);
     }
-    if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (Stdlib::from_name(name), args) {
+    if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (op, args) {
         return sort_by(l, asm, list, callback, rest, scope, locals);
     }
-    let Some(f) = Stdlib::from_name(name) else {
+    let Some(f) = op else {
         return err(
             "lower-unknown-function",
             format!("`{name}` is not in the stdlib roster"),

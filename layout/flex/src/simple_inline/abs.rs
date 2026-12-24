@@ -1,7 +1,7 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    scroll_axes, simple_childless_box, simple_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
+    scroll_axes, simple_childless_box, simple_content_width, ALLOW_BLOCK, ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -15,9 +15,8 @@ pub(super) fn abs_child_is_simple(
     tree: &dyn LayoutTree,
     ch: NodeKey,
     cinfo: &NodeInfo<'_>,
-    depth: u8,
     allowed: u8,
-) -> SubtreeCheck {
+) -> bool {
     let cs = cinfo.style;
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
@@ -26,7 +25,7 @@ pub(super) fn abs_child_is_simple(
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
     {
-        return SubtreeCheck::No;
+        return false;
     }
     if has_kids {
         let solver_ok = match cs.display {
@@ -42,13 +41,9 @@ pub(super) fn abs_child_is_simple(
                 && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
                 && !shrinks_to_max_content(cs))
         {
-            return SubtreeCheck::No;
+            return false;
         }
-        if depth == 0 {
-            SubtreeCheck::TooDeep
-        } else {
-            SubtreeCheck::Yes(1)
-        }
+        true
     } else {
         simple_childless_box(tree, ch, cinfo, allowed)
     }
@@ -94,6 +89,11 @@ pub(super) fn place_simple_abs_children(
             continue;
         }
         let entry = static_entry(parent, ch, cs, content);
+        // A run that records leaves the parent to the general solver, whose records of its
+        // children let later edits stop at more of them.
+        if cs.margin.contains(&LengthValue::Auto) && cold.recording_obs() {
+            return None;
+        }
         let mut abs = containing.resolve(cs, entry, tree.calc_table());
         let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
@@ -127,7 +127,6 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
-                        false,
                     )?;
                     (id, cold.last_serial())
                 }

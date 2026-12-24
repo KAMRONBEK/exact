@@ -5,11 +5,20 @@ component App:
   state zoom = 12
   state card = false
   state filtered = false
+  state selected = "Choose a price"
+  derive west = MapCenter(latitude=37.78, longitude=-122.44)
+  derive east = MapCenter(latitude=37.78, longitude=-122.40)
+  derive north = MapCenter(latitude=37.80, longitude=-122.42)
+  derive station = MapCenter(latitude=37.78, longitude=-122.41)
   state status = "Waiting"
+  action select(id: string):
+    selected = id
   action toggle:
     card = !card
   action filter:
-    filtered = true
+    filtered = !filtered
+  action invalid:
+    center = MapCenter(latitude=91, longitude=0)
   action recenter:
     center = MapCenter(latitude=37.78, longitude=-122.42)
     zoom = 12
@@ -37,9 +46,11 @@ component App:
   view:
     main viewport-fit="cover" position="relative" width="100%" height="100%":
       box position="absolute" bottom=0 width="100%" height=320:
-        map width="100%" height=320 center=center zoom=zoom
-          cameraPaddingBottom=(card ? 88 : 0)
-          onregionchange=moved
+        map width="100%" height=320 center=center zoom=zoom cameraPaddingBottom=(card ? 88 : 0) onregionchange=moved markerpress=select unavailable=select:
+          map-polygon id="zone" coordinates=[west, north, east] color="#164985" fillColor="#64b5f680" width=2 zIndex=0
+          if !filtered:
+            map-polyline id="metro" coordinates=[west, east] color="#d42e12" width=6 zIndex=1
+          map-marker id="flat" coordinate=station label="$249"
         if card:
           column position="absolute" bottom="env(safe-area-inset-bottom)" width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
             text "Store details"
@@ -47,6 +58,8 @@ component App:
       column padding-top="env(safe-area-inset-top)":
         button "Show store" press=toggle
         text status
+        text selected
         button (filtered ? "Filtered" : "Filter") press=filter
+        button "Invalid center" press=invalid
         button "Recenter" press=recenter
         button "Cross" press=cross

@@ -4,6 +4,7 @@
   "name": "@exact/translation",
   "operations": [
     {
+      "activation": true,
       "answers": "string",
       "grants": [],
       "name": "prepareTranslation",

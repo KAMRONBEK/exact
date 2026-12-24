@@ -244,6 +244,9 @@ fn link_product<const EMIT: bool>(
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
+    if module_development || p.has_http_context() {
+        out.push_str(exact_plan::code_links::REREADS);
+    }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
@@ -980,7 +983,8 @@ fn style_entries<const EMIT: bool>(
                     record(index, "open number", None)?;
                 }
                 let srgb = native::uses_open_srgb(host, id, field);
-                if srgb {
+                // A shadow holds colours among its lengths, so it takes no colour arms below.
+                if srgb || field == Some(F::Shadows) {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
                 }

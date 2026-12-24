@@ -55,6 +55,8 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
+    /// Segment-relative lines of computed keys and constructor reads needing confinement.
+    pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
     pub bridged_e14: Vec<Finding>,
@@ -86,6 +88,19 @@ impl<'a> Bundle<'a> {
             src,
             locals: OnceCell::new(),
         }
+    }
+
+    /// Only for a bytecode-only producer that binds the stateless profile.
+    /// Incomplete segments never establish a new member or property site.
+    pub fn confined_stateless(src: &'a str) -> Result<Self, &'static str> {
+        let locals = locals::analyze(src, locals::Scope::Confined);
+        if !locals.parsed {
+            return Err("Expected a complete JavaScript module for stateless Ibex.");
+        }
+        Ok(Self {
+            src,
+            locals: OnceCell::from(locals),
+        })
     }
 
     fn locals(&self) -> &locals::Locals {
@@ -170,15 +185,8 @@ fn inspect(
     let base = range.start;
     let src = &bundle.src[range];
     let whole_module = src.len() == bundle.src.len();
-    let segment = OnceCell::new();
-    let locals = || {
-        if whole_module {
-            bundle.locals()
-        } else {
-            segment.get_or_init(|| locals::analyze(src, locals::Scope::Segment))
-        }
-    };
     let mut report = AdmissionReport {
+        runtime_keys: Vec::new(),
         findings: Vec::new(),
         admitted_traps: Vec::new(),
         bridged_e14: Vec::new(),
@@ -349,9 +357,7 @@ fn inspect(
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
 
-        // Dynamic code / require via computed property `[<const-str>]`, overly nested
-        // constant expressions, or unresolved computed member/property keys
-        // (`Math.abs[k]`, `f[k]`, `function(){}[k]`, `/a/[k]`, `{[k]: make}`) — build-refused!
+        // Check the key expression even when a package may select the property at run time.
         if matches!(tok.kind, TokKind::LBracket) {
             if let Some((eval, close)) = inspect_bracket_key(&tokens, i) {
                 let end = tokens[close].end;
@@ -413,6 +419,13 @@ fn inspect(
                             && !is_provably_numeric_bracket(&tokens, i, close)
                             && !safe()
                         {
+                            if origin == ModuleOrigin::NodeModules
+                                && bundle.locals().runtime_key(base + tok.start, base + end)
+                            {
+                                report.runtime_keys.push(tok.line);
+                                i += 1;
+                                continue;
+                            }
                             report.findings.push(Finding {
                                 symbol: "[<dynamic>]".into(),
                                 line: tok.line,
@@ -455,10 +468,17 @@ fn inspect(
             }
         }
 
-        // Only a proved view-name comparison may read a constructor.
         if prev_is_member {
             if let TokKind::Ident(prop) = &tok.kind {
-                if restricted_property(prop)
+                if origin == ModuleOrigin::NodeModules
+                    && prop == "constructor"
+                    && bundle
+                        .locals
+                        .get()
+                        .is_some_and(|p| p.constructor_reads.contains(&(base + tok.start)))
+                {
+                    report.runtime_keys.push(tok.line);
+                } else if restricted_property(prop)
                     && !bundle
                         .locals()
                         .view_comparisons
@@ -1052,8 +1072,10 @@ fn inspect(
             }
 
             if (is_foreign_global(name_str)
-                && !locals().names.contains(&(tok.start, tok.end))
-                && !bundle.locals().methods.contains(&(base + tok.start)))
+                && !bundle
+                    .locals()
+                    .names
+                    .contains(&(base + tok.start, base + tok.end)))
                 || is_nondeterministic_global(name_str)
             {
                 let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);
@@ -1064,7 +1086,9 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    (in_fn || absent_member) && !bare_assign_lhs,
+                    (in_fn || absent_member)
+                        && !bare_assign_lhs
+                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread),
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );

@@ -629,8 +629,7 @@ impl crate::NameSpans {
     }
 }
 
-/// The declared name of a file's `data`, from a read of it in an expansion
-/// ([`File::filled_default`](crate::File::filled_default) spells some `name@`).
+/// The declared name of a file's `data`, including reads moved into another scope.
 pub fn data_name(name: &str) -> &str {
     name.strip_suffix('@').unwrap_or(name)
 }
@@ -712,25 +711,43 @@ impl crate::File {
             .get(&(component.to_string(), prop.to_string()))
     }
 
-    /// Copy the default with free `data` reads spelled `name@`, a name no
-    /// caller can bind. A callback still binds its own parameters.
+    /// A prop or inject default reads data in file scope.
     pub fn filled_default(&self, component: &str, prop: &str) -> Option<Expr> {
         let default = self.prop_default(component, prop)?;
+        Some(self.bind_data(default.clone(), None))
+    }
+
+    pub(crate) fn shadows_data(&self, c: &Component, name: &str) -> bool {
+        crate::members::declared(c).any(|(n, ..)| n == name)
+            || self.routes.as_ref().is_some_and(|routes| {
+                let root = self
+                    .components
+                    .first()
+                    .is_some_and(|root| root.name == c.name);
+                routes.slot == name && routes.visible_in(&c.name, root)
+            })
+    }
+
+    /// Preserve free file data reads when copying an expression into another
+    /// component. No caller can bind `name@`. Local binders still win.
+    pub fn bind_data(&self, expr: Expr, owner: Option<&Component>) -> Expr {
         if self.data_decls().is_empty() {
-            return Some(default.clone());
+            return expr;
         }
-        // Only build replacements for names in this expression. A literal
-        // default needs none even in a file with many data declarations.
-        let data = default.walk().filter_map(|expr| {
-            let Expr::Ident(name, span) = expr else {
-                return None;
-            };
-            self.data_decls()
-                .iter()
-                .any(|d| d.name == *name)
-                .then(|| (name.clone(), Expr::Ident(format!("{name}@"), *span)))
-        });
-        Some(crate::inline::subst_values(default, &data.collect()))
+        let mut data = BTreeMap::new();
+        for e in expr.walk() {
+            let Expr::Ident(name, span) = e else { continue };
+            if self.data_decls().iter().any(|d| d.name == *name)
+                && !owner.is_some_and(|c| self.shadows_data(c, name))
+            {
+                data.insert(name.clone(), Expr::Ident(format!("{name}@"), *span));
+            }
+        }
+        if data.is_empty() {
+            expr
+        } else {
+            crate::inline::subst_values(&expr, &data)
+        }
     }
 
     /// Build-time static `data` declarations in this file (`LLP 1234`).

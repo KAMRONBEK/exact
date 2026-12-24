@@ -55,6 +55,7 @@ extension Snapshot {
         || ((n.flags & SceneFlag.nativeContextMenu != 0 || live & SceneTable.contextMenuBit != 0)
           && appContextTarget(self, n))
         || (live & SceneTable.pointerTargetBit != 0 && macHasPointerTarget(self, n.node))
+        || macKeepsEditor(self, n.node)
       {
         return .view
       }

@@ -23,6 +23,7 @@ mod activities;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
+pub use calls::{resolve_stdlib, BUILTIN_FLAT};
 mod checks;
 pub use checks::{can_unify, style_value};
 mod closed;

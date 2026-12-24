@@ -4,6 +4,7 @@
   "name": "@exact/in-app-browser",
   "operations": [
     {
+      "activation": true,
       "answers": "BrowserResult",
       "grants": [],
       "name": "openBrowser",

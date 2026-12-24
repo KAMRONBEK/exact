@@ -10,7 +10,7 @@ use exact_core::keyed::{
 };
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{ReadSite, Scope, Step, Trap};
-use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
+use exact_plan::{ArmsId, BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 mod components;
 mod leaves;
@@ -52,7 +52,7 @@ pub struct Forest {
     unread: Option<fn(&exact_plan::BindingsRow) -> bool>,
 }
 
-// Two bits per arm. A small forest keeps both sets in the first word.
+// Three bits per arm. A small forest keeps every set in the first word.
 struct ArmFlags {
     first: Cell<u64>,
     rest: Box<[Cell<u64>]>,
@@ -61,21 +61,24 @@ struct ArmFlags {
 impl ArmFlags {
     const SCOPED: u64 = 1;
     const CHECKED: u64 = 2;
+    const FORWARDS: u64 = 4;
+    const BITS: usize = 3;
+    const PER_WORD: usize = 64 / Self::BITS;
 
     fn word(&self, arm: usize) -> &Cell<u64> {
-        match arm / 32 {
+        match arm / Self::PER_WORD {
             0 => &self.first,
             i => &self.rest[i - 1],
         }
     }
 
     fn has(&self, arm: usize, flag: u64) -> bool {
-        self.word(arm).get() & (flag << (2 * (arm % 32))) != 0
+        self.word(arm).get() & (flag << (Self::BITS * (arm % Self::PER_WORD))) != 0
     }
 
     fn mark(&self, arm: usize, flag: u64) -> bool {
         let word = self.word(arm);
-        let mask = flag << (2 * (arm % 32));
+        let mask = flag << (Self::BITS * (arm % Self::PER_WORD));
         word.replace(word.get() | mask) & mask == 0
     }
 }
@@ -647,7 +650,7 @@ impl Template {
             .collect();
         // Slots of different owners can be interleaved. Each arm reads in slot order.
         initializers.sort_unstable_by_key(|&(arm, slot)| (arm, slot));
-        let arms = arm_flags(p, &self.scopes, &initializers);
+        let arms = arm_flags(p, &self.tree, &self.scopes, &initializers);
         let forest = Forest {
             tree: self.tree,
             root_rows_region,
@@ -669,10 +672,16 @@ impl Template {
 
 // Arms that own local slots, enclose a handler, pass a slot fill, or curry an action prop
 // need a retained frame in `Context`; stateless read-only arms skip frame allocation.
-fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)]) -> ArmFlags {
+fn arm_flags(
+    p: &Plan,
+    tree: &Topology,
+    scopes: &[ComponentScope],
+    initializers: &[(u32, SlotsId)],
+) -> ArmFlags {
+    let words = p.arms.len().saturating_sub(1) / ArmFlags::PER_WORD;
     let arms = ArmFlags {
         first: Cell::new(0),
-        rest: vec![Cell::new(0); p.arms.len().saturating_sub(1) / 32].into_boxed_slice(),
+        rest: vec![Cell::new(0); words].into_boxed_slice(),
     };
     let roots = p
         .nodes
@@ -708,7 +717,38 @@ fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)
     for &(arm, _) in initializers {
         arms.mark(arm as usize, ArmFlags::SCOPED);
     }
+    // A whole render asks this at each loop and condition, so settle it from the plan once.
+    for arm in 0..p.arms.len() {
+        if forwards_children(tree, p, ArmsId(arm as u32)) {
+            arms.mark(arm, ArmFlags::FORWARDS);
+        }
+    }
     arms
+}
+
+/// An arm with a single root can pass its span through a condition or
+/// component to the container that owns the next collection.
+fn forwards_children(tree: &Topology, p: &Plan, arm: ArmsId) -> bool {
+    let kind = p.region(p.arm(arm).region).kind;
+    if kind == RegionKind::Match {
+        return false;
+    }
+    match only_site(tree, Group::Arm(arm.0)) {
+        Some(Site::Branch(i)) => p.regions[i as usize].kind == RegionKind::When,
+        Some(Site::Use(_)) => true,
+        Some(Site::Node(id)) => {
+            // A keyed row of plain leaves needs only the row's own subscriptions.
+            kind != RegionKind::Each
+                || tree
+                    .children(Group::Node(id))
+                    .iter()
+                    .any(|child| match child.unpack() {
+                        Site::Node(n) => !tree.children(Group::Node(n)).is_empty(),
+                        _ => true,
+                    })
+        }
+        _ => false,
+    }
 }
 
 fn only_site(tree: &Topology, group: Group) -> Option<Site> {
@@ -743,6 +783,10 @@ impl Forest {
 
     pub(super) fn scoped(&self, arm: usize) -> bool {
         self.arms.has(arm, ArmFlags::SCOPED)
+    }
+
+    pub(super) fn forwards(&self, arm: ArmsId) -> bool {
+        self.arms.has(arm.0 as usize, ArmFlags::FORWARDS)
     }
 
     fn checked(&self, id: u32) -> bool {

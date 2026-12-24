@@ -143,7 +143,7 @@ pub(crate) fn undrawn(
         out.push(LowerError {
             id: "style-undrawn",
             message: format!(
-                "`{}` is not drawn on {}: {}. The node draws there as if it were unset ({set}; LLP 1159.000). `contract vocab {}` says what each host does",
+                "`{}` is not drawn on {}: {}. The node draws there as if it were unset ({set}). `contract vocab {}` says what each host does",
                 f.name,
                 ships.join(" and "),
                 f.why,

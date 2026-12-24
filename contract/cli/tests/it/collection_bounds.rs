@@ -19,6 +19,7 @@ fn literal_auto_and_zero_flex_are_not_vertical_bounds() {
     for attrs in [
         "height=\"auto\"",
         "max-height=\"auto\"",
+        "min-height=0 max-height=\"max-content\"",
         "flex=0",
         "height=\"auto\" max-height=\"auto\" flex=0",
     ] {
@@ -346,6 +347,8 @@ fn a_scroll_bounded_by_its_parent_or_its_own_longhands_compiles() {
     }
     for (parent, scroll) in [
         ("view height=300", ""),
+        ("column", "max-height=\"min-content\""),
+        ("column max-height=\"fit-content\"", ""),
         ("view display=\"flex\" flex-direction=\"column\"", ""),
         ("column", "flex-grow=0 flex-basis=\"auto\""),
         ("column height=300", "flex-shrink=0"),

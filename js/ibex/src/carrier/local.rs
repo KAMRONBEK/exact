@@ -42,7 +42,15 @@ impl Host {
         for row in &plan.modules {
             let package = plan.str(row.package);
             let operation = plan.str(row.declared);
-            if !package.starts_with("local/") || !row.send || operation.contains('.') {
+            // A native plan prefixes the provider it links for a standard package.
+            // TypeScript imports that package by its public name on every target.
+            let import = package
+                .strip_prefix("local/")
+                .filter(|name| name.starts_with('@'))
+                .unwrap_or(package);
+            let standard =
+                import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
+            if !(standard || import.starts_with("local/")) || !row.send || operation.contains('.') {
                 continue;
             }
             let src = plan.source(row.source);
@@ -57,8 +65,8 @@ impl Host {
                 }
             };
             allowed.insert(
-                format!("{package}#{operation}"),
-                (options, shapes.shape(src.ty)?),
+                format!("{import}#{operation}"),
+                (package.to_owned(), options, shapes.shape(src.ty)?),
             );
         }
         Ok(allowed)
@@ -80,11 +88,11 @@ impl TurnHost for Host {
         if op == "poll" {
             return Ok(self.response.take().unwrap_or_default());
         }
-        let (options, result) = self
+        let (package, options, result) = self
             .allowed
             .get(op)
             .ok_or_else(|| format!("undeclared operation {op}"))?;
-        let (package, operation) = op.split_once('#').ok_or("invalid local operation")?;
+        let (_, operation) = op.split_once('#').ok_or("invalid local operation")?;
         let args = match options {
             Some(shape) => vec![from_json_text(text, shape)?],
             None if text == "{}" => Vec::new(),
@@ -95,7 +103,7 @@ impl TurnHost for Host {
         self.pending.insert(id, result.clone());
         self.requests.push(LocalRequest {
             id,
-            package: package.into(),
+            package: package.clone(),
             operation: operation.into(),
             args: Value::list(args).to_bytes(),
         });
@@ -529,7 +537,7 @@ mod tests {
     fn open_with(source: &str, config: EngineConfig) -> IbexAppCarrier {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
-        open_probe(source, config, b, num)
+        open_probe(source, config, b, num, ("local/probe", ""))
     }
 
     fn open_probe(
@@ -537,17 +545,18 @@ mod tests {
         config: EngineConfig,
         mut b: PlanBuilder,
         result: TypesId,
+        (package, request): (&str, &str),
     ) -> IbexAppCarrier {
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
         let wait = b.source("wait", &[], result);
         b.module(
             wait,
-            ("probe", "local/probe"),
+            ("probe", package),
             "wait",
             true,
             false,
-            "",
+            request,
             "",
             "",
         );
@@ -686,7 +695,13 @@ mod tests {
                 return true;
             }
         "#;
-        let carrier = open_probe(source, EngineConfig::default(), b, report);
+        let carrier = open_probe(
+            source,
+            EngineConfig::default(),
+            b,
+            report,
+            ("local/probe", ""),
+        );
         let shape = Shape::from_plan(&carrier.plan, report).unwrap();
         for (reading, expected) in [
             (r#"{"value":42}"#, 42.),
@@ -873,6 +888,40 @@ mod tests {
         assert!(message.starts_with("[js:oom]"), "{message}");
         assert_eq!(kept(&carrier), Some("template"));
         assert!(!carrier.release_idle_vm(), "the exhausted VM was parked");
+    }
+
+    #[test]
+    fn a_standard_import_calls_the_package_its_plan_links() {
+        let source = r#"
+            let done;
+            export function run() {
+                __exact_turn_host("@exact/probe#wait", "{}");
+                return new Promise(resolve => { done = resolve; });
+            }
+            export function __exactLocalPump() {
+                const text = __exact_turn_host("poll", "");
+                if (text) done(7);
+                return !!text;
+            }
+        "#;
+        let open = |package, request| {
+            let mut b = PlanBuilder::new(0, 0);
+            let num = b.primitive(TypeKind::Number);
+            let config = EngineConfig::default();
+            open_probe(source, config, b, num, (package, request))
+        };
+        // iOS and Android link a provider. A test leaves the package as named.
+        for package in ["local/@exact/probe", "@exact/probe"] {
+            let carrier = open(package, "schema:core:0");
+            let mut call = start(&carrier, 1.0);
+            let requests = call.take_requests();
+            assert_eq!(requests.len(), 1, "{package}: {:?}", call.take_reply());
+            assert_eq!(requests[0].package, package);
+            assert_eq!(answer(&mut call, requests[0].id, 1.0), number(7.0));
+        }
+        // An older package interface has no typed call to make.
+        let mut call = start(&open("@exact/probe", ""), 1.0);
+        assert!(failure(&mut call).contains("undeclared operation"));
     }
 
     #[test]

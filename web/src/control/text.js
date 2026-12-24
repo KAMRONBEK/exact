@@ -1,18 +1,20 @@
 function controlRead(n){return {value:n.value}}
 function controlRepair(n){
-  if(/*control.replay*//*control.guard*/!n.composing/*control.hold*/&&n.value!==n.model){n._heard=undefined;/*control.repaint*//*control.write*/}
+  if(/*control.replay*//*control.guard*/!n.composing/*control.typing*//*control.hold*/&&n.value!==n.model){n._heard=undefined;/*control.repaint*//*control.write*/}
 }
-function controlPublish(n,value){/*control.work*/n.model=value;controlRepair(n);}
+function controlPublish(n,value){/*control.work*/n.model=value;/*control.outside*/controlRepair(n);}
 function controlRun(n,e,run,p){
   /*control.gone*/
   /*control.plain*/
   /*control.blocked*/
   /*control.resume*/
   /*control.heard*/
+  /*control.reading*/
   try{return run(p?{target:p,/*control.detail*/stopPropagation:()=>e?.stopPropagation?.()}:e)}
-  finally{/*control.live*/controlRepair(n);}
+  finally{/*control.live*/controlRepair(n);/*control.read*/}
 }
 function controlEditor(n){
+  /*control.keys*/
   /*control.ime*/
   /*control.paste*/
   n.oninput=e=>{

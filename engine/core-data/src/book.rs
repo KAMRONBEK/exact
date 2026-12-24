@@ -61,7 +61,51 @@ pub struct ResourceRows<'a> {
     project: Option<Project>,
 }
 
+impl Asked {
+    pub(super) fn is_current(&self, now: &[Value], context: usize) -> bool {
+        !self.closed
+            && self.answered.as_deref().is_some_and(|ans| {
+                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
+            })
+    }
+    pub(super) fn is_current_asked(&self, context: usize) -> bool {
+        !self.closed
+            && self
+                .asked
+                .as_ref()
+                .zip(self.answered.as_ref())
+                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
+    }
+
+    pub(super) fn reuse(&mut self, args: Items, _context: usize) {
+        // Once owed, the read survives a change back to the original context.
+        #[cfg(exact_rereads)]
+        if _context != 0 {
+            let start = args.len() - _context;
+            self.reread |= self
+                .asked
+                .as_ref()
+                .is_some_and(|old| old[start..] != args[start..]);
+        }
+        self.asked = Some(args);
+    }
+
+    pub(super) fn owes_read(&self) -> bool {
+        #[cfg(exact_rereads)]
+        return self.reread;
+        #[cfg(not(exact_rereads))]
+        false
+    }
+}
+
 impl<'a> ResourceRows<'a> {
+    #[cfg(exact_rereads)]
+    pub fn follow_up(&self, index: usize) -> Option<Question> {
+        let held = &self.rows[index].held;
+        held.reread
+            .then(|| Question::Reread(held.asked.clone().expect("pending read")))
+    }
+
     pub fn stand_ins(&self) -> impl Iterator<Item = &'a Value> {
         self.rows.iter().map(|row| &row.placeholder)
     }
@@ -386,15 +430,7 @@ book! {
     /// The request that asks feed `index` again, with the arguments its answer has.
     #[cfg(exact_live_reads)]
     fn feed_work(&self, plan: &Plan, index: usize) -> Option<Work> {
-        let row = &self.resources[index];
-        #[cfg(not(exact_core_no_std))]
-        let seal = self.account.as_deref().map(|a| a.seal.as_str());
-        #[cfg(exact_core_no_std)]
-        let seal: Option<&str> = None;
-        match row.request(plan, row.held.asked.clone()?, None, true, seal) {
-            Question::Ask { work, .. } => Some(work),
-            _ => None,
-        }
+        self.reread(plan, index, self.resources[index].held.asked.clone()?).map(|(_, work)| work)
     }
 
     /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
@@ -533,6 +569,8 @@ book! {
             Question::Close | Question::Unmount(_) => false,
             Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
+            #[cfg(exact_rereads)]
+            Question::Reread(args) => row.held.is_current(args, row.context),
             Question::Reuse { args }
             | Question::Rejected { args, .. }
             | Question::Ask { args, .. } => row.held.is_current(args, row.context),
@@ -594,7 +632,15 @@ book! {
         let seal = self.account.as_deref().map(|a| a.seal.as_str());
         #[cfg(exact_core_no_std)]
         let seal: Option<&str> = None;
-        res.ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)
+        let question = res.ask::<MEMBERS, PAGINATED>(plan, run, scope, demand, prior, sample, seal)?;
+        // A clock change can reevaluate the arguments while the old ticket is settling.
+        #[cfg(exact_rereads)]
+        if matches!(prior, Some(Question::Reread(_))) {
+            if let Some(Question::Reuse { args }) = question {
+                return Ok(Some(Question::Reread(args)));
+            }
+        }
+        Ok(question)
     }
 
     fn state(&self, cap: Capability) -> TicketState {
@@ -886,6 +932,8 @@ book! {
         for row in &self.resources {
             out.push(u8::from(row.held.closed));
             out.push(u8::from(row.held.unmounted));
+            #[cfg(exact_rereads)]
+            out.push(u8::from(row.held.reread));
             if !omit_cached {
                 for args in [&row.held.asked, &row.held.answered] {
                     push_opt_bytes(out, args.as_deref().map(encode_list).as_deref());

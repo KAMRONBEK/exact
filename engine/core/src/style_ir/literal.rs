@@ -203,8 +203,7 @@ pub fn value_in(
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));
     }
     let signed = property.margin_side().is_some() || property.offset();
-    let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
-    let sizing = intrinsic || property.limit().is_some();
+    let sizing = property.sizing();
     let padding = property == P::PADDING || property.padding_side().is_some();
     match (property, value) {
         (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
@@ -269,10 +268,16 @@ pub fn value_in(
                     let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
                     (n.is_finite() && (signed || n >= 0.)).then_some(V::Rem(n.to_bits()))
                 }
-                Literal::Str(s) if intrinsic && !s.ends_with("px") => {
+                Literal::Str(s) if sizing && !s.ends_with("px") => {
+                    let s = s.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+                    if matches!(property, P::MAX_WIDTH | P::MAX_HEIGHT)
+                        && s.eq_ignore_ascii_case("none")
+                    {
+                        return Some(V::Auto);
+                    }
                     ["min-content", "max-content", "fit-content"]
                         .iter()
-                        .position(|w| s.trim().eq_ignore_ascii_case(w))
+                        .position(|w| s.eq_ignore_ascii_case(w))
                         .map(|i| V::Keyword(i as u16))
                 }
                 Literal::Str(s) => length(property, s.strip_suffix("px")?.parse().ok()?, signed),

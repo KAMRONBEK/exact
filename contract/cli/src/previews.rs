@@ -195,6 +195,8 @@ fn load_multifile(
     };
 
     let mut cx = crate::cx::CompileCx::empty();
+    // A screen's own file draws with the design of the app around it.
+    cx.design_app = Some(app_root.join("app.contract")).filter(|app| app.is_file());
     for (p, t) in overlays {
         cx.contract_overlays.insert(p, Arc::<str>::from(t));
     }
@@ -319,7 +321,7 @@ fn verify_one_preview(
     }
 
     let synth = build_preview_file(base, base_types, p);
-    let plan = match compile_preview_plan(&synth, srcs, strings) {
+    let plan = match compile_preview_plan(&synth, srcs, app_root, strings) {
         Ok(plan) => plan,
         Err(errs) => {
             for e in errs {
@@ -685,6 +687,7 @@ fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
 fn compile_preview_plan(
     synth: &File,
     srcs: &crate::sources::Sources,
+    app_root: &Path,
     strings: Option<Arc<Strings>>,
 ) -> Result<exact_plan::Plan, Vec<CompileError>> {
     let mut normalized = synth.clone();
@@ -705,7 +708,7 @@ fn compile_preview_plan(
         let (plan, _) = contract_lower::lower_all(
             &checked,
             &analyzed,
-            None,
+            Some(app_root),
             contract_lower::CaptureSites::None,
             contract_lower::Profile::Web,
             None,

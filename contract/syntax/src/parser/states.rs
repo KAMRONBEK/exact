@@ -42,8 +42,12 @@ impl Parser<'_> {
             return Err(SyntaxError {
                 id: "syntax-state",
                 message: format!(
-                    "`{state}` is not a state Contract has; a state part is one of {} (LLP 1121 D8)",
-                    STATES.iter().map(|s| format!("`:{s}`")).collect::<Vec<_>>().join(", ")
+                    "`{state}` is not a state Contract has; a state part is one of {}",
+                    STATES
+                        .iter()
+                        .map(|s| format!("`:{s}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 span,
             });
@@ -58,7 +62,9 @@ impl Parser<'_> {
         {
             return Err(SyntaxError {
                 id: "syntax-state",
-                message: format!("`{state}` stands alone: a state part names one state, never a combination (LLP 1121 D8)"),
+                message: format!(
+                    "`{state}` stands alone: a state part names one state, never a combination"
+                ),
                 span,
             });
         }
@@ -82,7 +88,7 @@ impl Parser<'_> {
             {
                 return p.err(
                     "syntax-state",
-                    format!("a block in `{state}`: a state part holds rows only, never another state or part (LLP 1121 D8)"),
+                    format!("a block in `{state}`: a state part holds rows only, never another state or part"),
                 );
             }
             if literal {

@@ -538,10 +538,9 @@ pub fn measure_leaf_cached(
     leaf_memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     let epoch = tree.epoch(node);
-    let hit = leaf_memos
-        .get(&node)
-        .filter(|m| m.epoch == epoch && m.env == env)
-        .and_then(|m| lookup_memo(m, Some(src), known, false));
+    let memo = leaf_memos.current(node, epoch, env);
+    let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
+    let hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
     let fits = |m: &LeafMetrics| !(m.overflows() && shows_overflow(src, tree, node));
     let measure = || {
         let mut m = src.measure(known).ok()?;
@@ -550,10 +549,10 @@ pub fn measure_leaf_cached(
         }
         let m = Some(m).filter(|m| m.cacheable(known[0]) && fits(m))?;
         let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
-        record_memo(leaf_memos.current(node, epoch, env), known, &m, inv);
+        record_memo(memo, known, &m, inv);
         Some(m)
     };
-    let m = hit.or_else(measure).filter(fits)?;
+    let m = hit.flatten().or_else(measure).filter(fits)?;
     Some((
         known[0].unwrap_or(m.contributions[0].min_content),
         known[0].unwrap_or(m.contributions[0].max_content),
@@ -617,6 +616,7 @@ struct LeafConstraints {
 }
 
 impl LeafConstraints {
+    #[inline(always)]
     fn new(
         style: &BoxStyle,
         space: &ConstraintSpace,

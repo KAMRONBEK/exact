@@ -782,7 +782,8 @@ impl Lowerer<'_> {
         // Merely spelling `auto` or a non-growing flex is not a bound.
         if !row
             && !attrs.iter().any(|a| match a.name.as_str() {
-                "height" | "max-height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
+                "height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
+                "max-height" => super::scroll_bounds::max_height_bounds(a),
                 "flex" => super::values::flex_bounds(&a.value),
                 _ => false,
             })
@@ -1075,7 +1076,11 @@ impl Lowerer<'_> {
                             return err("lower-collection-depth", "virtualized lists nest one level deep: this list is inside a virtualized list that is itself in a virtualized list's row", opt.span);
                         }
                         if let Some(reorder) = attrs.iter().find(|a| a.name == "reorderdrop") {
-                            return err("lower-collection-reorder", "reordering is not built for a virtualized list in another's row (LLP 1070 §4.7)", reorder.span);
+                            return err(
+                                "lower-collection-reorder",
+                                "reordering is not built for a virtualized list in another's row",
+                                reorder.span,
+                            );
                         }
                         // Resolve `class=` before checking axis and literal bounds so inline overrides win.
                         let expanded = match self.class_rows(attrs).ok().flatten() {

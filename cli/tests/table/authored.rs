@@ -119,13 +119,13 @@ fn hostless_tests_run_actions_on_an_ios_card() {
 }
 
 #[test]
-fn hostless_test_refuses_an_unsupported_native_style() {
+fn hostless_test_refuses_a_style_with_unknown_layout() {
     let files: Files = &[
         (
             "app.contract",
             br#"component App:
   view:
-    box filter="brightness(2)" width=40 height=40:
+    box order=1 width=40 height=40:
       text "Ready" testId="status"
 "#,
         ),
@@ -143,8 +143,8 @@ fn hostless_test_refuses_an_unsupported_native_style() {
         let (out, _) = run(line, files);
         assert!(out.exit_code != 0, "{line}: {out:?}");
         assert!(
-            out.findings.iter().any(|f| f.message.contains("filter")
-                || f.actual.as_deref().is_some_and(|a| a.contains("filter"))),
+            out.findings.iter().any(|f| f.message.contains("order")
+                || f.actual.as_deref().is_some_and(|a| a.contains("order"))),
             "{line}: {out:?}"
         );
     }

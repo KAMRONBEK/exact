@@ -48,7 +48,7 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
         match id {
             "status" => return err(
                 "lower-menu-status",
-                "`-exact-menu=\"status\"` stands alone because a status item takes the button's place (LLP 1133.025 D4)",
+                "`-exact-menu=\"status\"` stands alone because a status item takes the button's place",
                 attr.span,
             ),
             "dock" if !dock => dock = true,

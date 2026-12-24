@@ -29,17 +29,22 @@ pub(crate) type Input = (&'static str, Option<usize>);
 
 pub(crate) fn first_read(plan: &Plan, query_snapshot: bool) -> Option<Input> {
     *plan.facts.url_input[usize::from(query_snapshot)]
-        .get_or_init(|| first_read_in(plan, query_snapshot, false))
+        .get_or_init(|| first_read_in(plan, Analyzer::new(plan, query_snapshot), false))
 }
 
 /// Whether a row or region that this document can show reads its URL, query or fragment.
 pub(crate) fn in_view(plan: &Plan) -> bool {
-    needed(plan) && first_read_in(plan, false, true).is_some()
+    needed(plan) && first_read_in(plan, Analyzer::new(plan, false), true).is_some()
 }
 
-fn first_read_in(plan: &Plan, query_snapshot: bool, selected: bool) -> Option<Input> {
+/// Whether what this document can show depends on the part of its address that the markup lacks,
+/// be it through a parameter or through a value that a state starts with.
+pub(crate) fn opens(plan: &Plan) -> bool {
+    first_read_in(plan, Analyzer::opening(plan), true).is_some()
+}
+
+fn first_read_in(plan: &Plan, mut analyzer: Analyzer, selected: bool) -> Option<Input> {
     let shown = |parent, arm| !selected || crate::regions::included(plan, parent, arm);
-    let mut analyzer = Analyzer::new(plan, query_snapshot);
     for (site, node) in plan.nodes.iter().enumerate() {
         if !shown(node.parent, node.arm) {
             continue;
@@ -97,6 +102,7 @@ fn reject(input: &str, site: Option<usize>, map: &contract::SourceMap, app: &Pat
 enum AbsTy {
     Known(TypesId),
     OptKnown(TypesId),
+    ListOf(TypesId),
     NonEntry,
     Unknown,
 }
@@ -108,8 +114,10 @@ impl AbsTy {
     }
 
     fn element(self, plan: &Plan, kind: TypeKind) -> Option<TypesId> {
-        if let Self::OptKnown(ty) = self {
-            return (kind == TypeKind::Option).then_some(ty);
+        match self {
+            Self::OptKnown(ty) => return (kind == TypeKind::Option).then_some(ty),
+            Self::ListOf(ty) => return (kind == TypeKind::List).then_some(ty),
+            _ => {}
         }
         let row = plan.type_(self.known()?);
         row.elem.filter(|_| row.kind == kind)
@@ -124,8 +132,9 @@ fn join_ty(a: AbsTy, b: AbsTy) -> AbsTy {
     }
 }
 
-fn location(name: &str, query_snapshot: bool) -> Option<&'static str> {
+fn location(name: &str, query_snapshot: bool, opening: bool) -> Option<&'static str> {
     match name {
+        "params" if opening => Some("params"),
         "fragment" => Some("fragment"),
         "url" if !query_snapshot => Some("url"),
         _ => None,
@@ -137,6 +146,7 @@ struct Analyzer<'a, 'b> {
     unique_entry: Option<TypesId>,
     location_fields: BTreeSet<u16>,
     query_snapshot: bool,
+    opening: bool,
     pending: Vec<(Code, Option<ArmsId>)>,
     visited: BTreeSet<(u32, u32, Option<ArmsId>)>,
     frame_types: BTreeMap<RegionsId, AbsTy>,
@@ -144,6 +154,14 @@ struct Analyzer<'a, 'b> {
 
 impl<'a, 'b> Analyzer<'a, 'b> {
     fn new(plan: &'a Plan<'b>, query_snapshot: bool) -> Self {
+        Self::with(plan, query_snapshot, false)
+    }
+
+    fn opening(plan: &'a Plan<'b>) -> Self {
+        Self::with(plan, false, true)
+    }
+
+    fn with(plan: &'a Plan<'b>, query_snapshot: bool, opening: bool) -> Self {
         let mut entries = Vec::new();
         let mut location_fields = BTreeSet::new();
         for (id, ty) in plan.types.iter().enumerate() {
@@ -152,7 +170,7 @@ impl<'a, 'b> Analyzer<'a, 'b> {
             }
             entries.push(TypesId(id as u32));
             for (index, field) in ty.fields.iter().enumerate() {
-                if location(plan.str(plan.field(field).name), query_snapshot).is_some() {
+                if location(plan.str(plan.field(field).name), query_snapshot, opening).is_some() {
                     location_fields.insert(index as u16);
                 }
             }
@@ -163,6 +181,7 @@ impl<'a, 'b> Analyzer<'a, 'b> {
             unique_entry,
             location_fields,
             query_snapshot,
+            opening,
             pending: Vec::new(),
             visited: BTreeSet::new(),
             frame_types: BTreeMap::new(),
@@ -303,7 +322,14 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                             .map_or(AbsTy::Unknown, AbsTy::Known),
                     });
                 }
-                Opcode::LoadSlot => stack.push(AbsTy::Known(self.plan.slots[a0 as usize].ty)),
+                Opcode::LoadSlot => {
+                    let slot = &self.plan.slots[a0 as usize];
+                    let router = self.plan.router.is_some_and(|id| u64::from(id.0) == a0);
+                    if check_reads && self.opening && !router {
+                        self.pending.push((slot.init, None));
+                    }
+                    stack.push(AbsTy::Known(slot.ty));
+                }
                 Opcode::LoadDerive => {
                     let derive = &self.plan.derives[a0 as usize];
                     if check_reads {
@@ -331,9 +357,11 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                         && row.is_none_or(|ty| self.plan.str(ty.name) == "Entry")
                     {
                         if let Some(field) = field {
-                            if let Some(input) =
-                                location(self.plan.str(field.name), self.query_snapshot)
-                            {
+                            if let Some(input) = location(
+                                self.plan.str(field.name),
+                                self.query_snapshot,
+                                self.opening,
+                            ) {
                                 return Err(input);
                             }
                         } else if self.location_fields.contains(&index) {
@@ -379,11 +407,12 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                     let mut cb_locals = locals.clone();
                     cb_locals.push(item_ty);
                     cb_locals.push(AbsTy::NonEntry);
-                    self.analyze_range(insns, idx + 1, cb_end, &cb_locals, arm, check_reads)?;
+                    let item =
+                        self.analyze_range(insns, idx + 1, cb_end, &cb_locals, arm, check_reads)?;
                     stack.push(if ins.op == Opcode::Filter {
                         list_ty
                     } else {
-                        AbsTy::Unknown
+                        item.known().map_or(AbsTy::Unknown, AbsTy::ListOf)
                     });
                     next = cb_end;
                 }
@@ -414,6 +443,11 @@ impl<'a, 'b> Analyzer<'a, 'b> {
                         Stdlib::First | Stdlib::At => first
                             .element(self.plan, TypeKind::List)
                             .map_or(AbsTy::Unknown, AbsTy::OptKnown),
+                        Stdlib::Slice | Stdlib::Concat | Stdlib::SortBy
+                            if matches!(first, AbsTy::ListOf(_)) =>
+                        {
+                            first
+                        }
                         Stdlib::Slice | Stdlib::Concat | Stdlib::SortBy => first
                             .known()
                             .filter(|&ty| self.plan.type_(ty).kind == TypeKind::List)

@@ -20,9 +20,9 @@ struct MacWheelSample {
   }
 
   func payload(_ event: NSEvent, offset: NSPoint) -> String {
-    let mode = event.hasPreciseScrollingDeltas ? 0 : 1
+    let delta = event.macWheelPoints
     return
-      "\(offset.x),\(offset.y),\(-event.scrollingDeltaX),\(-event.scrollingDeltaY),\(mode),\(macMouseModifiers(event)),\(phase.rawValue),\(momentum ? 1 : 0)"
+      "\(offset.x),\(offset.y),\(delta.x),\(delta.y),0,\(macMouseModifiers(event)),\(phase.rawValue),\(momentum ? 1 : 0)"
   }
 }
 

@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry. Contract compiler IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler IDs too. Those IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -290,10 +290,10 @@ Repaired, by its machine-applicable fix:
 No diagnostic has that id. usage, error; emitted by cli.
 
 ```text
-`exact explain <id>` takes an id from the diagnostic table. `exact explain`
+`exact explain <id>` takes an id from the diagnostic table, and `exact explain`
 lists them. When the word is close to an id, the record suggests it.
-For examples of compiler ids in brackets, such as `[type-unknown-name]`,
-see contract/reference/DIAGNOSTICS.md.
+It also takes a compiler id a check finding shows in brackets, such as
+`exact explain type-unknown-name` for `[type-unknown-name]`.
 
 Failing input:
   $ exact explain cli.unknown-verbb
@@ -302,7 +302,7 @@ Its record:
   error[explain.unknown-id] usage: No diagnostic has that id
     no diagnostic has the id `cli.unknown-verbb`
     at        command:1:15 (bytes 14..31)
-    expected  an id from the diagnostic table
+    expected  a diagnostic id
     actual    `cli.unknown-verbb`
     lost      Nothing ran.
     fix       Did you mean `cli.unknown-verb`?: exact explain cli.unknown-verb [possibly wrong: read it first]
@@ -770,9 +770,9 @@ Contract compiler check reported an error. finding, error; emitted by cli.
 ```text
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes. Look up the compiler id in brackets,
-such as `[type-unknown-name]`, in contract/reference/DIAGNOSTICS.md for
-examples. Machine-applicable edits apply directly with
+and structured fixes. Explain the compiler id in brackets, such as
+`[type-unknown-name]`, with `exact explain type-unknown-name`.
+Machine-applicable edits apply directly with
 `exact check app.contract --json | exact fix -`.
 
 Failing input:
@@ -789,7 +789,7 @@ exact release ios
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
-    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
+    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event
     at        app.contract:6:18 (bytes 78..85)
     actual    [lower-unknown-attr]
     fix       Rename `onClick` to `press` [machine-applicable]
@@ -818,7 +818,8 @@ Contract compiler check reported a warning. finding, warning; emitted by cli.
 ```text
 `exact check` reported a non-fatal compiler warning that does not block a Plan
 unless `--strict` is set. The message preserves the compiler's
-warning id and authored range.
+warning id and authored range. Explain the warning id in brackets, such as
+`[lower-level-without-heading]`, with `exact explain lower-level-without-heading`.
 
 Failing input:
   --- app.contract
@@ -1730,9 +1731,12 @@ It has no machine-applicable fix: its fixes are steps to complete.
 The wait's condition did not hold within its bound. finding, error; emitted by session.
 
 ```text
-A wait is checked when it arrives and after each turn, with no polling. When
-its bound passes first, it is refused with the last value it saw. A handle
-wait names its last stage and elapsed stage time; the work keeps running.
+The session checks a condition when the wait arrives and after each turn.
+On a host opened with `exact open ios <url> --live`, it also polls while
+the wait is pending. A reading that finishes after the bound is too late,
+except that `--within 0` allows one reading however long it takes.
+A missed wait reports the last value seen. A missed handle wait reports
+the last stage and time spent in it. The work keeps running.
 
 Failing input:
   --- app.contract

@@ -157,7 +157,7 @@ pub fn refusal(name: &str) -> Option<String> {
     Some(match name {
         // `findIndex` is a composition over `.map` and `.indexOf`; `.find`, `.some`,
         // and `.every` are first-class list methods (`LLP 1218.000` D2).
-        "findIndex" => "`findIndex` is refused (LLP 1017.003): write `xs.map(x => …).indexOf(true)`, `-1` for none, or compute it in the data source and hand the view the result".into(),
+        "findIndex" => "`findIndex` is refused: write `xs.map(x => …).indexOf(true)`, `-1` for none, or compute it in the data source and hand the view the result".into(),
         // @ref LLP 1116.016 §5 — a comparator's result is left to each
         // engine when it is inconsistent; one key, stable, is the same everywhere.
         "sort" | "toSorted" => format!(
@@ -170,19 +170,19 @@ pub fn refusal(name: &str) -> Option<String> {
             "`{name}` is refused: a list the view holds reads last to first as `sortBy(xs, (x, i) => i, \"desc\")`, a step an item; a stored order is the data module's: order the list in the data source and name the order where the view reads it (`resource tasks = loadTasksByDueDate()`)"
         ),
         "reduce" | "reduceRight" => format!(
-            "`{name}` is refused (LLP 1017.003): a total is `sum(xs)`, or `sum(xs.map(x => …))` over a field; compute any other fold in the data source and hand the view the result"
+            "`{name}` is refused: a total is `sum(xs)`, or `sum(xs.map(x => …))` over a field; compute any other fold in the data source and hand the view the result"
         ),
         // `flat` joined the roster at depth 1 (2026-10-17); `flatMap` is it
         // after `map` when the callback returns a list, and `map` alone when
         // it returns one value, which `flatMap` keeps as it is.
-        "flatMap" => "`flatMap` is refused (LLP 1017.003): when the callback returns a list, write `xs.map(x => …).flat()`, which joins them; when it returns one value, `xs.map(x => …)` is the same list".into(),
+        "flatMap" => "`flatMap` is refused: when the callback returns a list, write `xs.map(x => …).flat()`, which joins them; when it returns one value, `xs.map(x => …)` is the same list".into(),
         "findLast" | "forEach" => format!(
-            "`{name}` is refused (LLP 1017.003: lists have `map`, `filter`, `join`, `concat`, `slice`, `includes` and `indexOf`); compute it in the data source and hand the view the result, as the crypto port keeps `lo` and `hi` beside its series"
+            "`{name}` is refused (lists have `map`, `filter`, `join`, `concat`, `slice`, `includes` and `indexOf`); compute it in the data source and hand the view the result, as the crypto port keeps `lo` and `hi` beside its series"
         ),
         // @ref LLP 1088 D7.4 — the web's string and list spellings an agent
         // reaches for first, each with what to write today.
         "push" | "append" | "unshift" => format!(
-            "a list is a value in Contract, not changed in place: `{name}` is `concat`, as in `xs = xs.concat([x])` (LLP 1088 §9.1); a router's is `push(nav, location)`"
+            "a list is a value in Contract, not changed in place: `{name}` is `concat`, as in `xs = xs.concat([x])`; a router's is `push(nav, location)`"
         ),
         // @ref LLP 1116.016 D5 — each edit means what the refused form did, or says what differs.
         "localeCompare" => "Contract has no locale order (it would differ by device): `a < b` compares by UTF-16 code unit, as TypeScript's `<` does; an order for people to read is the data source's".into(),
@@ -190,7 +190,7 @@ pub fn refusal(name: &str) -> Option<String> {
             "write `{name}(n)`: `Math.{name}(n)`, written as a function"
         ),
         // @ref LLP 1027.000 D1 — a draw is a pure function of a seed passed in.
-        "random" => "Contract has no ambient randomness (LLP 1027.000 D1): a draw comes from a seed passed to a pure function. For rolls in an expression, copy `roll(seed, k, n)` from docs/recipes/random-rolls.md: `1 + roll(time.seed, rolls, 6)` is a die, with `time` an `exactTime()` resource and `rolls` a counter in state; a deal or a shuffle is the data module's (docs/recipes/random-and-shuffle.md)".into(),
+        "random" => "Contract has no ambient randomness: a draw comes from a seed passed to a pure function. For rolls in an expression, copy `roll(seed, k, n)` from docs/recipes/random-rolls.md: `1 + roll(time.seed, rolls, 6)` is a die, with `time` an `exactTime()` resource and `rolls` a counter in state; a deal or a shuffle is the data module's (docs/recipes/random-and-shuffle.md)".into(),
         "String" => "write `x.toString()`, or a template, `` `${x}` ``".into(),
         "useState" | "useMemo" => format!(
             "Contract has no `{name}`. Use `state` for values an `action` updates and `derive` for computed values"
@@ -199,10 +199,10 @@ pub fn refusal(name: &str) -> Option<String> {
             "Contract has no `{name}`. For a side effect, write `task observe key=page:` and indent `change(reveal)` below it. `reveal` runs on activation and when `page` changes, without a delay. Pending changes coalesce into one run that reads the latest value. Use `derive` for computed values"
         ),
         "substring" | "substr" => format!(
-            "`{name}` is not in Contract: write `s.slice(start, end)`, the web's `String.prototype.slice` (LLP 1088 D2)"
+            "`{name}` is not in Contract: write `s.slice(start, end)`, the web's `String.prototype.slice`"
         ),
         "padStart" | "padEnd" => format!(
-            "`{name}` is not in Contract (LLP 1088 D2 defers it): pad in the data module, or align with CSS (`text-align`, a fixed `width`)"
+            "`{name}` is not in Contract: pad in the data module, or align with CSS (`text-align`, a fixed `width`)"
         ),
         "pow" | "sqrt" | "abs" => format!(
             "`{name}` is not in Contract: `x * x` is a square and `max(x, -x)` a magnitude; compute other maths in the data source and hand the view the result"
@@ -216,19 +216,19 @@ pub fn refusal(name: &str) -> Option<String> {
                 _ => "`parseFloat` reads `\"12px\"` as 12 and `\"\"` as `NaN`",
             };
             format!(
-                "write `parseNumber(s)` for `{name}`: `some(n)` for a decimal number in the text (`\" 12.5 \"`, `\"-3\"`, `\"1e3\"`), `none` for anything else (`\"\"`, `\"12px\"`, hex), so `match parseNumber(s) {{ case some(n) => n, case none => 0 }}` says what an unreadable field counts as; {differs} (LLP 1102 §3.1)"
+                "write `parseNumber(s)` for `{name}`: `some(n)` for a decimal number in the text (`\" 12.5 \"`, `\"-3\"`, `\"1e3\"`), `none` for anything else (`\"\"`, `\"12px\"`, hex), so `match parseNumber(s) {{ case some(n) => n, case none => 0 }}` says what an unreadable field counts as; {differs}"
             )
         }
         "len" | "count" | "size" => format!("`{name}` is not in Contract: write `x.length`, of text or of a list"),
         "min" | "max" => format!(
-            "write `{name}(a, b)` for two numbers; `Math.{name}(...xs)` over a list is refused (LLP 1017.003): compute it in the data source, as the crypto port keeps `lo` and `hi` beside its series"
+            "write `{name}(a, b)` for two numbers; `Math.{name}(...xs)` over a list is refused: compute it in the data source, as the crypto port keeps `lo` and `hi` beside its series"
         ),
         // The roster's substring search under the web's name since
         // 2026-09-28; a hint, not a second spelling: `contains` does not compile.
         "contains" => "write `s.includes(t)`, or `xs.includes(x)` for a list: the web's `String.prototype.includes` and `Array.prototype.includes`; `s.startsWith(t)` and `s.endsWith(t)` are the web's too".into(),
-        "toLocaleString" => "`toLocaleString` is not in Contract: `formatNumber(n, \"decimal\")` is `Intl.NumberFormat(\"en-US\")`'s grouped number (`1,234.5`), `formatNumber(n, \"currency\", \"USD\")` its money (`$1,481.47`) and `formatNumber(n, \"percent\")` its percent (`26%`); `formatDate` prints a date (LLP 1116 D8)".into(),
+        "toLocaleString" => "`toLocaleString` is not in Contract: `formatNumber(n, \"decimal\")` is `Intl.NumberFormat(\"en-US\")`'s grouped number (`1,234.5`), `formatNumber(n, \"currency\", \"USD\")` its money (`$1,481.47`) and `formatNumber(n, \"percent\")` its percent (`26%`); `formatDate` prints a date".into(),
         "toPrecision" | "toExponential" => format!(
-            "`{name}` is not in Contract: `x.toFixed(digits)` is the web's fixed-decimal format (`(2.5).toFixed(1)` is `\"2.5\"`), `formatDecimal(cents, 2)` prints a count of cents exactly, and `formatNumber(n, \"compact\")` prints a count as `1.2K` (LLP 1102 §3.2)"
+            "`{name}` is not in Contract: `x.toFixed(digits)` is the web's fixed-decimal format (`(2.5).toFixed(1)` is `\"2.5\"`), `formatDecimal(cents, 2)` prints a count of cents exactly, and `formatNumber(n, \"compact\")` prints a count as `1.2K`"
         ),
         _ => return None,
     })

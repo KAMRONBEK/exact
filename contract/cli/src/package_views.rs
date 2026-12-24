@@ -434,3 +434,175 @@ pub(crate) fn local(
     }
     Ok(exported)
 }
+
+/// Check every component, but link layers only for placements reachable
+/// from the entry or a route. Both arms of a live condition can appear.
+pub(crate) fn map_layers(file: &contract_syntax::File, tag: &str) -> bool {
+    use contract_syntax::Node;
+    let mut views: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .map(|c| (c.name.as_str(), &c.view))
+        .collect();
+    let mut nodes = Vec::new();
+    if let Some(root) = file.components.first() {
+        nodes.extend(&root.view);
+    }
+    if let Some(routes) = &file.routes {
+        for (name, _) in routes.components() {
+            nodes.extend(views.remove(name).into_iter().flatten());
+        }
+    }
+    while let Some(node) = nodes.pop() {
+        match node {
+            Node::Use { name, .. } => {
+                nodes.extend(views.remove(name.as_str()).into_iter().flatten())
+            }
+            Node::When {
+                cond: Expr::Bool(test, _),
+                then,
+                otherwise,
+                ..
+            } => {
+                nodes.extend(if *test { then } else { otherwise });
+                continue;
+            }
+            Node::Element {
+                tag: name,
+                attrs,
+                children,
+                ..
+            } if name == tag => {
+                let live = |n: &Node| match n {
+                    Node::When { cond, .. } => !matches!(cond, Expr::Bool(false, _)),
+                    _ => true,
+                };
+                if children.iter().any(live)
+                    || attrs
+                        .iter()
+                        .any(|a| matches!(a.name.as_str(), "markers" | "polygons" | "polylines"))
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        nodes.extend(node.children());
+    }
+    false
+}
+
+/// A map is one native leaf. Bind its children to the provider's scoped record
+/// names before type checking, so no child owns a layout box or a native view.
+pub(crate) fn map_children(
+    view: &PackageView,
+    nodes: &mut [contract_syntax::Node],
+) -> Result<(), crate::CompileError> {
+    use contract_syntax::Node;
+    for node in nodes {
+        let (parent, children) = match node {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } if *tag == view.tag => (attrs, children),
+            _ => {
+                for branch in node.child_lists_mut() {
+                    map_children(view, branch)?;
+                }
+                continue;
+            }
+        };
+        if children.is_empty() {
+            continue;
+        }
+        let mut lists = BTreeMap::<&str, Vec<Expr>>::new();
+        for child in std::mem::take(children) {
+            let span = child.span();
+            let invalid = || {
+                crate::sources::name_error("contract-view-prop",
+                "Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.".into(), span)
+            };
+            let (child, guard) = match child {
+                Node::When {
+                    cond,
+                    mut then,
+                    otherwise,
+                    ..
+                } if then.len() == 1 && otherwise.is_empty() => (then.pop().unwrap(), Some(cond)),
+                n => (n, None),
+            };
+            let Node::Element {
+                tag,
+                positional,
+                attrs,
+                children,
+                span,
+                ..
+            } = child
+            else {
+                return Err(invalid());
+            };
+            if !positional.is_empty() || !children.is_empty() {
+                return Err(invalid());
+            }
+            let prop = match tag.as_str() {
+                "map-polyline" => "polylines",
+                "map-polygon" => "polygons",
+                "map-marker" => "markers",
+                _ => return Err(invalid()),
+            };
+            let record = view
+                .declared
+                .props
+                .get(prop)
+                .and_then(|s| s.strip_prefix("option<")?.strip_suffix("[]>"))
+                .ok_or_else(invalid)?;
+            let fields = attrs
+                .into_iter()
+                .map(|a| Expr::NamedArg(a.name, Box::new(a.value), a.span))
+                .collect();
+            let item = Expr::Call(record.into(), fields, span);
+            let chunks = lists.entry(prop).or_default();
+            if let Some(cond) = guard {
+                chunks.push(Expr::Ternary(
+                    Box::new(cond),
+                    Box::new(Expr::List(vec![item], span)),
+                    Box::new(Expr::List(vec![], span)),
+                    span,
+                ));
+            } else if let Some(Expr::List(items, _)) = chunks.last_mut() {
+                items.push(item);
+            } else {
+                chunks.push(Expr::List(vec![item], span));
+            }
+        }
+        for (name, mut chunks) in lists {
+            let span = chunks[0].span();
+            if parent.iter().any(|a| a.name == name) {
+                return Err(crate::sources::name_error(
+                    "contract-view-prop",
+                    format!("Give map either `{name}` or the corresponding children."),
+                    span,
+                ));
+            }
+            let value = if chunks.len() == 1 {
+                chunks.pop().unwrap()
+            } else {
+                Expr::Call(
+                    contract_types::BUILTIN_FLAT.into(),
+                    vec![Expr::List(chunks, span)],
+                    span,
+                )
+            };
+            parent.push(Attr {
+                name: name.into(),
+                span,
+                value,
+                written: true,
+            });
+        }
+    }
+    Ok(())
+}

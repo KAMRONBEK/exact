@@ -89,6 +89,9 @@ struct WorkspaceRulesTests {
     precondition(MacDrop.inserting("x", into: draft, at: 2) == nil)
     precondition(MacDrop.inserting("x", into: draft, at: -1) == nil)
     precondition(MacDrop.inserting("x", into: draft, at: NSNotFound) == nil)
+    // Measured in an NSTextField with usesSingleLineMode: each break scalar becomes one space.
+    let breaks = "a\r\nb\u{2028}c\rd\u{0B}e\u{0C}f\u{85}g\u{2029}h\ti"
+    precondition(MacDrop.singleLine(breaks) == "a  b c d e f g h\ti")
 
     var deliveries = 0
     for editable in [true, false] {

@@ -1,4 +1,5 @@
 use exact_layout::*;
+use std::rc::Rc;
 fn u(v: i32) -> LayoutUnit {
     LayoutUnit::from_raw(v)
 }
@@ -165,7 +166,7 @@ fn all_fragment_fields_survive_canonical_serialization() {
         children: placed(3) => placed(4),
         lines: Some(lines[0]) => Some(lines[1]),
         overflow: rect(1) => rect(2),
-        scroll: Some(Box::new(ScrollGeometry { port: rect(1), overflow: rect(2) })) => Some(Box::new(ScrollGeometry { port: rect(2), overflow: rect(3) })),
+        scroll: Some(Rc::new(ScrollGeometry { port: rect(1), overflow: rect(2) })) => Some(Rc::new(ScrollGeometry { port: rect(2), overflow: rect(3) })),
         baselines: Baselines{first: Some(u(1)), last: None} => Baselines{first: None, last: Some(u(1))},
         padding: sides(1) => sides(2),
         border: sides(1) => sides(2),

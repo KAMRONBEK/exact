@@ -61,9 +61,10 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
             sink.push(TypeError::new(
                 "type-persist-child",
                 format!(
-                    "only the root's state may say `persist`: `{child}` is a child, whose state \
-                     lives as long as each of its instances. Keep the setting in `{root}` as \
-                     `state {name} = … persist` and pass it to `{child}` as a prop",
+                    "only root state can use `persist`. Move `state {name} = … persist` to \
+                     `{root}` and pass it as a prop. To share edits, pair a value prop and \
+                     its setter in `{child}` with `bind shown = setShown` and call \
+                     `{child}(bind={name})`",
                     child = child.name,
                     name = p.name,
                 ),

@@ -52,7 +52,7 @@ pub(crate) fn lint_at(
                     continue;
                 }
                 let unbounded = matches!(s.height, Dimension::Auto)
-                    && matches!(s.max_height, Dimension::Auto)
+                    && matches!(s.max_height, Dimension::Auto | Dimension::Intrinsic(_))
                     && s.flex_grow == 0.0;
                 if !unbounded {
                     continue;

@@ -36,21 +36,34 @@ extension NavigationChecks {
         return await waitUntil { ready(page) && (button("Pick")?.window != nil) == open }
       }
       let root = host.window?.rootViewController
-      press("Expand")
-      guard await waitUntil({ ready(root?.presentedViewController) && host.window == nil }),
-        let full = root?.presentedViewController
-      else { return check(false, "full-screen route did not detach the root") }
-      press("Choose")
-      guard await waitUntil({ ready(full.presentedViewController) || shows("Picker refused") }),
-        let picker = full.presentedViewController, let done = control("Done", in: picker.view)
-      else { return check(false, "missing full-screen picker, refused=\(shows("Picker refused"))") }
-      done.sendActions(for: .touchUpInside)
-      guard
-        await waitUntil({ ready(full) && full.presentedViewController == nil && shows("96 px") })
-      else { return check(false, "full-screen route lost the result") }
-      press("Return")
-      guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
-        return check(false, "full-screen route did not close")
+      for (opener, label, reply) in [
+        ("Expand", "Done", "96 px"), ("Expand bar", "Cancel", "cancelled"),
+        ("Open pane", "Done", "96 px"),
+      ] {
+        press(opener)
+        guard
+          await waitUntil({
+            ready(root?.presentedViewController) && (opener == "Open pane" || host.window == nil)
+          }), let page = root?.presentedViewController
+        else { return check(false, "\(opener): page did not cover the root") }
+        // The native bar covers the header whose button it draws.
+        let top = (page as? UINavigationController)?.topViewController
+        if let action = top?.navigationItem.rightBarButtonItem?.primaryAction {
+          action.performWithSender(nil, target: nil)
+        } else {
+          press("Choose")
+        }
+        guard await waitUntil({ ready(page.presentedViewController) || shows("Picker refused") }),
+          let picker = page.presentedViewController, let answer = control(label, in: picker.view)
+        else { return check(false, "\(opener): no picker, refused=\(shows("Picker refused"))") }
+        answer.sendActions(for: .touchUpInside)
+        guard
+          await waitUntil({ ready(page) && page.presentedViewController == nil && shows(reply) })
+        else { return check(false, "\(opener): page lost the reply") }
+        press("Return")
+        guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
+          return check(false, "\(opener): page did not close")
+        }
       }
       guard await toggleBanner("Banner", on: root, open: true) else {
         return check(false, "missing banner")

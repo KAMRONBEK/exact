@@ -528,7 +528,7 @@ fn check_component_purity<'a>(
         return Err(assert_err(
             "assert-component-impure",
             format!(
-                "component `{}` declares {reason} and is not pure for compile-time `assert`: test stateful/networked flows in `app.test.contract` instead (`P16`)",
+                "component `{}` declares {reason} and is not pure for compile-time `assert`: test stateful/networked flows in `app.test.contract` instead",
                 comp.name
             ),
             span,
@@ -571,7 +571,7 @@ fn check_component_purity<'a>(
             return Err(assert_err(
                 "assert-component-impure",
                 format!(
-                    "component `{}` reads `routes` (`{rslot}`) and is not pure for compile-time `assert`: test routed flows in `app.test.contract` instead (`P16`)",
+                    "component `{}` reads `routes` (`{rslot}`) and is not pure for compile-time `assert`: test routed flows in `app.test.contract` instead",
                     comp.name
                 ),
                 span,

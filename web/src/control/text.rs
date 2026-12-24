@@ -55,6 +55,29 @@ impl Hooks {
         )
     }
 
+    /// The guards of a writer whose fields have parts being typed: on a repair, and on a value
+    /// published from outside the field's own event.
+    pub(super) fn typing(&self) -> [&'static str; 2] {
+        if self.typed_keys {
+            [
+                "if(controlTyping(n))return;",
+                "if(n._reading===undefined)n._keys=false;",
+            ]
+        } else {
+            [""; 2]
+        }
+    }
+
+    pub(super) fn typed_script(&self) -> String {
+        optional(self.typed_keys, || {
+            crate::events::compact_script(include_str!("typed-keys.js"))
+        })
+    }
+
+    pub(super) fn watch_keys(&self) -> &'static str {
+        pick(self.typed_keys, "controlKeys(n);")
+    }
+
     pub(super) fn single_line(&self) -> bool {
         !self.ordinary && self.text_rows && !self.other_rows && !self.managed_textarea
     }
@@ -110,6 +133,7 @@ impl Hooks {
         let closed = self.closed();
         let open = closed.map_or_else(String::new, |closed| format!("!n.matches('{closed}')"));
         let mut runtime = self.text_writer_script()?;
+        runtime.push_str(&self.typed_script());
         runtime.push_str(&compact_parts(
             include_str!("text.js"),
             &[
@@ -127,6 +151,11 @@ impl Hooks {
                 ),
                 ("write", self.write_value()),
                 ("guard", guard),
+                ("typing", pick(self.typed_keys, "&&!controlTyping(n)")),
+                ("outside", self.typing()[1]),
+                ("reading", pick(self.typed_keys, "n._reading=true;")),
+                ("read", pick(self.typed_keys, "n._reading=undefined;")),
+                ("keys", self.watch_keys()),
                 ("hold", hold),
                 ("work", visits),
                 ("plain", plain),

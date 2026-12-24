@@ -21,11 +21,10 @@ final class MapInstance: ExactMaps_Map {
   override func update(_ props: Props) throws {
     let center = props.center
     guard (-90...90).contains(center.latitude), (-180...180).contains(center.longitude) else {
-      throw ModuleCallError.invalidArgument(
-        field: "center", detail: "Use degrees within latitude ±90 and longitude ±180.")
+      return try surface.reject("center", "Use degrees within latitude ±90 and longitude ±180.")
     }
     guard props.zoom.isFinite else {
-      throw ModuleCallError.invalidArgument(field: "zoom", detail: "Use a finite zoom.")
+      return try surface.reject("zoom", "Use a finite zoom.")
     }
     let bottom = props.cameraPaddingBottom ?? 0
     guard bottom.isFinite, bottom >= 0 else {
@@ -33,7 +32,7 @@ final class MapInstance: ExactMaps_Map {
         field: "cameraPaddingBottom", detail: "Use a nonnegative distance in CSS pixels.")
     }
     surface.owner = self
-    surface.request(center, zoom: clampedZoom(props.zoom), bottom: bottom)
+    try surface.apply(props)
   }
 
   override func destroy() {
@@ -45,28 +44,43 @@ final class MapInstance: ExactMaps_Map {
   }
 }
 
-private final class MapSurface: ExactNativeView, MKMapViewDelegate {
+class MapCamera: ExactNativeView, MKMapViewDelegate {
   weak var owner: MapInstance?
   let map = MKMapView(frame: .zero)
   private var requested: (MapCenter, Double)?
   private var last: MapRegion?
-  private var left: [(region: MapRegion, at: TimeInterval)] = []
+  private var echoes: [(region: MapRegion, at: TimeInterval)] = []
   private var pending = false
   private var padding: CGFloat = 0
   private var viewport = CGRect.zero
   private var appliedPadding: CGFloat = 0
 
-  func request(_ center: MapCenter, zoom: Double, bottom: CGFloat) {
+  func reject(_ field: String, _ detail: String) throws {
+    guard requested != nil else {
+      throw ModuleCallError.invalidArgument(field: field, detail: detail)
+    }
+    try owner?.emitUnavailable(detail)
+  }
+
+  func apply(_ props: MapInstance.Props) throws {
+    let zoom = clampedZoom(props.zoom)
+    let center = props.center
+    let bottom = props.cameraPaddingBottom ?? 0
     if requested?.0 != center || requested?.1 != zoom {
-      let now = ProcessInfo.processInfo.systemUptime
-      left.removeAll { now - $0.at > 1 }
       let current = last?.center == center && last?.zoom == zoom
-      let echo = current || left.contains { $0.region.center == center && $0.region.zoom == zoom }
-      // New padding may carry the displayed region back with it. A camera-only
-      // return to that region cancels a move waiting for a visible viewport.
-      if !pending || !echo || (current && padding == bottom) {
+      // A padding change may carry the displayed region while a new camera waits for layout.
+      if !(pending && current && padding != bottom) {
         requested = (center, zoom)
-        pending = !echo
+        let now = ProcessInfo.processInfo.systemUptime
+        if let echo = echoes.firstIndex(where: {
+          now - $0.at < 1 && $0.region.center == center && $0.region.zoom == zoom
+        }) {
+          echoes.removeFirst(echo + 1)
+          pending = false
+        } else {
+          echoes.removeAll()
+          pending = !current
+        }
       }
     } else if padding == bottom {
       return
@@ -150,14 +164,14 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     map.setVisibleMapRect(rect, animated: false)
     pending = false
     // A resize can change the bounds without a camera delegate callback.
-    reportRegion()
+    reportRegion(gesture: false)
   }
 
   func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-    if !pending { reportRegion() }
+    if !pending { reportRegion(gesture: true) }
   }
 
-  private func reportRegion() {
+  private func reportRegion(gesture: Bool) {
     guard let owner,
       let region = MapRegion.visible(
         center: map.centerCoordinate, rect: map.visibleMapRect, size: viewport.size),
@@ -165,7 +179,11 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     else { return }
     do {
       try owner.emitOnregionchange(region)
-      if let last { left.append((last, ProcessInfo.processInfo.systemUptime)) }
+      if gesture && (requested?.0 != region.center || requested?.1 != region.zoom) {
+        let now = ProcessInfo.processInfo.systemUptime
+        echoes.removeAll { now - $0.at >= 1 }
+        echoes.append((region, now))
+      }
       last = region
     } catch {
       NSLog("Cannot encode map region: %@", String(describing: error))

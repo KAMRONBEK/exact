@@ -94,7 +94,6 @@ pub(super) fn resolve_flex_child_container(
         child_prev,
         budget,
         depth,
-        prev.is_none() && !cold.answers_generally(),
     );
     (cold.prev_holds_taken, cold.prev_of_this_run) = outer;
     let id = id?;
@@ -425,7 +424,6 @@ impl<'a> FlexPatch<'a, '_> {
                 Some(old),
                 budget,
                 self.depth,
-                false,
             )?;
             (id, self.serial.map_or(0, |_| cold.last_serial()))
         };
@@ -973,10 +971,9 @@ pub(super) fn solve_child_container(
     child_prev: Option<FragmentId>,
     budget: &mut Budget,
     depth: u8,
-    validated: bool,
 ) -> Option<FragmentId> {
     let held = cold.hold_general(child_space.fixed[0].is_none());
-    let general = cold.answers_generally() && !cold.general_held;
+    let general = cold.asks_generally();
     let solved = 'cold: {
         if depth == 0 {
             break 'cold None;
@@ -995,7 +992,6 @@ pub(super) fn solve_child_container(
                 cold,
                 budget,
                 depth - 1,
-                validated,
             );
             cold.prev = saved;
             if res.is_none() {
@@ -1033,29 +1029,15 @@ pub(super) fn solve_child_container(
     if solved.is_some() || !general {
         return solved;
     }
-    answer_container_generally((child, info), child_space, ctx, cold, budget, depth)
-}
-
-#[inline(never)]
-fn answer_container_generally(
-    (child, info): (NodeKey, &NodeInfo<'_>),
-    space: &ConstraintSpace,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-) -> Option<FragmentId> {
-    let s = info.style;
     // A grid repeats rows up to a percentage limit, which counts as none in its base size.
-    if space.fixed[1].is_none() && s.grid_container.auto_repeat[1].is_some() {
+    let s = info.style;
+    if child_space.fixed[1].is_none() && s.grid_container.auto_repeat[1].is_some() {
         let calc = ctx.tree.calc_table();
         if s.min_size[1].reads_basis(calc) || s.max_size[1].reads_basis(calc) {
             return None;
         }
     }
-    let kind = QuestionKind::Layout(*space);
-    match cold.answer_generally(child, s.display.child_solver(), kind, depth, budget)? {
-        FrameAnswer::Layout(id) => Some(id),
-        FrameAnswer::Intrinsic(_) => None,
-    }
+    let used = cold.depth() - depth;
+    let answer = cold.or_general((child, info), child_space, None, used, budget)?;
+    Some(answer.0)
 }

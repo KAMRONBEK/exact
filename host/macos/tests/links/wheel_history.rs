@@ -22,6 +22,8 @@ fn only_appkit_links_wheel_and_history_input() {
     let config = MacosAppConfig::defaults_for("Wheel");
     for source in [
         APP.to_owned(),
+        APP.replace("scroll wheel=turn height=100:", "column wheel=turn:"),
+        include_str!("../wheel/app.contract").to_owned(),
         APP.replace(" historyswipe=swipe", ""),
         APP.replace(" wheel=turn", ""),
     ] {
@@ -32,6 +34,8 @@ fn only_appkit_links_wheel_and_history_input() {
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("wheelInput.route("));
+        assert_eq!(swift.contains("final class MacLineWheel"), selected.scroll);
+        assert!(swift.contains("var macWheelPoints:"));
         assert_eq!(
             swift.contains("var wheelNode: UInt32?")
                 && swift.contains("currentEvent?.type == .scrollWheel"),
@@ -48,7 +52,7 @@ fn only_appkit_links_wheel_and_history_input() {
     .unwrap();
     let (_, swift) = emit_links(&select_for_plan(&hello, &config, true));
     assert!(!swift.contains("trackSwipeEvent(") && !swift.contains("wheelInput.route("));
-    assert!(!swift.contains("wheelNode"));
+    assert!(!swift.contains("wheelNode") && !swift.contains("macWheelPoints"));
     assert!(!include_str!("../../swift/Text.swift").contains("wheelNode"));
 }
 
@@ -88,6 +92,7 @@ fn native_wheel_ownership_and_history_tracking_are_session_local() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
     let input = [
+        include_str!("../../swift/WheelDelta.swift"),
         include_str!("../../swift/Wheel.swift"),
         include_str!("../../swift/HistorySwipe.swift"),
     ]

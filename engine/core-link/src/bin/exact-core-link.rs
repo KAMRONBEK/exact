@@ -2,11 +2,76 @@ use exact_core_plan::vocab::{NodeType, PropId, StyleId};
 use exact_core_plan::{native_tables, BindingKey};
 use std::{env, fs, process};
 
+/// The questions about a plan, sorted, one a line.
+const QUERIES: &[&str] = &[
+    "--has-accent-color",
+    "--has-app-sources",
+    "--has-backdrop-blur",
+    "--has-box-shadows",
+    "--has-bundle-version",
+    "--has-caret-color",
+    "--has-catalogs",
+    "--has-clipboard-writer=<app.json>",
+    "--has-clock",
+    "--has-color-scheme",
+    "--has-colour-roles",
+    "--has-composition-end",
+    "--has-date-picker",
+    "--has-dialogs",
+    "--has-field-commands",
+    "--has-field-sizing",
+    "--has-font-typography",
+    "--has-fonts",
+    "--has-gradients",
+    "--has-haptic-commands",
+    "--has-hit-slop",
+    "--has-hrefs",
+    "--has-image-events",
+    "--has-image-sizes",
+    "--has-images",
+    "--has-inline-controls",
+    "--has-invokers",
+    "--has-layout-motion",
+    "--has-link-role",
+    "--has-list-placement",
+    "--has-list-reveals",
+    "--has-markdown",
+    "--has-page",
+    "--has-pan",
+    "--has-paragraphs",
+    "--has-popovers",
+    "--has-press-detail",
+    "--has-progress",
+    "--has-reduced-motion",
+    "--has-root-settings",
+    "--has-rounded-clips",
+    "--has-route-sheets",
+    "--has-routes",
+    "--has-scene-overflow",
+    "--has-scroll-snap",
+    "--has-select",
+    "--has-set-scheme",
+    "--has-sizing-titles",
+    "--has-status-bar-style",
+    "--has-text-box",
+    "--has-text-decoration",
+    "--has-tier2",
+    "--has-transforms",
+    "--has-vectors",
+    "--has-video",
+    "--has-video-controls",
+    "--has-wakelock",
+    "--has-wall-clock",
+    "--material-sp",
+    "--tier2-text",
+];
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-pan --has-tier2 --has-clock --has-wall-clock --has-catalogs --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-hit-slop --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-press-detail --has-clipboard-writer=<app.json> --has-hrefs --has-link-role --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-sizing-titles --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands --has-composition-end --has-set-scheme"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: {}",
+            QUERIES.join(" ")
         );
         process::exit(2);
     }

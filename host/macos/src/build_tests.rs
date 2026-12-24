@@ -776,10 +776,8 @@ fn page_zoom_template_provides_the_command_and_popover_transform() {
             swift.contains(include_str!("../swift/PageZoom.swift")),
             enabled
         );
-        assert_eq!(
-            swift.contains(include_str!("../swift/PagePopovers.swift")),
-            enabled
-        );
+        // An app with fields links the view around a popover's content without zoom too.
+        assert!(swift.contains(include_str!("../swift/PagePopovers.swift")));
         host.page_zoom = false;
     }
 }

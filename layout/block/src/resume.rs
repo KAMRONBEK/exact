@@ -116,11 +116,17 @@ pub(crate) fn child_placed_ok(
     inner_w: U,
     left: U,
 ) -> bool {
+    f.out_of_flow.is_empty()
+        && f.provisional.is_none()
+        && f.exclusions_out.is_none()
+        && child_fits(&ChildSummary::new(f, cs), m, x, inner_w, left)
+}
+
+/// `child_placed_ok` for a child that the fast path has answered.
+#[inline]
+pub(crate) fn child_fits(f: &ChildSummary, m: LayoutSides, x: U, inner_w: U, left: U) -> bool {
     if f.self_collapsing
-        || !f.out_of_flow.is_empty()
-        || f.provisional.is_some()
         || f.proof == HeightProof::Unproved
-        || f.exclusions_out.is_some()
         || m.top < Z
         || m.bottom < Z
         // A descendant's negative margin moves the box, or ends the content inside it.
@@ -129,7 +135,7 @@ pub(crate) fn child_placed_ok(
     {
         return false;
     }
-    let r = f.overflow_for_parent(cs);
+    let r = f.overflow;
     r.y >= Z
         && i64::from(r.y.raw()) + i64::from(r.height.raw()) <= i64::from(f.size.height.raw())
         && i64::from(x.raw()) + i64::from(r.x.raw()) >= i64::from(left.raw())

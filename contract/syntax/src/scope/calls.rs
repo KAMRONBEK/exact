@@ -1,7 +1,7 @@
 //! Call resolution during module scoping and after all declarations are merged.
 
 use super::{walk, Kind, Rewriter, Scope, R, STATUS_CALLS};
-use crate::{CollectionOp, Expr, FieldDefault, File, Span};
+use crate::{parser::SyntaxError, CollectionOp, Expr, FieldDefault, File, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A call spelling a shape name builds it unless a file function takes that
@@ -9,6 +9,36 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Named fields disambiguate a constructor even beside a local of that name.
 pub fn record_call(args: &[Expr], file_fn: bool, bound: impl FnOnce() -> bool) -> bool {
     !file_fn && (!args.is_empty() || !bound())
+}
+
+/// Mark free file data reads for backends without a file-level namespace.
+/// Leave constant initializers in file scope and call heads as written.
+pub fn qualify_data(file: &mut File) -> Result<(), SyntaxError> {
+    if file.data_decls().is_empty() {
+        return Ok(());
+    }
+    let scope = Scope::default();
+    let mut r = Rewriter::new(&scope, None);
+    let data = file.data_decls().iter().map(|d| d.name.clone()).collect();
+    r.data = Some(&data);
+    for f in &mut file.fns {
+        let mark = r.bind(f.params.iter().map(|p| p.name.clone()));
+        r.expr(&mut f.body)?;
+        r.unbind(mark);
+    }
+    for (i, c) in file.components.iter_mut().enumerate() {
+        let mark = r.locals.len();
+        if let Some(router) = file
+            .routes
+            .as_ref()
+            .filter(|router| data.contains(&router.slot) && router.visible_in(&c.name, i == 0))
+        {
+            r.bind([router.slot.clone()]);
+        }
+        r.component(c, true, None, "")?;
+        r.unbind(mark);
+    }
+    Ok(())
 }
 
 #[derive(Default)]

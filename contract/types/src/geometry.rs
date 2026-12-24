@@ -51,7 +51,7 @@ pub(super) fn check_call(
         return err(
             "type-geometry-outside-action",
             format!(
-                "`{}` reads layout, which only an action may do: a derive, a view or a `fn` that read it would feed layout back into the tree it lays out (LLP 1051.000 D2, LLP 1039 D5)",
+                "`{}` reads layout, which only an action may do: a derive, a view or a `fn` that read it would feed layout back into the tree it lays out",
                 f.name()
             ),
             span,
@@ -61,7 +61,7 @@ pub(super) fn check_call(
         if let Some(arg) = args.first().filter(|a| !matches!(a, Expr::Str(..))) {
             return err(
                 "type-measure-literal-id",
-                "`measure`'s id is written as a string literal: the runner answers it before the action runs (LLP 1051.000 D2)",
+                "`measure`'s id is written as a string literal: the runner answers it before the action runs",
                 arg.span(),
             );
         }
@@ -71,7 +71,7 @@ pub(super) fn check_call(
             if !data_selector(selector) {
                 return err(
                     "type-data-selector",
-                    "`querySelectorAll` accepts only `[data-word~=\"value\"]` (LLP 1075.003 §9.1)",
+                    "`querySelectorAll` accepts only `[data-word~=\"value\"]`",
                     *at,
                 );
             }

@@ -141,7 +141,6 @@ impl BoxStyle {
             && self.writing == Writing::default()
             && self.aspect_ratio.is_none()
             && self.block.is_none()
-            && !self.margin.contains(&LengthValue::Auto)
             && (0..2).all(|axis| !self.uses_stretch(axis) && !self.uses_intrinsic_keyword(axis))
     }
 

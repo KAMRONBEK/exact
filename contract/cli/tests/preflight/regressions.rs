@@ -130,7 +130,7 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
         "preview.contract",
         "component Preview\n  view\n    text \"Preview\"\n",
     );
-    app.write("app.ts", "import { readText } from '@exact/clipboard';\n");
+    app.write("app.ts", "import { writeHtml } from '@exact/clipboard';\n");
     let mut manifest = json!({"app": {"id": "example.preview", "name": "Preview"},
         "packages": ["@exact/clipboard"]});
     app.manifest(&manifest);
@@ -140,10 +140,10 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
         errors
             .iter()
             .any(|error| error["code"] == "manifest-grant-missing"
-                && error["name"] == "clipboard.read"),
+                && error["name"] == "clipboard.write"),
         "{errors:?}"
     );
-    manifest["grants"] = json!(["clipboard.read"]);
+    manifest["grants"] = json!(["clipboard.write"]);
     app.manifest(&manifest);
     let admitted = contract::compile_path_for_build(
         &app.0.join("preview.contract"),
@@ -155,7 +155,7 @@ fn alternate_build_entry_admits_its_sibling_data_module() {
     assert!(plan
         .modules
         .iter()
-        .any(|row| plan.str(row.declared) == "readText"));
+        .any(|row| plan.str(row.declared) == "writeHtml"));
 }
 
 #[test]
@@ -552,7 +552,7 @@ fn a_linked_entry_admits_the_publishers_data_module() {
         "component App\n  view\n    text \"Ready\"\n",
     );
     std::os::unix::fs::symlink("ui/main.contract", app.0.join("app.contract")).unwrap();
-    app.write("app.ts", "import { readText } from '@exact/clipboard';\n");
+    app.write("app.ts", "import { writeHtml } from '@exact/clipboard';\n");
     let mut manifest =
         json!({"app":{"id":"example.link","name":"Link"}, "packages":["@exact/clipboard"]});
     app.manifest(&manifest);
@@ -561,11 +561,11 @@ fn a_linked_entry_admits_the_publishers_data_module() {
         assert!(
             errors
                 .iter()
-                .any(|e| e["code"] == "manifest-grant-missing" && e["name"] == "clipboard.read"),
+                .any(|e| e["code"] == "manifest-grant-missing" && e["name"] == "clipboard.write"),
             "{errors:?}"
         );
     }
-    manifest["grants"] = json!(["clipboard.read"]);
+    manifest["grants"] = json!(["clipboard.write"]);
     app.manifest(&manifest);
     let compiled = contract::compile_path_for_build(
         &app.0.join("app.contract"),
@@ -577,7 +577,7 @@ fn a_linked_entry_admits_the_publishers_data_module() {
     assert!(plan
         .modules
         .iter()
-        .any(|row| plan.str(row.declared) == "readText"));
+        .any(|row| plan.str(row.declared) == "writeHtml"));
 }
 
 #[cfg(unix)]

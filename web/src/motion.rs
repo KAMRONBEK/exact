@@ -2,7 +2,7 @@
 //! Only pages with a two-factor scale exit need the exit presenter.
 use crate::plan::Plan;
 use exact_kernel_style::{PropId, StyleId};
-use exact_plan::{BindingKind, EventKind};
+use exact_plan::EventKind;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -92,7 +92,7 @@ pub(crate) fn check(
 
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
-    pub(crate) enabled: bool,
+    pan: bool,
     pub(crate) exits: BTreeMap<usize, String>,
     exit_fields: bool,
     pub(crate) exit_names: std::collections::BTreeSet<String>,
@@ -112,24 +112,64 @@ impl Motion {
         crate::events::compact_script(&crate::routes::select_template(&script, "modes", modes))
     }
 
-    pub(crate) fn detect(plan: &exact_plan::Plan) -> Self {
-        let handles = |event| plan.handlers.iter().any(|h| h.event == event);
-        let has_event = plan.handlers.iter().any(|h| is_motion_event(h.event));
-        let has_prop = plan.bindings.iter().any(|b| {
-            b.kind == BindingKind::Prop
-                && (matches!(b.id, x if x == PropId::ReorderFor as u16 || x == PropId::ReorderGroup as u16)
-                    || crate::events::dataset_mentions(plan, &b, "exact-gesture"))
-        });
-        let wasm = has_event || has_prop;
-        Self {
-            enabled: wasm || handles(EventKind::Pan) || handles(EventKind::Panrelease),
-            wasm,
-            reorder: handles(EventKind::Reorderdrop),
-            tap_position: plan.uses_tap_positions(),
-            photo_geometry: handles(EventKind::Transformgeometry),
-            photo_release: handles(EventKind::Transformrelease),
-            ..Self::default()
+    fn admit(plan: &Plan, census: &mut crate::census::Census) -> Self {
+        use crate::{diagnostic, plan::bindings, regions};
+        use exact_core_plan::{presentation::has_gesture, BindingKey};
+        use EventKind as E;
+
+        let mut motion = Self::default();
+        for node in plan.nodes.iter().filter(|n| regions::emitted_node(plan, n)) {
+            let gesture = has_gesture(plan, &node);
+            motion.wasm |= gesture
+                || bindings(plan, &node)
+                    .any(|b| b.is_prop(PropId::ReorderFor) || b.is_prop(PropId::ReorderGroup));
+            for id in node.handlers.iter() {
+                let handler = plan.handler(id);
+                let event = handler.event;
+                let mut refuse = |what: &str, fix: &str| {
+                    let site = format!("handler:{}", id.0);
+                    let refusal = diagnostic::refusal(diagnostic::STATIC, what, fix);
+                    census.record_refusal(site.clone(), refusal.actual(site));
+                };
+                let mut need = |clause: &str| {
+                    let name = event.name();
+                    let what =
+                        format!("The web needs a gesture on this element to deliver `{name}`.");
+                    let fix = format!("Add gesture=\"{clause}\" here or remove the handler");
+                    refuse(&what, &fix);
+                };
+                match event {
+                    E::Dblclick if !gesture => need("tap(taps=2)"),
+                    E::Longpress if !gesture => need("long-press"),
+                    E::Swipeleft if !gesture => need("swipe(left)"),
+                    E::Swiperight if !gesture => need("swipe(right)"),
+                    E::Detentrelease if !gesture => need("detents(translate, 0, 200)"),
+                    E::Dblclick if !motion.tap_position => {
+                        motion.tap_position = plan.takes_tap_position(&handler);
+                    }
+                    E::Pan | E::Panrelease => motion.pan = true,
+                    E::Reorderdrop => motion.reorder = true,
+                    E::Transformrelease => motion.photo_release = true,
+                    E::Transformgeometry => {
+                        motion.photo_geometry = true;
+                        if !bindings(plan, &node).any(|b| b.is_prop(PropId::TransformDragFor)) {
+                            refuse(
+                                "Only a transform drag handle sends `transformgeometry` on the web.",
+                                "Set `transformDragFor` to the moving ancestor’s id and omit `gesture` on the handle",
+                            );
+                        } else if gesture {
+                            refuse(
+                                "A `gesture` on a `transformDragFor` handle blocks `transformrelease` on the web.",
+                                "Remove `gesture` from the handle",
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
+        motion.wasm |= motion.reorder || motion.photo_geometry || motion.photo_release;
+        motion
     }
 
     pub(crate) fn init(
@@ -139,65 +179,47 @@ impl Motion {
         assets: &mut BTreeMap<String, Vec<u8>>,
         inputs: &mut BTreeMap<String, Vec<u8>>,
     ) -> Result<(), String> {
-        plan.facts.motion = Self::detect(plan);
-        census.motion = plan.facts.motion.clone();
-        let motion = &plan.facts.motion;
-        if !motion.wasm {
-            return Ok(());
-        }
-        use sha2::Digest;
-        let wasm = locate_motion_wasm(app, motion)?;
-        inputs.insert("\0motion.wasm".into(), sha2::Sha256::digest(&wasm).to_vec());
-        let module = crate::routes::select_template(
-            &crate::control_emission::disabled_guard(
+        let mut motion = Self::admit(plan, census);
+        if motion.wasm && census.refusals.is_empty() {
+            use sha2::Digest;
+            let wasm = locate_motion_wasm(app, &motion)?;
+            inputs.insert("\0motion.wasm".into(), sha2::Sha256::digest(&wasm).to_vec());
+            let sections = motion.reorder && exact_core_plan::lists::uses_section_reorder(plan);
+            let tiles = motion.reorder && contract::has_mounted_reorder(plan);
+            let mut module = crate::control_emission::disabled_guard(
                 include_str!("motion-runtime.js"),
                 !plan.disabled_fieldsets().is_empty(),
-            ),
-            "photo",
-            motion.photo_geometry,
-        );
-        let sections = motion.reorder && exact_core_plan::lists::uses_section_reorder(plan);
-        let mut module = crate::routes::select_template(&module, "sections", sections);
-        if sections {
-            let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
-            module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+            );
+            for (choice, selected) in [
+                ("photo", motion.photo_geometry),
+                ("sections", sections),
+                ("tap", motion.tap_position),
+                ("tiles", tiles),
+                ("order", motion.reorder),
+                ("release", motion.photo_release),
+            ] {
+                module = crate::routes::select_template(&module, choice, selected).into();
+            }
+            let digest = |bytes: &[u8]| crate::modules::digest([("", bytes)]);
+            let engine = format!("motion.{}.wasm", digest(&wasm));
+            let mut module = module.replace("URL('motion.wasm'", &format!("URL('{engine}'"));
+            if sections {
+                let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
+                module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+            }
+            let module = module.into_bytes();
+            assets.insert(engine, wasm);
+            motion.module = format!("exact-motion.{}.mjs", digest(&module));
+            assets.insert(motion.module.clone(), module);
         }
-        let module = crate::routes::select_template(&module, "tap", motion.tap_position);
-        let tiles = motion.reorder && contract::has_mounted_reorder(plan);
-        let module = crate::routes::select_template(&module, "tiles", tiles);
-        let module = crate::routes::select_template(&module, "order", motion.reorder);
-        let module = crate::routes::select_template(&module, "release", motion.photo_release);
-        let engine = format!("motion.{}.wasm", crate::modules::digest([("", &*wasm)]));
-        let module = module.replace("URL('motion.wasm'", &format!("URL('{engine}'"));
-        let module = module.into_bytes();
-        assets.insert(engine, wasm);
-        let address = format!(
-            "exact-motion.{}.mjs",
-            crate::modules::digest([("", &*module)])
-        );
-        assets.insert(address.clone(), module);
-        plan.facts.motion.module = address.clone();
-        census.motion.module = address;
+        plan.facts.motion = motion.clone();
+        census.motion = motion;
         Ok(())
     }
 
     pub(crate) fn enabled(&self) -> bool {
-        self.enabled
+        self.wasm || self.pan
     }
-}
-
-pub(crate) fn is_motion_event(kind: EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::Detentrelease
-            | EventKind::Swiperight
-            | EventKind::Swipeleft
-            | EventKind::Transformrelease
-            | EventKind::Transformgeometry
-            | EventKind::Dblclick
-            | EventKind::Longpress
-            | EventKind::Reorderdrop
-    )
 }
 
 pub(crate) const WASM_FIX: &str = "Pin a release that includes the web-motion part, or set EXACT_WEB_MOTION_WASM to a compatible prebuilt exact_web_motion.wasm. In a checkout, install the wasm32-unknown-unknown Rust target and rebuild.";
@@ -205,60 +227,47 @@ pub(crate) const WASM_FIX: &str = "Pin a release that includes the web-motion pa
 fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("Cannot read motion.wasm from {}: {error}", path.display()))?;
-    wasmparser::Validator::new()
+    use wasmparser::{types::EntityType, Validator};
+    let types = Validator::new()
         .validate_all(&bytes)
         .map_err(|error| format!("Invalid motion.wasm at {}: {error}", path.display()))?;
-    use wasmparser::{ExternalKind, Parser, Payload};
-    let mut required = BTreeMap::from([
-        ("memory", ExternalKind::Memory),
-        ("m_in", ExternalKind::Func),
-        ("m_out", ExternalKind::Func),
-        ("m_lower", ExternalKind::Func),
-        ("m_set_still", ExternalKind::Func),
-        ("m_scratch", ExternalKind::Func),
-        ("m_gp_translate_target", ExternalKind::Func),
-        ("m_gp_register_dsl", ExternalKind::Func),
-        ("m_gp_pointer", ExternalKind::Func),
-    ]);
-    if motion.tap_position {
-        required.insert("m_gp_tap_positions", ExternalKind::Func);
-    }
-    if motion.reorder {
-        for name in [
-            "m_order_reset",
-            "m_order_list",
-            "m_order_row",
-            "m_order_sample",
-            "m_order_scroll",
-        ] {
-            required.insert(name, ExternalKind::Func);
-        }
-    }
-    if motion.photo_geometry {
-        required.insert("m_gp_register_photo_drag", ExternalKind::Func);
-        required.insert("m_gp_cancel_pointer", ExternalKind::Func);
-    }
-    for section in Parser::new(0).parse_all(&bytes) {
-        if let Payload::ExportSection(exports) = section.map_err(|error| error.to_string())? {
-            for export in exports {
-                let export = export.map_err(|error| error.to_string())?;
-                if !motion.tap_position && export.name == "m_gp_tap_positions" {
-                    return Err(format!(
-                        "{} includes tap positions. Use the default motion module for this app.",
-                        path.display()
-                    ));
-                }
-                if required.get(export.name) == Some(&export.kind) {
-                    required.remove(export.name);
-                }
-            }
-        }
-    }
-    if let Some((name, _)) = required.first_key_value() {
+    let exports = BTreeMap::from_iter(types.as_ref().core_exports().into_iter().flatten());
+    if !motion.tap_position && exports.contains_key("m_gp_tap_positions") {
         return Err(format!(
-            "{} is missing the motion runtime export {name}",
+            "{} includes tap positions. Use the default motion module for this app.",
             path.display()
         ));
+    }
+    for (name, needed) in [
+        ("memory", true),
+        ("m_in", true),
+        ("m_out", true),
+        ("m_lower", true),
+        ("m_set_still", true),
+        ("m_scratch", true),
+        ("m_gp_translate_target", true),
+        ("m_gp_register_dsl", true),
+        ("m_gp_pointer", true),
+        ("m_gp_tap_positions", motion.tap_position),
+        ("m_order_reset", motion.reorder),
+        ("m_order_list", motion.reorder),
+        ("m_order_row", motion.reorder),
+        ("m_order_sample", motion.reorder),
+        ("m_order_scroll", motion.reorder),
+        ("m_gp_register_photo_drag", motion.photo_geometry),
+        ("m_gp_cancel_pointer", motion.photo_geometry),
+    ] {
+        let found = match exports.get(name) {
+            Some(EntityType::Memory(_)) => name == "memory",
+            Some(EntityType::Func(_)) => name != "memory",
+            _ => false,
+        };
+        if needed && !found {
+            return Err(format!(
+                "{} is missing the motion runtime export {name}",
+                path.display()
+            ));
+        }
     }
     Ok(bytes)
 }
@@ -324,17 +333,15 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
-    let target = std::path::absolute(target)
+    let mut target = std::path::absolute(target)
         .map_err(|error| format!("Cannot locate the motion.wasm target directory: {error}"))?;
     let wasm = "wasm32-unknown-unknown/release/exact_web_motion.wasm";
     if !root.join("web/motion/Cargo.toml").is_file() {
         return read_module(&target.join(wasm), motion);
     }
-    let target = if motion.tap_position {
-        target.join("tap-position")
-    } else {
-        target
-    };
+    if motion.tap_position {
+        target.push("tap-position");
+    }
     let (target, mut cargo) =
         motion_build(root, &target).map_err(|e| format!("Cannot read motion sources: {e}"))?;
     if motion.tap_position {

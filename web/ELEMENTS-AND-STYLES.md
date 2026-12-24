@@ -80,6 +80,8 @@ A field with `submit` can have any `id`. If the id is a name that the page’s s
 
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
 
+A date, time or number that is only partly typed reaches `input` as `""`, so an action can ignore it. A date or time field keeps what the person types and shows your state’s value when they press Enter or leave the field. This lets an action correct a value, such as an end before its start, without interrupting the typing. A number field does the same for an empty or equal value, such as `-` or `1.0`, and shows a different number at once.
+
 To fill a compact cell with a native color well, set `appearance="none" padding=0 border-width=0` on the color input, give it the cell’s width and height, and set `border-width=0` inside its `::color-swatch` block.
 
 A native range input has three parts you can style.

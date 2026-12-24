@@ -126,6 +126,15 @@ pub struct Baselines {
     pub last: Option<LayoutUnit>,
 }
 impl Baselines {
+    /// Inside a box `block` high.
+    pub(crate) fn clamped(self, block: LayoutUnit) -> Self {
+        let clamp = |baseline: LayoutUnit| baseline.clamp(LayoutUnit::ZERO, block);
+        Self {
+            first: self.first.map(clamp),
+            last: self.last.map(clamp),
+        }
+    }
+
     /// A missing last baseline falls back to the first line.
     pub fn for_alignment(self, last: bool) -> Option<LayoutUnit> {
         if last {

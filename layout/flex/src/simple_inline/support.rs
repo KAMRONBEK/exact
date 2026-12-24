@@ -11,33 +11,13 @@ use exact_layout::*;
 
 pub(super) const MAX_INLINE_ITEMS: usize = 16;
 pub(super) const MAX_VEC_INLINE_ITEMS: usize = 16_384;
-pub(super) const MAX_NESTED_CHECK_ITEMS: usize = 256;
-pub(super) const SIMPLE_FLEX_SLOT: u8 = 3;
-/// Whether the box's own children pass, though not all below them do: enough where each
-/// child is checked in its turn, which an earlier layout of the box brings about.
-const SIMPLE_CHILDREN_SLOT: u8 = 8;
-const FLEX_SLOTS: [u8; 2] = [SIMPLE_FLEX_SLOT, SIMPLE_CHILDREN_SLOT];
+/// Whether the box's own children pass `child_is_simple`.
+const SIMPLE_CHILDREN_SLOT: u8 = 3;
 /// Whether the box reads its height once that is given, and the same where it keeps it.
 pub(super) const READS_HEIGHT: [u8; 2] = [4, 5];
-const MAX_CACHED_FLEX_HEIGHT: u8 = 28;
-/// The mark of a box that passes with `height` levels of boxes below it.
-const fn mark(height: u8) -> u8 {
-    if height <= MAX_CACHED_FLEX_HEIGHT {
-        SIMPLE_FLEX_SLOT
-    } else {
-        SIMPLE_CHILDREN_SLOT
-    }
-}
 pub(super) const ALLOW_BLOCK: u8 = 1 << 0;
 pub(super) const ALLOW_GRID: u8 = 1 << 1;
 pub(super) const ALLOW_LEAF: u8 = 1 << 2;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SubtreeCheck {
-    Yes(u8),
-    No,
-    TooDeep,
-}
 
 /// Compact optional non-negative `LayoutUnit` (4 bytes instead of 8).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -567,17 +547,6 @@ impl<'a> PrebuiltGuard<'a> {
         }
         id
     }
-    /// The box declines: keeps its solved children for the solver that answers it.
-    #[cold]
-    pub(super) fn keep(&mut self, tree: &dyn LayoutTree, cold: &mut ColdContext<'_>) {
-        if self.held == 0 || !cold.answers_generally() {
-            return;
-        }
-        for &id in self.ids.iter().flatten() {
-            let node = self.arena.with(id, |f| f.node);
-            cold.keep_layout(node, tree.style(node).display.child_solver(), id);
-        }
-    }
 }
 
 impl Drop for PrebuiltGuard<'_> {
@@ -765,7 +734,8 @@ fn read_stands(
 ) -> bool {
     let node = it.node;
     let s = ctx.tree.style(node);
-    if axis == 1 && !(it.holds_taken_answer() && cold.answers_generally()) {
+    let general = it.holds_taken_answer() && cold.answers_generally();
+    if axis == 1 && !general {
         let grid = s.display.child_solver() == Solver::Grid;
         // An edit does not tell a general answer it finds again from the cold solvers' own,
         // which hold no column that breaks and no grid that reads its height.
@@ -776,7 +746,7 @@ fn read_stands(
     if axis == 0 {
         // An edit takes answers from earlier runs, which need no proof without a column that
         // its given width can break or fit.
-        !cold.answers_generally() && !holds_wrapping_column(ctx.tree, ctx.arena, node)
+        !general && !holds_wrapping_column(ctx.tree, ctx.arena, node)
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
         (m.a == 1 && !m.c_definite[1] && wraps_as_column(s))
@@ -868,24 +838,7 @@ fn nested_child_unsolvable(
         && !(cs.display == Display::Block && block_has_only_abs_children(tree, kids))
 }
 
-/// Whether a check goes into a child, and with which earlier layout of it. An unchanged
-/// child's layout is proof enough: where it is not, the general solver lays out the rest.
 #[inline]
-fn look_into(
-    arena: &FragmentArena,
-    prev: Option<FragmentId>,
-    index: usize,
-    ch: NodeKey,
-    cinfo: &NodeInfo<'_>,
-) -> Option<Option<FragmentId>> {
-    match prev.and_then(|prev| arena.prev_child_at(prev, index, ch)) {
-        Some((_, epoch)) if epoch == cinfo.epoch => None,
-        before => Some(before.map(|(id, _)| id)),
-    }
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
 fn child_is_simple(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -893,10 +846,8 @@ fn child_is_simple(
     a: usize,
     ch: NodeKey,
     cinfo: &NodeInfo<'_>,
-    depth: u8,
     allowed: u8,
-    look: Option<Option<FragmentId>>,
-) -> SubtreeCheck {
+) -> bool {
     let cs = cinfo.style;
     let has_kids = !cinfo.children.is_empty();
     let is_grid = matches!(cs.display, Display::Grid | Display::GridLanes);
@@ -924,7 +875,7 @@ fn child_is_simple(
             AlignItems::Baseline | AlignItems::LastBaseline
         )
     {
-        return SubtreeCheck::No;
+        return false;
     }
     if has_kids {
         let abs_ratio_ok = a == 1
@@ -952,22 +903,10 @@ fn child_is_simple(
                 && !(cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
         {
-            return SubtreeCheck::No;
-        }
-        if depth == 0 {
-            return SubtreeCheck::TooDeep;
+            return false;
         }
         match cs.display {
-            Display::Flex => {
-                let Some(prev) = look else {
-                    // Not looked into, so no box above has the first of the two marks.
-                    return SubtreeCheck::Yes(u8::MAX);
-                };
-                match can_simple_flex_subtree(tree, arena, ch, depth - 1, allowed, prev) {
-                    SubtreeCheck::Yes(h) => SubtreeCheck::Yes(h.saturating_add(1)),
-                    other => other,
-                }
-            }
+            Display::Flex => true,
             Display::Block | Display::Grid | Display::GridLanes => {
                 let solver_ok = if cs.display == Display::Block {
                     (allowed & ALLOW_BLOCK) != 0
@@ -975,10 +914,10 @@ fn child_is_simple(
                     (allowed & ALLOW_GRID) != 0
                 };
                 if !solver_ok {
-                    return SubtreeCheck::No;
+                    return false;
                 }
                 let known_min = !cs.automatic_content_minimum(0);
-                if a == 1
+                a == 1
                     || cs.size[0] != LengthValue::Auto
                     || cs.flex_basis != LengthValue::Auto
                     || (cs.flex_grow >= 1. && cs.flex_shrink >= 1. && known_min)
@@ -989,13 +928,8 @@ fn child_is_simple(
                         && ((cs.flex_grow == 0.
                             && crate::item::natural_width_item(tree, arena, ch, cs))
                             || block_has_only_abs_children(tree, cinfo.children)))
-                {
-                    SubtreeCheck::Yes(1)
-                } else {
-                    SubtreeCheck::No
-                }
             }
-            _ => SubtreeCheck::No,
+            _ => false,
         }
     } else {
         simple_childless_box(tree, ch, cinfo, allowed)
@@ -1007,14 +941,14 @@ pub(super) fn simple_childless_box(
     node: NodeKey,
     info: &NodeInfo<'_>,
     allowed: u8,
-) -> SubtreeCheck {
+) -> bool {
     let style = info.style;
     // A scroll container with no child, or a text leaf that clips its overflow, has its
     // padding box as its scrollport unless a scrollbar gutter takes room.
     if !style.has_no_gutter() {
-        return SubtreeCheck::No;
+        return false;
     }
-    let simple = if info.has_leaf {
+    if info.has_leaf {
         allowed & ALLOW_LEAF != 0
             && style.aspect_ratio.is_none()
             && tree.text_style(node).properties.is_none()
@@ -1023,89 +957,7 @@ pub(super) fn simple_childless_box(
         allowed & ALLOW_GRID != 0
     } else {
         !matches!(style.display, Display::Block | Display::Inline) || allowed & ALLOW_BLOCK != 0
-    };
-    if simple {
-        SubtreeCheck::Yes(0)
-    } else {
-        SubtreeCheck::No
     }
-}
-
-/// Read-only eligibility check for nested child flex containers, memoized per tree
-/// generation in `FragmentArena::natural_flag` so ineligible subtrees fail in O(1).
-/// `prev` is the container's earlier layout.
-pub(super) fn can_simple_flex_subtree(
-    tree: &dyn LayoutTree,
-    arena: &FragmentArena,
-    node: NodeKey,
-    depth: u8,
-    allowed: u8,
-    prev: Option<FragmentId>,
-) -> SubtreeCheck {
-    let gen = tree.natural_gen();
-    let deny = || {
-        if let Some(g) = gen {
-            arena.set_natural_flag(node, g, SIMPLE_FLEX_SLOT, false);
-        }
-    };
-    if let Some(g) = gen {
-        match arena.natural_flag_pair(node, g, FLEX_SLOTS) {
-            [Some(false), _] => return SubtreeCheck::No,
-            [_, Some(_)] if prev.is_some() => return SubtreeCheck::Yes(u8::MAX),
-            [Some(true), _] if depth >= MAX_CACHED_FLEX_HEIGHT => {
-                return SubtreeCheck::Yes(MAX_CACHED_FLEX_HEIGHT);
-            }
-            _ => {}
-        }
-    }
-    let info = tree.node_info(node);
-    let s = info.style;
-    let kids = info.children;
-    if !root_container_is_simple(&info)
-        || (s.aspect_ratio.is_some() && !block_has_only_abs_children(tree, kids))
-        || kids.is_empty()
-        || kids.len() > MAX_NESTED_CHECK_ITEMS
-    {
-        deny();
-        return SubtreeCheck::No;
-    }
-    let a = usize::from(s.flex_direction.is_column());
-    let mut has_items = false;
-    let mut max_h = 0u8;
-    let mut index = 0;
-    for &ch in kids {
-        let cinfo = tree.node_info(ch);
-        let cs = cinfo.style;
-        if cs.display == Display::None {
-            continue;
-        }
-        let check = if cs.position != Position::Absolute {
-            let look = look_into(arena, prev, index, ch, &cinfo);
-            index += 1;
-            child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed, look)
-        } else if s.position == Position::Static {
-            SubtreeCheck::No
-        } else {
-            abs_child_is_simple(tree, ch, &cinfo, depth, allowed)
-        };
-        match check {
-            SubtreeCheck::Yes(h) => max_h = max_h.max(h),
-            SubtreeCheck::No => {
-                deny();
-                return SubtreeCheck::No;
-            }
-            SubtreeCheck::TooDeep => return SubtreeCheck::TooDeep,
-        }
-        has_items = true;
-    }
-    if !has_items {
-        deny();
-        return SubtreeCheck::No;
-    }
-    if let Some(g) = gen {
-        arena.set_natural_flag(node, g, mark(max_h), true);
-    }
-    SubtreeCheck::Yes(max_h)
 }
 
 /// An item's max-content border-box width, read without a layout and held to its bounds.
@@ -1138,10 +990,13 @@ pub(super) fn item_max_content_width(
     simple_content_width(node, env, true, ctx, cold, budget, depth)
 }
 
-pub(super) use crate::intrinsic::{cold_child_intrinsic, simple_content_width};
+pub(super) use crate::intrinsic::simple_content_width;
 
-#[inline]
+/// Whether the fast path can lay out each child of `node`, and what the solve reads of them.
+/// `again`: later runs of this tree are likely, so the answer is kept. In a first layout that
+/// costs more than most checks.
 #[allow(clippy::too_many_arguments)]
+#[inline]
 pub(super) fn validate_flex_children(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -1149,42 +1004,19 @@ pub(super) fn validate_flex_children(
     s: &BoxStyle,
     a: usize,
     kids: &[NodeKey],
-    prev: Option<FragmentId>,
-    depth: u8,
     allowed: u8,
-    mut validated: bool,
-    shallow: bool,
+    again: bool,
 ) -> Option<(Option<NodeKey>, usize, usize, bool, bool)> {
-    let nat_gen = tree.natural_gen();
-    let cache_root =
-        !shallow && !validated && kids.len() <= MAX_NESTED_CHECK_ITEMS && s.aspect_ratio.is_none();
-    let deny = || {
-        if let Some(g) = nat_gen.filter(|_| cache_root) {
-            arena.set_natural_flag(node, g, SIMPLE_FLEX_SLOT, false);
+    let gen = tree.natural_gen().filter(|_| again);
+    let known = gen.and_then(|gen| arena.natural_flag(node, gen, SIMPLE_CHILDREN_SLOT));
+    let keep = |simple| {
+        if let Some(gen) = gen.filter(|_| known.is_none()) {
+            arena.set_natural_flag(node, gen, SIMPLE_CHILDREN_SLOT, simple);
         }
     };
-    if let Some(g) = nat_gen.filter(|_| cache_root) {
-        let [whole, levels] = arena.natural_flag_pair(node, g, FLEX_SLOTS);
-        let children = prev.is_some() && levels.is_some();
-        let whole = if children { Some(true) } else { whole };
-        if whole == Some(false) {
-            return None;
-        }
-        validated = whole.is_some() && depth > MAX_CACHED_FLEX_HEIGHT;
-        // Looks again, with no mark and no earlier layout to rely on.
-        debug_assert!(
-            !validated || {
-                let marks = FragmentArena::default();
-                validate_flex_children(
-                    tree, &marks, node, s, a, kids, None, depth, allowed, false, children,
-                )
-                .is_some()
-            },
-            "a wrong mark"
-        );
+    if known == Some(false) {
+        return None;
     }
-    // The levels below.
-    let mut height = (cache_root && !validated).then_some(0);
     let mut sole_flex = None;
     let mut flex_count = 0u8;
     let mut visible_kids = 0usize;
@@ -1197,54 +1029,32 @@ pub(super) fn validate_flex_children(
         if cs.display == Display::None {
             continue;
         }
-        if cs.position == Position::Absolute {
-            if s.position == Position::Static {
-                deny();
-                return None;
+        let absolute = cs.position == Position::Absolute;
+        let simple = || {
+            if absolute {
+                s.position != Position::Static && abs_child_is_simple(tree, ch, &cinfo, allowed)
+            } else {
+                s.aspect_ratio.is_none() && child_is_simple(tree, arena, s, a, ch, &cinfo, allowed)
             }
-            if !validated {
-                let depth = depth.max(u8::from(shallow));
-                match abs_child_is_simple(tree, ch, &cinfo, depth, allowed) {
-                    SubtreeCheck::Yes(h) => height = height.map(|max| h.max(max)),
-                    SubtreeCheck::No => {
-                        deny();
-                        return None;
-                    }
-                    SubtreeCheck::TooDeep => return None,
-                }
-            }
+        };
+        debug_assert!(known.is_none() || simple(), "a wrong mark");
+        if known.is_none() && !simple() {
+            keep(false);
+            return None;
+        }
+        if absolute {
             abs_count += 1;
             continue;
         }
-        // A clean previous child can skip recursive validation above us.
-        if s.aspect_ratio.is_some() || validated && cinfo.needs_general_sizing() {
-            return None;
-        }
-        let inflow_idx = visible_kids;
         visible_kids += 1;
         has_container |= !cinfo.children.is_empty();
         any_explicit_flex_basis |= cs.flex_basis != LengthValue::Auto;
-        if !validated {
-            let look = look_into(arena, prev, inflow_idx, ch, &cinfo).filter(|_| !shallow);
-            // A container too deep for the cold path is answered by the general solver.
-            let depth = depth.max(u8::from(shallow));
-            match child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed, look) {
-                SubtreeCheck::Yes(h) => height = height.map(|max| h.max(max)),
-                SubtreeCheck::No => {
-                    deny();
-                    return None;
-                }
-                SubtreeCheck::TooDeep => return None,
-            }
-        }
         if cs.flex_grow > 0. || cs.flex_shrink > 0. {
             flex_count = flex_count.saturating_add(1);
             sole_flex = (flex_count == 1).then_some(ch);
         }
     }
-    if let (Some(g), Some(h)) = (nat_gen, height) {
-        arena.set_natural_flag(node, g, mark(h), true);
-    }
+    keep(true);
     Some((
         sole_flex,
         visible_kids,

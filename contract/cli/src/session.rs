@@ -172,6 +172,7 @@ impl CompileSession {
         let mut cx = CompileCx {
             contract_overlays: self.contract_overlays.clone(),
             design_overlay: self.design_overlay.clone(),
+            design_app: None,
             policy: self
                 .workspace_policy
                 .as_ref()

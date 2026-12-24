@@ -384,7 +384,6 @@ reason = "An item's grow factor is tested against zero to decide what the parent
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"
 reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
-"exact_intrinsic_inline" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"

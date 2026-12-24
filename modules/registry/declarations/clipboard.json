@@ -4,6 +4,7 @@
   "name": "@exact/clipboard",
   "operations": [
     {
+      "activation": true,
       "answers": "ClipboardText",
       "grants": [
         {

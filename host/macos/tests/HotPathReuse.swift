@@ -468,3 +468,5 @@ final class ReferenceDrawShadowView: NSView {
   compactMacDict(&dict, floor: 0)
   precondition(dict.capacity == 0)
 }
+
+func addMacEditorKeepers(_ set: inout Set<UInt32>, _ revision: Revision) {}

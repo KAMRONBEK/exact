@@ -331,6 +331,26 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
     assert!(seen.borrow().len() > before_empty);
     assert_eq!(seen.borrow().last().map(String::as_str), Some(""));
 
+    // A definite width still depends on the text when its minimum is intrinsic.
+    session
+        .turn(|turn| {
+            turn.set_text(text_id, "short")?;
+            turn.set_style_value(
+                text_id,
+                StylePropId::MIN_WIDTH,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
+            )
+        })
+        .unwrap();
+    assert_eq!(session.layout_output(text_id).unwrap().rect.width, 80 * 64);
+    session
+        .turn(|turn| turn.set_text(text_id, "long label"))
+        .unwrap();
+    assert_eq!(session.layout_output(text_id).unwrap().rect.width, 100 * 64);
+    session
+        .turn(|turn| turn.set_style_value(text_id, StylePropId::MIN_WIDTH, None))
+        .unwrap();
+
     // Parent switching to baseline alignment invalidates a stale fixed-text child.
     session.turn(|turn| turn.set_text(text_id, "400")).unwrap();
     let before_fixed = seen.borrow().len();

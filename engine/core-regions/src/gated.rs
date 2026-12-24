@@ -1,8 +1,8 @@
 //! Ordinary and panel renders share the same forest walk. Only the panel
 //! link supplies a gate that can defer children until selection (LLP 1190 C4).
 use super::{
-    address, address_tag, only_site, push_decimal, single_node, Enclosing, Forest, Hook, Link,
-    Occurrence, Rendered, ScopePath, Sole, SoleSite,
+    address, address_tag, push_decimal, single_node, Enclosing, Forest, Hook, Link, Occurrence,
+    Rendered, ScopePath, Sole, SoleSite,
 };
 use crate::{Item, Run};
 use alloc::borrow::Cow;
@@ -192,28 +192,6 @@ pub fn occurrence<G: Gate>(
         reads,
         bytes: run.budget.0 + keyed.bytes,
     })
-}
-
-/// An arm with a single root can pass its span through a condition or
-/// component to the container that owns the next collection.
-fn forwards_children(forest: &Forest, p: &Plan, arm: ArmsId) -> bool {
-    match only_site(&forest.tree, Group::Arm(arm.0)) {
-        Some(Site::Branch(i)) => p.regions[i as usize].kind == RegionKind::When,
-        Some(Site::Use(_)) => true,
-        Some(Site::Node(id)) => {
-            // A keyed row of plain leaves needs only the row's own subscriptions.
-            p.region(p.arm(arm).region).kind != RegionKind::Each
-                || forest
-                    .tree
-                    .children(Group::Node(id))
-                    .iter()
-                    .any(|child| match child.unpack() {
-                        Site::Node(n) => !forest.tree.children(Group::Node(n)).is_empty(),
-                        _ => true,
-                    })
-        }
-        _ => false,
-    }
 }
 
 pub(super) fn binding_value(
@@ -460,7 +438,7 @@ impl<G: Gate> Walk<'_, G> {
                         let mut selected = None;
                         let mut guard = split_rows.then(|| forest.empty_guard(i, p)).flatten();
                         let spec = &p.regions[i as usize];
-                        let forward = |arm| forwards_children(forest, p, arm);
+                        let forward = |arm| forest.forwards(arm);
                         let forward_row = split_rows && forward(ArmsId(spec.arms.start));
                         let is_when = spec.kind == RegionKind::When;
                         let split_when = available && is_when;

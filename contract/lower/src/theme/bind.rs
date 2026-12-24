@@ -249,7 +249,7 @@ pub(crate) fn bind(
         if role.is_some() && !slices.is_empty() {
             sink.push(LowerError {
                 id: "forma-role-axis",
-                message: format!("`{name}` overrides a role and varies by an app axis: a role has one value, which the hosts' own surfaces read; vary a token the rows name instead (LLP 1121 D5)"),
+                message: format!("`{name}` overrides a role and varies by an app axis: a role has one value, which the hosts' own surfaces read; vary a token the rows name instead"),
                 span: sink.span(origin, at.line, at.col),
             });
             continue;

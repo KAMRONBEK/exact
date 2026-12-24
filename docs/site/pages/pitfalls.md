@@ -1,6 +1,6 @@
 # Pitfalls
 
-Each entry starts with what you see, then gives the cause and the fix. Most of these apps pass `exact check`, so look here when an app builds but does something you didn't expect. For an error or a warning with an ID, look it up in the [compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md).
+Each entry starts with what you see, then gives the cause and the fix. Most of these apps pass `exact check`, so look here when an app builds but does something you didn't expect. For an error or a warning with an ID, run `exact explain <id>` or look it up in the [compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md).
 
 - [Layout](#layout): titles, photos, overlays and safe areas
 - [Lists and scrolling](#lists-and-scrolling): row state, scrolling to a row and lists on the web

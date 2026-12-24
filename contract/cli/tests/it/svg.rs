@@ -296,14 +296,7 @@ fn attribute_lengths_refuse_deferred_units_and_functions() {
                 format!("\"2{unit}\"")
             };
             let error = refused(&source(tag, attr, &value));
-            for expected in [
-                "lower-svg-length",
-                "refused (LLP 1055.000 D4)",
-                unit,
-                attr,
-                "px",
-                "%",
-            ] {
+            for expected in ["lower-svg-length", "refused", unit, attr, "px", "%"] {
                 assert!(
                     error.contains(expected),
                     "{tag} {attr}: missing {expected}: {error}"
@@ -619,8 +612,8 @@ fn text_path_refusal_points_to_positioned_svg_text() {
     assert_eq!(error.id, "lower-unknown-tag");
     assert_eq!(
         error.message,
-        "unknown tag `textPath`; `textPath` (text on a path) is not in exact3's SVG yet \
-         (LLP 1055.000 §4, stage 11); use `text` with `x` and `y` inside `svg`, \
+        "unknown tag `textPath`; `textPath` (text on a path) is not in exact3's SVG yet; \
+         use `text` with `x` and `y` inside `svg`, \
          with `tspan` for runs"
     );
 }
@@ -1165,7 +1158,6 @@ component App
                         "lower-attr-tag",
                         "`transform`",
                         "deferred",
-                        "LLP 1055.000 D5",
                         "`translate`",
                         "`rotate`",
                         "`scale`",
@@ -1264,7 +1256,7 @@ fn box_transforms_report_independent_attribute_refusals() {
                 contract_lower::vocab::BOX_TRANSFORM_REFUSAL
             );
             if tag == "step-strip" {
-                message.push_str("; on `step-strip` a name Contract knows binds to the box, not the module (LLP 1024 D1), so give the module prop another name");
+                message.push_str("; on `step-strip` a name Contract knows binds to the box, not the module, so give the module prop another name");
             }
             if transform_error.message != message {
                 failures.push(format!("{tag} {transform}: {}", transform_error.message));

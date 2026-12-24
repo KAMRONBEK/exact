@@ -173,7 +173,7 @@ impl Scope<'_> {
                         errors.push(refusal(
                             "terminal-refused",
                             format!(
-                                "`{}` on `{tag}`: a terminal entry cannot draw `{}` (LLP 1101 §4)",
+                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`",
                                 a.name,
                                 row.name().replace('_', "-")
                             ),
@@ -188,7 +188,7 @@ impl Scope<'_> {
                             errors.push(refusal(
                             "terminal-length",
                             format!(
-                                "`{}={first}` on `{tag}`: a terminal length is in cells — `Nch` (columns), `Nlh` (rows), a percentage, `auto` or 0; a number is pixels (LLP 1101 D3)",
+                                "`{}={first}` on `{tag}`: a terminal length is in cells — `Nch` (columns), `Nlh` (rows), a percentage, `auto` or 0; a number is pixels",
                                 a.name
                             ),
                             a.span,

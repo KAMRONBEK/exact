@@ -177,6 +177,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         &["app.ts"],
         GrantedCapabilities::default(),
         &Default::default(),
+        false,
     )
     .unwrap();
     let export_range = bundle_mjs.export().map(|c| c.range.clone());
@@ -188,6 +189,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         modules: vec![],
         uses_intl,
         defined_env: vec![],
+        runtime_keys: Default::default(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: ToolDigest {

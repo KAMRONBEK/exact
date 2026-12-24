@@ -91,6 +91,15 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
         triple: "arm64-apple-macos14",
         has_exact_modules: false,
     };
+    let camera = tempfile::tempdir()?;
+    let bare = contract::compile_path(&app.join("camera.contract")).unwrap();
+    let bare_ctx = local::Build {
+        out: camera.path(),
+        ..ctx
+    };
+    local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
+    let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
+    assert!(!bindings.contains("MapPolyline"));
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
     let bin = out.join("viewport");
     run_swift(
@@ -107,6 +116,7 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
             "-lExactModules",
             out.join("ExactMapsBindings.swift").to_str().unwrap(),
             package.join("swift/MapProvider.swift").to_str().unwrap(),
+            package.join("swift/MapLayers.swift").to_str().unwrap(),
             package.join("tests/Viewport.swift").to_str().unwrap(),
             "-o",
             bin.to_str().unwrap(),

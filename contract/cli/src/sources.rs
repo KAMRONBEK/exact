@@ -440,6 +440,7 @@ fn design(
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Option<contract_syntax::DesignSource>, CompileError> {
+    let root = cx.design_app.as_deref().unwrap_or(root);
     let path = sources.manifest.as_ref().map_or_else(
         || design_path_in(cx, root),
         |manifest| design_path_from(cx, root, Some(&manifest.json)),
@@ -1187,7 +1188,7 @@ impl Loader<'_, '_> {
                 .collect());
         }
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
-            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are (LLP 1162.001 D1)", s.name);
+            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are", s.name);
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
         let mut shared = HashSet::new();
@@ -1197,7 +1198,23 @@ impl Loader<'_, '_> {
             }
         }
         self.splice_members();
-        Ok((self.merge(), scopes))
+        let mut file = self.merge();
+        if let Some(map) = self
+            .sources
+            .views
+            .values_mut()
+            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+        {
+            if crate::package_views::map_layers(&file, &map.tag) {
+                use exact_module_schema::local::maps;
+                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
+            }
+            for component in &mut file.components {
+                crate::package_views::map_children(map, &mut component.view)
+                    .map_err(|e| vec![e])?;
+            }
+        }
+        Ok((file, scopes))
     }
 
     fn merge(&mut self) -> File {

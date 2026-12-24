@@ -127,13 +127,15 @@ pub(crate) fn for_plan<'a>(plan: &'a Plan) -> &'a Admission {
 }
 
 fn verdict<'a>(plan: &'a Plan) -> &'a Rc<Admission> {
-    plan.facts
-        .early_input
-        .get_or_init(|| Rc::new(classify(plan)))
+    plan.facts.early_input.get_or_init(|| {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.input_verdicts);
+        Rc::new(classify(plan))
+    })
 }
 
 /// Gives a wrapper that publishes part of `document` from an altered plan the document's
-/// verdict: a split cold region and the route-lowered wrapper.
+/// verdict: a split cold region, the route-lowered wrapper and each route's projection.
 pub(crate) fn hand(document: &Plan, wrapper: &Plan) {
     let handed = wrapper.facts.early_input.set(Rc::clone(verdict(document)));
     debug_assert!(handed.is_ok(), "a wrapper classified its own part");

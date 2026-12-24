@@ -6,3 +6,4 @@ readings_ms = [235, 239, 249, 220, 249]
 gate = true
 
 package = "exact-pkg-maps"
+paths = ["modules/schema/src/local/install/maps"]

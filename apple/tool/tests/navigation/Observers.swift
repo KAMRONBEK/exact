@@ -6,13 +6,21 @@ struct ExactSceneEntry { let page: UIViewController }
 { entry.page }
 
 struct Snapshot {
-  var generations: [UInt32: UInt32] = [1: 1, 2: 1, 3: 1]
+  var generations: [UInt32: UInt32] = [1: 1, 2: 1, 3: 1, 4: 1]
   func node<T: BinaryInteger>(_ id: T) -> (node: UInt32, generation: UInt32)? {
     guard let id = UInt32(exactly: id), let generation = generations[id] else { return nil }
     return (id, generation)
   }
   func parent(_ id: UInt32) -> Int64 { id == 1 ? -1 : Int64(id) - 1 }
-  func inert(_ id: UInt32) -> Bool { false }
+  var inertNodes: Set<UInt32> = []
+  var covered: Set<UInt32> = []
+  var raw: Snapshot { self }
+  func path(_ id: UInt32) -> [UInt32] { Array(sequence(first: id) { $0 > 1 ? $0 - 1 : nil }) }
+  // The owner must not ask this. The answer includes the state the press committed.
+  func inert(_ id: UInt32) -> Bool { !inertNodes.union(covered).isDisjoint(with: path(id)) }
+}
+func exact_snapshot_navigation_covered(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  !scene.covered.isDisjoint(with: scene.path(id))
 }
 
 final class SessionView: UIView {
@@ -44,6 +52,17 @@ final class Second: Observer {}
     precondition(source.presentationOrigin(3, 1)(true) === page, "missed the hosting controller")
     source.entryByNode[2] = ExactSceneEntry(page: page)
     precondition(source.presentationOrigin(3, 2)(true) == nil, "accepted a stale press")
+    let tapped = source.presentationOrigin(3, 1)
+    let hidden = source.presentationOrigin(3, 1)
+    source.snapshot?.inertNodes = [3]
+    precondition(tapped(true) === page, "refused a press that made its own screen inert")
+    source.snapshot?.inertNodes = []
+    source.snapshot?.covered = [3]
+    precondition(source.presentationOrigin(4, 1)(true) === page, "refused a native bar button")
+    source.snapshot?.covered = [2]
+    precondition(hidden(true) == nil, "presented from a covered route")
+    precondition(tapped(false) === page, "a later cover retired the picker")
+    source.snapshot?.covered = []
     let resolve = source.presentationOrigin(3, 1)
     let delayed = source.presentationOrigin(3, 1)
     source.snapshot?.generations[3] = 2

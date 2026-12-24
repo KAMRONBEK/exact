@@ -357,7 +357,7 @@ pub fn check_shortcut_keys(
                         };
                         out.push(AnalyzeError {
                             id: "analyze-shortcut-world-key",
-                            message: format!("`aria-keyshortcuts` \"{chord}\" takes {code} pressed with {held} held: while this control shows, surface `{surface}` does not hear that press as {names}, though {code} with other modifiers still reaches it; the shortcut activates the control first on every host (LLP 1132 D11); {fix}"),
+                            message: format!("`aria-keyshortcuts` \"{chord}\" takes {code} pressed with {held} held: while this control shows, surface `{surface}` does not hear that press as {names}, though {code} with other modifiers still reaches it; the shortcut activates the control first on every host; {fix}"),
                             span: button.shortcut.span,
                             related: button.related(text, written),
                         });
@@ -459,12 +459,12 @@ pub fn check_windows_shortcuts(file: &File) -> Vec<AnalyzeError> {
                     };
                     (
                         "analyze-shortcut-meta-only",
-                        format!("`aria-keyshortcuts` \"{chord}\" has no Control chord beside it: on Windows `Meta` is the Windows key, whose chords the shell takes before the app hears them, and a host matches a chord as written, so this shortcut never fires there; {advice} (LLP 1115.004 D9.6)"),
+                        format!("`aria-keyshortcuts` \"{chord}\" has no Control chord beside it: on Windows `Meta` is the Windows key, whose chords the shell takes before the app hears them, and a host matches a chord as written, so this shortcut never fires there; {advice}"),
                     )
                 } else if let Some(kept) = windows_keeps(&modifiers, key) {
                     (
                         "analyze-shortcut-windows-reserved",
-                        format!("`aria-keyshortcuts` \"{chord}\" is a chord Windows keeps for {kept}, so on Windows it never activates this control; choose another (LLP 1115.004 D9.6)"),
+                        format!("`aria-keyshortcuts` \"{chord}\" is a chord Windows keeps for {kept}, so on Windows it never activates this control; choose another"),
                     )
                 } else {
                     continue;

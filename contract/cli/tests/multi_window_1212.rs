@@ -455,6 +455,56 @@ component ErrPage
 "#,
         ),
         (
+            "route-guard-next-type",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when ok else redirect list
+  list "/list" ?next: uint = 0 List
+component App
+  state ok = false
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component List
+  props
+    next: number
+  view
+    text `Page ${next}`
+"#,
+        ),
+        (
+            "route-guard-next-type",
+            r#"
+routes nav
+  home "/" Home
+    secret "/secret" Secret
+      when ok else redirect list
+  list "/list" ?next: string = "" & next: uint = 0 List
+component App
+  state ok = false
+  view
+    outlet
+component Home
+  view
+    text "Home"
+component Secret
+  view
+    text "Secret"
+component List
+  props
+    next: string
+  view
+    text `Page ${next}`
+"#,
+        ),
+        (
             "route-guard-cycle",
             r#"
 routes nav

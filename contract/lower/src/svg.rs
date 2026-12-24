@@ -338,16 +338,16 @@ fn shared(attr: &str) -> bool {
 pub(crate) fn refused_tag(tag: &str) -> Option<&'static str> {
     Some(match tag {
         "textPath" => {
-            "`textPath` (text on a path) is not in exact3's SVG yet \
-             (LLP 1055.000 §4, stage 11); use `text` with `x` and `y` inside `svg`, \
+            "`textPath` (text on a path) is not in exact3's SVG yet; \
+             use `text` with `x` and `y` inside `svg`, \
              with `tspan` for runs"
         }
-        "feImage" => "not in exact3's SVG yet: LLP 1055.000 §4 builds it in a later stage",
+        "feImage" => "not in exact3's SVG yet: a later stage builds it",
         "hatch" | "hatchpath" | "mesh" | "meshgradient" | "solidcolor" => {
-            "refused (LLP 1055.000 §7): Chrome does not implement it"
+            "refused: Chrome does not implement it"
         }
         "animate" | "animateTransform" | "animateMotion" | "set" => {
-            "SMIL is refused (LLP 1055 D12): declare `keyframes` and set `animation`"
+            "SMIL is refused: declare `keyframes` and set `animation`"
         }
         _ => return None,
     })
@@ -402,7 +402,7 @@ impl Lowerer<'_> {
                         ok = false;
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
-                            message: format!("`{}` is spelled `{new}` (LLP 1081)", a.name),
+                            message: format!("`{}` is spelled `{new}`", a.name),
                             span: a.span,
                         });
                         continue;
@@ -412,7 +412,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function (LLP 1055.000 D6, D15; LLP 1062 D9; LLP 1019 §13 D10)",
+                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
                                 a.name
                             ),
                             span: a.span,
@@ -472,7 +472,7 @@ impl Lowerer<'_> {
                     let hint = crate::keyframes::separator(&value)
                         .or_else(|| {
                             crate::style_names::renamed_token(&value, rows)
-                                .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                                .map(|(old, new)| format!("`{old}` is spelled `{new}`"))
                         })
                         .or_else(|| {
                             colour
@@ -592,7 +592,7 @@ impl Lowerer<'_> {
                     return err(
                         "lower-timeline-endless",
                         format!(
-                            "`{}` repeats forever, and this `animation` follows an `animation-timeline`: a timeline spans an animation's whole length, so it must end (LLP 1057.003)",
+                            "`{}` repeats forever, and this `animation` follows an `animation-timeline`: a timeline spans an animation's whole length, so it must end",
                             a.name
                         ),
                         span,
@@ -613,7 +613,7 @@ impl Lowerer<'_> {
                     return err(
                         "lower-timeline-row",
                         format!(
-                            "`keyframes {}` animates `{}`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry (LLP 1057.003 Q1)",
+                            "`keyframes {}` animates `{}`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry",
                             a.name,
                             p.name()
                         ),
@@ -855,7 +855,7 @@ fn check_svg_attrs_with(
         if matches!(tag, "text" | "tspan") && element && a.name == "rotate" {
             return err(
                 "lower-svg-attr",
-                "per-glyph `rotate` on SVG text is a later stage (LLP 1055.000 §4); rotate the `text` with `transform`",
+                "per-glyph `rotate` on SVG text is a later stage; rotate the `text` with `transform`",
                 a.span,
             );
         }
@@ -865,7 +865,7 @@ fn check_svg_attrs_with(
             return err(
                 "lower-attr-tag",
                 format!(
-                    "`{}` applies to SVG elements (LLP 1055.000 D19); boxes do not blend yet",
+                    "`{}` applies to SVG elements; boxes do not blend yet",
                     a.name
                 ),
                 a.span,
@@ -925,12 +925,12 @@ fn check_svg_attrs_with(
                 tags::attr(&a.name),
                 Some(tags::AttrTarget::Handler("press"))
             ) {
-                "a definition handles no events: it renders only where it is referenced (LLP 1055.000 D17)"
+                "a definition handles no events: it renders only where it is referenced"
             } else if matches!(
                 tags::attr_valued(&a.name, &a.value),
                 Some(tags::AttrTarget::Handler(_))
             ) {
-                "an SVG element takes `press` so far; its other handlers are a later stage (LLP 1055.000 D17)"
+                "an SVG element takes `press` so far; its other handlers are a later stage"
             } else {
                 "it does not apply to an SVG element"
             };
@@ -1204,7 +1204,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     let refuse = |value: &str| {
         err(
             "lower-svg-length",
-            format!("`{value}` on SVG `{name}` is refused (LLP 1055.000 D4): use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit"),
+            format!("`{value}` on SVG `{name}` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit"),
             span,
         )
     };

@@ -286,12 +286,33 @@ fn selected_release(
     } else {
         None
     };
+    let mut config_values = BTreeMap::new();
     let mut transport = None;
     let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
-            let schema = maps::schema();
-            implementations.insert(MAPS.into(), crate::digest::sha256_hex(maps::SWIFT));
+            let layers = maps::has_layers(plan);
+            // Apple updates can drop the separately recorded overlay implementation.
+            let schema = maps::projected(target != Target::Web || layers);
+            let digest = if target == Target::Web {
+                let url = manifest["config"][MAPS]["styleUrl"]
+                    .as_str()
+                    .unwrap_or_default();
+                config_values.insert(
+                    MAPS.into(),
+                    BTreeMap::from([("styleUrl".into(), url.into())]),
+                );
+                crate::digest::sha256_hex(maps::web(layers).as_bytes())
+            } else {
+                if layers {
+                    implementations.insert(
+                        format!("{MAPS}/layers"),
+                        crate::digest::sha256_hex(maps::LAYERS),
+                    );
+                }
+                crate::digest::sha256_hex(maps::SWIFT)
+            };
+            implementations.insert(MAPS.into(), digest);
             slices.push((MAPS.into(), schema.slices[0].name.clone()));
             schemas.push(schema);
             continue;
@@ -373,7 +394,7 @@ fn selected_release(
         profile: DistributionProfile::Direct,
         embed_mode: EmbedMode::Standalone,
         selected_providers: Default::default(),
-        config_values: Default::default(),
+        config_values,
         acknowledged_privileged: Default::default(),
         artifacts: vec![ArtifactPlan {
             kind: ArtifactKind::MainExecutable,

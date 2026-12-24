@@ -77,6 +77,9 @@ impl Loader<'_, '_> {
         let names = imported(module, directory, &mut grants, target, || self.data_calls());
         self.sources.fetch_grants = grants;
         let names = names?;
+        if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
+            return Err(vec![error]);
+        }
         self.load_packages(names)
     }
 
@@ -404,20 +407,72 @@ impl Loader<'_, '_> {
                 )]);
             }
         }
+        // A press reaches a Contract call. It is spent before TypeScript runs.
+        let presses: BTreeSet<&str> = declaration
+            .iter()
+            .flat_map(|d| d["operations"].as_array())
+            .flatten()
+            .filter(|op| op["activation"] == true)
+            .filter_map(|op| op["name"].as_str())
+            .collect();
+        let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
+        if let Some(op) = presses.iter().find(|op| read(op)) {
+            return Err(vec![needs_press(op, name, "", span)]);
+        }
         let all = imported.is_some_and(|bindings| bindings.all);
         let linked = self.sources.linked_locals.contains(name);
         for module in &mut self.units[unit].file.modules {
             if linked || !name.starts_with("local/") || !module.declared.contains('.') {
                 // A whole-module import brings in only what TypeScript can call.
                 let callable = linked
-                    || !name.starts_with("local/")
-                    || module.kind != contract_syntax::ModuleKind::Source;
+                    || !presses.contains(module.declared.as_str())
+                        && (!name.starts_with("local/")
+                            || module.kind != contract_syntax::ModuleKind::Source);
                 module.imported |= all && callable || names.contains(&module.declared);
             }
             module.view_only |= view_only;
         }
         Ok(())
     }
+}
+
+fn needs_press(op: &str, package: &str, host: &str, span: Span) -> crate::CompileError {
+    super::name_error(
+        "contract-ts-press",
+        format!("{host}`{op}` from `{package}` must run directly from a press, so TypeScript cannot call it. Remove the import and use `{op}` in an action in Contract."),
+        span,
+    )
+}
+
+/// A standard operation that TypeScript can call on some hosts, but not on this one.
+fn refused_on(
+    host: &str,
+    names: &BTreeMap<(PathBuf, String), ImportedNames>,
+) -> Option<crate::CompileError> {
+    names.iter().find_map(|((_, id), used)| match id.as_str() {
+        // Contract compiles this statement to a host command, so no
+        // provider is linked for TypeScript to call.
+        "@exact/clipboard" if host != "web" && used.reads("writeText") => Some(super::name_error(
+            "contract-module-target-unsupported",
+            format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
+            Span::default(),
+        )),
+        // The Apple provider starts from the screen that holds the press.
+        "@exact/media" if matches!(host, "ios" | "macos") && used.reads("startAudioRecording") => {
+            let on = format!("On {host}, ");
+            Some(needs_press("startAudioRecording", id, &on, Span::default()))
+        }
+        // The Linux worker for app.ts sends no calls to a provider.
+        "@exact/notifications" if host == "linux" => {
+            let name = ["scheduleLocal", "cancelLocal"].into_iter().find(|name| used.reads(name))?;
+            Some(super::name_error(
+                "contract-module-target-unsupported",
+                format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),
+                Span::default(),
+            ))
+        }
+        _ => None,
+    })
 }
 
 /// The package names TypeScript reached from `app.ts` through relative
@@ -526,7 +581,8 @@ fn exported(
     };
     packages.extend(own.packages.iter().cloned());
     own.names.contains(name)
-        || (own.packages.iter()).any(|(_, id)| !id.starts_with("local/"))
+        || (own.packages.iter())
+            .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
         || (own.files.iter()).any(|file| exported(exports, file, name, seen, packages))
 }
 
@@ -597,6 +653,13 @@ struct ImportedNames {
     members: BTreeSet<String>,
     #[cfg(feature = "ts-imports")]
     star: bool,
+}
+
+impl ImportedNames {
+    /// Whether TypeScript imports this value or reads it from a namespace.
+    fn reads(&self, name: &str) -> bool {
+        self.names.contains(name) || self.members.contains(name)
+    }
 }
 
 #[cfg(feature = "ts-imports")]

@@ -306,6 +306,30 @@ The inner column has 12px of padding and 8px of margin on the right, with 4px of
 
 To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 
+## Size a box to its content
+
+Use `min-width="max-content"` to keep a row at least as wide as its unwrapped contents. A short row can still fill the available space. In a narrow window, the row below scrolls sideways.
+
+```contract
+component App:
+  view:
+    scroll overflow-x="auto" overflow-y="hidden":
+      row min-width="max-content" gap=12:
+        text "Overview"
+        text "Recent activity"
+        text "Account settings"
+```
+
+On every host, `width`, `min-width` and `max-width` take three [CSS sizing keywords](https://www.w3.org/TR/css-sizing-3/#sizing-values).
+
+- `min-content` measures the width with every allowed soft wrap.
+- `max-content` measures the width without soft wraps.
+- `fit-content` takes the available width, bounded by those two measurements.
+
+A flex item with `width="max-content"` can shrink. Set `min-width="max-content"` to keep it from shrinking below that width. To switch a bound from state, choose between literal values, as in `max-width=(capped ? "max-content" : "none")`.
+
+For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller with `max-height="max-content"` can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
+
 ## Calculated sizes, padding and offsets
 
 On iOS, macOS and Android, use one changing number followed by `px` in a `calc()`, `min()` or `max()` template. This works for width, height, their minimum and maximum values, padding and the four offsets. You can pass the result through a component prop or return it from a helper.

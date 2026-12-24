@@ -7,13 +7,13 @@
 //! lookup groups and the constant derives its own evaluations compute.
 
 use exact_core::keyed::schedule::{PackedSite, Site};
-use exact_core_eval::Step;
+use exact_core_eval::{calls, Step};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{
     ArmsId, Code, NodesId, Opcode, Plan, RegionKind, RegionsId, SlotsId, Stdlib, Value,
 };
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -302,7 +302,6 @@ impl PlanIndex {
 }
 
 fn compute_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [u8]) -> bool {
-    use Opcode as Op;
     if state[id] != 0 {
         return state[id] == 2 && memo[id];
     }
@@ -311,26 +310,67 @@ fn compute_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [
     let is_const = d.owner.is_none()
         && instructions(&plan.code_at(d.body)).all(|op| {
             op.is_ok_and(|inst| match inst.op {
-                Op::LoadSlot | Op::LoadItem | Op::LoadIndex | Op::LoadBound | Op::LoadParam => {
-                    false
-                }
-                op if exact_core_eval::reads_resource(op) => false,
-                Op::PendingMutation
-                | Op::FailedMutation
-                | Op::FailureMutation
-                | Op::Command
-                | Op::NativeProps => false,
-                Op::Call => inst.args[0] as u32 != Stdlib::PerformanceNow as u32,
-                Op::LoadDerive => {
+                Opcode::LoadSlot => false,
+                Opcode::LoadDerive => {
                     let child = inst.args[0] as usize;
                     child < memo.len() && compute_const_derive(plan, child, memo, state)
                 }
-                _ => true,
+                _ => reads_nothing(&inst),
             })
         });
     memo[id] = is_const;
     state[id] = 2;
     is_const
+}
+
+/// Whether an instruction other than a slot or derive load gives the same value everywhere.
+fn reads_nothing(inst: &Instruction) -> bool {
+    use Opcode as Op;
+    match inst.op {
+        Op::LoadItem | Op::LoadIndex | Op::LoadBound | Op::LoadParam => false,
+        op if exact_core_eval::reads_resource(op) => false,
+        Op::PendingMutation
+        | Op::FailedMutation
+        | Op::FailureMutation
+        | Op::Command
+        | Op::NativeProps => false,
+        Op::Call => inst.args[0] as u32 != Stdlib::PerformanceNow as u32,
+        _ => true,
+    }
+}
+
+/// Whether `code` has the same value on a page and in the app that opens it. It then reads only
+/// root state that starts from constants, with no saved slot, address or locale behind it.
+pub(super) fn opens_alike(plan: &Plan, code: Code) -> bool {
+    let host = [plan.router, plan.locale, plan.format];
+    let (mut codes, mut seen) = (vec![code], HashSet::new());
+    while let Some(code) = codes.pop() {
+        if !seen.insert((code.offset, code.len)) {
+            continue;
+        }
+        let alike = instructions(&plan.code_at(code)).all(|op| {
+            op.is_ok_and(|inst| {
+                let id = inst.args[0] as u32;
+                match inst.op {
+                    Opcode::LoadSlot => {
+                        let slot = &plan.slots[id as usize];
+                        codes.push(slot.init);
+                        slot.owner.is_none() && !slot.persist && !host.contains(&Some(SlotsId(id)))
+                    }
+                    Opcode::LoadDerive => {
+                        codes.push(plan.derives[id as usize].body);
+                        true
+                    }
+                    Opcode::Call => Stdlib::from_wire(id as u8).is_some_and(calls::pure),
+                    _ => reads_nothing(&inst),
+                }
+            })
+        });
+        if !alike {
+            return false;
+        }
+    }
+    true
 }
 
 /// Recognize an equality filter with an optional First on its result.

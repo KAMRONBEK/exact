@@ -1,6 +1,7 @@
 //! The request started by the document is handed to the first accepted turn.
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
+use crate::tx_patch::First;
 use crate::{mutation, plan::Plan, regions, resource::quote, resource::sources};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::launch_set::{Launch as Term, LaunchSet};
@@ -576,11 +577,11 @@ pub(crate) fn startup_activation(
     cold_press: bool,
     shared_media: bool,
     guards: &str,
-    cold_patch: bool,
-    keep_hydration: bool,
+    first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
 ) -> usize {
+    let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
         crate::control::admission::writer();
         (
@@ -608,6 +609,11 @@ pub(crate) fn startup_activation(
             .replace("/*control.wait*/", wait),
     );
     js.push_if(scroll, "let startupScroll;");
+    // Back can leave the address that the markup shows before the page starts.
+    js.push_if(
+        first.is_some_and(First::reopens),
+        "const shown=routeAddress();",
+    );
     js.push_str("function activate(){");
     // Run adoption and replay together, even when startup waits for a navigation.
     js.push_if(
@@ -637,12 +643,14 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
-    if cold_patch {
-        let (kept, cold) = crate::tx_opt::cold_values(!guards.is_empty());
-        if keep_hydration {
-            let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}}}else coldPatch={cold};try{{");
-        } else {
-            let _ = write!(js, "coldPatch={cold};try{{");
+    if let Some(first) = first {
+        if !first.begin(js, "routeAddress()!==shown||") {
+            let (kept, cold) = crate::tx_opt::cold_values(first.guards);
+            if first.kept {
+                let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}}}else coldPatch={cold};try{{");
+            } else {
+                let _ = write!(js, "coldPatch={cold};try{{");
+            }
         }
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");

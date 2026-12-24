@@ -27,7 +27,7 @@ final class SceneRecipientField: NSTokenField, NSTokenFieldDelegate, MacDraftEdi
 {
   var edgeLayers: MacBorderLayers?
   private(set) var nodeId: UInt32
-  private weak var host: SessionView?
+  private(set) weak var host: SessionView?
   private weak var history: MacRecipients?
   private var writingSettings = MacWritingSettings(nil) {
     didSet { writingSettings.apply(to: editor, replacing: oldValue) }

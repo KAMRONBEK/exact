@@ -1442,7 +1442,9 @@ fn android_predictive_back_structural_and_p9_isolation_contracts_hold() {
     let dialog_stub_kt =
         fs::read_to_string(root.join("app/src/main/java/exact/android/ExactDialogHostStub.kt"))
             .expect("read ExactDialogHostStub.kt");
-    let build_sh = fs::read_to_string(root.join("build.sh")).expect("read build.sh");
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| fs::read_to_string(root.join(file)).expect("read the build script"))
+        .concat();
 
     // Manifest opt-in for Android 14+ predictive back animations.
     assert!(manifest.contains("android:enableOnBackInvokedCallback=\"true\""));

@@ -34,9 +34,10 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
         key(&tools, r, &snapshot::copy(r).unwrap(), env, actor).unwrap()
     };
     let empty = PublicEnv::default();
-    let fingerprint = |r: &BuildRequest| inputs(r, &empty, false);
+    let fingerprint = |r: &BuildRequest| inputs(r, &empty, Publication::Shared);
     let original = fingerprint(&req);
-    assert_ne!(inputs(&req, &empty, true), original);
+    assert_ne!(inputs(&req, &empty, Publication::Actor), original);
+    assert_ne!(inputs(&req, &empty, Publication::Stateless), original);
     let setting = |value: &str| {
         PublicEnv::for_app(
             std::collections::BTreeMap::from([("URL".into(), Some(value.into()))]),
@@ -44,11 +45,11 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
         )
     };
     assert_ne!(
-        inputs(&req, &setting("one"), false),
-        inputs(&req, &setting("two"), false)
+        inputs(&req, &setting("one"), Publication::Shared),
+        inputs(&req, &setting("two"), Publication::Shared)
     );
     let reads = PublicEnv::for_app(Default::default(), ["URL".into()]);
-    assert_ne!(inputs(&req, &reads, false), original);
+    assert_ne!(inputs(&req, &reads, Publication::Shared), original);
     req.app_dir = &paths[1];
     assert_eq!(fingerprint(&req), original);
     let change = |p: &Path, s: &str| {

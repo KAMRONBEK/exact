@@ -7,8 +7,6 @@ use crate::no_std_prelude::*;
 use crate::GridFrame;
 use exact_layout::*;
 
-pub(super) const MAX_MIN_PROBE_DEPTH: u8 = 5;
-
 pub(super) enum ColPlace {
     Auto(usize),
     Definite(usize, usize),
@@ -164,6 +162,17 @@ pub(super) fn step_sparse_place(
     (r, c0, c1)
 }
 
+/// The columns of a grid in row flow. Without a template its items share one implicit
+/// column, which `grid-auto-columns` sizes (CSS Grid 2 §7.6).
+pub(super) fn grid_columns(s: &BoxStyle) -> &[GridTrackSize] {
+    const AUTO: &[GridTrackSize] = &[GridTrackSize::Auto];
+    match (&s.grid.columns[..], &s.grid_container.auto_tracks[0][..]) {
+        ([], []) => AUTO,
+        ([], [first, ..]) => core::slice::from_ref(first),
+        (columns, _) => columns,
+    }
+}
+
 pub(super) fn init_simple_cols(
     columns: &[GridTrackSize],
     basis_x: Option<LayoutUnit>,
@@ -216,15 +225,16 @@ pub(super) fn init_simple_cols(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn accumulate_simple_col(
-    tree: &dyn LayoutTree,
+    ctx: &StepContext<'_>,
     ch: NodeKey,
     cs: &BoxStyle,
     env: EnvRevision,
-    calc: &CalcTable,
-    leaf_memos: &mut Pages<LeafMemo>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     cols: &mut [crate::tracks::Track],
 ) -> Option<()> {
     use crate::tracks::Breadth;
+    let calc = ctx.tree.calc_table();
     let touches_auto = cols.iter().any(|col| col.max == Breadth::Auto);
     let [col] = cols else {
         return (!touches_auto).then_some(());
@@ -232,39 +242,23 @@ pub(super) fn accumulate_simple_col(
     if !touches_auto && !matches!((col.min, col.max), (Breadth::Auto, Breadth::Flex(_))) {
         return Some(());
     }
-    let m = auto_col_h_margin(cs, calc)?;
-    let bounds = intrinsic_inline_bounds(cs, calc)?;
-    let edges_x = bounds.0;
-    let content_min = matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip);
-    let explicit_min = specified_minimum(cs, calc, bounds)?;
-    let (min_contrib, max_contrib) = if !touches_auto {
-        let min_b = if let Some(em) = explicit_min {
-            em
-        } else if !content_min {
-            edges_x
-        } else {
-            exact_intrinsic_inline(tree, ch, env, leaf_memos, MAX_MIN_PROBE_DEPTH)?.0
-        };
-        (min_b + m, LayoutUnit::ZERO)
+    let m = signed_h_margin(cs, calc)?;
+    let own_minimum = own_minimum(cs, calc)?;
+    let sizes = if touches_auto || own_minimum.is_none() {
+        item_widths(ctx, ch, env, cold, budget)?
     } else {
-        let (min_c, max_c) =
-            exact_intrinsic_inline(tree, ch, env, leaf_memos, MAX_MIN_PROBE_DEPTH)?;
-        let min_b = match col.min {
-            Breadth::Fixed(_) => LayoutUnit::ZERO,
-            Breadth::MinContent => min_c,
-            _ => explicit_min.unwrap_or(if content_min { min_c } else { edges_x }),
-        };
-        let min_contrib = if matches!(col.min, Breadth::Fixed(_)) {
-            LayoutUnit::ZERO
-        } else {
-            min_b + m
-        };
-        (min_contrib, max_c + m)
+        MinMaxSizes::default()
+    };
+    let min_contrib = match col.min {
+        Breadth::Fixed(_) => LayoutUnit::ZERO,
+        Breadth::MinContent => sizes.min_content + m,
+        _ => own_minimum.unwrap_or(sizes.min_content) + m,
     };
     if min_contrib > col.base {
         col.base = min_contrib;
     }
     if touches_auto {
+        let max_contrib = sizes.max_content + m;
         let lim = col.limit.unwrap_or(col.base).max(col.base);
         if max_contrib > lim {
             col.limit = Some(max_contrib);
@@ -283,33 +277,17 @@ pub(super) fn signed_h_margin(cs: &BoxStyle, calc: &CalcTable) -> Option<LayoutU
     }
 }
 
-#[inline]
-pub(super) fn auto_col_h_margin(cs: &BoxStyle, calc: &CalcTable) -> Option<LayoutUnit> {
-    if cs.aspect_ratio.is_some()
-        || cs.size[0].reads_basis(calc)
-        || cs.min_size[0].reads_basis(calc)
-        || cs.max_size[0].reads_basis(calc)
-        || cs.padding.iter().any(|p| p.reads_basis(calc))
-        || cs
-            .margin
-            .iter()
-            .any(|m| *m == LengthValue::Auto || m.reads_basis(calc))
-    {
-        return None;
-    }
-    signed_h_margin(cs, calc)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_min_col(
-    tree: &dyn LayoutTree,
+    ctx: &StepContext<'_>,
     ch: NodeKey,
     c0: usize,
     c1: usize,
     cols: &[crate::tracks::Track],
     col_gap: LayoutUnit,
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     slack: i64,
 ) -> Option<()> {
     use crate::tracks::Breadth;
@@ -327,10 +305,9 @@ pub(crate) fn check_auto_min_col(
         }
     }
     if k_auto > 0 {
-        let cinfo = tree.node_info(ch);
         let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
         let allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
-        if item_min_inline_upper(tree, ch, &cinfo, env, memos)? > allowed {
+        if minimum_contribution(ctx, ch, env, cold, budget)? > allowed {
             return None;
         }
     }
@@ -723,23 +700,16 @@ pub(super) fn intrinsic_inline_bounds(
     Some((edges, min, max.max(min)))
 }
 
-/// The minimum contribution an item's own sizes give, within its bounds: its preferred
-/// width, or else its minimum (CSS Grid 2 §6.6).
+/// The minimum contribution an item's own sizes give: its preferred width, or else its
+/// minimum (CSS Grid 2 §6.6). `None` in it: the automatic minimum, from the content.
 #[inline]
-fn specified_minimum(
-    style: &BoxStyle,
-    calc: &CalcTable,
-    (edges, min, max): (LayoutUnit, LayoutUnit, LayoutUnit),
-) -> Option<Option<LayoutUnit>> {
+fn own_minimum(style: &BoxStyle, calc: &CalcTable) -> Option<Option<LayoutUnit>> {
+    let (edges, min, max) = intrinsic_inline_bounds(style, calc)?;
     let preferred = resolve_length(style.size[0], None, calc).ok()?;
-    let border = preferred.map(|v| style.specified_border_size(v, 0, edges));
-    if border.is_none()
-        && resolve_minimum(style.min_size[0], None, calc)
-            .ok()?
-            .is_none()
-    {
+    if preferred.is_none() && style.automatic_content_minimum(0) {
         return Some(None);
     }
+    let border = preferred.map(|v| style.specified_border_size(v, 0, edges));
     Some(Some(border.unwrap_or(min).min(max).max(min)))
 }
 
@@ -763,256 +733,75 @@ fn simple_leaf_intrinsic(
     Some((min_w, max_w))
 }
 
-#[inline]
-fn flex_row_gap(s: &BoxStyle, active: bool, calc: &CalcTable) -> Option<LayoutUnit> {
-    if active && !s.gap[0].is_zero_px() {
-        used_gap(s.gap[0], None, calc).ok()
-    } else {
-        Some(LayoutUnit::ZERO)
-    }
-}
-
-/// Conservative read-only upper bound on a box's `min-content` inline border size.
-/// Returns `None` if any unsupported feature is encountered.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn upper_min_content_inline(
-    tree: &dyn LayoutTree,
+/// An item's intrinsic border-box widths, read without a layout. A percentage in them has no
+/// basis (CSS Sizing 3 §5.2.1).
+pub(super) fn item_widths(
+    ctx: &StepContext<'_>,
     node: NodeKey,
-    info: &NodeInfo<'_>,
-    precomputed: Option<(LayoutUnit, LayoutUnit, LayoutUnit)>,
     env: EnvRevision,
-    leaf_memos: &mut Pages<LeafMemo>,
-    depth: u8,
-) -> Option<LayoutUnit> {
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<MinMaxSizes> {
+    let (tree, calc) = (ctx.tree, ctx.tree.calc_table());
+    let info = tree.node_info(node);
     let s = info.style;
     // A height, or padding and borders that make one, gives a width by the ratio.
     let ratio_neutral = s.aspect_ratio.is_none()
         || [s.size[1], s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 3]
-            && box_edges(s, None, tree.calc_table()).ok()?[1] == LayoutUnit::ZERO;
-    let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
-    let solvable = match s.display {
-        Display::Block => true,
-        Display::Flex => s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column(),
-        // The minimum of a grid without items is its edges unless it has columns. One
-        // flexible or automatic column is no wider than its widest item, as a block's
-        // content is.
-        Display::Grid | Display::GridLanes if info.children.is_empty() => !sized_by_tracks(s)[0],
-        Display::Grid | Display::GridLanes => {
-            matches!(
-                &s.grid.columns[..],
-                [GridTrackSize::Fr(_) | GridTrackSize::Auto]
-            ) && s.grid_container.auto_repeat[0].is_none()
-                && s.grid_container.auto_flow.axis == GridFlowAxis::Row
-        }
-        _ => false,
-    };
-    if !solvable
-        || s.writing != Writing::default()
+            && box_edges(s, None, calc).ok()?[1] == LayoutUnit::ZERO;
+    if s.writing != Writing::default()
         || !ratio_neutral
-        || s.block.is_some()
-        || info.has_text
-        || info.deps.nan_lengths != 0
-    {
-        return None;
-    }
-    let calc = tree.calc_table();
-    let (edges, min_b, max_b) = if let Some(bounds) = precomputed {
-        bounds
-    } else {
-        let (edges, min_b, max_b) = intrinsic_inline_bounds(s, calc)?;
-        if s.size[0] != LengthValue::Auto {
-            // Its smallest content width is its largest.
-            if s.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent) {
-                return None;
-            }
-            if let Some(v) = resolve_length(s.size[0], None, calc).ok()? {
-                return Some(s.specified_border_size(v, 0, edges).min(max_b).max(min_b));
-            }
-        }
-        (edges, min_b, max_b)
-    };
-    let kids = info.children;
-    if kids.is_empty() {
-        if info.has_leaf {
-            let (min_w, _) = simple_leaf_intrinsic(tree, node, s, env, leaf_memos)?;
-            return Some((min_w + edges).min(max_b).max(min_b));
-        }
-        return Some(edges.min(max_b).max(min_b));
-    }
-    if depth == 0 {
-        return None;
-    }
-    let is_nowrap_row = s.display == Display::Flex
-        && !s.flex_direction.is_column()
-        && s.flex_wrap == FlexWrap::Nowrap;
-    let gap = flex_row_gap(s, is_nowrap_row, calc)?;
-    let mut acc = 0i64;
-    let mut count = 0usize;
-    for &ch in kids {
-        let cinfo = tree.node_info(ch);
-        let cs = cinfo.style;
-        if cs.display == Display::None || !in_flow(cs) {
-            continue;
-        }
-        if one_column && cs.grid_item.placement[0] != [GridLine::Auto; 2] {
-            return None;
-        }
-        let mut cw = upper_min_content_inline(tree, ch, &cinfo, None, env, leaf_memos, depth - 1)?;
-        if is_nowrap_row && cs.flex_basis != LengthValue::Auto {
-            if let Some(fb) = resolve_length(cs.flex_basis, None, calc).ok()? {
-                let cedges = box_edges(cs, None, calc).ok()?[0];
-                cw = cw.max(cs.specified_border_size(fb, 0, cedges));
-            }
-        }
-        // A bound leaves out what a negative margin takes off.
-        let [_, right, _, left] = resolve_nonneg_edges(&cs.margin, None, calc).ok()?;
-        let outer = i64::from(cw.raw()) + i64::from(left.raw()) + i64::from(right.raw());
-        if is_nowrap_row {
-            if count > 0 {
-                acc += i64::from(gap.raw());
-            }
-            acc += outer;
-        } else {
-            acc = acc.max(outer);
-        }
-        count += 1;
-    }
-    let content = LayoutSum::from_raw(acc).saturate_to_unit();
-    Some((content + edges).min(max_b).max(min_b))
-}
-
-/// Exact read-only `(min_content, max_content)` inline border sizes for simple
-/// boxes placed in `auto` column tracks. Returns `None` on any complex feature.
-pub(super) fn exact_intrinsic_inline(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    env: EnvRevision,
-    leaf_memos: &mut Pages<LeafMemo>,
-    depth: u8,
-) -> Option<(LayoutUnit, LayoutUnit)> {
-    let info = tree.node_info(node);
-    let s = info.style;
-    let calc = tree.calc_table();
-    if !matches!(s.display, Display::Block | Display::Flex)
-        || s.writing != Writing::default()
-        || s.aspect_ratio.is_some()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || info.has_text
         || info.deps.nan_lengths != 0
-        || s.size[0].reads_basis(calc)
-        || s.min_size[0].reads_basis(calc)
-        || s.max_size[0].reads_basis(calc)
-        || s.padding.iter().any(|p| p.reads_basis(calc))
     {
         return None;
     }
-    let (edges, min_b, max_b) = intrinsic_inline_bounds(s, calc)?;
-    if s.size[0] != LengthValue::Auto {
-        if let Some(v) = resolve_length(s.size[0], None, calc).ok()? {
-            let sz = s.specified_border_size(v, 0, edges).min(max_b).max(min_b);
-            return Some((sz, sz));
-        }
-    }
-    let kids = info.children;
-    if kids.is_empty() {
-        if info.has_leaf {
-            let (min_w, max_w) = simple_leaf_intrinsic(tree, node, s, env, leaf_memos)?;
-            let lo = (min_w + edges).min(max_b).max(min_b);
-            return Some((lo, (max_w + edges).min(max_b).max(lo)));
-        }
-        let sz = edges.min(max_b).max(min_b);
-        return Some((sz, sz));
-    }
-    if depth == 0 {
-        return None;
-    }
-    let is_row = s.display == Display::Flex && s.flex_direction == FlexDirection::Row;
-    let is_wrap = s.display == Display::Flex && s.flex_wrap == FlexWrap::Wrap;
-    if (s.display == Display::Flex
-        && (!matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
-            || !matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)))
-        || s.gap[0].reads_basis(calc)
-        // A height, its own or one around it, can break a column's lines and widen it.
-        || is_wrap && !is_row
-    {
-        return None;
-    }
-    let gap = flex_row_gap(s, is_row, calc)?;
-    let (mut min_acc, mut max_acc, mut count) = (0i64, 0i64, 0usize);
-    for &ch in kids {
-        let cs = tree.style(ch);
-        if cs.display == Display::None || !in_flow(cs) {
-            continue;
-        }
-        if is_row
-            && (cs.flex_basis != LengthValue::Auto
-                || cs.flex_item_keywords != FlexItemKeywords::default()
-                || cs.flex_grow != 0. && cs.flex_shrink == 0.)
-            || cs
-                .margin
-                .iter()
-                .any(|m| *m == LengthValue::Auto || m.reads_basis(calc))
-        {
+    let (edges, min, max) = intrinsic_inline_bounds(s, calc)?;
+    let content = if let Some(v) = resolve_length(s.size[0], None, calc).ok()? {
+        MinMaxSizes::fixed(s.specified_border_size(v, 0, edges))
+    } else if !info.children.is_empty() {
+        // A height around the grid can break a column's lines and widen it.
+        if holds_wrapping_column(tree, ctx.arena, node) {
             return None;
         }
-        let (cmin, cmax) = exact_intrinsic_inline(tree, ch, env, leaf_memos, depth - 1)?;
-        let m = i64::from(signed_h_margin(cs, calc)?.raw());
-        let o_min = i64::from(cmin.raw()) + m;
-        let o_max = i64::from(cmax.raw()) + m;
-        let g = if count > 0 { i64::from(gap.raw()) } else { 0 };
-        if is_row {
-            min_acc = if is_wrap {
-                min_acc.max(o_min)
-            } else {
-                min_acc + g + o_min
-            };
-            max_acc += g + o_max;
-        } else {
-            min_acc = min_acc.max(o_min);
-            max_acc = max_acc.max(o_max);
+        let input = IntrinsicInput {
+            epoch: info.epoch,
+            env,
+            ..Default::default()
+        };
+        return cold_child_intrinsic(ctx, node, s.display, input, cold, budget);
+    } else if info.has_leaf {
+        let (min, max) = simple_leaf_intrinsic(tree, node, s, env, cold.leaf_memos)?;
+        MinMaxSizes {
+            min_content: min + edges,
+            max_content: max + edges,
         }
-        count += 1;
-    }
-    let lo = (LayoutSum::from_raw(min_acc.max(0)).saturate_to_unit() + edges)
-        .min(max_b)
-        .max(min_b);
-    let hi = (LayoutSum::from_raw(max_acc.max(0)).saturate_to_unit() + edges)
-        .min(max_b)
-        .max(lo);
-    Some((lo, hi))
+    } else if sized_by_tracks(s)[0] {
+        return None;
+    } else {
+        MinMaxSizes::fixed(edges)
+    };
+    Some(MinMaxSizes {
+        min_content: content.min_content.min(max).max(min),
+        max_content: content.max_content.min(max).max(min),
+    })
 }
 
-/// Conservative upper bound on a Grid item's `Contribution::minimum` for axis 0.
-pub(super) fn item_min_inline_upper(
-    tree: &dyn LayoutTree,
+/// A grid item's minimum contribution to its columns, with its margins.
+fn minimum_contribution(
+    ctx: &StepContext<'_>,
     node: NodeKey,
-    cinfo: &NodeInfo<'_>,
     env: EnvRevision,
-    leaf_memos: &mut Pages<LeafMemo>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
 ) -> Option<i64> {
-    let cs = cinfo.style;
-    let calc = tree.calc_table();
-    let bounds = intrinsic_inline_bounds(cs, calc)?;
-    let (edges, min_bound, max_bound) = bounds;
+    let (cs, calc) = (ctx.tree.style(node), ctx.tree.calc_table());
     let margins = i64::from(signed_h_margin(cs, calc)?.raw());
-    let content_minimum = matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip);
-    let minimum = if let Some(minimum) = specified_minimum(cs, calc, bounds)? {
-        minimum
-    } else if !content_minimum {
-        edges
-    } else {
-        upper_min_content_inline(
-            tree,
-            node,
-            cinfo,
-            Some(bounds),
-            env,
-            leaf_memos,
-            MAX_MIN_PROBE_DEPTH,
-        )?
-        .max(min_bound)
-        .min(max_bound)
+    let minimum = match own_minimum(cs, calc)? {
+        Some(minimum) => minimum,
+        None => item_widths(ctx, node, env, cold, budget)?.min_content,
     };
     Some(i64::from(minimum.raw()) + margins)
 }

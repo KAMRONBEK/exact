@@ -72,6 +72,13 @@ impl BoxStyle {
         }
     }
 
+    /// Whether a scrollbar gutter takes room in either axis.
+    #[inline]
+    pub fn has_gutter(&self) -> bool {
+        let g = self.scrollbar_gutter;
+        self.is_scroll_container() && [g.top, g.right, g.bottom, g.left].iter().any(|&g| g > Z)
+    }
+
     pub fn gutter_extent(&self, axis: usize) -> U {
         if !self.is_scroll_container() {
             return Z;
@@ -326,7 +333,7 @@ impl ScrollContent {
         style: &BoxStyle,
         size: LayoutSize,
         reverse: [bool; 2],
-    ) -> (Option<alloc::boxed::Box<ScrollGeometry>>, LayoutRect) {
+    ) -> (Option<alloc::rc::Rc<ScrollGeometry>>, LayoutRect) {
         let scroll = self.finish(style, size, reverse);
         let content = || self.border_overflow(size);
         let overflow = (scroll.as_deref()).map_or_else(content, |s| s.border_overflow(size));
@@ -338,7 +345,7 @@ impl ScrollContent {
         style: &BoxStyle,
         size: LayoutSize,
         reverse: [bool; 2],
-    ) -> Option<alloc::boxed::Box<ScrollGeometry>> {
+    ) -> Option<alloc::rc::Rc<ScrollGeometry>> {
         if !style.is_scroll_container() {
             return None;
         }
@@ -373,7 +380,7 @@ impl ScrollContent {
                 height: port.height,
             }
         };
-        Some(alloc::boxed::Box::new(ScrollGeometry { port, overflow }))
+        Some(alloc::rc::Rc::new(ScrollGeometry { port, overflow }))
     }
 }
 

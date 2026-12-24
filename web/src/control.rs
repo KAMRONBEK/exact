@@ -85,11 +85,14 @@ pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
 }
 
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
+    if !crate::plan::has_prop(plan.bindings.iter(), PropId::RetainFocus) {
+        return false;
+    }
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {
             return false;
         };
-        let mut selection = Plan::new(plan);
+        let mut selection = plan.unselected();
         selection
             .facts
             .route_arms
@@ -528,6 +531,7 @@ pub(crate) struct Hooks {
     range: bool,
     range_reader: bool,
     calendar: bool,
+    typed_keys: bool,
     slider_fill: bool,
     range_cancel: bool,
     select: bool,
@@ -735,6 +739,8 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !bound;
                 hooks.text |= reads;
+                hooks.typed_keys |=
+                    reads && props::literal(plan, site, PropId::Type).as_deref() == Some("number");
                 let completion = events().any(|event| event == Compositionend);
                 hooks.completion |= completion;
                 let offered =
@@ -757,7 +763,10 @@ impl Hooks {
             hooks.click |= reads && events().any(|event| event == Press);
             match props::literal(plan, site, PropId::Type).as_deref() {
                 Some("checkbox" | "switch") => hooks.checked = true,
-                Some("date" | "time" | "datetime-local") => hooks.calendar = true,
+                Some("date" | "time" | "datetime-local") => {
+                    hooks.calendar = true;
+                    hooks.typed_keys |= reads;
+                }
                 Some("range") => {
                     hooks.range = true;
                     hooks.slider_fill |= crate::plan::bindings(plan, &node)
@@ -982,9 +991,10 @@ impl Hooks {
         } else {
             "controlRepair(n,true);".to_owned()
         };
+        let [typing, outside] = self.typing();
         let writer = format!(
-            "function controlRepair(n,write=false){{{replay}{postpone}{click}{select}{checked}{paint}}}\
-             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
+            "function controlRepair(n,write=false){{{replay}{postpone}{click}{typing}{select}{checked}{paint}}}\
+             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");
@@ -1141,6 +1151,7 @@ impl Hooks {
             ("paste", include_str!("control/paste.js")),
             ("editor-input", &editor_input),
             ("ime", self.retire_ime(!self.ordinary && adopting)),
+            ("keys", self.watch_keys()),
             ("caret", pick(self.caret, "if(n.localName==='textarea')watchCaret(n);")),
             ("start-live", &start_live),
             ("end-live", &end_live),
@@ -1180,6 +1191,7 @@ impl Hooks {
             &choices,
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
             &caret,
+            &self.typed_script(),
             &editor,
             &hold_helper,
             pick(self.range_cancel || self.text && self.change, "function controlNextEdit(){this._edit=(this._edit||0)+1;this._cancel=undefined;}"),
@@ -1359,12 +1371,13 @@ impl Hooks {
                     change = format!("n._change=reader('change');{change_door}");
                 }
             }
+            let keys = pick(self.typed_keys, "if(n._control===1)controlKeys(n);");
             let attach = if text_rows_only {
                 let draft = pick(self.editable, "||!n.readOnly");
                 if self.reader.and_then(text::Reader::input).is_some() { "controlEditor(n);".into() }
                 else { format!("if(n._input||n._change{draft})controlEditor(n);") }
             } else {
-                format!("n._reader=n._input||n._change;if(n._reader&&!n.oninput){{{editor}n.oninput=e=>controlRun(n,e,n._input);{gesture}{escape}}}{editable}")
+                format!("n._reader=n._input||n._change;if(n._reader&&!n.oninput){{{editor}n.oninput=e=>controlRun(n,e,n._input);{keys}{gesture}{escape}}}{editable}")
             };
             hooks.listeners.push_str(&format!("function controlListen(n,row){{{lookup}{input}{change}{attach}}}"));
         } else if self.editable {

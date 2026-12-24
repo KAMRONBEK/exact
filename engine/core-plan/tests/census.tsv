@@ -316,7 +316,7 @@ used	opcode.Unit	898
 used	opcode.Unwrap	950
 used	pool.code	275102
 used	pool.data	834
-used	pool.strings	13414
+used	pool.strings	13418
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -653,7 +653,7 @@ used	table.derives	822
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	1
-used	table.fields	1480
+used	table.fields	1484
 used	table.handlers	1204
 used	table.hatches	6
 used	table.icons	8

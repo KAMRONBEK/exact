@@ -150,7 +150,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and an indented block",
+                "braced `{ ... }` blocks were retired in Contract Slate v1: use a trailing `:` and an indented block",
             );
         }
         self.eat_block_colon();
@@ -231,14 +231,14 @@ impl Parser<'_> {
             if self.at_ident("if") {
                 return self.err(
                     "syntax-legacy-else-if",
-                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                    "`else if` was retired in Contract Slate v1: write `elif <cond>:`",
                 );
             } else if self.at_ident("when") {
                 return self.err("syntax-else-keyword", "write `elif`");
             } else if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): write `else:` with an indented block",
+                    "braced `{ ... }` blocks were retired in Contract Slate v1: write `else:` with an indented block",
                 );
             } else {
                 self.eat_block_colon();
@@ -277,12 +277,12 @@ impl Parser<'_> {
                 if self.at_ident("if") {
                     return self.err(
                         "syntax-legacy-else-if",
-                        "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                        "`else if` was retired in Contract Slate v1: write `elif <cond>:`",
                     );
                 } else if self.at_punct("{") {
                     return self.err(
                         "syntax-legacy-brace-block",
-                        "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): write `else:` with an indented block",
+                        "braced `{ ... }` blocks were retired in Contract Slate v1: write `else:` with an indented block",
                     );
                 } else {
                     self.eat_block_colon();

@@ -140,6 +140,7 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
         ..style(Display::Grid)
     };
     s.grid.columns = vec![GridTrackSize::Auto; 2];
+    s.grid.rows = vec![GridTrackSize::Length(px(48.)); 3];
     let word = sized(
         LengthValue::Keyword(SizeKeyword::MinContent),
         LengthValue::Auto,
@@ -151,14 +152,12 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
         ],
         ..style(Display::Block)
     };
-    for word in [word, limited] {
-        let items = vec![
-            node(word, vec![text(style(Display::Block), 3)]),
-            text(style(Display::Block), 1),
-            text(style(Display::Block), 3),
-            text(style(Display::Block), 1),
-        ];
-        assert_fresh(node(s.clone(), items), &[Edit::Text(4, 1)]);
+    let line = |words| text(style(Display::Block), words);
+    let around = |s| node(s, vec![line(3)]);
+    for word in [around(word.clone()), around(limited), text(word, 3)] {
+        let long = around(style(Display::Block));
+        let items = vec![long, line(1), line(1), line(1), word, line(1)];
+        assert_fresh(node(s.clone(), items), &[Edit::Text(2, 1)]);
     }
 }
 

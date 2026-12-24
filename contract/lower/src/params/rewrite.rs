@@ -554,7 +554,7 @@ fn scoped(span: Span, name: &str, place: String, fix: &str) -> LowerError {
     LowerError {
         id: "forma-param-scope",
         message: format!(
-            "`param.{name}` in {place}: a param is named in its own component's rows (D15); {fix}"
+            "`param.{name}` in {place}: a param is named in its own component's rows; {fix}"
         ),
         span,
     }
@@ -623,7 +623,7 @@ pub fn rewrite(file: &mut File) -> Vec<LowerError> {
         }
         for a in &mut s.attrs {
             for (n, span) in named_in(&mut a.value) {
-                errors.push(scoped(span, &n, format!("the style `{}`", s.name), "a style is shared by every component that applies it: write the row on the component's element, or apply the style from one component alone, whose params it then reads (LLP 1139 D3)"));
+                errors.push(scoped(span, &n, format!("the style `{}`", s.name), "a style is shared by every component that applies it: write the row on the component's element, or apply the style from one component alone, whose params it then reads"));
             }
         }
     }
@@ -693,7 +693,7 @@ pub fn escaped(file: &File, owned: &[Owned]) -> Vec<LowerError> {
             if c.span != o.owner {
                 errors.push(LowerError {
                     id: "forma-param-scope",
-                    message: format!("the style `{}` names `{}`'s params, the one component in its file that applies it, but `{}` applies it too: a style is shared by every component that applies it; write the rows on `{}`'s element, or apply the style from it alone (LLP 1139 D3)", o.name, o.owner_name, c.name, o.owner_name),
+                    message: format!("the style `{}` names `{}`'s params, the one component in its file that applies it, but `{}` applies it too: a style is shared by every component that applies it; write the rows on `{}`'s element, or apply the style from it alone", o.name, o.owner_name, c.name, o.owner_name),
                     span: o.style,
                 });
             }

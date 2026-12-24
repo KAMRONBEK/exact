@@ -16,6 +16,35 @@ impl Drop for Cleanup {
 }
 
 #[test]
+fn a_sheet_edits_the_preference_saved_by_the_original_root_control() {
+    let store = Preferences {
+        bundle: "app.example".into(),
+    };
+    let app = format!("test.settings.{}", std::process::id());
+    let compile = |source| {
+        let mut plan = contract::compile(source).unwrap();
+        plan.app_id = app.clone();
+        let slot = plan.slots.iter().position(|s| s.persist).unwrap();
+        (plan, SlotsId(slot as u32))
+    };
+    let (old, root) = compile(include_str!(
+        "../../../engine/core-plan/tests/fixtures/readings-root.contract"
+    ));
+    let (updated, bound) = compile(include_str!(
+        "../../../engine/core-plan/tests/fixtures/readings.contract"
+    ));
+    let key = Cleanup(store.key(&old, root).unwrap());
+    assert_eq!(
+        store.key(&updated, bound).unwrap().to_string(),
+        key.0.to_string()
+    );
+    store.save(&old, root, &Value::Bool(true));
+    assert_eq!(store.load(&updated, bound), Some(Value::Bool(true)));
+    store.save(&updated, bound, &Value::Bool(false));
+    assert_eq!(store.load(&old, root), Some(Value::Bool(false)));
+}
+
+#[test]
 fn settings_read_only_the_current_app_and_keep_the_last_bounded_value() {
     let mut plan = contract::compile(
         "component App\n  state items: string[2] = [] persist\n  view\n    text `${items.length}`\n",

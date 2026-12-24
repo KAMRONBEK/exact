@@ -731,7 +731,7 @@ fn appkit_open_paints_match_the_linked_values() {
         let plan = contract::compile(&source).unwrap();
         let links = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
         assert!(links.contains("dynamic_bound_with"), "{id:?}");
-        let srgb = id == StyleId::CaretColor;
+        let srgb = matches!(id, StyleId::CaretColor | StyleId::BoxShadow);
         let reader = format!("parse_scalar_open_with::<{srgb}>");
         assert!(links.contains(&reader), "{id:?}");
         let binding = plan

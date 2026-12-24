@@ -368,6 +368,7 @@ extension MacSingleLine {
 @MainActor final class MacFieldViews {
   var scroll: SceneTextAreaScroll?
   var recipients: AnyObject?
+  var focusEvent: TimeInterval?
 }
 
 extension SessionView {
@@ -854,6 +855,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
 @MainActor protocol MacDraftEditor: AnyObject {
   var nodeId: UInt32 { get }
+  var host: SessionView? { get }
   var changeOnly: Bool { get set }
   func applyControlledValue(_ value: String)
   func commitDraft(to host: SessionView, id: UInt32) -> Bool
@@ -866,7 +868,6 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var composition: MacComposition { get }
   var lastAuthoredValue: String { get set }
   var draftText: String { get }
-  var host: SessionView? { get }
 }
 
 extension MacTextDraft {
@@ -940,6 +941,7 @@ extension SessionView {
 
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {
     if focused {
+      fieldViews.focusEvent = NSApp.currentEvent?.timestamp
       syncAppCaret(self, field: nodeId)
       flushPendingFocusOut()
     }
@@ -1001,6 +1003,34 @@ extension SessionView {
     // flushes this first. Without another input, blur still needs a turn.
     DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
   }
+}
+
+extension SessionView {
+  override func mouseDown(with event: NSEvent) {
+    endMacFieldEdit(event)
+    super.mouseDown(with: event)
+  }
+}
+
+// AppKit offers a press to each view from the one under the pointer to the root.
+// One that reaches the root landed on blank space, so it ends the edit as in a browser.
+@MainActor func endMacFieldEdit(_ event: NSEvent) {
+  guard let owner = event.window, let editor = owner.firstResponder as? NSTextView,
+    let field = editor as? MacDraftEditor ?? editor.delegate as? MacDraftEditor,
+    let host = field.host, let snapshot = host.snapshot, let content = owner.contentView,
+    // AppKit focuses the box under a press first, and its focus handler can have started the edit.
+    host.fieldViews.focusEvent != event.timestamp
+  else { return }
+  let point = event.locationInWindow
+  lazy var hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+  // The padding of a text area belongs to its editor.
+  if editor === field, let area = editor.enclosingScrollView,
+    hit?.isDescendant(of: area) == true
+  {
+    return
+  }
+  guard !macHoldsEdit(hit), !macRetainsEdit(snapshot, event) else { return }
+  owner.makeFirstResponder(owner === host.window ? host : nil)
 }
 
 @MainActor func prepareAppFieldPress(

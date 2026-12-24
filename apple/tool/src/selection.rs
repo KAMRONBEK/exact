@@ -220,6 +220,7 @@ pub(crate) struct OriginArchive {
     pub paged_code: bool,
     pub field_defaults: bool,
     pub live_reads: bool,
+    pub rereads: bool,
     pub localized: bool,
 }
 
@@ -231,14 +232,10 @@ impl OriginArchive {
             localized: opened.plan().locale.is_some(),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
             live_reads: opened.plan().has_live_sources(),
+            rereads: opened.plan().has_http_context(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })
-    }
-
-    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
-        self.paged_code |= updates;
-        self
     }
 }
 

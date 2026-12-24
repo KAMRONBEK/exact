@@ -421,6 +421,15 @@ fn bake_refuses_a_scroll_that_only_a_row_could_have_bounded_and_did_not() {
         }
         other => panic!("{other:?}"),
     }
+    let src = src.replace("scroll testId", "scroll max-height=\"max-content\" testId");
+    let plan = contract::compile(&src).unwrap();
+    assert!(matches!(
+        contract::bake(plan, NoData),
+        Err(BakeError::Lint {
+            id: "bake-scroll-unbounded",
+            ..
+        })
+    ));
     // Bounded by the row: fine.
     let src = "component A\n  view\n    row height=40 testId=\"root\"\n      scroll testId=\"rows\"\n        column\n          text \"one\"\n          text \"two\"\n          text \"three\"\n";
     let plan = contract::compile(src).unwrap();
@@ -1051,16 +1060,16 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         // inherited row has.
         (app("", "view alt=\"x\""), "lower-attr-tag", "`alt` belongs to `image`, not `view`; another element's accessible name is `aria-label`"),
         (app("", "view background-color=\"inherit\""), "lower-attr-value", "`background-color=\"inherit\"`: `background-color` does not inherit, and exact3 inherits only the rows CSS inherits; write the value"),
-        (app("", "text \"a\" color=\"bleu\""), "lower-attr-value", "`color=\"bleu\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
+        (app("", "text \"a\" color=\"bleu\""), "lower-attr-value", "`color=\"bleu\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
         // A colour CSS refuses is refused naming the rule it breaks.
         (app("", "text \"a\" color=\"rgb(255 0 0 0.5)\""), "lower-attr-value", "`color=\"rgb(255 0 0 0.5)\"` is not a valid `color`: the space-separated syntax puts a `/` before the alpha: `rgb(255 0 0 / 0.5)` (CSS Color 4 §4.1.1)"),
         (app("", "text \"a\" color=\"rgb(100%, 0, 0)\""), "lower-attr-value", "`color=\"rgb(100%, 0, 0)\"` is not a valid `color`: the comma-separated syntax takes three numbers or three percentages, not both: `rgb(255, 0, 0)` or `rgb(100%, 0%, 0%)` (CSS Color 4 §5.1)"),
         (app("", "text \"a\" color=\"hsl(none, 100%, 50%)\""), "lower-attr-value", "`color=\"hsl(none, 100%, 50%)\"` is not a valid `color`: the comma-separated syntax takes no `none`; the space-separated one does: `rgb(none 0 0)` (CSS Color 4 §4.1.2)"),
         (app("", "text \"a\" color=\"rgb(5. 0 0)\""), "lower-attr-value", "`color=\"rgb(5. 0 0)\"` is not a valid `color`: a number's `.` is followed by a digit, and its exponent's `e` by digits: `5` or `5.0`, not `5.` (CSS Syntax 3 §4.3.13)"),
         // A fault no rule names certainly keeps the general description.
-        (app("", "text \"a\" color=\"hsl(120px 100% 50%)\""), "lower-attr-value", "`color=\"hsl(120px 100% 50%)\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
+        (app("", "text \"a\" color=\"hsl(120px 100% 50%)\""), "lower-attr-value", "`color=\"hsl(120px 100% 50%)\"` is not a valid `color`: a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal"),
         (app("", "text \"a\" color=\"rgb (255 0 0)\""), "lower-attr-value", "`color=\"rgb (255 0 0)\"` is not a valid `color`: a function's `(` follows its name with no space between: `rgb(…)`, not `rgb (…)` (CSS Syntax 3 §4.3.4)"),
-        (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles (LLP 1095 D3)"),
+        (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles"),
         // `14px` on a pixel row is CSS's (LLP 1102 §3.10); a negative font size is not.
         (app("", "text \"a\" font-size=\"-2px\""), "lower-attr-value", "`font-size=\"-2px\"` is not a valid `font-size`: expected a nonnegative length"),
         (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport lengths or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),

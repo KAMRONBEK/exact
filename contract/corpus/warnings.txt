@@ -1,0 +1,426 @@
+# Warning fixtures: one per warning id, in the format of rejects.txt. The test
+# asserts each compiles and warns with its id. contract/reference/DIAGNOSTICS.md
+# shows them beside the reject fixtures.
+== type-performance-now-persisted
+type Ack = {
+  ok: bool,
+}
+component App:
+  mutation wrote as shape Ack
+  action save:
+    send wrote = keep(performanceNow())
+  view:
+    button "Save" press=save
+---
+== analyze-send-assigned
+component App:
+  mutation answer as shape number
+  action ask:
+    send answer = read()
+    answer = none
+  view:
+    button "ask" press=ask
+---
+== lower-back-twice
+component App:
+  state closed = 0
+  action back:
+    closed = closed + 1
+  action close(v: number):
+    closed = v
+  view:
+    main navigationKey="root" navigationBack="close":
+      column navigationKey="home":
+        button id="close" press=back:
+          text "Close home"
+      column navigationKey="detail":
+        text "Detail"
+---
+== lower-colour-one-scheme
+component App:
+  view:
+    button "OK" accent-color="red"
+---
+== lower-count-plural
+component App:
+  state taps = 0
+  action count:
+    taps = taps + 1
+  view:
+    button press=count:
+      text `${taps} taps`
+---
+== lower-delete-row
+type Note = {
+  id: string,
+  title: string,
+}
+component App:
+  state notes = [Note(id="1", title="Groceries")]
+  action remove(id: string):
+    notes = notes.filter(n => n.id != id)
+  view:
+    section:
+      for n in notes key=n.id:
+        row delete=remove(n.id):
+          text n.title
+---
+== lower-dialog-role
+component App:
+  view:
+    box role="dialog" aria-label="dialog"
+---
+== lower-empty-path-parameter
+routes nav:
+  home "/"
+  read "/read/:chapter" ?from: string = ""
+component App:
+  state next = ""
+  action answer:
+    next = "2"
+  view:
+    column:
+      link "Next" href=path("read", next)
+      button "Answer" press=answer
+---
+== lower-flex-on-block
+component App:
+  view:
+    column width=100:
+      view align-items="center" width=100 height=40:
+        view id="c" width=20 height=10
+---
+== lower-geometry-id
+component App:
+  state h = 0
+  action probe:
+    h = frame("bya").height
+  view:
+    column:
+      column id="bay"
+      button press=probe:
+        text "Probe"
+---
+== lower-header-no-bar
+routes nav:
+  home "/"
+component App:
+  state n = 0
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Inbox" role="heading"
+            text "Inbox" role="heading"
+          scroll flex=1:
+            text "body"
+---
+== lower-header-routeless
+component App:
+  state shown = true
+  view:
+    header display="flex":
+      text "Household" role="heading" aria-level=1
+      text "3 items"
+      button disabled=true:
+        text "Persona"
+---
+== lower-header-unplaced
+routes nav:
+  home "/":
+    viewer "/viewer"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` testId=`route-${e.name}` position="absolute" inset=0:
+          header:
+            text "Log" role="heading" aria-level=2
+            button aria-label="Clock":
+              text "● Clock"
+          column:
+            text e.name
+---
+== lower-key-position
+component App:
+  state items = ["a", "b"]
+  action hear(k: string)
+  view:
+    column:
+      for item, i in items key=i:
+        row keyup=hear:
+          text item
+---
+== lower-level-without-heading
+component App:
+  view:
+    text "Title" aria-level=2
+---
+== lower-list-beside-fixed
+routes nav:
+  home "/"
+component App:
+  state q = ""
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Inbox" role="heading" aria-level=2
+          list flex=1 min-height=0:
+            text "row"
+          row:
+            text "320 messages"
+---
+== lower-list-section
+type Note = {
+  id: string,
+  title: string,
+}
+component App:
+  state notes = [Note(id="1", title="Groceries")]
+  view:
+    list flex=1:
+      section:
+        for n in notes key=n.id:
+          row:
+            text n.title
+---
+== lower-menu-row-popover
+component App:
+  view:
+    column:
+      button "More" popovertarget="menu"
+      column id="menu" popover="auto" role="menu":
+        button "Pick" popovertarget="picker"
+      column id="picker" popover="auto":
+        text "Picker"
+---
+== lower-navigation-back-id
+component App:
+  state closed = 0
+  action back:
+    closed = closed + 1
+  action close(v: number):
+    closed = v
+  view:
+    main navigationKey="root" navigationBack="close":
+      text "Body"
+---
+== lower-navigation-key
+routes nav:
+  rooms "/":
+    room "/room/:id"
+component App:
+  view:
+    main navigationKey="rooms" navigationBack="" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "rooms":
+          column navigationKey="rooms" position="absolute" inset=0:
+            text "Rooms"
+        if e.name == "room":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            text "Room"
+---
+== lower-navigation-split
+routes nav:
+  rooms "/":
+    room "/room/:id"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="" navigationSplit=360 width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "rooms":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            text "Rooms"
+        if e.name == "room":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            text "Room"
+---
+== lower-nested-button
+component App:
+  state rows = 0
+  state listens = 0
+  action row:
+    rows = rows + 1
+  action listen:
+    listens = listens + 1
+  view:
+    column:
+      button press=row testId="row":
+        text "Note"
+        if rows >= 0:
+          button press=listen testId="listen":
+            text "Listen"
+---
+== lower-replace-root
+routes nav:
+  welcome "/"
+  habits "/habits"
+component App:
+  action begin:
+    nav = replace(nav, path("habits"))
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if top(nav).name == "welcome":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button press=begin:
+              text "Continue"
+---
+== lower-resource-launch-identity
+type Clock = {
+  epochAtZero: number,
+}
+component App:
+  resource clock = exactTime() as shape Clock
+  view:
+    Row(time=clock, item=4)
+component Row:
+  props:
+    time: Clock
+    item: number
+  resource result = fetchPage(item, time.epochAtZero) as shape number
+  view:
+    text `${result}`
+---
+== lower-role-keys
+component App:
+  view:
+    box role="grid" aria-label="grid"
+---
+== lower-row-delete-button
+type Note = {
+  id: string,
+  title: string,
+}
+component App:
+  state notes = [Note(id="1", title="Groceries")]
+  action remove(id: string):
+    notes = notes.filter(n => n.id != id)
+  view:
+    list flex=1:
+      for n in notes key=n.id:
+        row:
+          text n.title
+          button press=remove(n.id) destructive=true aria-label="Delete":
+            image "symbol:delete"
+---
+== lower-row-lookup
+type User = {
+  id: string,
+  name: string,
+}
+type Post = {
+  id: string,
+  userId: string,
+}
+component App:
+  state users = [User(id="u", name="One")]
+  state posts = [Post(id="p", userId="u")]
+  view:
+    column:
+      for p in posts key=p.id:
+        for u in users key=u.id:
+          if u.id == p.userId:
+            text u.name
+---
+== lower-row-own-list
+type Post = {
+  id: string,
+}
+component App:
+  state posts = [Post(id="p")]
+  view:
+    column:
+      for p in posts key=p.id:
+        text `${posts.map(q => q.id).indexOf(p.id)}`
+---
+== lower-scroll-grows
+component App:
+  view:
+    column height="50%":
+      text "Title"
+      column flex=1:
+        scroll flex=1:
+          text "body"
+---
+== lower-search-tab-last
+routes nav:
+  tab home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=true rel="Search":
+          text "Home"
+        button role="tab" aria-controls="panel-more" aria-selected=false:
+          text "More"
+---
+== lower-search-tab-second
+routes nav:
+  tab home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=true rel="search":
+          text "Home"
+        button role="tab" aria-controls="panel-more" aria-selected=false rel="search":
+          text "More"
+---
+== lower-select-after-push
+routes nav:
+  tab today "/"
+  tab patterns "/patterns":
+    shared "/patterns/open"
+component App:
+  action follow(url: string):
+    nav = select(push(nav, url), "patterns")
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text e.name
+---
+== lower-state-dead
+component App:
+  view:
+    button "OK":
+      :active:
+        scale=0.97
+---
+== lower-swipe-wiring
+component App:
+  state items = ["Milk", "Eggs"]
+  action remove(item: string):
+    items = items.slice(0, 2).filter(i => i != item)
+  view:
+    column:
+      for i in items key=i:
+        scroll swipeContent=`row-${i}` overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory":
+          row id=`row-${i}` width="100%" flex-shrink=0 scroll-snap-align="start":
+            text i
+---
+== lower-symbol-alias
+component A:
+  view:
+    image "symbol:x" width="2em"
+---
+== lower-symbol-tint
+component App:
+  view:
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+---
+== lower-text-px-width
+component App:
+  view:
+    column width=120 padding=8:
+      text "Hello"
+---
+== lower-width-padding
+component App:
+  view:
+    column padding=16 width="100%":
+      text "a"

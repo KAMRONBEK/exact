@@ -379,6 +379,7 @@ class SceneBoxView: SceneLayerNode {
       for child in kids.reversed() { if let hit = child.hitTest(local) { return hit } }
     }
     guard !pointerEventsNone, expandedHitBounds.contains(local) else { return nil }
+    if macHitsEveryBox(), bounds.contains(local) { return self }
     // A disabled button absorbs the click. Its press and focus guards still apply.
     if isPressable { return self }
     if isDisabled { return nil }

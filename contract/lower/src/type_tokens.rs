@@ -296,7 +296,7 @@ pub(crate) fn tokens_named(
                 if rows.is_some() && written != rows {
                     return err(
                         "forma-type-longhands",
-                        format!("`{name}` writes other longhands than another value `{}` may be (`{value}`): a type token's tuples, and the tokens one row chooses between, write the same longhands, since which rows a token writes is lowered (D6)", a.name),
+                        format!("`{name}` writes other longhands than another value `{}` may be (`{value}`): a type token's tuples, and the tokens one row chooses between, write the same longhands, since which rows a token writes is lowered", a.name),
                         *span,
                     );
                 }

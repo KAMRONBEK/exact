@@ -1,5 +1,6 @@
 //! Resolve app source ownership before compiling a desktop TypeScript module.
 use super::*;
+use native::Publication;
 
 /// Include transitive imports and probes for package resolution in development.
 pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
@@ -41,6 +42,17 @@ pub fn partition(mut sources: Vec<String>, native: &[String]) -> Result<Vec<Stri
     Ok(sources)
 }
 
+fn build_mode(release: bool) -> BuildMode {
+    if release {
+        BuildMode::Release
+    } else {
+        BuildMode::Development {
+            skip_typecheck: false,
+        }
+    }
+}
+
+/// Linux and hostless sessions use the portable product.
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -48,7 +60,15 @@ pub fn compile(
     release: bool,
     env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
-    compile_app(dir, declarations, sources, release, env, None)
+    app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(release),
+        env,
+        Publication::Shared,
+    )
+    .map(|(bytes, _)| bytes)
 }
 
 /// As [`compile`]. The window has nothing that answers a module call from the interpreter.
@@ -59,13 +79,22 @@ pub fn compile_windows(
     release: bool,
     env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
-    let (bytes, calls_modules) = product(dir, declarations, sources, release, env, None)?;
-    if calls_modules {
+    let (bytes, manifest) = app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(release),
+        env,
+        Publication::Shared,
+    )?;
+    let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
+    if manifest.exports.iter().any(|name| name == local::PUMP) {
         return Err("Windows cannot call a native module from app.ts yet. Call it from an action in app.contract.".into());
     }
     Ok(bytes)
 }
 
+/// The iOS and macOS carriers can enforce stateless confinement.
 pub fn compile_app(
     dir: &Path,
     declarations: &str,
@@ -74,29 +103,21 @@ pub fn compile_app(
     env: &PublicEnv,
     actor: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    product(dir, declarations, sources, release, env, actor).map(|(bytes, _)| bytes)
-}
-
-/// The bytecode, and whether it can call a native module.
-fn product(
-    dir: &Path,
-    declarations: &str,
-    sources: &[String],
-    release: bool,
-    env: &PublicEnv,
-    actor: Option<&str>,
-) -> Result<(Vec<u8>, bool), String> {
-    if let Some(name) = actor {
+    let publication = if let Some(name) = actor {
         if !sources.iter().any(|s| s == name) {
             return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
         }
-    }
-    let mode = if release {
-        BuildMode::Release
+        Publication::Actor
     } else {
-        BuildMode::Development {
-            skip_typecheck: false,
-        }
+        Publication::Stateless
     };
-    app_bytecode_with_env(dir, declarations, sources, mode, env, actor.is_some())
+    app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(release),
+        env,
+        publication,
+    )
+    .map(|(bytes, _)| bytes)
 }

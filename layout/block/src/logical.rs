@@ -127,7 +127,7 @@ pub(crate) fn rebuild_vertical_overflow_and_scroll(
     children: &ChildList,
     arena: &FragmentArena,
     tree: &dyn LayoutTree,
-) -> (LayoutRect, Option<alloc::boxed::Box<ScrollGeometry>>) {
+) -> (LayoutRect, Option<alloc::rc::Rc<ScrollGeometry>>) {
     let mut overflow = LayoutRect {
         width: parent_physical.width,
         height: parent_physical.height,

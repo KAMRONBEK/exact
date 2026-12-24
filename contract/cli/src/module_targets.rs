@@ -34,7 +34,8 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         }
         let digest = plan
             .str(view.extension)
-            .strip_prefix("schema:core:")
+            .strip_prefix(local::maps::CAMERA)
+            .or_else(|| plan.str(view.extension).strip_prefix(local::maps::OVERLAYS))
             .unwrap_or_default();
         Some((local::MAPS, plan.str(view.tag), "core", digest))
     }))

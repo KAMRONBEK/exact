@@ -125,7 +125,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `if ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `if cond:` with an indented body",
+                "braced `if ... { ... }` was retired in Contract Slate v1: write `if cond:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -138,7 +138,7 @@ impl Parser<'_> {
         if self.at_ident("if") {
             return self.err(
                 "syntax-legacy-else-if",
-                "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                "`else if` was retired in Contract Slate v1: write `elif <cond>:`",
             );
         }
         if self.at_ident("when") {
@@ -154,7 +154,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `else { ... }` was retired in Contract Slate v1 (LLP 1248): write `else:` with an indented body",
+                "braced `else { ... }` was retired in Contract Slate v1: write `else:` with an indented body",
             );
         }
         self.eat_block_colon();
@@ -204,7 +204,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `for ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `for ...:` with an indented body",
+                "braced `for ... { ... }` was retired in Contract Slate v1: write `for ...:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -273,7 +273,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `match ... { ... }` view blocks were retired in Contract Slate v1 (LLP 1248): write `match expr:` with indented arms",
+                "braced `match ... { ... }` view blocks were retired in Contract Slate v1: write `match expr:` with indented arms",
             );
         }
         self.eat_block_colon_newline()?;
@@ -345,7 +345,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1248): write `Pattern:` with an indented body",
+                "braced `{ ... }` match arms were retired in Contract Slate v1: write `Pattern:` with an indented body",
             );
         }
         self.eat_block_colon();
@@ -374,7 +374,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` component children were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and indented children",
+                "braced `{ ... }` component children were retired in Contract Slate v1: use a trailing `:` and indented children",
             );
         }
         self.eat_block_colon_newline()?;
@@ -418,7 +418,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` element bodies were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and indented children",
+                "braced `{ ... }` element bodies were retired in Contract Slate v1: use a trailing `:` and indented children",
             );
         }
         self.eat_block_colon_newline()?;

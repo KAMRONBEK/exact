@@ -1302,7 +1302,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let real = read("dialogs/ExactDialogHost.kt");
     let detent_kt = read("dialogs/SheetDetentState.kt");
     let pb_kt = read("dialogs/SheetPredictiveBackState.kt");
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
     let canvas_kt = read("ExactCanvasView.kt");
     let ax_kt = read("CanvasAccessibility.kt");
     let field_kt = read("ExactFieldHost.kt");

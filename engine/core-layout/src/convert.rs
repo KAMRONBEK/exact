@@ -20,7 +20,12 @@ impl CoreLayoutDriver {
         let mut out = [LengthValue::Auto; N];
         if values != [StyleValue::Auto; N] {
             for (length, value) in out.iter_mut().zip(values) {
-                *length = self.box_length(value, signed, LengthValue::Auto)?;
+                *length = match value {
+                    StyleValue::Keyword(k) if !signed => {
+                        LengthValue::Keyword(pick(&INTRINSIC, k)?.0)
+                    }
+                    _ => self.box_length(value, signed, LengthValue::Auto)?,
+                };
             }
         }
         Ok(out)
@@ -223,13 +228,6 @@ impl CoreLayoutDriver {
             // The leaf answers with the natural ratio, or else with this one.
             aspect_ratio = None;
         }
-        // A block or grid parent also reads preferred sizes. Only the basis
-        // belongs to the flex item and requires a flex parent.
-        let mut preferred = |value| match value {
-            StyleValue::Keyword(k) => Ok(LengthValue::Keyword(pick(&INTRINSIC, k)?.0)),
-            _ => self.box_length(value, false, LengthValue::Auto),
-        };
-        let size = [preferred(style.width)?, preferred(style.height)?];
         let mut flex_item_keywords = FlexItemKeywords::default();
         let flex_basis = match style.flex_basis {
             StyleValue::Keyword(k) => {
@@ -244,7 +242,7 @@ impl CoreLayoutDriver {
             position,
             contains_fixed: contains_fixed(kind, style),
             inset: self.auto_lengths(style.insets, true)?,
-            size,
+            size: self.auto_lengths([style.width, style.height], false)?,
             min_size: self.auto_lengths(style.limits[0], false)?,
             max_size: self.auto_lengths(style.limits[1], false)?,
             box_sizing: if style.border_box {

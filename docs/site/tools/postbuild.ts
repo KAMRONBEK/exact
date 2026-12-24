@@ -112,6 +112,7 @@ const versionOf = (p: Page) => p.version ?? LATEST_VERSION;
 const isArchived = (p: Page) => versionOf(p) !== LATEST_VERSION;
 const latestPages = pages.filter(p => !isArchived(p));
 
+const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const htmlOf = (path: string) => (path === '/' ? 'index.html' : `${path.slice(1)}/index.html`);
 const mdPath = (p: string) => `${p === '/' ? '/index' : p}.md`;
@@ -139,10 +140,14 @@ for (const [from, to] of Object.entries(redirects)) {
   const dir = join(DIST, from.slice(1));
   mkdirSync(dir, { recursive: true });
   const href = esc(ORIGIN + to.split('#')[0]);
-  const refresh = esc(withSection(to, path => `${path}?from=${encodeURIComponent(from)}`));
+  const target = withSection(to, path => `${path}?from=${encodeURIComponent(from)}`);
+  const refresh = `<meta http-equiv="refresh" content="0; url=${esc(target)}">`;
+  // A meta refresh drops the bookmark. A section named by the redirect takes precedence.
+  const redirect = to.includes('#') ? refresh
+    : `<script>location.replace(${json(target)}+location.hash)</script><noscript>${refresh}</noscript>`;
   writeFileSync(
     join(dir, 'index.html'),
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="${href}"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=${refresh}"></head><body><a href="${esc(to)}">This page has moved.</a></body></html>\n`
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="${href}"><meta name="robots" content="noindex">${redirect}</head><body><a href="${esc(to)}">This page has moved.</a></body></html>\n`
   );
 }
 
@@ -180,7 +185,6 @@ const BASE = '<base href="/">';
 const STATE_PREFIX = 'dev.exact.docs:';
 const PREPAINT = `${BASE}<script>try{if(JSON.parse(localStorage.getItem(${JSON.stringify(STATE_PREFIX + 'sidebar')}))===false)document.documentElement.dataset.sidebar="hidden";const t=localStorage.getItem(${JSON.stringify(STATE_PREFIX + 'theme')});if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}if(document.modelContext&&typeof document.modelContext.waitForToolsUntil==="function"){let done;const p=new Promise(r=>{done=r;});window.exact=window.exact||{};window.exact.webmcpReady=done;document.modelContext.waitForToolsUntil(p);}</script>`;
 
-const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {
   '@type': 'Organization',
   '@id': 'https://expo.dev/#organization',

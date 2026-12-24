@@ -188,6 +188,10 @@ fn empty_day_is_unselected_until_chosen() {
     );
     assert_ne!(time, dismissed);
     let selected = date.replace("value.valid ? components : nil", "components");
+    let stale_date = date.replace(
+        "input.target.revision = snapshot.header.revision",
+        "_ = snapshot",
+    );
     let retained = file.replace("superview == nil", "superview != nil");
     let stale_cancel = file
         .replace("let input = finish(request)", "finish(request) != nil")
@@ -201,6 +205,7 @@ fn empty_day_is_unselected_until_chosen() {
         "flags & 32 != 0 ||",
     );
     assert_ne!(date, selected);
+    assert_ne!(date, stale_date);
     assert_ne!(file, recounted);
     assert_ne!(file, retained);
     assert_ne!(file, stale_cancel);
@@ -211,6 +216,7 @@ fn empty_day_is_unselected_until_chosen() {
     for (calendar, documents, clock, expected) in [
         (&date, &file, &dismissed, "Dismissed time still owns input"),
         (&selected, &file, &time, "Unexpected selected day"),
+        (&stale_date, &file, &time, "Stale date revision"),
         (&date, &retained, &time, "Removed input received cancel"),
         (&date, &stale_cancel, &time, "Stale cancel revision"),
         (&date, &stale_import, &time, "Stale import revision"),

@@ -194,9 +194,13 @@ pub fn run(request: &Request) -> Outcome {
             last_poll = Instant::now();
             let mut scan = last_poll;
             inputs.rebuild(manual, |inputs| {
-                eprintln!("exact dev: rebuilding...");
+                // A log of this output can be one of the watched files.
+                if interactive || server.is_none() {
+                    eprintln!("exact dev: rebuilding...");
+                }
                 if let Some(s) = server.as_mut() {
-                    report_build(inputs, s.rebuild());
+                    let built = if manual { s.rebuild() } else { s.refresh() };
+                    report_build(inputs, built);
                 }
                 if let Err(err) = ios.reload() {
                     report_ios_error(&app, err);
@@ -912,6 +916,9 @@ fn open_browser(url: &str) {
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     inputs.observe(SourceTarget::Web, outcome.source_paths, outcome.passed);
+    if outcome.repeated {
+        return;
+    }
     if outcome.passed {
         eprintln!("exact dev (web): built ({})", outcome.revision);
         for warning in &outcome.warnings {

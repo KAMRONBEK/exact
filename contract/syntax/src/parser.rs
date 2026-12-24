@@ -639,7 +639,7 @@ impl Parser<'_> {
                 TokenKind::Ident(w) if w == "shape" => {
                     return self.err(
                         "syntax-legacy-shape",
-                        "`shape Name` was retired in Contract Slate v1 (LLP 1248): write `type Name = { field: Type, ... }`",
+                        "`shape Name` was retired in Contract Slate v1: write `type Name = { field: Type, ... }`",
                     );
                 }
                 TokenKind::Ident(w) if w == "type" => file.shapes.push(self.slate_type_decl()?),
@@ -661,7 +661,7 @@ impl Parser<'_> {
                     } else {
                         return self.err(
                             "syntax-legacy-enum",
-                            "legacy block `enum Name` was retired in Contract Slate v1 (LLP 1248): write `enum Name = Variant | Variant(field: Type)`",
+                            "legacy block `enum Name` was retired in Contract Slate v1: write `enum Name = Variant | Variant(field: Type)`",
                         );
                     }
                 }
@@ -813,7 +813,7 @@ impl Parser<'_> {
         if (relative && !path.ends_with(".contract")) || other {
             return Err(SyntaxError {
                 id: "contract-no-imports",
-                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster (LLP 1004 D4)"),
+                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster"),
                 span,
             });
         }
@@ -851,7 +851,7 @@ impl Parser<'_> {
         if self.at_punct(":") {
             return self.err(
                 "syntax-legacy-fn-return",
-                "legacy `: ReturnType` on `fn` was retired in Contract Slate v1 (LLP 1248): write `fn name(...) -> ReturnType`",
+                "legacy `: ReturnType` on `fn` was retired in Contract Slate v1: write `fn name(...) -> ReturnType`",
             );
         }
         self.expect_punct("->")?;
@@ -862,7 +862,7 @@ impl Parser<'_> {
         let body = if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` `fn` bodies were retired in Contract Slate v1 (LLP 1248): write `fn name(...) -> Ret = expr` or `fn name(...) -> Ret:` with an indented body",
+                "braced `{ ... }` `fn` bodies were retired in Contract Slate v1: write `fn name(...) -> Ret = expr` or `fn name(...) -> Ret:` with an indented body",
             );
         } else if self.eat_block_colon() {
             self.newline()?;
@@ -1221,7 +1221,7 @@ impl Parser<'_> {
                 let word = word_ref.clone();
                 self.err(
                     "syntax-map-view",
-                    format!("`{word}` makes a value, not view nodes: repeat children with `for x in xs key=x.id` (LLP 1017.003)"),
+                    format!("`{word}` makes a value, not view nodes: repeat children with `for x in xs key=x.id`"),
                 )
             }
             // `xs.map(x => …)` as a view line: the JSX habit, as a method call.
@@ -1234,7 +1234,7 @@ impl Parser<'_> {
                 let word = word_ref.clone();
                 self.err(
                     "syntax-map-view",
-                    format!("`{word}.map(…)` makes a value, not view nodes: repeat children with `for x in {word} key=x.id` (LLP 1017.003)"),
+                    format!("`{word}.map(…)` makes a value, not view nodes: repeat children with `for x in {word} key=x.id`"),
                 )
             }
             word => {

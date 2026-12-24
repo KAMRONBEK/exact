@@ -81,7 +81,7 @@ pub(crate) fn fields(
             _ => None,
         };
         if expected != Some(ty) {
-            return err("type-account-shape", format!("`{name}` cannot expose `{field}: {ty}`: secrets never enter Contract values (LLP 1172.009 E5); use only its public fields"), span);
+            return err("type-account-shape", format!("`{name}` cannot expose `{field}: {ty}`: secrets never enter Contract values; use only its public fields"), span);
         }
     }
     Ok(())

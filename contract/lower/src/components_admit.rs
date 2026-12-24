@@ -1150,7 +1150,7 @@ pub(crate) fn prepare_with_expanded_tier(
         if !keep.contains(&c.name) || no_label_template.contains(c.name.as_str()) {
             continue;
         }
-        if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
+        if let Ok(tmpl) = crate::a11y_merge::component_template(file, c) {
             // The caller that builds the merged label cannot see a child's resource names.
             if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);

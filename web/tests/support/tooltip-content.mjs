@@ -42,6 +42,33 @@ export async function tooltipContent(page, url) {
   }
 }
 
+export async function intrinsicBounds(publish, visit) {
+  const fixture = ext => readFileSync(new URL(
+    `../../../engine/core-engine/tests/fixtures/intrinsic-bounds.${ext}`, import.meta.url), 'utf8');
+  await visit(publish('intrinsic-bounds', fixture('contract'), false), async (page, url) => {
+    await page.goto(url.href);
+    // Match the engine fixture's 8 px advances, 16 px lines and control metrics.
+    await page.addStyleTag({ content: `
+      body * { font: 0/16px monospace !important; letter-spacing: 8px !important }
+      input, button { appearance: none; padding: 0; border: 0 }
+      input { field-sizing: content }
+      button { padding-inline: 12px }
+      button, button * { line-height: 34px !important }
+    ` });
+    const frames = await page.locator('[data-testid]').evaluateAll(nodes =>
+      Object.fromEntries(nodes.map(node => {
+        const {x, y, width, height} = node.getBoundingClientRect();
+        const parent = node.parentElement.getBoundingClientRect();
+        return [node.dataset.testid, [x - parent.x, y - parent.y, width, height]];
+      })));
+    expect(frames).toEqual(JSON.parse(fixture('json')));
+    for (const width of [200, 128]) {
+      await page.getByTestId('toggle').click();
+      expect((await page.getByTestId('live').boundingBox()).width).toBe(width);
+    }
+  });
+}
+
 export async function intrinsicWidths(publish, visit) {
   const names = ['max-content', 'fit-content', 'min-content'];
   const row = (name, width) => `      view testId="${name}" ${width}:

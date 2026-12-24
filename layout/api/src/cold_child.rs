@@ -15,6 +15,21 @@ pub struct ChildSummary {
     pub proof: HeightProof,
 }
 
+impl ChildSummary {
+    #[inline(always)]
+    pub fn new(f: &Fragment, style: &BoxStyle) -> Self {
+        Self {
+            size: f.size,
+            overflow: f.overflow_for_parent(style),
+            baselines: f.baselines,
+            self_collapsing: f.self_collapsing,
+            end_margin_strut: f.end_margin_strut,
+            bfc_block_offset: f.bfc_block_offset,
+            proof: f.proof,
+        }
+    }
+}
+
 /// The border box of a box `size` large, in its own coordinates.
 #[inline]
 pub fn border_box(size: LayoutSize) -> LayoutRect {
@@ -65,17 +80,8 @@ impl FragmentArena {
     #[inline(always)]
     pub fn read_child(&self, id: FragmentId, style: &BoxStyle) -> Option<ChildSummary> {
         let (child, contained) = self.with(id, |f| {
-            let child = ChildSummary {
-                size: f.size,
-                overflow: f.overflow_for_parent(style),
-                baselines: f.baselines,
-                self_collapsing: f.self_collapsing,
-                end_margin_strut: f.end_margin_strut,
-                bfc_block_offset: f.bfc_block_offset,
-                proof: f.proof,
-            };
             let contained = f.out_of_flow.is_empty() && f.exclusions_out.is_none();
-            (child, contained)
+            (ChildSummary::new(f, style), contained)
         });
         if !contained {
             self.release(id);
@@ -131,34 +137,25 @@ impl FragmentArena {
         proof: HeightProof,
     ) -> FragmentId {
         let style = info.style;
-        if !style.is_scroll_container() {
-            return self.insert_leaf_in_space(
-                space,
-                info.deps,
-                info.hints,
-                info.epoch,
-                node,
-                size,
-                padding,
-                style.border,
-                baselines,
-                bfc_block_offset,
-                proof,
-            );
-        }
-        let fragment = Fragment {
+        let scroll = if style.is_scroll_container() {
+            ScrollContent::default().finish(style, size, [false; 2])
+        } else {
+            None
+        };
+        self.insert_leaf_in_space(
+            space,
+            info.deps,
+            info.hints,
+            info.epoch,
             node,
             size,
-            overflow: border_box(size),
-            scroll: ScrollContent::default().finish(style, size, [false; 2]),
+            scroll,
             padding,
-            border: style.border,
+            style.border,
             baselines,
             bfc_block_offset,
             proof,
-            ..Default::default()
-        };
-        self.insert_in_space(space, info.deps, info.hints, info.epoch, fragment)
+        )
     }
 }
 
@@ -191,13 +188,14 @@ impl ColdObs {
 impl ColdContext<'_> {
     /// The serial of `node`'s run, 0 when nothing is recorded, and whether it is the run
     /// that made `prev`. That run's observations stand for each child reused in its slot.
+    /// `children` counts the boxes the run lays out.
     #[inline(always)]
     pub fn start_run(
         &mut self,
         ctx: &StepContext<'_>,
         node: (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-        children: usize,
+        children: &dyn Fn() -> usize,
     ) -> (u64, bool) {
         if !self.recording_obs() {
             return (0, false);
@@ -217,12 +215,12 @@ impl ColdContext<'_> {
         ctx: &StepContext<'_>,
         (node, info): (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-        children: usize,
+        children: &dyn Fn() -> usize,
     ) -> Option<u64> {
         let prev = self.prev?;
         let same = ctx.arena.with_space(prev, |f, kept| {
             f.node == node
-                && f.children.len() == children
+                && (f.key.1 == info.epoch || f.children.len() == children())
                 && f.out_of_flow.is_empty()
                 && f.provisional == ctx.provisional
                 && kept.answers(space, info)
@@ -327,11 +325,40 @@ impl ColdContext<'_> {
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64, bool)> {
         let earlier = match self.reuse_child(ctx, slot, child, &space) {
-            Ok((id, in_slot)) => return Some((id, 0, in_slot)),
+            Ok((id, in_slot)) => {
+                self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
+                return Some((id, 0, in_slot));
+            }
             Err(earlier) => earlier,
         };
-        let (id, run) = self.ask_child(ctx, child, space, prev.or(earlier), 0, budget)?;
+        let solved = self.ask_child(ctx, child, space, prev.or(earlier), 0, budget);
+        let (id, run) = self.or_general(child, &space, solved, 0, budget)?;
         Some((id, run, false))
+    }
+
+    /// Lays out in another space a child that this run laid out as `first`. The child reuses
+    /// what it can of `first`. A box above that is laid out again asks for `first` again: it
+    /// is kept, or each level of boxes would double the work. `taken`: `first` may hold an
+    /// answer that this run's solvers did not work out.
+    #[inline(never)]
+    pub fn layout_child_again(
+        &mut self,
+        ctx: &StepContext<'_>,
+        child: (NodeKey, &NodeInfo<'_>),
+        space: ConstraintSpace,
+        slot: Option<(FragmentId, usize)>,
+        (first, taken): (FragmentId, bool),
+        budget: &mut Budget,
+    ) -> Option<(FragmentId, u64, bool)> {
+        if self.recording_obs() || self.answers_generally() {
+            self.keep_layout(child.0, child.1.style.display.child_solver(), first);
+        }
+        let outer = (self.prev_holds_taken, self.prev_of_this_run);
+        self.prev_holds_taken = taken;
+        self.prev_of_this_run = true;
+        let answer = self.layout_child(ctx, child, space, slot, Some(first), budget);
+        (self.prev_holds_taken, self.prev_of_this_run) = outer;
+        answer
     }
 }
 
@@ -370,4 +397,27 @@ pub fn leaf_baseline(
     } else {
         line
     }
+}
+
+/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
+/// sizes an item by them records that it reads more of the item than its layout.
+pub fn cold_child_intrinsic(
+    ctx: &StepContext<'_>,
+    node: NodeKey,
+    display: Display,
+    input: IntrinsicInput,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<MinMaxSizes> {
+    let solver = display.child_solver();
+    if !cold.has_builtin(solver) {
+        return None;
+    }
+    let q = QuestionKind::Intrinsic(input);
+    let child = ctx.cold_child(node);
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget))?;
+    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
+        return None;
+    };
+    Some(sz)
 }

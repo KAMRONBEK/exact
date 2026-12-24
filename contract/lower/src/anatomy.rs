@@ -342,7 +342,7 @@ fn rows(c: &Component, file: &File, decl: &PartDecl, m: &Mark) -> Vec<LowerError
         if !groups.iter().all(|g| *g == "control") {
             out.push(LowerError {
                 id: "lower-anatomy-control",
-                message: format!("part `{part}` of `{comp}` is a native `{tag}`: a native control's part takes the `control` group alone (`{}`), not `{said}`{} (LLP 1139 D6)", contract_syntax::anatomy::declared(part, &["control"]), if tag == "button" { "; a `button` with `appearance=\"none\"` is a bare box, which takes the other groups" } else { "" }),
+                message: format!("part `{part}` of `{comp}` is a native `{tag}`: a native control's part takes the `control` group alone (`{}`), not `{said}`{}", contract_syntax::anatomy::declared(part, &["control"]), if tag == "button" { "; a `button` with `appearance=\"none\"` is a bare box, which takes the other groups" } else { "" }),
                 span: decl.span,
             });
             return out;
@@ -361,7 +361,7 @@ fn rows(c: &Component, file: &File, decl: &PartDecl, m: &Mark) -> Vec<LowerError
             if rows_of(a).iter().any(|id| !control_rows(button, *id)) {
                 out.push(LowerError {
                     id: "lower-anatomy-control",
-                    message: format!("`{}` ({}) on part `{part}` of `{comp}`, a native `{tag}`: the `control` group takes {} (LLP 1139 D2, D6)", a.name, from(a), if button { "`accent-color` and the rows a native button carries" } else { "`accent-color` alone" }),
+                    message: format!("`{}` ({}) on part `{part}` of `{comp}`, a native `{tag}`: the `control` group takes {}", a.name, from(a), if button { "`accent-color` and the rows a native button carries" } else { "`accent-color` alone" }),
                     span: a.span,
                 });
             }
@@ -382,7 +382,7 @@ fn rows(c: &Component, file: &File, decl: &PartDecl, m: &Mark) -> Vec<LowerError
         if let (true, Some(a), false) = (button, radius, appearance(&all) == Some("auto")) {
             out.push(LowerError {
                 id: "lower-anatomy-control",
-                message: format!("`{}` on part `{part}` of `{comp}`: a corner keeps a native button native only with `appearance=\"auto\"`, else it draws as a bare box (LLP 1139 D6)", a.name),
+                message: format!("`{}` on part `{part}` of `{comp}`: a corner keeps a native button native only with `appearance=\"auto\"`, else it draws as a bare box", a.name),
                 span: a.span,
             });
         }
@@ -391,7 +391,7 @@ fn rows(c: &Component, file: &File, decl: &PartDecl, m: &Mark) -> Vec<LowerError
     if control {
         out.push(LowerError {
             id: "lower-anatomy-control",
-            message: format!("part `{part}` of `{comp}` is a `{tag}`, no native control: the `control` group is a native control's alone (LLP 1139 D6)"),
+            message: format!("part `{part}` of `{comp}` is a `{tag}`, no native control: the `control` group is a native control's alone"),
             span: decl.span,
         });
         return out;
@@ -404,7 +404,7 @@ fn rows(c: &Component, file: &File, decl: &PartDecl, m: &Mark) -> Vec<LowerError
             {
                 out.push(LowerError {
                     id: "lower-anatomy-row",
-                    message: format!("`{}` in `style {style}`, which `class` brings to part `{part}` of `{comp}`: the part takes `{said}`, and a class brings a part only its groups' rows (LLP 1139 D2)", a.name),
+                    message: format!("`{}` in `style {style}`, which `class` brings to part `{part}` of `{comp}`: the part takes `{said}`, and a class brings a part only its groups' rows", a.name),
                     span: a.span,
                 });
             }
@@ -445,19 +445,19 @@ pub(crate) fn param_lines(
         let error = match resolver.resolve(name) {
             Err(e) if e.id == "forma-param-unknown" && under_library(name) => LowerError {
                 id: "forma-package-unknown",
-                message: format!("`{name}` in the design's `params` block names no param of the library: its names are its API, so a renamed or removed one fails the build (LLP 1139 D8)"),
+                message: format!("`{name}` in the design's `params` block names no param of the library: its names are its API, so a renamed or removed one fails the build"),
                 span: Span::default(),
             },
             // Short, naming no param, as a library component's (`Card.gap`
             // once `gap` is gone): a rename never falls back to the warning.
             Err(e) if e.id == "forma-param-unknown" && exported(name) => LowerError {
                 id: "forma-param-short-library",
-                message: format!("`{name}` names no param, and `{}` is a library component: a library's params are named in full (`<package>/<file>#{}.<param>`), so a renamed or removed one fails the build (LLP 1139 D8)", short(name), short(name)),
+                message: format!("`{name}` names no param, and `{}` is a library component: a library's params are named in full (`<package>/<file>#{}.<param>`), so a renamed or removed one fails the build", short(name), short(name)),
                 span: Span::default(),
             },
             Ok(p) if !name.contains('#') && file.library.contains(&p.identity) => LowerError {
                 id: "forma-param-short-library",
-                message: format!("`{name}` names a library component's param by its short name: write it in full, `{}` (LLP 1139 D8)", p.full),
+                message: format!("`{name}` names a library component's param by its short name: write it in full, `{}`", p.full),
                 span: Span::default(),
             },
             _ => continue,
@@ -649,9 +649,9 @@ impl Lowerer<'_> {
             (true, false) => {
                 let why =
                     reason.map_or_else(|| "its `appearance` is `none`".to_string(), str::to_string);
-                format!("part `{}` of `{}` is a native button the platform draws as a bare box here: {why} (LLP 1139 D6: a library control is refused where an app's button would be demoted)", p.part, p.component)
+                format!("part `{}` of `{}` is a native button the platform draws as a bare box here: {why} (a library control is refused where an app's button would be demoted)", p.part, p.component)
             }
-            (false, true) => format!("part `{}` of `{}` is a button the platform draws as its own here: a native button's part takes the `control` group alone (`{}`); write `appearance=\"none\"` for the authored pressable, which takes the other groups (LLP 1139 D6)", p.part, p.component, contract_syntax::anatomy::declared(&p.part, &["control"])),
+            (false, true) => format!("part `{}` of `{}` is a button the platform draws as its own here: a native button's part takes the `control` group alone (`{}`); write `appearance=\"none\"` for the authored pressable, which takes the other groups", p.part, p.component, contract_syntax::anatomy::declared(&p.part, &["control"])),
             _ => return,
         };
         self.push(LowerError {

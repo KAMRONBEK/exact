@@ -1,0 +1,16 @@
+prepare = "bun install --frozen-lockfile"
+check = "bun test web/tests/typed-fields-browser.test.mjs"
+
+builds = "The test publishes its fixture through Cargo before a browser opens it."
+
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+
+package = "exact-static-web"
+
+paths = ["web", "apps/hello/app.json", "tools/browser", "package.json", "bun.lock"]
+
+requires = ["command -v bun"]
+
+reason = "Typed keys in three engines keep an unfinished date, time or number."

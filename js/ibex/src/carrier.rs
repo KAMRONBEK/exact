@@ -26,7 +26,8 @@ struct SourceSpec {
 
 // Keep the resolver out of hosts that only run local operations.
 type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
-type LocalAllowedMap = BTreeMap<String, (Option<Shape>, Shape)>;
+/// By import and operation: the package the plan links, the options and the reply.
+type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
 pub struct IbexAppCarrier {
@@ -98,6 +99,7 @@ impl IbexAppCarrier {
 
     /// Open a carrier from a decoded [`Plan`] and precompiled `ibc_bytes`.
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
+        crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
         let mut shapes = PlanShapes::new(&plan);

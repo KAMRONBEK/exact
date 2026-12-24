@@ -546,3 +546,56 @@ fn a_page_that_opens_hidden_waits_to_be_seen() {
     app.engine.set_window_visibility(true, false).unwrap();
     assert_eq!(app.wait(0.).len(), 1);
 }
+
+#[test]
+fn a_visit_reread_leaves_an_unrelated_poll_alone() {
+    let src = r#"type Note = { title: string }
+source poll() -> Note:
+  url "https://rooms.example/poll"
+  live
+source load(seq: number) -> number:
+  url "https://rooms.example/state"
+routes nav:
+  home "/" Other
+  chat "/chat" Chat
+component App:
+  resource feed = poll() as shape Note else empty()
+  action openChat:
+    nav = push(nav, "/chat")
+  view:
+    column:
+      text feed.title
+      text pending(feed) ? "pending" : "ready"
+      text failed(feed) ? "failed" : "fine"
+      text current(feed) ? "current" : "stale"
+      button "Open" press=openChat testId="open"
+      outlet
+component Other:
+  view:
+    text "Away"
+component Chat:
+  state seq = 0
+  resource messages = load() with seq as shape number
+  action advance:
+    seq = seq + 1
+  view:
+    column:
+      text messages.toString()
+      button "Event" press=advance testId="advance"
+"#;
+    let mut app = App::shown(src);
+    app.press("open");
+    let [read] = app.engine.take_work().try_into().ok().unwrap();
+    let poll = app.asks_after(1000.);
+    app.press("advance");
+    assert_eq!(app.deliver(&read, response(200, "1")), Verdict::Accepted);
+    let [next] = app
+        .engine
+        .take_work()
+        .try_into()
+        .ok()
+        .expect("one follow-up");
+    assert_eq!(next.url, read.url);
+    app.answer(&poll, "two");
+    app.sees(["two", "ready", "fine", "current"]);
+}

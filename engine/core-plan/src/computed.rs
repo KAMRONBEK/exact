@@ -404,6 +404,8 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut possible = true;
     let mut fixed_suffix = false;
+    // A sizing keyword must end in -content. A unit can also occur inside a function.
+    let check_arms = matches!(unit, "" | "-content");
     while !reader.is_empty() {
         let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
             return true;
@@ -411,9 +413,9 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
         let arg = args[0] as u32;
         possible = match op {
             Return => return possible,
-            // Require a number both where an arm skips the next arm and at return.
-            JumpIfFalse if unit.is_empty() => true,
-            Jump if unit.is_empty() && !possible => true,
+            // Rule out the suffix both where an arm skips the next arm and at return.
+            JumpIfFalse if check_arms => true,
+            Jump if check_arms && !possible => true,
             Jump | JumpIfFalse | JumpIfNone | Map | Filter => return true,
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
@@ -432,6 +434,7 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
                         && strip_unit(plan.str(row.value).trim(), unit).is_some()
                 })
         };
+        possible &= !(check_arms && fixed_suffix);
     }
     true
 }
@@ -623,9 +626,8 @@ fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator
 }
 
 /// As in the kernel, each layer needs a colour and two to four consecutive lengths.
-fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
+fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> Option<Declaration> {
     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
-    let raw = raw.trim();
     if css_wide(raw, &["none"]) {
         return Some(Declaration::EmptyShadow);
     }
@@ -646,7 +648,7 @@ fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
             if token.eq_ignore_ascii_case("inset") && !inset {
                 inset = true;
             } else if colour.is_none() {
-                colour = Some(match literal_colour(plan, token)? {
+                colour = Some(match read(token)? {
                     StyleValue::Color(c) => ShadowColour::Fixed(c),
                     StyleValue::ColorPair(p) => ShadowColour::Pair(p),
                     _ => return None,
@@ -683,6 +685,8 @@ fn parse_scalar(
     let css = || value.as_str().map(legacy::trim);
     let srgb = |s: &str| parse_colour?(crate::theme::colour(p, s).unwrap_or(s));
     let pair = |s: &str| colour_pair(literal_colour(p, s)?);
+    // A choice the generator took for closed can reach a reader linked without sRGB.
+    let shade = |s: &str| srgb(s).or_else(|| literal_colour(p, s));
     if let Some(id) = StyleId::from_bit(u32::from(b.id)) {
         if id == StyleId::PlaceholderColor {
             let raw = text()?;
@@ -745,7 +749,7 @@ fn parse_scalar(
                         _ => PaintOp::translate_z(z.to_bits()),
                     });
                 }
-                F::Shadows => return parse_shadows_open(p, value.as_str()?),
+                F::Shadows => return parse_shadows_open(text()?, shade),
                 F::ColorScheme => {
                     let raw = text()?;
                     if css_wide(raw, &["normal"]) {

@@ -199,9 +199,12 @@ fn frame_reveals_leave_ordered_commands_on_the_worker() {
             },
         )
     };
+    // A focus can scroll the list too, so it must keep its place before or after the reveal.
+    let placed = || HostCommand::Reveal(2, RevealPosition::Offset(0));
     for commands in [
         vec![align(true)],
-        vec![HostCommand::Reveal(2, RevealPosition::Offset(0))],
+        vec![HostCommand::Blur, placed()],
+        vec![placed(), HostCommand::Focus(5)],
         vec![HostCommand::Blur, align(false)],
         vec![align(false), HostCommand::Focus(5)],
     ] {
@@ -226,6 +229,46 @@ fn frame_reveals_leave_ordered_commands_on_the_worker() {
         .is_empty());
     assert_eq!(host.take_frame_reveals(ack), reveals);
     assert!(host.take_acknowledged_host_commands(ack).is_empty());
+    host.window.in_flight_host_commands = Some((ack, vec![placed()]));
+    assert_eq!(host.take_frame_reveals(ack), [placed()]);
+    assert!(host.take_acknowledged_host_commands(ack).is_empty());
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_list_that_mounts_at_a_saved_row_stands_there_in_its_first_picture() {
+    let plan = contract::compile(r#"component App
+  state open = false
+  action restore
+    open = true
+    scrollIntoView("feed", 40, offset=10, behavior="instant")
+  task back mount
+    after(10, restore)
+  view
+    column width=320 height=180
+      if open
+        list id="feed" listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180 scrollTop=1000000
+          for i in range(200) key=i
+            view height=36 testId=`row-${i}`
+              text `Row ${i}`
+"#).unwrap();
+    let mut host = crate::failure_tests::grid_engine(&plan, 7, 180.);
+    host.open("/").unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
+    let next = host.take_revision().unwrap().expect("mount the list");
+    let row = host.session.as_ref().unwrap().target("row-40");
+    assert!(row.is_some(), "the saved row is in the first picture");
+    let h = next.header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    // Without this command the host first shows the list at its end, where no row is mounted.
+    let reveals = host.take_frame_reveals(ack);
+    assert!(
+        matches!(reveals.as_slice(), [HostCommand::Reveal(_, RevealPosition::Offset(bits))] if f32::from_bits(*bits) == 10.),
+        "{reveals:?}"
+    );
 }
 
 #[test]

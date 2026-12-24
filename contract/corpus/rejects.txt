@@ -2764,6 +2764,2155 @@ component A:
   view:
     text "a" class=Waiting
 ---
+== syntax-bad-dedent
+component A:
+  view:
+    if x:
+      text "a"
+   text "b"
+---
+== syntax-bad-escape
+component A:
+  view:
+    text "a\
+---
+== syntax-bad-number
+type Row = { x: number = 1e400 }
+component App:
+  view:
+    text "ok"
+---
+== syntax-call-ambiguous
+component App:
+  state scheme = "light"
+  action setScheme(s: string):
+    scheme = s
+    setScheme(s)
+  view:
+    button press=setScheme("dark") testId="dark":
+      text scheme
+---
+== syntax-case-arrow
+component App:
+  state n = 0
+  state found: number? = none
+  action pick:
+    match found:
+      case some(r) => n = r
+      case none => n = 0
+  view:
+    button "go" press=pick
+---
+== syntax-child-request-state
+component App:
+  view:
+    column:
+      for id, i in [1, 2] key=i:
+        Row(id=id)
+
+component Row:
+  props:
+    id: number
+  resource name = getName(id) as shape string
+  view:
+    text name
+---
+== syntax-collection-authority
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id shared:
+  order (id)
+component Notes:
+  view:
+    text "ok"
+---
+== syntax-collection-operation
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit:
+    write notes.update("a")
+  view:
+    text "ok"
+---
+== syntax-collection-order-field-count
+type Note = {
+  id: string,
+  updatedAt: number,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id, updatedAt desc)
+component Notes:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
+          text n.title
+---
+== syntax-collection-order-key
+type Note = {
+  id: string,
+  updatedAt: number,
+  title: string,
+}
+collection notes: Note key id from fetchNotes():
+  order (id desc)
+component Notes:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
+          text n.title
+---
+== syntax-collection-write-cycle
+type Note = {
+  id: string,
+}
+collection notes: Note key id origin:
+component Notes:
+  action add:
+    add()
+    write notes.add(Note(title=draft))
+---
+== syntax-color-profile-name
+color-profile brand src="a.icc"
+component App:
+  view:
+    column
+---
+== syntax-duplicate-attr
+routes nav:
+  home "/"
+  chooser "/chooser" modal detents="large" android.detents="medium":
+    android.detents="large"
+component App:
+  view:
+    text "a"
+---
+== syntax-enum
+enum Status =
+  | *"uploaded"
+  | draft
+---
+== syntax-expected
+component App:
+  state s = ""
+  view:
+    text "hi" bind=s
+---
+== syntax-expected-attr
+component A:
+  view:
+    text "a":
+      width=40 "b"
+---
+== syntax-expected-declaration
+type S = {
+  a: string,
+}
+whatever
+---
+== syntax-expected-expression
+fn gone() -> number =
+---
+== syntax-expected-name
+component
+---
+== syntax-expected-newline
+component App:
+  state n = 0
+  state m = 0
+  derive doubled = n * 2
+  action show(value: number):
+    m = value
+  action increment snapshot:
+    let prior = doubled
+    n = n + 1
+    show(doubled)
+  view:
+    button "go" press=increment
+---
+== syntax-expected-section
+component App:
+  state n = 0
+    view:
+      text "a"
+---
+== syntax-expected-string
+test "t":
+  expect mediasession title == none
+---
+== syntax-font-weight
+font "Bad":
+  1001 = "assets/Bad.ttf"
+---
+== syntax-fragment-cycle
+component App:
+  fragment loopA(n: number):
+    loopB(n=n)
+  fragment loopB(n: number):
+    loopA(n=n)
+  view:
+    loopA(n=1)
+---
+== syntax-keyword-as-value
+component App:
+  resource value = source() with as shape number
+  view:
+    text value
+---
+== syntax-legacy-boolean-op
+component A:
+  derive x = not true
+  view:
+    text "a"
+---
+== syntax-legacy-brace-block
+component A {
+  view {
+    text("a")
+  }
+}
+---
+== syntax-legacy-else-if
+component A:
+  view:
+    if true:
+      text "a"
+    else if false:
+      text "b"
+---
+== syntax-legacy-enum
+enum E:
+  A
+  B
+---
+== syntax-legacy-fn-return
+fn f(x: number): number = x
+---
+== syntax-legacy-shape
+shape S:
+  id: string
+---
+== syntax-list-maximum
+type Feed = {
+  rows: number[0],
+}
+---
+== syntax-media-unsupported
+component App:
+  view:
+    text("a"):
+      @media (min-width: 2em):
+        opacity=0.5
+---
+== syntax-members-section
+members App:
+  state step = 1
+  view:
+    text "x"
+---
+== syntax-nested-optional
+component App:
+  state nested: string?? = none
+  view:
+    text("ok")
+---
+== syntax-no-out-member
+component App:
+  view:
+    Child()
+component Child:
+  out total: number = 1
+  view:
+    text `${total}`
+---
+== syntax-no-two-way-binding
+component App:
+  state x = 1
+  view:
+    Bad(x=x)
+component Bad:
+  in-out x: number
+  view:
+    text `${x}`
+---
+== syntax-placeholder-call
+type Todo = {
+  title: string,
+}
+component A:
+  state draft = ""
+  resource todos = todosOf() as shape Todo[] else []
+  view:
+    column:
+      text "a"
+---
+== syntax-property-component
+always "p":
+  expect state n whole
+component App:
+  state n = 1
+---
+== syntax-property-form
+always "p":
+  expect state n approximately 1
+---
+== syntax-property-frame
+always "p":
+  writes none
+---
+== syntax-property-name
+always "p":
+  expect state n[0] whole
+---
+== syntax-property-old
+always "p":
+  expect state n == old
+---
+== syntax-property-stays
+after "a" "p":
+  expect state n stays true
+---
+== syntax-record-empty-update
+type F = {
+  a: string,
+  b: number,
+}
+component App:
+  state f = F(a="hi", b=1)
+  state s = "text"
+  derive d = f with {}
+  view:
+    text d.a
+---
+== syntax-record-field-colon
+type F = {
+  a: string,
+  b: number,
+}
+component App:
+  state f = F(a="hi", b=1)
+  state s = "text"
+  derive d = f with { a }
+  view:
+    text d.a
+---
+== syntax-resource-pages-else
+component App:
+  resource feed = fetch(c) pages c: string next p => p.token limit 2 as shape Page else empty()
+  view:
+    text "ready"
+---
+== syntax-resource-pages-for
+component App:
+  resource feed = fetch(c) for x in xs pages c: string next p => p.token limit 2
+  view:
+    text "ready"
+---
+== syntax-resource-pages-keep
+component App:
+  resource feed = fetch(c) pages c: string next p => p.token limit 2 keep
+  view:
+    text "ready"
+---
+== syntax-resource-pages-limit
+component App:
+  resource feed = fetch(c) pages c: string next p => p.token limit 0
+  view:
+    text "ready"
+---
+== syntax-resource-pages-next
+component App:
+  resource feed = fetch(c) pages c: string next () => none limit 1
+  view:
+    text "ready"
+---
+== syntax-resource-pages-with
+component App:
+  resource feed = fetch(c) with token pages c: string next p => p.token limit 2
+  view:
+    text "ready"
+---
+== syntax-route-clause-order
+routes nav:
+  folders "/" split FoldersList:
+    note "/notes/:id" Note
+    width=240
+component FoldersList:
+  view:
+    text "Folders"
+component Note:
+  props:
+    id: string
+  view:
+    text id
+---
+== syntax-route-presentation
+routes nav:
+  home "/" Home:
+    sheet "/s" modal fullscreen Sheet
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+component Sheet:
+  view:
+    text "Sheet"
+---
+== syntax-slashdash-placement
+component A:
+  derive x = 1 + /- 2
+  view:
+    text("a")
+---
+== syntax-state
+component App:
+  view:
+    button appearance="none":
+      :active:
+        scale=0.8
+      :active:
+        scale=0.5
+      text "b"
+---
+== syntax-stray-keyword
+component App:
+  state on = false
+  view:
+    column:
+      if on:
+        text "a"
+        else:
+          text "b"
+---
+== syntax-unexpected-char
+component App:
+  view:
+    text "x" color=#ggg
+---
+== syntax-unit-mismatch
+component App:
+  state n = 0
+  action tick:
+    n = n + 1
+  task t mount:
+    after(300px, tick)
+  view:
+    text `${n}`
+---
+== syntax-unknown-component
+routes nav shell=Shell:
+  home "/" Home
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+---
+== syntax-unknown-section
+component App:
+  view:
+    Meter(pct=1)
+component Meter:
+  prop pct: number
+  view:
+    text "a"
+---
+== syntax-unknown-style
+style ActiveChip = BaseChip with:
+  color="#FFFFFF"
+component App:
+  view:
+    text "a" class=ActiveChip
+---
+== syntax-unterminated-string
+component A:
+  state x = "open
+---
+== syntax-unterminated-template
+fn tag(s: string): string = `[
+---
+== syntax-with-style-non-inherited
+component App:
+  view:
+    with style(padding=16px):
+      text("bad")
+---
+== syntax-write-continuation
+component App:
+  action run:
+    write notes.remove("a") then done else refused
+  view:
+    text "ok"
+---
+== syntax-write-outside-action
+component Notes:
+  view:
+    write notes.remove("a")
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+---
+== type-account-send
+component App:
+  state signedIn = false
+  action mark:
+    signedIn = true
+  view:
+    Child(onSignIn=mark)
+component Child:
+  props:
+    onSignIn: action
+  action press:
+    exactSignIn()
+  view:
+    button "Sign in" press=press
+---
+== type-action-held
+component App:
+  state n = 0
+  derive fs = [bump]
+  action bump:
+    n = n + 1
+  view:
+    column:
+      text `${n}`
+---
+== type-action-prop-shape
+component App:
+  state n = 0
+  state flag = true
+  action a:
+  action b:
+  derive chosen = flag ? a : b
+  view:
+    Child(tap=chosen)
+
+component Child:
+  props:
+    tap: action
+  view:
+    button "go" press=tap
+---
+== type-action-provide-shape
+component App:
+  state n = 0
+  action bump:
+    n = n + 1
+  derive x0 = bump
+  provide:
+    tap = x0
+  view:
+    Child()
+component Child:
+  inject:
+    tap: action
+  view:
+    button "Go" press=tap
+---
+== type-action-signature
+component App:
+  state n = 0
+  action done:
+    n = n + 1
+  view:
+    Child(onDone=done)
+component Child(onDone: action()):
+  view:
+    button("go", press=onDone(1))
+---
+== type-assign-const
+data LIMIT: number = 10
+
+component App:
+  action bump:
+    LIMIT = 20
+  view:
+    button press=bump:
+      text `${LIMIT}`
+---
+== type-assign-not-state
+component App:
+  action change:
+    missing = 123
+  view:
+    text "ok"
+---
+== type-collection-count
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+collection archive: Note key id origin:
+  order (id)
+component App:
+  view:
+    text "ok"
+---
+== type-collection-field
+type Note = {
+  id: string
+  title: string
+  subtitle: unit
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action drop:
+    write notes.remove("k")
+  view:
+    text "ok"
+---
+== type-collection-key
+type Note = {
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  view:
+    text "ok"
+---
+== type-collection-order-field
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (missing)
+component Notes:
+  view:
+    text "ok"
+---
+== type-collection-window
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  view:
+    text notes
+---
+== type-current-argument
+component App:
+  derive d = 1
+  view:
+    text (current(d) ? "y" : "n")
+---
+== type-duplicate-shape
+type Geometry = {
+  x: number,
+}
+component App:
+  view:
+    text "a"
+---
+== type-each-key
+component App:
+  state selected = 1
+  state title = "first"
+  view:
+      Card(key=title) key=[selected]
+component Card(key: string):
+  state initial = key
+---
+== type-enum-comparison
+component App:
+  state a: enum<"pen"> = "pen"
+  state b: enum<"move"> = "move"
+  view:
+    text ([a, b].includes("mvoe") ? "yes" : "no")
+---
+== type-enum-recursive
+enum NodeKind = Leaf | Branch(next: Boxed)
+type Boxed = {
+  kind: NodeKind,
+}
+component App:
+  view:
+    text "x"
+---
+== type-failed-argument
+component App:
+  derive outer = failed(saved) ? 1 : 0
+---
+== type-failure-argument
+component App:
+  derive outer = failure(saved)
+---
+== type-handler-event
+component Region:
+  props:
+    setRegion: action(string)
+  view:
+    select value="us" select=setRegion aria-label="Region":
+      option "US" value="us"
+---
+== type-hole
+component App:
+  view:
+    column:
+      ?
+---
+== type-legacy-record-copy
+type F = {
+  a: string,
+  b: number,
+}
+component App:
+  state f = F(a="hi", b=1)
+  state s = "text"
+  derive d = F(f)
+  view:
+    text d.a
+---
+== type-link-href
+routes nav:
+  home "/" Home
+component App:
+  view:
+    link href="/missing":
+      text "Bad"
+component Home:
+  view:
+    text "Home"
+---
+== type-link-window
+routes nav:
+  home "/" Home
+component App:
+  view:
+    link href="/" target="_blank" window="reuse":
+      text "Conflict"
+component Home:
+  view:
+    text "Home"
+---
+== type-match-duplicate
+component App:
+  state tab = "home"
+  derive title = match tab {
+    case "home" => "A",
+    case "home" => "B",
+    case _ => "C",
+  }
+  view:
+    text title
+---
+== type-match-nonexhaustive
+enum Sort = *"a" | "b"
+component App:
+  state s: Sort = "a"
+  view:
+    match s:
+      "a":
+        text("a")
+---
+== type-more-not-paginated
+type Page = { end: string?, count: number }
+component App:
+  resource feed = fetch() as shape Page[4]
+  action advance:
+    more feed
+  view:
+    text "ok"
+---
+== type-open-window
+routes nav:
+  home "/" Home
+component App:
+  action bad:
+    openWindow(path("home"), reuse="yes")
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+---
+== type-outcome-subject
+component App:
+  state x = 1
+  view:
+    text(x is Ok ? "y" : "n")
+---
+== type-page-zoom
+component App:
+  action pick(n: number):
+    setPageZoom()
+  view:
+    text "x"
+---
+== type-pending-argument
+component App:
+  derive outer = pending(saved) ? 1 : 0
+---
+== type-placeholder-shape
+type Todo = {
+  title: string,
+}
+component A:
+  state draft = ""
+  resource todo = todoOf() as shape Todo else Todo(title="…")
+  view:
+    column:
+      text todo.title
+---
+== type-placeholder-type
+type Choice = {
+  value: option<enum<"a", "b">>[],
+}
+component App:
+  resource choice = choice() as shape Choice else empty(value=[some("bad"), none])
+  view:
+    text "nested"
+---
+== type-popover-command
+component App:
+  state v: bool = true
+  action go:
+    hidePopover(v)
+  view:
+    button("Go", press=go)
+---
+== type-post-message
+component App:
+  state count = 0
+  action buy(seed: string):
+    count = count + 1
+    postMessage("world")
+  view:
+    column:
+      canvas surface=world() width=200 height=200
+      button press=buy("carrot") testId="buy":
+        text "Buy"
+---
+== type-prevent-default
+component A:
+  state n = 0
+  action k(name: string):
+    if name == "ArrowDown":
+      n = n + 1
+      preventDefault(1)
+  view:
+    column keydown=k testId="grid"
+---
+== type-preview-unknown-component
+component App:
+  view:
+    text "ok"
+preview "Bad":
+  MissingWidget()
+---
+== type-refinement-type
+type Bad = { flag: bool where 0..10 }
+component App:
+  view:
+    text("x")
+---
+== type-refinement-unproved
+type User = { age: number where 0..150 }
+component App:
+  state x: number = 50
+  derive u = User(age=x)
+  view:
+    text(`${u.age}`)
+---
+== type-refinement-violated
+type Row = { x: number where 0..10 = 99 }
+component App:
+  view:
+    text "ok"
+---
+== type-refreshes-duplicate
+component App:
+  mutation send as shape number refreshes chats, chats
+  resource chats = chats() as shape number[]
+  view:
+    text `${chats.length}`
+---
+== type-refreshes-not-resource
+component App:
+  state page = 0
+  mutation send as shape number refreshes page
+  view:
+    text `${page}`
+---
+== type-relaunch
+component App:
+  action restart:
+    relaunch(1)
+  view:
+    button press=restart:
+      text "Restart"
+---
+== type-resource-pages-cursor
+type Page = { end: string?, count: number }
+component App:
+  resource feed = fetch(cursor)
+    pages cursor: string?
+    next page => page.end
+    limit 4
+    as shape Page
+  view:
+    text "ok"
+---
+== type-resource-pages-next
+type Page = { end: string?, count: number }
+component App:
+  resource feed = fetch(cursor)
+    pages cursor: string
+    next page => page.count
+    limit 4
+    as shape Page
+  view:
+    text "ok"
+---
+== type-resource-pages-status
+type Page = { end: string?, count: number }
+component App:
+  resource feed = fetch() as shape Page[4]
+  derive status = capped(feed)
+  view:
+    text "ok"
+---
+== type-retry-not-resource
+type Page = { end: string?, count: number }
+component App:
+  state busy = false
+  action again:
+    retry busy
+  view:
+    text "ok"
+---
+== type-root-font-size
+component App:
+  action pick:
+    setRootFontSize()
+  view:
+    text "x"
+---
+== type-route-guard-bool
+routes nav:
+  home "/" Home:
+    secret "/secret" Secret:
+      when count else redirect login
+  login "/login" Login
+component App:
+  state count = 1
+component Secret:
+  view:
+    text "Secret"
+component Login:
+  view:
+    text "Login"
+---
+== type-route-guard-scope
+routes nav:
+  home "/" split Page:
+    when splitCollapsed(nav, "home") else redirect login
+    item "/item" Page
+  login "/login" Page
+component App:
+
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+---
+== type-route-pages
+routes nav:
+  tab home "/" render=build pages=posts()
+component A:
+  view:
+    text "a"
+---
+== type-scroll-into-view
+component App:
+  action go:
+    scrollIntoView("feed", 3)
+  view:
+    column:
+      button "Go" press=go
+      text "Empty"
+---
+== type-set-mode
+component App:
+  state v: bool = true
+  action go:
+    setMode(v, v)
+  view:
+    button("Go", press=go)
+---
+== type-set-range-text
+component App:
+  state v: bool = true
+  action go:
+    setRangeText(v, v)
+  view:
+    button("Go", press=go)
+---
+== type-state-initializer
+component App:
+  state ks: enum<"apple", "b">[1] = ["aple"].slice(0, 1)
+  view:
+    text("x")
+---
+== type-stop-propagation
+component A:
+  state n = 0
+  action k(name: string):
+    if name == "ArrowDown":
+      n = n + 1
+      stopPropagation(1)
+  view:
+    column keydown=k testId="grid"
+---
+== type-strings-missing
+component App:
+  view:
+    text t("braces")
+---
+== type-timer
+component App:
+  state delayMs = "250"
+  state attempt = 0
+  action reconnect:
+    attempt = attempt + 1
+  task retry when attempt < 5 key=attempt:
+    after(delayMs, reconnect)
+  view:
+    text attempt.toString()
+---
+== type-unknown-component
+component App:
+  view:
+    Notes()
+---
+== type-unknown-prop
+component Empty:
+  view:
+    text "No props"
+component App:
+  view:
+    Empty(extra=true)
+---
+== type-write-add-key
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit:
+    write notes.add(Note(id="a", title="b"))
+  view:
+    text "ok"
+---
+== type-write-key-change
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit:
+    write notes.set("a", id="b")
+  view:
+    text "ok"
+---
+== type-write-remove-key
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit:
+    write notes.remove(1)
+  view:
+    text "ok"
+---
+== type-write-result-name
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit(saved: string):
+    write saved = notes.remove(saved)
+  view:
+    text "ok"
+---
+== type-write-result-value
+type Note = {
+  slug: string
+  title: string,
+}
+collection notes: Note key slug origin:
+  order (slug)
+component Notes:
+  state lastId = ""
+  action add:
+    write made = notes.add(Note(title="new"))
+    lastId = made.slug
+  view:
+    text lastId
+---
+== type-write-set-field
+type Note = {
+  id: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit:
+    write notes.set("a")
+  view:
+    text "ok"
+---
+== type-write-set-key
+type Note = {
+  id: string
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action edit:
+    write notes.set()
+  view:
+    text "ok"
+---
+== type-write-target
+component Rows:
+  action change:
+    write notes.remove("a")
+  view:
+    text "ok"
+---
+== analyze-change-cycle
+enum Mode = A | B
+component App:
+  state mode: Mode = Mode.A
+  state k = 1
+  task t when k > 0 key=k:
+    change(bump)
+  action bump:
+    match mode:
+      A:
+        k = k + 1
+      B:
+        let _x = 0
+  view:
+    text `${k}`
+---
+== analyze-handler-shape
+component A:
+  view:
+    step-strip width=320 playing=true
+---
+== analyze-no-component
+type Todo = {
+  title: string,
+}
+---
+== analyze-resource-pages-clock
+component App:
+  state step = 1
+  resource feed = fetch(cursor)
+    pages cursor: number
+    next(page, prev) => some(tick)
+    limit 4
+    as shape number
+  derive tick = performanceNow()
+  view:
+    text "ok"
+---
+== analyze-resource-pages-cycle
+component App:
+  state step = 1
+  resource feed = fetch(cursor)
+    pages cursor: number
+    next(page, prev) => some(size)
+    limit 4
+    as shape number
+  derive size = feed.length
+  view:
+    text "ok"
+---
+== analyze-send-twice
+component App:
+  mutation saved as shape string
+  action save:
+    send saved = save("a")
+  action enter:
+    save()
+    save()
+  view:
+    button press=enter testId="go":
+      text "go"
+---
+== analyze-then-self-send
+component App:
+  mutation saved as shape string on failed(e):
+    commit()
+  action commit:
+    send saved = save()
+  view:
+    button "Save" press=commit
+---
+== analyze-undeclared-capability
+app App uses []
+component App:
+  action copy:
+    copyText("hi")
+  view:
+    button("Copy", press=copy)
+---
+== analyze-unknown-capability
+app App uses [telepathy]
+component App:
+  view:
+    text("hi")
+---
+== route-detents
+routes nav:
+  home "/" Home detents="medium"
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+---
+== route-guard-cycle
+routes nav:
+  home "/" Home:
+      when ok else redirect nested
+      nested "/p/nested" Nested
+component Home:
+  view:
+    text "Home"
+component Parent:
+  view:
+    text "P"
+component Nested:
+  view:
+    text "N"
+---
+== route-guard-pending-pure
+routes nav pending=BadPending:
+  home "/" Home
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+component BadPending:
+  props:
+    label: string
+  view:
+    text label
+---
+== route-guard-static-render
+routes nav:
+  home "/" Home:
+    secret "/secret" Secret render=build:
+      when ok else redirect login
+  login "/login" Login
+component Home:
+  view:
+    text "Home"
+component Secret:
+  view:
+    text "Secret"
+component Login:
+  view:
+    text "Login"
+---
+== route-guard-target
+routes nav:
+  notes "/" NotesList:
+    when signedIn else redirect nonexistent
+component NotesList:
+  view:
+    text "Notes"
+
+component NotFound:
+  view:
+    text "404"
+---
+== route-guard-target-params
+routes nav:
+  home "/" Home:
+    secret "/secret" Secret:
+      when ok else redirect errPage
+  errPage "/err/:code" ErrPage
+component Secret:
+  view:
+    text "Secret"
+component ErrPage:
+  props:
+    code: string
+  view:
+    text code
+---
+== route-redirect
+routes nav:
+  notes "/" NotesList:
+    note "/notes/:id: uint" NoteDetail
+  redirect "/notes/:id: uint" -> note
+component NoteDetail:
+  props:
+    id: number
+  view:
+    text `${id}`
+
+component NotFound:
+  view:
+    text "404"
+---
+== route-sheet-options
+routes nav:
+  home "/"
+  chooser "/chooser" modal detents="300 large" android.detents="300 300" undimmed="300"
+component App:
+  view:
+    text "a"
+---
+== route-split-depth
+routes nav:
+  a "/" split A:
+    b "/b" split B:
+      c "/b/c" split C:
+        d "/b/c/d" D
+component B:
+  view:
+    text "B"
+component C:
+  view:
+    text "C"
+component D:
+  view:
+    text "D"
+---
+== route-split-field
+routes nav:
+  home "/" Home width=320
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+---
+== route-split-leaf
+routes nav:
+  home "/" split Home
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+---
+== route-split-modal
+routes nav:
+  home "/" Home:
+    sheet "/s" split modal Sheet:
+component Home:
+  view:
+    text "Home"
+component Sheet:
+  view:
+    text "Sheet"
+component Child:
+  view:
+    text "Child"
+---
+== route-split-width
+routes nav:
+  home "/" split Home width=600 minWidth=500:
+    child "/c" Child
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+component Child:
+  view:
+    text "Child"
+---
+== route-window-policy
+routes nav:
+  home "/" Home window=invalid
+component App:
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+---
+== lower-a11y-merge-conflict
+component App:
+  action go:
+    let _noop = 0
+  view:
+    button(press=go, a11y-merge=true, aria-label="Custom"):
+      text("A")
+---
+== lower-a11y-merge-dynamic-list
+type X = { id: string }
+component App:
+  state xs = [X(id="1")]
+  action go:
+    let _noop = 0
+  view:
+    button(press=go, a11y-merge=true):
+      for x in xs key=x.id:
+        text(x.id)
+---
+== lower-a11y-merge-empty
+component App:
+  action go:
+    let _noop = 0
+  view:
+    button(press=go, a11y-merge=true):
+      column
+---
+== lower-alert-part
+component App:
+  state busy = false
+  state name = ""
+  action edit(v: string):
+    name = v
+  action pick(v: string):
+    name = v
+  view:
+    column:
+      dialog id="c" role="alertdialog" aria-label="Couldn’t Save" testId="c":
+        text "Words" alertPart="message"
+        button commandfor="c" command="close" testId="ok":
+          text "OK"
+---
+== lower-anatomy-control
+component App:
+  parts:
+    face: paint
+  view:
+    button "Go" part="face"
+---
+== lower-anatomy-group
+component App:
+  parts:
+    surface: paint colour
+  view:
+    column part="surface":
+      text "a"
+---
+== lower-anatomy-part
+component App:
+  parts:
+    surface: paint
+  view:
+    column part="surface":
+      text "a" part="title"
+---
+== lower-anatomy-row
+style Dim:
+  :disabled:
+    color="#888888"
+
+component App:
+  parts:
+    surface: paint
+  view:
+    button part="surface" class=Dim appearance="none":
+      text "a"
+---
+== lower-animation-longhand
+keyframes breathe:
+  from opacity=0
+component App:
+  state on = true
+  view:
+    text "a" animation="breathe" animation-duration="1"
+---
+== lower-button-content
+component App:
+  view:
+    button appearance="auto" buttonStyle="bordered":
+      image "symbol:icon.two" -exact-symbol-rendering="multicolor"
+      text "Colours"
+---
+== lower-button-context
+component App:
+  view:
+    column:
+      column popover="auto" id="menu":
+        view:
+          Item()
+          Item()
+component Item:
+  view:
+    button appearance="auto":
+      text "x"
+---
+== lower-button-style
+type Item = {
+  id: string,
+  name: string,
+}
+
+component App:
+  state on = true
+  action go:
+    on = !on
+  view:
+    column testId="root":
+      button press=go buttonStyle="bordered":
+        text "Front" role="heading" aria-level=2
+---
+== lower-button-style-attr
+component App:
+  action go
+  view:
+    button appearance="auto" press=go glassInteractive=true:
+      text "Go"
+---
+== lower-chrome-no-scroll
+routes nav:
+  p "/" P
+component App:
+  view:
+    outlet(nav)
+component P:
+  chrome:
+    scroll-edge = primary
+  view:
+    column:
+      scroll(overflow-x="auto", overflow-y="hidden"):
+        text("chips")
+---
+== lower-chrome-tab-bar-conflict
+routes nav:
+  p "/" P
+component App:
+  state shown = true
+  view:
+    column:
+      outlet(nav)
+      row(role="tablist", display=(shown ? "flex" : "none")):
+        text("Tabs")
+component P:
+  chrome:
+    tab-bar = false
+  view:
+    text("P")
+---
+== lower-chrome-tab-bar-literal
+routes nav:
+  p "/" P
+component App:
+  view:
+    outlet(nav)
+component P:
+  state hide = false
+  chrome:
+    tab-bar = hide
+  view:
+    column:
+      text("P")
+---
+== lower-chrome-tab-bar-unwired
+routes nav:
+  p "/" P
+component App:
+  view:
+    outlet(nav)
+component P:
+  chrome:
+    tab-bar = false
+  view:
+    column:
+      text("P")
+---
+== lower-collection-flow
+component App:
+  state spaced = true
+  view:
+    list virtualized=true height=100 width=200:
+      for x, i in range(40) key=x:
+        column height=20 margin=x:
+          text `${x}`
+---
+== lower-collection-unbounded
+component App:
+  state bound = "auto"
+  state grow = 0
+  resource rows = rows() as shape number[]
+  view:
+    row:
+      list virtualized=true flex=0 testId="collection":
+        for x in rows key=x:
+          text `${x}` height=20
+---
+== lower-color-profile
+color-profile - -p src = "a.icc" gamut = "wide"
+component App:
+  view:
+    column
+---
+== lower-css-user-select
+component App:
+  state calls = 0
+  action seen:
+    calls = calls + 1
+  view:
+    T(p="contain", seen=seen)
+component T:
+  props:
+    p: string
+    seen: action
+  view:
+    view user-select=p
+---
+== lower-data-word
+component A:
+  view:
+    column data-Title="x"
+---
+== lower-default-surface
+component App:
+  view:
+    column popover="auto" defaultSurface=true:
+      text "x"
+---
+== lower-font-family-generic
+component App:
+  view:
+    text "x" font-family="math, sans-serif"
+---
+== lower-font-family-list
+component App:
+  view:
+    text "x" font-family="'Say \"hi\"', serif"
+---
+== lower-gesture-handler
+component App:
+  action onLeft:
+    let x = 1
+  view:
+    column gesture="swipe(right, knee=64)" swipeleft=onLeft:
+      text "Bad"
+---
+== lower-gesture-spec
+component App:
+  view:
+    column gesture="detents(translate, 300, 100)":
+      text "Broken"
+---
+== lower-glass-group
+component App:
+  state on = true
+  view:
+    image glassGroup=4
+---
+== lower-grid-columns
+component App:
+  state xs: string[] = ["a"]
+  view:
+    list:
+      @grid(columns=0):
+        for x in xs key=x:
+          text x
+---
+== lower-grid-reachend
+type Row = { id: string }
+component App:
+  state rows: Row[] = [Row(id="1")]
+  action more:
+    rows = rows
+  view:
+    list(flex=1, reachend=more):
+      @grid(columns=2):
+        for row in rows key=row.id:
+          text(row.id)
+---
+== lower-grid-virtualized
+type Row = { id: string }
+component App:
+  state rows: Row[] = [Row(id="1")]
+  view:
+    list(virtualized=true, flex=1):
+      @grid(columns=2):
+        for row in rows key=row.id:
+          text(row.id)
+---
+== lower-grouped-list
+component App:
+  view:
+    list appearance=`none`
+---
+== lower-handler-tag
+component Composer:
+  state draft = ""
+  action send():
+    draft = ""
+  view:
+    column:
+      textarea bind=draft submit=send aria-label="Message"
+---
+== lower-hatch-module
+component A:
+  state name = "a"
+  view:
+    ghostty-terminal hatch="term"
+---
+== lower-hatch-value
+component A:
+  state name = "a"
+  view:
+    column hatch=name
+---
+== lower-hatch-word
+component A:
+  state name = "a"
+  view:
+    column hatch="Avatar"
+---
+== lower-input-type
+component Card:
+  state on = false
+  state v = ""
+  view:
+    column:
+      input type=(on ? "checkbox" : "text") checked=on aria-label="x"
+---
+== lower-intersect-margin
+component App:
+  state calls = 0
+  action seen:
+    calls = calls + 1
+  view:
+    T(p="two px", seen=seen)
+component T:
+  props:
+    p: string
+    seen: action
+  view:
+    view intersect=seen intersect-margin=p
+---
+== lower-keyframes
+keyframes k:
+  to opacity="lots"
+component App:
+  state on = true
+  view:
+    text "a"
+---
+== lower-material-placement
+component App:
+  state on = true
+  view:
+    image glassInteractive=false
+---
+== lower-media-state-literal
+component App:
+  view:
+    text("a"):
+      @media (min-width: 600px):
+        :hover:
+          opacity=0.5
+---
+== lower-menu-remove
+component App:
+  view:
+    column:
+      Bar()
+      Bar()
+component Bar:
+  view:
+    view -exact-menu-remove="close-all":
+      text "x"
+---
+== lower-native-prop
+component App:
+  state muted = true
+  state raw = "soft"
+  view:
+    audio-panel tone=["bright"]
+---
+== lower-pages-source
+type Page = {
+  items: number[4],
+  after: string?,
+}
+type Query = {
+}
+component App:
+  state accept = true
+  resource feed = exactViewport()
+    pages cursor: string
+    next(page, prev) => accept ? page.after : none
+    limit 3
+    as shape Page
+  derive rows = feed.map(p => p.items).flat()
+---
+== lower-platform-color-literal
+type Todo = {
+  title: string,
+}
+component A:
+  state draft = ""
+  view:
+    column:
+      text "a" color=`-exact-platform-color(ios ${draft}Color, #000)`
+---
+== lower-positional
+component Card:
+  view:
+    svg "oops"
+---
+== lower-progress-interval
+component App:
+  view:
+    progress start=0
+---
+== lower-reorder-key
+component App:
+  state rows = [1, 2, 3]
+  action moved(item: string, before: string?):
+    rows = rows
+  view:
+    list id="items" virtualized=true height=200 reorderdrop=moved:
+      for n in rows key=n:
+        column reorderFor="items" height=40:
+          text `${n}`
+---
+== lower-route-bar
+component App:
+  view:
+    column navigationBar="none"
+---
+== lower-state-row
+component App:
+  view:
+    button:
+      :active:
+        scale=0.9
+        -exact-press-scale=0.8
+      text "x"
+---
+== lower-state-target
+style Base:
+  width=0
+style Arm:
+  width=30
+  :disabled:
+    opacity=0.1
+component App:
+  state on = false
+  state more = true
+  view:
+    button("a", style=[on ? Arm : none])
+---
+== lower-style-conditional-look
+style Base:
+  padding=8px
+style HoverMod:
+  :hover:
+    opacity=0.5
+component App:
+  state active = true
+  view:
+    button(style=[Base, active ? HoverMod : none]):
+      text("hi")
+---
+== lower-style-prop
+style Material:
+  glassGroup=8
+style Empty:
+  opacity=1
+component App:
+  state on = true
+  view:
+    box class=(on ? Empty : Material)
+---
+== lower-svg-attr
+component App:
+  view:
+    svg width=10 height=10 viewBox="0 0 10 10":
+      g color-scheme="dark":
+        rect width=5 height=5
+---
+== lower-time-format
+component App:
+  view:
+    time datetime=0 format="unknown"
+---
+== lower-time-instant
+component App:
+  view:
+    time format="relative"
+---
+== lower-unknown-role
+component App:
+  view:
+    box role="buton"
+---
+== lower-virtualized-list-slot
+type Row = { id: string }
+component App:
+  state rows: Row[] = [Row(id="1")]
+  view:
+    list(virtualized=true, flex=1):
+      @header:
+        text("H")
+      @rows:
+        for row in rows key=row.id:
+          text(row.id)
+---
+== contract-timeline-quoted
+timeline P
+component App:
+  view:
+    text "a" animation-timeline="P"
+---
+== bake-picker-id
+enum Mode = A | B
+component App:
+  state mode: Mode = Mode.A
+  action pick:
+    match mode:
+      A:
+        showPicker("missing-file-input")
+      B:
+        let _x = 0
+  view:
+    button press=pick:
+      text "pick"
+---
+== forma-kind
+component App:
+  view:
+    column opacity="space.md":
+      text "a"
+---
+== forma-mode
+component App:
+  state v: string = "end"
+  action go:
+    setMode("density", v)
+  view:
+    button("Go", press=go)
+---
+== forma-motion-name
+theme:
+  fast="150ms"
+
+component App:
+  view:
+    text "a" transition="opacity fast"
+---
+== forma-param-control
+component App:
+  params:
+    fill: color = "#ffffff" control = "slider"
+  view:
+    text "x" color="param.fill"
+---
+== forma-param-kind
+component App:
+  params:
+    a: colour = "#fff"
+  view:
+    column background-color="param.a":
+      text "x"
+---
+== forma-param-options
+component App:
+  params:
+    a: length = "4px" control = "select" options = "radius.md|accent.fill"
+  view:
+    column padding="param.a":
+      text "x"
+---
+== forma-param-priority
+component App:
+  params:
+    a: length = "4px" priority = 4
+  view:
+    column padding="param.a":
+      text "x"
+---
+== forma-param-range
+component App:
+  params:
+    a: number = "5" range = "0..1"
+  view:
+    column opacity="param.a":
+      text "x"
+---
+== forma-param-scope
+component App:
+  params:
+    fill: color = "#ffffff"
+  state c = "param.fill"
+  view:
+    column background-color="param.fill":
+      text c
+---
+== forma-param-step
+component App:
+  params:
+    a: length = "4px" step = 0
+  view:
+    column padding="param.a":
+      text "x"
+---
+== forma-param-unknown
+component App:
+  params:
+    a: length = "4px"
+  view:
+    column padding="param.b":
+      text "x"
+---
+== forma-param-unused
+component App:
+  params:
+    lonely: length = "4px"
+  view:
+    column:
+      text "x"
+---
+== forma-range-unit
+component App:
+  params:
+    a: length = "1rem" range = "0..40"
+  view:
+    column padding="param.a":
+      text "x"
+---
+== forma-unknown-token
+component App:
+  view:
+    text "a" color="var(--ink, #111)"
+---
+== data-const-expr
+fn make() -> number = 42
+data BAD: number = make()
+
+component App:
+  view:
+    text `${BAD}`
+---
+== assert-action-effectful
+component App:
+  action copy:
+    copyText("hi")
+  view:
+    button("Copy", press=copy)
+assert App():
+  do copy
+---
+== assert-component-impure
+routes nav:
+  home "/" Home
+
+component App:
+  view:
+    with style(color=(top(nav).name == "home" ? "#111" : "#222")):
+      text "hi"
+
+component Home:
+  view:
+    text "home"
+
+assert App():
+  expect true
+---
+== assert-failed
+assert 2 + 2 === 5
+component App:
+  view:
+    text("x")
+---
+== assert-state-failed
+component App:
+  view:
+    Counter(step=2)
+component Counter:
+  props:
+    step: number
+  state count: number = 0
+  action inc:
+    count = count + step
+  view:
+    button "Add" press=inc
+assert Counter(step=2):
+  do inc
+  expect count === 99
+---
+== source-line
+type S = {
+  n: number,
+}
+source s(x: number) -> S:
+  method "GET"
+component App:
+  resource r = s(1) as shape S
+  view:
+    text `${r.n}`
+---
+== tool-condition-type
+enum Sort = Newest | Oldest
+routes nav:
+  home "/" Home
+  note "/n/:id: uint" ?by: Sort = Newest Note
+component App:
+  state n = 1
+  tool more writes "Adds one." = add
+    fails when n
+  action add:
+component Note(id: number, by: string):
+  view:
+    text "note"
+---
+== orientationlock-in-top-layer
+component App:
+  view:
+    column:
+      dialog id="d":
+        column orientationlock="landscape"
+---
 == syntax-local-id
 component Entry:
   derive fieldID = localId("field")

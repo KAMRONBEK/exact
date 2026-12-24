@@ -350,7 +350,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1 (LLP 1248): write `when env.reducedMotion:` with indented rows",
+                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1: write `when env.reducedMotion:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;

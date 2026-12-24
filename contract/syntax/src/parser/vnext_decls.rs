@@ -38,7 +38,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `fragment ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `fragment name(...):` with an indented body",
+                "braced `fragment ... { ... }` was retired in Contract Slate v1: write `fragment name(...):` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -304,7 +304,7 @@ impl Parser<'_> {
             if self.at_ident("if") {
                 return self.err(
                     "syntax-legacy-else-if",
-                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                    "`else if` was retired in Contract Slate v1: write `elif <cond>:`",
                 );
             }
             self.eat_block_colon_newline()?;
@@ -346,7 +346,7 @@ impl Parser<'_> {
             if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `style ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `style Child = Base with:` with indented rows",
+                    "braced `style ... { ... }` was retired in Contract Slate v1: write `style Child = Base with:` with indented rows",
                 );
             }
             self.eat_block_colon_newline()?;
@@ -384,7 +384,7 @@ impl Parser<'_> {
             if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `style ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `style name(...):` with indented rows",
+                    "braced `style ... { ... }` was retired in Contract Slate v1: write `style name(...):` with indented rows",
                 );
             }
             self.eat_block_colon_newline()?;
@@ -406,7 +406,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `style Name { ... }` was retired in Contract Slate v1 (LLP 1248): write `style Name:` with indented rows",
+                "braced `style Name { ... }` was retired in Contract Slate v1: write `style Name:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;
@@ -582,7 +582,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `&:state { ... }` was retired in Contract Slate v1 (LLP 1248): write `:state:` with indented rows",
+                "braced `&:state { ... }` was retired in Contract Slate v1: write `:state:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;
@@ -1158,7 +1158,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `preview ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `preview \"Name\":` with an indented body",
+                "braced `preview ... { ... }` was retired in Contract Slate v1: write `preview \"Name\":` with an indented body",
             );
         }
         let mut provides = Vec::new();

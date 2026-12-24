@@ -1109,7 +1109,15 @@ mod viewport_tests {
             let mut writer = Writer::new();
             writer.dimension(value.clone());
             let bytes = writer.into_vec();
-            for row in [StyleId::Width, StyleId::Height, StyleId::FlexBasis] {
+            for row in [
+                StyleId::Width,
+                StyleId::Height,
+                StyleId::MinWidth,
+                StyleId::MaxWidth,
+                StyleId::MinHeight,
+                StyleId::MaxHeight,
+                StyleId::FlexBasis,
+            ] {
                 assert_eq!(Reader::new(&bytes).dimension(row, true), Ok(value.clone()));
             }
             assert!(Reader::new(&bytes)

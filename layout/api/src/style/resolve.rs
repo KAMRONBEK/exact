@@ -85,8 +85,7 @@ impl BoxStyle {
     /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
     #[inline]
     pub fn has_no_gutter(&self) -> bool {
-        self.gutter_extent(0) == LayoutUnit::ZERO
-            && self.gutter_extent(1) == LayoutUnit::ZERO
+        !self.has_gutter()
             && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
     }
 
@@ -153,8 +152,7 @@ pub fn non_scrolling_overflow(style: &BoxStyle) -> bool {
         .overflow
         .iter()
         .all(|value| matches!(value, Overflow::Visible | Overflow::Clip | Overflow::Hidden))
-        && style.gutter_extent(0) == LayoutUnit::ZERO
-        && style.gutter_extent(1) == LayoutUnit::ZERO
+        && !style.has_gutter()
 }
 
 impl MinMaxSizes {

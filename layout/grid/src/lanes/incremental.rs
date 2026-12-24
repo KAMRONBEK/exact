@@ -55,8 +55,9 @@ impl LanesParams<'_> {
         &self,
         node: NodeKey,
         at: &LanePlace,
-        tree: &dyn LayoutTree,
+        ctx: &StepContext<'_>,
         cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
     ) -> bool {
         if !self.automatic_minimum {
             return true;
@@ -70,14 +71,15 @@ impl LanesParams<'_> {
         starts.into_iter().all(|lane| {
             let end = lane + at.span;
             check_auto_min_col(
-                tree,
+                ctx,
                 node,
                 lane,
                 end,
                 &self.tracks,
                 gap,
                 env,
-                cold.leaf_memos,
+                cold,
+                budget,
                 0,
             )
             .is_some()
@@ -179,7 +181,7 @@ fn solve_lanes_child(
         return None;
     }
     let (has_kids, is_leaf) = p.solvers.supports(tree, ch, &cinfo)?;
-    if !p.fits(ch, at, tree, cold) {
+    if !p.fits(ch, at, ctx, cold, budget) {
         return None;
     }
     let mut item_geom = lanes_item_geometry(

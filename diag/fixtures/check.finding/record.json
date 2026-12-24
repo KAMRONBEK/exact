@@ -2,7 +2,7 @@
   "id": "check.finding",
   "class": "finding",
   "severity": "error",
-  "message": "[lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 \u00a73)",
+  "message": "[lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event",
   "range": {
     "file": "app.contract",
     "start": 78,

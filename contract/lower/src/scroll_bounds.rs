@@ -5,7 +5,13 @@
 use crate::values::{flex_basis_bounds, flex_longhands, numeric_literal};
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Span};
+use exact_kernel_style::style::IntrinsicSize;
 use exact_kernel_style::StyleId;
+
+pub(crate) fn max_height_bounds(a: &Attr) -> bool {
+    a.name == "max-height"
+        && !matches!(&a.value, Expr::Str(s, _) if s == "auto" || IntrinsicSize::parse(s).is_some())
+}
 
 /// Refuses a `scroll` that nothing bounds and whose parent stacks it, so it
 /// would grow with its content and never scroll.
@@ -15,14 +21,14 @@ pub(crate) fn check(
     parent_bounded_column: bool,
     span: Span,
 ) -> Result<(), LowerError> {
-    let has = |name: &str| attrs.iter().any(|a| a.name == name);
     let clips_y = attrs
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
     if clips_y
         || !parent_stacks
-        || has("height")
-        || has("max-height")
+        || attrs
+            .iter()
+            .any(|a| a.name == "height" || max_height_bounds(a))
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
@@ -32,7 +38,7 @@ pub(crate) fn check(
     }
     err(
         "lower-scroll-unbounded",
-        "`scroll` has no `height`, `max-height`, or `flex`, and its parent stacks it top to bottom, so it will grow with its content and never scroll",
+        "`scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column",
         span,
     )
 }
@@ -157,7 +163,7 @@ pub(crate) fn bounded_column(tag: &str, attrs: &[Attr], inherited: bool) -> bool
         });
     column
         && (attrs.iter().any(|a| {
-            matches!(a.name.as_str(), "height" | "max-height")
-                && !matches!(&a.value, Expr::Str(s, _) if s == "auto")
+            max_height_bounds(a)
+                || a.name == "height" && !matches!(&a.value, Expr::Str(s, _) if s == "auto")
         }) || shrinking_scroll(attrs, inherited, tag == "scroll"))
 }

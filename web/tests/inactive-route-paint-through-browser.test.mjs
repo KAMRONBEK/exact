@@ -114,6 +114,102 @@ function detailOnlyReferenceSource({width, height}) {
 `;
 }
 
+const rows = (indent, name, count) => `${indent}for row in range(${count}) key=row:
+${indent}  text \`${name} \${row}\`
+`;
+
+// The forms an author writes first: each page and each tab panel stands in the flow.
+const flows = {
+  stack: {
+    source: `routes nav:
+  home "/" Home render=build
+  far "/far" Far render=build
+  notfound Far render=build
+component App:
+  provide:
+    go = go
+    leave = leave
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column gap=12 padding=20:
+      text "Above"
+      outlet
+      text "Below"
+component Home:
+  inject:
+    go: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('        ', 'Inner', 40)}${rows('      ', 'Home', 60)}component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+`,
+    open: 'go',
+    close: 'leave',
+    scroller: 'scroller',
+    y: 200,
+    direct: '/far',
+  },
+  tabs: {
+    source: `routes nav:
+  tab home "/" render=build
+  tab other "/other" render=build
+  notfound render=build
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=\`\${top(nav).id}\` display="flex" flex-direction="column" gap=12 height="100vh":
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home"
+        button "Other" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") testId="tab-other"
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=\`panel-\${t.name}\` flex=1 min-height=0:
+          for e in t.stack key=e.id:
+            column navigationKey=\`\${e.id}\` flex=1 min-height=0 overflow-y="auto" testId=(e.name == "home" ? "home" : "far"):
+${rows('              ', 'Tab', 40)}`,
+    open: 'tab-other',
+    close: 'tab-home',
+    scroller: 'home',
+    y: 0,
+    direct: '/other',
+  },
+};
+
+// A page whose size changes under a modal before another page covers it.
+const underModal = `routes nav:
+  home "/" render=build:
+    sheet "/sheet" render=build
+    far "/far" render=build
+  notfound render=build
+component App:
+  action open(path: string):
+    nav = push(nav, path)
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      button "Sheet" press=open("/sheet") testId="sheet"
+      button "Far" press=open("/far") testId="go"
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` testId="home":
+            text "Home"
+        if e.name == "sheet":
+          column navigationKey=\`\${e.id}\` navigationPresentation="modal" position="fixed" left=0 right=0 bottom=0 height=100:
+            text "Sheet"
+        if e.name == "far":
+          column navigationKey=\`\${e.id}\` testId="far":
+            text "Far"
+`;
+
 describe('web inactive-route paint-through refusal', () => {
   let temp, publisher, browser;
 
@@ -158,7 +254,7 @@ describe('web inactive-route paint-through refusal', () => {
   async function withPage(
     product,
     run,
-    {mutate = html => html, viewport, readySignal},
+    {mutate = html => html, viewport, readySignal, start = '/'},
   ) {
     const html = mutate(product.html);
     const failedResponses = [];
@@ -167,7 +263,7 @@ describe('web inactive-route paint-through refusal', () => {
       port: 0,
       fetch(req) {
         const pathname = new URL(req.url).pathname;
-        if (pathname === '/' || pathname === '/index.html') {
+        if (pathname === start || pathname === '/index.html') {
           return new Response(html, {headers: {'content-type': 'text/html; charset=utf-8'}});
         }
         if (pathname === '/favicon.ico') return new Response(null, {status: 204});
@@ -246,7 +342,7 @@ describe('web inactive-route paint-through refusal', () => {
           addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
           globalThis.get = id => document.querySelector('[data-testid="' + id + '"]');`,
       });
-      await send('Page.navigate', {url: server.url.href});
+      await send('Page.navigate', {url: new URL(start, server.url).href});
       const targetOrigin = JSON.stringify(server.url.origin);
       await fixtureReady(
         {evaluate},
@@ -414,5 +510,80 @@ describe('web inactive-route paint-through refusal', () => {
       split: true,
       diagnosticPrefix: 'inactive split route painted through active /detail route',
     });
+  }, 60000);
+
+  // Where the page on top stands, before and after the covered pages leave the document, whether
+  // the covered page keeps its size and its scroll position, and whether it has a free size again
+  // when it returns.
+  const frame = {viewport: {width: 390, height: 500}, readySignal: "!!get('home')"};
+  const place = "[get('far').getBoundingClientRect().top + scrollY, get('far').offsetHeight, document.documentElement.scrollHeight]";
+  const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert]')) {
+    const panel = page.closest('[role=tabpanel]');
+    (panel ?? page).remove();
+  }`;
+  async function covered(product, {open, close, scroller, y}, mutate) {
+    return withPage(product, async ({evaluate}) => {
+      const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
+      const home = () => evaluate(`[get('home').offsetWidth, get('home').offsetHeight, get('${scroller}').scrollTop]`);
+      await evaluate(`get('${scroller}').scrollTop = 250; scrollTo(0, ${y})`);
+      await evaluate(frames);
+      const before = await home();
+      expect(before[2]).toBe(250);
+      await press(open);
+      const top = await evaluate(place), under = await home();
+      await press(close);
+      const kept = [under, await home()].every(now => Bun.deepEquals(now, before)) && await evaluate('scrollY') === y;
+      await evaluate("get('home').parentElement.style.width = '300px'");
+      const follows = (await home())[0] < before[0];
+      await evaluate("get('home').parentElement.style.width = ''");
+      await press(open);
+      await evaluate(removeCovered);
+      return {alone: Bun.deepEquals(top, await evaluate(place)), kept, follows};
+    }, {...frame, mutate});
+  }
+
+  for (const [name, flow] of Object.entries(flows))
+    test(`a covered page takes no room and keeps its size and scroll position (${name})`, async () => {
+      for (const mode of modes)
+        expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true, follows: true});
+      const product = await publish(name, 'release', flow.source);
+      const inFlow = html => html.replaceAll('position:fixed!important', '');
+      const unmeasured = html => once(html, 'width:${s.width}!important;height:${s.height}!important', '');
+      const stuck = html => html.replaceAll('if(row.inert&&node._box)', 'if(node._box)');
+      expect((await covered(product, flow, inFlow)).alone).toBe(false);
+      expect((await covered(product, flow, unmeasured)).kept).toBe(false);
+      expect((await covered(product, flow, stuck)).follows).toBe(false);
+    }, 60000);
+
+  test('a page opened by its address stands where it would stand alone', async () => {
+    for (const [name, {source, direct}] of Object.entries(flows))
+      for (const mode of modes) {
+        const product = await publish(name, mode, source);
+        const page = {...product, html: readFileSync(join(product.out, direct, 'index.html'), 'utf8')};
+        const alone = mutate => withPage(page, async ({evaluate}) => {
+          const top = await evaluate(place);
+          await evaluate(removeCovered);
+          return Bun.deepEquals(top, await evaluate(place));
+        }, {...frame, start: direct, mutate});
+        expect(await alone(), `${name}/${mode}`).toBe(true);
+        expect(await alone(html => html.replaceAll('position:fixed!important', '')), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
+
+  test('a page stays in place under a modal and is covered in its latest size', async () => {
+    for (const mode of modes) {
+      const product = await publish('under-modal', mode, underModal);
+      const latest = mutate => withPage(product, async ({evaluate}) => {
+        const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
+        const home = () => evaluate("[get('home').offsetWidth, getComputedStyle(get('home')).position === 'fixed']");
+        await press('sheet');
+        await evaluate("get('home').parentElement.style.width = '300px'");
+        expect(await home()).toEqual([300, false]);
+        await press('go');
+        return Bun.deepEquals(await home(), [300, true]);
+      }, {...frame, mutate});
+      expect(await latest(), mode).toBe(true);
+      expect(await latest(html => once(html, 'n._box=`', 'n._box??=`')), `${mode} seed`).toBe(false);
+    }
   }, 60000);
 });

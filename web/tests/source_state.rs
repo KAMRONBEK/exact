@@ -155,6 +155,9 @@ fn steps() -> Value {
       {"reply":2,"body":"late","late":true},{"reply":3,"body":"A"}])
 }
 fn hostless(input: &Value) -> Result<Value, String> {
+    hostless_with_log(input).map(|(page, _)| page)
+}
+fn hostless_with_log(input: &Value) -> Result<(Value, String), String> {
     let mut child = std::process::Command::new("bun")
         .arg(root().join("web/tests/source-state-page.mjs"))
         .stdin(std::process::Stdio::piped())
@@ -172,7 +175,8 @@ fn hostless(input: &Value) -> Result<Value, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    let page = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    Ok((page, String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 #[test]
 #[ignore = "hourly: item resources match runner"]
@@ -1354,3 +1358,6 @@ fn declared_http_failure_reason_preserves_template_hooks() {
         }
     }
 }
+
+#[path = "support/reread.rs"]
+mod reread;

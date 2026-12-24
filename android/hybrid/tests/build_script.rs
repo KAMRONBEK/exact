@@ -567,7 +567,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -601,7 +601,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"
@@ -859,12 +859,10 @@ echo "$f"
 #[test]
 fn a_plan_with_sizing_titles_selects_their_layout() {
     let script = include_str!("../build.sh");
-    let part = |start: &str, end: &str| {
-        let rest = &script[script.find(start).unwrap()..];
-        &rest[..rest.find(end).unwrap()]
-    };
-    let questions = part("\nplan_answers \\\n", "\n# ");
-    let flags = part("for option in", "\ndone");
+    assert!(script.contains("\n. \"$root/android/hybrid/plan-features.sh\"\n"));
+    let questions = include_str!("../plan-features.sh");
+    let flags = &script[script.find("for option in").unwrap()..];
+    let flags = &flags[..flags.find("\ndone").unwrap()];
     let stage = std::env::temp_dir().join(format!("exact-plan-flags-{}", std::process::id()));
     std::fs::create_dir(&stage).unwrap();
     let build = |asked: &str| {

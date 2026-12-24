@@ -519,7 +519,7 @@ fn offers(prefix: &str, design: &Design, vocab: &Vocab, tokens: &[Mapped]) -> Ve
         {
             out.push(Offer {
                 role: role.into(),
-                note: Some(format!("not offered: `{token}` keeps the design's `when` lines, and a role has one value, which the hosts' own surfaces read (LLP 1121 D5)")),
+                note: Some(format!("not offered: `{token}` keeps the design's `when` lines, and a role has one value, which the hosts' own surfaces read")),
                 token,
                 ops: Vec::new(),
             });

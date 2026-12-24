@@ -4,6 +4,7 @@
   "name": "@exact/auth-session",
   "operations": [
     {
+      "activation": true,
       "answers": "AuthResult",
       "grants": [
         {

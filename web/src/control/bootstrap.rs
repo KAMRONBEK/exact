@@ -30,13 +30,15 @@ impl Hooks {
         };
         let replay = !self.ordinary && self.activates_early();
         let held = pick(replay, "&&(!n._hold||p.value!==n._hold.value)");
+        // A field that is being typed into has delivered every edit its keys made.
+        let keys = pick(self.typed_keys, "&&!n._keys");
         let consumed = pick(replay && self.routed, CONSUMED_RESTORATION);
         let declined = pick(gestures && self.presses, "if(n._declined){if(n._declined[0]===p.value&&n._declined[1]===n.model)continue;delete n._declined;}");
         let offered = pick(gestures && self.change, "if(n._offer&&(p.checked??p.value)===(n._offer.checked??n._offer.value))continue;");
         let all_read = self.all_read();
         let [order, queue, last] = self.return_order();
         let shown = if self.checked { "(p.checked??p.value)" } else { "p.value" };
-        let read = format!("{bound}{observation}{declined}{consumed}{offered}if({shown}!==({select}{range}n.model){held}){queue}");
+        let read = format!("{bound}{observation}{declined}{consumed}{offered}if({shown}!==({select}{range}n.model){held}{keys}){queue}");
         let read = if !restore {
             String::new()
         } else if all_read {

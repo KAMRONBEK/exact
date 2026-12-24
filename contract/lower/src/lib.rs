@@ -862,7 +862,7 @@ fn lower_body<'a>(
     if !matches!(root_view[0], Node::Element { .. }) {
         return Err(err_one(
             "lower-root-region",
-            "the root of a view is a node; an `if`, `for`, or `match` cannot be the root (LLP 1010 §1: a keyed root could not reorder) — put it inside a `column` or a `main`",
+            "the root of a view is a node; an `if`, `for`, or `match` cannot be the root (a keyed root could not reorder) — put it inside a `column` or a `main`",
             root_view[0].span(),
         ));
     }
@@ -1192,12 +1192,12 @@ impl<'a> Lowerer<'a> {
             }
             Node::Empty(span) | Node::Section { span, .. } | Node::Slot { span, .. } => err(
                 "lower-unexpanded-node",
-                "pre-expansion vNext node survived into lowering (`P13`)",
+                "pre-expansion vNext node survived into lowering",
                 *span,
             ),
             Node::Hole(span) => err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             ),
         }

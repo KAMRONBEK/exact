@@ -523,6 +523,7 @@ pub(crate) struct JobState {
     pub(crate) any_patched_descendant: bool,
     /// Whether a record may hold what a measuring frame asked.
     pub(crate) any_standing: bool,
+    pub(crate) declined: crate::pages::Pages<cold::Declined>,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,

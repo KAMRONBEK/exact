@@ -418,17 +418,27 @@ impl Staging<'_> {
         resource: usize,
         answer: Answer,
     ) -> Result<(), CoreFault> {
+        let data = self.state.data.as_ref();
         let current = answer.is_ok()
-            || self.state.data.as_ref().is_some_and(|d| {
+            || data.is_some_and(|d| {
                 #[cfg(feature = "app-modules")]
                 if d.stream_sequence(resource).is_some() {
                     return false;
                 }
                 d.is_current(resource)
             });
-        self.flags(turn, resource, false, answer.is_err(), current)?;
+        #[cfg(exact_rereads)]
+        let reread = if let Some(question) = data.and_then(|d| d.resources().follow_up(resource)) {
+            self.questions.insert(resource, question);
+            true
+        } else {
+            false
+        };
+        #[cfg(not(exact_rereads))]
+        let reread = false;
+        self.flags(turn, resource, reread, !reread && answer.is_err(), current)?;
         if let Some(index) = self.state.failure_cell(resource) {
-            let cause = Failure::option(answer.as_ref().err());
+            let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));
             self.stage(turn, index, cause)?;
         }
         if let Ok(value) = answer {

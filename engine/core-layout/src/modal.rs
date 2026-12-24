@@ -71,7 +71,7 @@ impl CoreLayoutDriver {
                     out.margin[side] = LengthValue::Px(0.);
                 }
             }
-            if matches!(out.size[axis], LengthValue::Auto) {
+            if out.size[axis] == LengthValue::Auto && !out.max_size[axis].is_intrinsic_keyword() {
                 let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
                     resolve(out.padding[0], width, 0.)
                         + resolve(out.padding[2], width, 0.)

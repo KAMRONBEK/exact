@@ -379,6 +379,7 @@ extension SessionView {
       for row in revision.clips { extentTriggers.insert(row.node) }
       if !extentTriggers.isEmpty { markScrollAncestors(extentTriggers) }
       addGlyphTextTouched(&set, revision)
+      addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
       includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
       // Even unchanged frames depend on the absolute pixel grid. A fractional

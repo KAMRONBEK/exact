@@ -522,6 +522,15 @@ grow = [
   [1, "Reserve the web marker of a list section's position. A windowed grouped list on the web marks the wrapper of each section with `data-section-pos`."],
   [152, "Web pages retire hidden component state, refresh copied rows and returning labels, preserve shared drafts and fragment focus, replay early input and close menus when Tab leaves them."],
   [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
+  [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
+  [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
+  [4, "The reserved data- words have a file of their own, with its header and imports."],
+  [47, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [55, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
+  [2, "A page passes a cancelled TypeScript call to the package it waits for, and drops one that is still queued."],
+  [52, "A date, time or number field keeps what a person is typing while the app ignores an unfinished value or corrects a finished one."],
+  [21, "These lines share the facts that read the plan alone between the routes of a site, hand each document the input verdict of its plan, and classify the viewport reads of all declarations together."],
+  [117, "A page that adopts its published markup without comparing it has to know from its history entry and its address that the markup is what the view would draw."],
 ]
 
 [[piece]]
@@ -703,6 +712,7 @@ grow = [
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [87, "App authors can look up a compiler diagnostic in the terminal and read the same example and messages as in the reference."],
   [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
   [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
@@ -713,6 +723,7 @@ grow = [
   [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
   [3, "Android checks warn at each animation the host accepts and does not play."],
   [138, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
 ]
 
 [[piece]]
@@ -1769,6 +1780,7 @@ grow = [
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [8, "An app module can present from a button whose press makes its own screen inert and from a button in a native bar, because the host asks only whether a page or sheet covers the button's page."],
   [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
@@ -1781,6 +1793,8 @@ grow = [
   [7, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [176, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
 ]
 
 [[piece]]
@@ -1867,6 +1881,7 @@ grow = [
   [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
+  [7, "A hostless test answers a standard package that app.ts imports."],
 ]
 
 [[piece]]
@@ -2753,6 +2768,11 @@ grow = [
   [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
+  [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
+  [63, "The plan queries stand one a line, so two features that add one do not conflict."],
+  [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
+  [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
 ]
 
 [[piece]]
@@ -3975,6 +3995,8 @@ grow = [
   [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
+  [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
 ]
 
 [[piece]]
@@ -4173,6 +4195,7 @@ grow = [
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
+  [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
 ]
 
 [[piece]]
@@ -5501,10 +5524,13 @@ grow = [
   [7, "Sets the requested weight of Mac system text between regular and bold."],
   [245, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
   [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [6, "A text dropped on a single-line Mac field posts the value the field shows: AppKit turns each line break into a space, so the posted text does the same."],
   [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
+  [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
 ]
 
 [[piece]]

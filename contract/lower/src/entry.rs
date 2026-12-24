@@ -89,7 +89,7 @@ fn check_no_typed_holes(file: &contract_syntax::File) -> Result<(), Vec<LowerErr
         .iter()
         .map(|&span| LowerError {
             id: "lower-typed-hole",
-            message: "typed hole `?` cannot be lowered into a plan: replace `?` with a concrete expression before release build (`P13`)".into(),
+            message: "typed hole `?` cannot be lowered into a plan: replace `?` with a concrete expression before release build".into(),
             span,
         })
         .collect())

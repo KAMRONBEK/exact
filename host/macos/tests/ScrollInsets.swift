@@ -1491,5 +1491,6 @@ MainActor.assumeIsolated {
   precondition(heading.frame == retired)
   checkHeaderTransfer()
   checkNestedWheels(in: root)
+  checkLineWheel()
   checkRowGestures(in: root)
 }

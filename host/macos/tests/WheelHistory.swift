@@ -200,8 +200,10 @@ final class Snapshot {
   plain.root.addSubview(plain.label)
   plain.snapshot!.target.wheel = 2
   event.phase = []
+  event.scrollingDeltaY = -4.5
   precondition(input.route(plain, event, window), "plain text must veto its wheel")
   let mouse = SessionView()
+  event.scrollingDeltaX = -0.5
   event.hasPreciseScrollingDeltas = false
   event.phase = []
   for tick in 1...256 {
@@ -226,13 +228,15 @@ final class Snapshot {
     precondition(b.history.count == 2 && b.history.last!.hasSuffix("0.5,ended,forward"))
     precondition(stale.wheel.isEmpty)
     precondition(plain.wheel.count == 1)
+    precondition(plain.wheel[0].hasSuffix(",4.5,0,5,none,0"))
+    precondition(mouse.wheel[4].hasSuffix(",20.0,-200.0,0,5,none,0"), mouse.wheel[4])
     precondition(ticks.runs.count == 8)
     precondition(ticks.runs[0] == ticks.runs[1])
     precondition(Set(ticks.runs.dropFirst()).count == 7)
     precondition(mouse.runs.count == 257 && Set(mouse.runs.prefix(256)).count == 1)
     precondition(mouse.runs.last != mouse.runs.first)
     for (index, value) in mouse.wheel.prefix(256).enumerated() {
-      precondition(value.hasSuffix(",-\(index + 1).0,1,5,none,0"))
+      precondition(value.hasSuffix(",-\((index + 1) * 40).0,0,5,none,0"), value)
     }
     exit(0)
   }

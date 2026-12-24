@@ -22,6 +22,8 @@ Use these with a game from [Write a game](../GUIDE.md).
 - [Draw a cable between two animated characters](#draw-a-cable-between-two-animated-characters): follow two joints each frame.
 - [Trace both hands through a swing](#trace-both-hands-through-a-swing): sample a few joints at many times.
 - [Check the delivered pixels](#check-the-delivered-pixels): assert on a native screenshot.
+- [Time GPU passes in a held run](#time-gpu-passes-in-a-held-run): read per-pass durations from a report.
+- [Ship a Mac game](#ship-a-mac-game): build a standalone Metal app and zip file.
 
 ## Build a compound and drive its load
 

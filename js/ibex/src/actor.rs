@@ -198,6 +198,7 @@ impl IbexActorRuntime {
             Self::resume(engine);
             return Ok(());
         }
+        crate::check_profile(&module.module().bytes, None)?;
         if *config != engine.config {
             let fixed = engine.fixed_now_ms;
             *engine = IbexEngine::new(config.clone())?;
@@ -490,6 +491,9 @@ impl IbexActorRuntime {
             });
         }
         let engine = self.engine.as_mut().unwrap();
+        if self.mode != ExecutionMode::StatelessCall {
+            crate::check_profile(&module.bytes, None)?;
+        }
         let outcome = engine.call_stateless(module, export, args, signature)?;
         if self.mode == ExecutionMode::BuildBake
             && (outcome.entropy_draws > 0 || outcome.clock_reads > 0)

@@ -11,7 +11,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-struct Recorded(Mutex<Vec<HttpRequest>>);
+struct Recorded {
+    requests: Mutex<Vec<HttpRequest>>,
+    resolutions: Mutex<Vec<String>>,
+}
 
 /// Every byte value, so a lossy text conversion anywhere on the way changes it.
 fn every_byte() -> Vec<u8> {
@@ -19,7 +22,8 @@ fn every_byte() -> Vec<u8> {
 }
 
 impl HttpTransport for Recorded {
-    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        self.resolutions.lock().unwrap().push(host.to_owned());
         Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
     }
     fn send_hop(
@@ -28,7 +32,7 @@ impl HttpTransport for Recorded {
         _: IpAddr,
         _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
-        self.0.lock().unwrap().push(req.clone());
+        self.requests.lock().unwrap().push(req.clone());
         if !req.url.ends_with("/blob") {
             return Ok(HttpResponse {
                 status: 200,
@@ -55,12 +59,14 @@ impl HttpTransport for Recorded {
 /// `label` is a resource read; `save` is the operation an action sends. A top-level request
 /// runs on every evaluation of the module.
 const SOURCE: &str = r#"import { fetch } from "exact:http";
+const service = { fetch };
+function request(...args) { return Reflect.get(service, ["fe", "tch"].join(""))(...args); }
 let opened = "unsent";
-try { opened = fetch("https://api.example.test/opened", "POST", "opened"); } catch (e) { opened = e.reason; }
+try { opened = request("https://api.example.test/opened", "POST", "opened"); } catch (e) { opened = e.reason; }
 function label() { return "label:" + opened; }
 async function save(url) {
     await null;
-    try { return fetch(url, "POST", "saved"); } catch (e) { return "refused:" + e.reason; }
+    try { return request(url, "POST", "saved"); } catch (e) { return "refused:" + e.reason; }
 }
 function sneak(url) {
     try { return fetch(url); } catch (e) { return "refused:" + e.reason; }
@@ -70,7 +76,7 @@ function upload(url) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) & 255;
     const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc", "x-tab": "a\tb" };
     try {
-        const r = fetch(url, { method: "PUT", headers, body: bytes });
+        const r = request(url, { method: "PUT", headers, body: bytes });
         if (!Object.isFrozen(r) || !Object.isFrozen(r.headers)) return "mutable response";
         return [r.status, r.headers["content-type"], r.headers["x-echo"], new Uint8Array(r.body).join(",")].join("|");
     } catch (e) { return "refused:" + (e.reason || e.message); }
@@ -205,7 +211,8 @@ fn loading_the_module_and_an_unrelated_export_send_nothing() {
         call(&mut carrier, "saved", "sneak", vec![url]),
         "refused:outside_grant"
     );
-    assert!(transport.0.lock().unwrap().is_empty());
+    assert!(transport.requests.lock().unwrap().is_empty());
+    assert!(transport.resolutions.lock().unwrap().is_empty());
 }
 
 /// The operation an action sends makes exactly its own request, and only to a granted origin.
@@ -219,8 +226,9 @@ fn the_declared_operation_sends_exactly_one_request() {
         call(&mut carrier, "saved", "save", vec![other]),
         "refused:outside_grant"
     );
-    let seen = transport.0.lock().unwrap();
+    let seen = transport.requests.lock().unwrap();
     assert_eq!(seen.len(), 1);
+    assert_eq!(*transport.resolutions.lock().unwrap(), ["api.example.test"]);
     assert_eq!(seen[0].method.as_str(), "POST");
     assert_eq!(seen[0].url, "https://api.example.test/items");
 }
@@ -244,7 +252,7 @@ fn a_local_call_runs_the_declared_operation() {
             Value::str("refused:outside_grant").to_bytes()
         )))
     );
-    assert_eq!(transport.0.lock().unwrap().len(), 1);
+    assert_eq!(transport.requests.lock().unwrap().len(), 1);
 }
 
 /// Without `net.fetch` lines the module cannot load the capability, so no request goes out.
@@ -254,7 +262,8 @@ fn a_module_without_fetch_grants_has_no_http_capability() {
     let args = Value::list(vec![Value::str("https://api.example.test/items")]).to_bytes();
     let err = carrier.invoke_bytes("save", &args).unwrap_err().to_string();
     assert!(err.contains("fetch"), "{err}");
-    assert!(transport.0.lock().unwrap().is_empty());
+    assert!(transport.requests.lock().unwrap().is_empty());
+    assert!(transport.resolutions.lock().unwrap().is_empty());
 }
 
 /// The options form sends its method, headers and binary body unchanged, and reads the
@@ -271,7 +280,7 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
             every.join(",")
         )
     );
-    let seen = transport.0.lock().unwrap();
+    let seen = transport.requests.lock().unwrap();
     let [req] = seen.as_slice() else {
         panic!("{} requests", seen.len());
     };
@@ -293,7 +302,7 @@ fn a_view_sends_only_the_selected_bytes() {
     let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
     let url = Value::str("https://api.example.test/items");
     assert_eq!(call(&mut carrier, "sent", "parts", vec![url]), "sent");
-    let seen = transport.0.lock().unwrap();
+    let seen = transport.requests.lock().unwrap();
     let bodies: Vec<_> = seen.iter().map(|req| req.body.as_slice()).collect();
     assert_eq!(
         bodies,
@@ -328,7 +337,8 @@ fn a_transport_header_and_an_ungranted_origin_send_nothing() {
         call(&mut carrier, "uploaded", "upload", vec![other]),
         "refused:outside_grant"
     );
-    assert!(transport.0.lock().unwrap().is_empty());
+    assert!(transport.requests.lock().unwrap().is_empty());
+    assert!(transport.resolutions.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -343,7 +353,7 @@ fn replaying_a_durable_send_never_issues_http() {
         let replay = carrier
             .start_local_answer(&send, send.capability.kind())
             .take_reply();
-        let requests = transport.0.lock().unwrap();
+        let requests = transport.requests.lock().unwrap();
         assert!(requests.is_empty(), "{recovery:?} sent {requests:?}");
         assert_eq!(ordinary, denied);
         assert_eq!(replay.as_ref(), Some(&denied));
@@ -388,7 +398,7 @@ fn the_request_must_fit_before_the_first_hop() {
     assert!(
         matches!(upload(0), Err(CarrierError::Denied(d)) if d.reason == DenialReason::BudgetExhausted)
     );
-    assert_eq!(transport.0.lock().unwrap().len(), 1);
+    assert_eq!(transport.requests.lock().unwrap().len(), 1);
     heap(post(1, 29));
 }
 

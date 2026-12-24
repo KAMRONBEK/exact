@@ -701,7 +701,7 @@ impl Plan {
                     || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
                     || resource.initial.len != 0
                     || resource.placeholder.is_some()
-                    || resource.context != 0)
+                    || resource.context != 0 && !self.visit_resource(resource))
             {
                 return Err(PlanError::BadReference {
                     table: "resources",
@@ -1301,6 +1301,32 @@ impl Plan {
                 id
             }
         }
+    }
+
+    /// Whether an HTTP request can be repeated by a change to its trailing arguments.
+    pub fn has_http_context(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|row| row.context != 0 && self.fetch_named(self.str(row.source)).is_some())
+    }
+
+    // The compiler lifts a route read over the router's visits, keyed by Entry.id.
+    fn visit_resource(&self, row: &ResourcesRow) -> bool {
+        let (Some(router), Some((list, key))) = (self.router, self.resource_each(row)) else {
+            return false;
+        };
+        let Some(list) = self.code.range(list) else {
+            return false;
+        };
+        let first = bytecode::instructions(&list).next();
+        let mut id = asm::Asm::new();
+        id.load_param(0).field(0);
+        self.str(row.name).contains('#')
+            && matches!(first, Some(Ok(op)) if op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0))
+            && self
+                .code
+                .range(key)
+                .is_some_and(|code| *code == id.finish())
     }
 
     /// A resource over a list's list and key codes (LLP 1017.000 P4c);

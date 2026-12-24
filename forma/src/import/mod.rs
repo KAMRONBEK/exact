@@ -846,7 +846,7 @@ pub(super) fn split_roles(
                 role: t.name.value.clone(),
                 token: t.value.value.clone(),
                 ops: Vec::new(),
-                note: Some(format!("the design's `{}` reaches a value this import changes and a `when` line: a role has one value (LLP 1121 D5), so the build may refuse it (`forma-role-axis`) once accepted", t.name.value)),
+                note: Some(format!("the design's `{}` reaches a value this import changes and a `when` line: a role has one value, so the build may refuse it (`forma-role-axis`) once accepted", t.name.value)),
             });
         }
     }

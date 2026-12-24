@@ -223,8 +223,7 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && (s.max_size[1] == LengthValue::Auto || s.max_size[1].is_nonneg_finite_px())
         && (s.flex_basis == LengthValue::Auto || s.flex_basis.is_nonneg_finite_px())
         && s.flex_item_keywords == FlexItemKeywords::default()
-        && s.gutter_extent(0) == LayoutUnit::ZERO
-        && s.gutter_extent(1) == LayoutUnit::ZERO
+        && !s.has_gutter()
         && s.block.is_none()
         && deps.percentage[1] == 0
         && deps.calc[1] == 0
@@ -328,8 +327,7 @@ fn natural_box(
             } else {
                 automatic_height(s, calc, allow_min)
             })
-        || s.gutter_extent(0) != LayoutUnit::ZERO
-        || s.gutter_extent(1) != LayoutUnit::ZERO
+        || s.has_gutter()
         || s.block.is_some()
         || !tree.text(node).is_empty()
         || tree.text_style(node).properties.is_some()
@@ -425,8 +423,7 @@ fn natural_box(
             && !cs.uses_intrinsic_keyword(1)
             && !cs.uses_stretch(1)
             && cs.flex_item_keywords == FlexItemKeywords::default()
-            && cs.gutter_extent(0) == LayoutUnit::ZERO
-            && cs.gutter_extent(1) == LayoutUnit::ZERO
+            && !cs.has_gutter()
             && cs.block.is_none()
             && matches!(cs.display, Display::Block | Display::Flex | Display::Grid);
         let child_ok = if tree.has_measured_leaf(c) {
@@ -449,8 +446,7 @@ fn natural_box(
             let cdeps = tree.deps(c);
             (row_basis_independent(cdeps) || (wide && !own_reads_block_basis(cs, col_flex, calc)))
                 && (!grid || cdeps.available_block == 0)
-                && cs.gutter_extent(0) == LayoutUnit::ZERO
-                && cs.gutter_extent(1) == LayoutUnit::ZERO
+                && !cs.has_gutter()
                 && cs.block.is_none()
                 && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
                 && (cs.aspect_ratio.is_none()
@@ -600,8 +596,9 @@ pub fn stretches_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
     reaches_a_ratio(tree, node, false)
 }
 
-/// As [`stretches_a_ratio`]. `in_columns` also looks into the rows and grids of a column, which
-/// is no wider for such a box, but shows it at another width.
+/// As [`stretches_a_ratio`]. `in_columns` counts every box the height can widen, though it does
+/// not widen `node`: also one with a width of its own, whose minimum follows its ratio, and one
+/// in a row or grid of a column.
 pub(crate) fn reaches_a_ratio(tree: &dyn LayoutTree, node: NodeKey, in_columns: bool) -> bool {
     let info = tree.node_info(node);
     let s = info.style;
@@ -617,7 +614,7 @@ pub(crate) fn reaches_a_ratio(tree: &dyn LayoutTree, node: NodeKey, in_columns: 
                 && cs.size[1] == LengthValue::Auto
                 && (!column
                     && (cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced())
-                    && cs.size[0] == LengthValue::Auto
+                    && (in_columns || cs.size[0] == LengthValue::Auto)
                     || reaches_a_ratio(tree, child, in_columns))
         })
 }

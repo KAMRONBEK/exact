@@ -6,8 +6,8 @@ The front end is copied from exact2 commit `9d95ed765` (LLP 1177 §3).
 Run `cargo test --locked -p contract --test all behavior::` for the behavior suite.
 Its 35 corpus tests compile plans, round-trip the codec, then check runner observations:
 state, rendered properties, events, resources, mutations and timers. The
-rejection test checks all 245 cases in `contract/corpus/rejects.txt` against
-their diagnostic ids. Compatibility is judged by observed behavior.
+rejection test checks every case in `contract/corpus/rejects.txt` against
+its diagnostic id. Compatibility is judged by observed behavior.
 
 Run the whole compiler suite with
 `cargo test --locked -p contract --no-fail-fast`. The parser, type checker,

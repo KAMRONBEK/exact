@@ -10,7 +10,10 @@
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
 use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
-use crate::{control_emission::pick, projection::nodes::managed_text};
+use crate::{
+    control_emission::{optional, pick},
+    projection::nodes::managed_text,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -32,6 +35,9 @@ pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
     pub widget_press: bool,
+    /// The view reads the address, and the document serves every path of a pattern.
+    pub reads_address: bool,
+    pub pattern: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -217,7 +223,7 @@ pub(crate) fn maybe_wrap_documents(
     }
     let kept_prefix = (!crate::web_keep::eligible_indices(plan, census).is_empty())
         .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
-    let mut built: HashMap<([u8; 32], bool, bool), Option<BuiltWrap>> = HashMap::new();
+    let mut built: HashMap<([u8; 32], bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending = BTreeMap::new();
     for cand in candidates {
         let shared = !cand.is_startup
@@ -226,7 +232,8 @@ pub(crate) fn maybe_wrap_documents(
         let external = cand.is_startup || shared;
         let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
         let raw_body = &html[cand.body.clone()];
-        let key = (cand.raw_hash, cand.is_startup, external);
+        let opens = cand.boot.reads_address && cand.boot.pattern;
+        let key = (cand.raw_hash, cand.is_startup, external, opens);
         let entry = built.entry(key).or_insert_with(|| {
             build_wrap_payload(raw_body, cand.boot, external, kept_prefix.as_deref(), plan)
         });
@@ -398,11 +405,16 @@ fn build_wrap_payload(
     boot_body.push_str(ret_tail);
 
     // A reload or a return after eviction must restore the entry before a
-    // traversal can move the browser to another record.
-    let resume = pick(
-        plan.router.is_some(),
-        "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
-    );
+    // traversal can move the browser to another record. The markup cannot show what the view
+    // reads of an address that the publisher did not know.
+    let resume = optional(plan.router.is_some(), || {
+        let known = "nv?nv.currentEntry?.getState()?.router:history.state?.router";
+        match (boot.reads_address, boot.pattern) {
+            (true, true) => "if(!aw)wake();".to_owned(),
+            (true, false) => format!("if(!aw&&(location.search||location.hash||({known})))wake();"),
+            (false, _) => format!("if(!aw&&({known}))wake();"),
+        }
+    });
     // The first gesture can reach the recorder before the wake listeners exist.
     let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
     let resume = format!("{queued}{resume}");

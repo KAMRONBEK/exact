@@ -219,10 +219,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
     ] {
         assert!(line.contains(part), "{part} in {line}");
     }
-    assert!(
-        line.contains("(the first at line 12; LLP 1121 D9)"),
-        "{line}"
-    );
+    assert!(line.contains("(the first at line 12)"), "{line}");
     assert!(
         line.ends_with("; not shipping one? removing `linux` from `app.json` removes linux; otherwise delete its keys"),
         "{line}"

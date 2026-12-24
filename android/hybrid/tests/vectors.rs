@@ -209,7 +209,9 @@ fn non_vector_plan_has_plan_uses_vectors_false_and_stub_contracts_hold() {
         root.join("app/src/main/java/exact/android/vectors/ExactVectorRenderer.kt"),
     )
     .unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
 
     assert!(!stub.contains("vectors.bin"));
     assert!(!stub.contains("DashPathEffect"));

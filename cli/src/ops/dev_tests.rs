@@ -387,6 +387,40 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
 }
 
 #[test]
+fn a_file_the_site_does_not_use_leaves_open_pages_alone() {
+    let dir = temp_dir("unread");
+    fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
+    fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let mut inputs = InputWatch::new(&dir);
+    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let first = server.rebuild().revision;
+    let mut save = |name: &str, text: &str| {
+        fs::write(dir.join(name), text).unwrap();
+        let mut last = None;
+        inputs.rebuild(false, |_| last = Some(server.refresh()));
+        let built = last.expect("the change was not seen");
+        let (_, _, shown) = http_get(server.port(), "/__exact_dev/version");
+        assert_eq!(shown, built.revision, "{name}");
+        (built.revision, built.repeated, built.passed)
+    };
+    assert_eq!(save("results.log", "ok"), (first.clone(), true, true));
+
+    let (failed, repeated, passed) = save("app.contract", "component Broken\n");
+    assert!(failed != first && !repeated && !passed);
+    assert_eq!(save("results.log", "failed"), (failed.clone(), true, false));
+
+    let (repaired, repeated, passed) = save("app.contract", SAMPLE_APP);
+    assert!(repaired != failed && !repeated && passed);
+    let renamed = SAMPLE_MANIFEST.replace("Example", "Renamed");
+    assert_ne!(save("app.json", &renamed).0, repaired);
+
+    let shown = server.refresh().revision;
+    assert_ne!(server.rebuild().revision, shown, "`r` reloads every page");
+    drop(server);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn dev_watch_detects_edits_and_new_optional_files() {
     let dir = temp_dir("watch");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();

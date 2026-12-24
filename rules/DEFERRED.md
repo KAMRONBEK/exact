@@ -158,7 +158,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS. The owner also released bottom camera padding for MapKit and the installable web map.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -460,7 +460,9 @@ than the beta still needs that reason answered.
   vertical writing modes (`vertical-rl`/`vertical-lr`), orthogonal items, native `min-content`/
   `max-content`/`fit-content`/`stretch`, `LastBaseline`, clearing `<br>`, `display: flow-root`,
   multi-occurrence/unknown named grid lines, and abspos self-alignment (`49 -> 345 / 1,056` WPT
-  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`).
+  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`). The owner waiver of
+  2026-12-23 admits `min-content`, `max-content` and `fit-content` as Contract bounds
+  on width and height on every host. Contract still refuses `stretch` as a size.
 - **Option B `exact2` parity recovery, session `LayoutEnv`/foldable posture, multiline `textarea`, and `apps/duo-lab` / `apps/caltrain` parity**
   ([LLP 1245](../llp/1245-exact2-regression-recovery-and-defect-verification.rfc.md),
   [LLP 1245.000](../llp/1245.000-content-owners-local-safe-areas-and-duo-posture.rfc.md) `S1`–`S4`;

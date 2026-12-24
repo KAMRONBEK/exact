@@ -137,7 +137,7 @@ describe('public-hygiene helpers', () => {
     ]);
   });
 
-  test('diagnostic reference exempts governs.* sections and indented compiler reports, checking other rules', () => {
+  test('diagnostic reference exempts governs.* sections and checks compiler reports', () => {
     const generated = [
       '# Diagnostic reference',
       '',
@@ -161,10 +161,11 @@ describe('public-hygiene helpers', () => {
     ].join('\n');
     expect(findHygieneProblems(generated, '@main/diag/REFERENCE.md').map(p => [p.kind, p.line])).toEqual([
       ['llp-citation', 15],
+      ['llp-citation', 18],
     ]);
   });
 
-  test('the compiler reference allows design citations in reports and checks the surrounding guide', () => {
+  test('the compiler reference checks its reports and its guide for design citations', () => {
     const page = [
       'See LLP 1024.',
       '```text',
@@ -177,6 +178,7 @@ describe('public-hygiene helpers', () => {
     ].join('\n');
     expect(findHygieneProblems(page, '@main/contract/reference/DIAGNOSTICS.md').map(p => [p.kind, p.line])).toEqual([
       ['llp-citation', 1],
+      ['llp-citation', 3],
       ['internal-harness', 5],
       ['llp-citation', 7],
     ]);

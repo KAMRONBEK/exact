@@ -134,6 +134,11 @@ pub fn is_input_multiple(tag: &str, positional: &Expr) -> bool {
     tag == "input" && matches!(positional, Expr::Ident(word, _) if word == "multiple")
 }
 
+/// Positional keywords keep their spelling even when a value has the same name.
+pub fn is_positional_keyword(tag: &str, value: &Expr) -> bool {
+    is_scroll_document(tag, value) || is_input_switch(tag, value) || is_input_multiple(tag, value)
+}
+
 /// The form control an `input` is, by its literal `type` (LLP 1069.001 D1):
 /// `Some("checkbox")` for a checkbox (a switch is one too), whose `change`
 /// and `input` carry a bool; `Some("radio")` for a radio, whose carry its

@@ -486,7 +486,7 @@ impl<'a> Checker<'a> {
                 axis.name.value.as_str(),
                 "scheme" | "contrast" | "color-scheme"
             ) {
-                self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role (D5)", axis.name.value));
+                self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role", axis.name.value));
             }
             let mut values = HashMap::new();
             for (j, v) in axis.values.iter().enumerate() {

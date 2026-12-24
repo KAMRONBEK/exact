@@ -73,6 +73,9 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
             "name": op.name, "slice": op.slice, "options": fields(&op.args)?,
             "answers": answers, "result": op.result, "grants": op.grants,
         });
+        if op.requires_user_activation {
+            entry["activation"] = true.into();
+        }
         if op.read_only {
             entry["readOnly"] = true.into();
         }

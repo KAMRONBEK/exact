@@ -555,7 +555,7 @@ impl<'a> Lowerer<'a> {
                     for ((name, _), child) in &self.components.defs {
                         if !child.framed && !templates.contains_key(name) {
                             if let Ok(template) =
-                                crate::a11y_merge::component_template(child.component)
+                                crate::a11y_merge::component_template(self.file, child.component)
                             {
                                 templates.insert(name.clone(), template);
                             }

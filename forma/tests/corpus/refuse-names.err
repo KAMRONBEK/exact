@@ -1,5 +1,5 @@
 7:13: forma-unknown-token: `brand.missing` is no token, dial, role or CSS colour
-8:13: forma-var: a token is named bare (`surface.card`), not through `var()` (LLP 1121 D3)
+8:13: forma-var: a token is named bare (`surface.card`), not through `var()`
 9:3: forma-cycle: a cycle: cycle.a → cycle.b → cycle.a
 11:3: forma-cycle: a cycle: self → self
 12:3: forma-cycle: a cycle: -exact-label → -exact-label

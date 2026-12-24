@@ -676,7 +676,7 @@ final class MacDialogHost {
 private func dialogPane<T: NSView>(_ host: T, _ opening: MacDialogOpening, _ frame: NSRect)
   -> NSView
 { MacSheetContainerView(frame: frame) }
-private final class MacSheetContainerView: NSView { override var isFlipped: Bool { true } }
+final class MacSheetContainerView: NSView { override var isFlipped: Bool { true } }
 private func sheetCardFrame(_ bounds: NSRect, _ width: CGFloat, _ height: CGFloat) -> NSRect {
   NSRect(
     x: floor(max(0, (bounds.width - width) * 0.5)),

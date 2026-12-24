@@ -1,0 +1,14 @@
+component App:
+  state last = "turn the wheel"
+  state place = 0
+  action turned(e: WheelEvent):
+    last = `deltaY ${e.deltaY}, deltaMode ${e.deltaMode}`
+  action moved(left: number, top: number):
+    place = top
+  view:
+    column width="100%" height="100%":
+      text `${last}, scrollTop ${place}` testId="report" height=24
+      scroll testId="rows" flex=1 min-height=0 width="100%" wheel=turned scroll=moved:
+        column width="100%":
+          for i in range(200) key=i:
+            text `Row ${i}` height=24

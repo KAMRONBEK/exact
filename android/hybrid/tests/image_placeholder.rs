@@ -285,3 +285,35 @@ fn percentage_images_keep_measurement_outside_normal_flow_and_in_auto_items() {
         assert_eq!(image.frame[2..], [375., height], "{}", image.test_id);
     }
 }
+
+#[cfg(all(exact_android_canvas, exact_canvas_images, exact_typography))]
+#[test]
+fn intrinsic_image_bounds_follow_the_decoded_ratio() {
+    use exact_android::FLAG_IMAGE_SIZE;
+    use exact_engine_api::Verdict;
+
+    let (mut session, mut scene) = image_scene(
+        r#"component App:
+  view:
+    column:
+      image "assets/logo.webp" width=80 height=36 min-width="max-content" testId="floor"
+      image "assets/logo.webp" width=100 height=80 max-height="min-content" testId="cap"
+"#,
+    );
+    let [floor, cap] = ["floor", "cap"].map(|name| scene.by_test_id(name).unwrap());
+    let batch: Vec<_> = [floor, cap]
+        .into_iter()
+        .flat_map(|id| {
+            let node = &scene.nodes[&id];
+            assert_ne!(node.flags & FLAG_IMAGE_SIZE, 0);
+            record(id, node.generation, "assets/logo.webp")
+        })
+        .collect();
+    assert_eq!(
+        session.image_sizes(scene.revision, &batch),
+        Verdict::Accepted
+    );
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&floor].frame[2..], [150., 36.]);
+    assert_eq!(scene.nodes[&cap].frame[2..], [100., 24.]);
+}

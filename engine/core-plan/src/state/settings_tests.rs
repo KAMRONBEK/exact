@@ -7,6 +7,7 @@ use std::sync::Mutex;
 struct Store {
     reads: Mutex<Vec<String>>,
     writes: Mutex<Vec<(String, f64)>>,
+    readings: Mutex<Vec<bool>>,
 }
 
 impl hooks::RootSettings for Store {
@@ -15,6 +16,13 @@ impl hooks::RootSettings for Store {
         self.reads.lock().unwrap().push(name.into());
         match name {
             "effect" => Some(Value::str("blur(4px)")),
+            "readings" => self
+                .readings
+                .lock()
+                .unwrap()
+                .last()
+                .copied()
+                .map(Value::Bool),
             "size" => Some(Value::Number(13.)),
             "wrong" => Some(Value::Bool(true)),
             "oversized" => Some(Value::List(vec![Value::str("a"), Value::str("b")].into())),
@@ -23,13 +31,15 @@ impl hooks::RootSettings for Store {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        if let ("readings", Value::Bool(checked)) = (name, value) {
+            self.readings.lock().unwrap().push(*checked);
+            return;
+        }
         let Value::Number(size) = value else {
             panic!("unexpected write {value:?}")
         };
-        self.writes
-            .lock()
-            .unwrap()
-            .push((plan.str(plan.slot(id).name).to_owned(), *size));
+        self.writes.lock().unwrap().push((name.to_owned(), *size));
     }
 }
 
@@ -120,4 +130,59 @@ fn root_settings_arrive_before_initializers_and_follow_accepted_changes() {
         .is_err());
     assert_eq!(s.slot(id("size")), Some(&Value::Number(14.)));
     assert_eq!(*store.writes.lock().unwrap(), [("size".into(), 14.)]);
+}
+
+#[test]
+fn bound_switches_share_the_root_setting_across_presentations() {
+    let store = Arc::new(Store::default());
+    let launch = |src: &str, path: &str| {
+        let plan = contract::compile(src).unwrap();
+        const ROWS: u32 = crate::COMPONENTS | crate::IMAGES;
+        let mut links = crate::tests::DYNAMIC;
+        links.property_mask |= ROWS;
+        links.regions = Some(crate::tab_regions_with::<ROWS>());
+        let mut admitted = Admitted::<true, { u32::MAX }>::new(&plan, links).unwrap();
+        admitted.set_root_settings(store.clone());
+        admitted
+            .boot(1, Constraints::new(390 * 64, 800 * 64), path, 0.)
+            .unwrap()
+    };
+    let switches = |s: &Session, expected: bool| {
+        let scene = s.reader();
+        (0..scene.len())
+            .filter_map(|i| {
+                let node = scene.node_at(i)?;
+                let checked = node.properties.flag(crate::vocab::PropId::Checked as u16)?;
+                assert_eq!(checked, expected);
+                Some(node.id)
+            })
+            .collect::<Vec<_>>()
+    };
+    let change = |s: &mut Session, id, checked| {
+        s.dispatch_at_args(id, EventKind::Change, &[Value::Bool(checked)], None)
+            .unwrap();
+    };
+
+    let mut first = launch(
+        include_str!("../../tests/fixtures/readings-root.contract"),
+        "/",
+    );
+    let original = switches(&first, false)[0];
+    change(&mut first, original, true);
+    drop(first);
+
+    let updated = include_str!("../../tests/fixtures/readings.contract");
+    let mut s = launch(updated, "/settings");
+    let ids = switches(&s, true);
+    assert_eq!(ids.len(), 2);
+    change(&mut s, ids[0], false);
+    let ids = switches(&s, false);
+    change(&mut s, ids[1], true);
+    assert_eq!(switches(&s, true).len(), 2);
+    assert_eq!(*store.readings.lock().unwrap(), [true, false, true]);
+    drop(s);
+
+    assert_eq!(switches(&launch(updated, "/settings"), true).len(), 2);
+    let renamed = updated.replace("readings", "showReadings");
+    assert_eq!(switches(&launch(&renamed, "/settings"), false).len(), 2);
 }

@@ -216,7 +216,7 @@ pub(crate) fn prepare(
         let mut imports = parsed.module_record.requested_modules;
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
-            if specifier.starts_with("local/") {
+            if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
                         m.send && plan.str(m.package) == specifier && plan.str(m.declared) == name
@@ -1287,7 +1287,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if crate::mutation::repeat_page_gates(plan) {
             // Settle key changes before release. A prior current() check
             // must not send an obsolete reply under a new identity.
-            let rows = if plan.resource_pages.is_empty() {
+            let rows = if !crate::resource::sources::tracks_inputs(plan) {
                 "do{changed=false;for(const r of resources){"
             } else {
                 "do{changed=false;for(const [index,r]of resources.entries()){"

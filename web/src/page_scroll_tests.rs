@@ -366,3 +366,53 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     let error = publish(&page(full, "", "document", "", ""), true).unwrap_err();
     assert!(error.contains("the page that embeds this app"), "{error}");
 }
+
+#[test]
+fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
+    let shell = "routes nav:\n  tab home \"/\" render=build:\n    far \"/far\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  action leave:\n    nav = back(nav)\n  action pick(name: string):\n    nav = select(nav, name)\n  view:\n    column navigationKey=`${top(nav).id}`:\n      button \"Go\" press=go\n      button \"Leave\" press=leave\n";
+    let stack = |page: &str| {
+        format!("{shell}      for e in stack(nav) key=e.id:\n        {page} navigationKey=`${{e.id}}`:\n          text e.name\n")
+    };
+    let table = format!("{}    table navigationKey=`${{top(nav).id}}`:\n      for e in stack(nav) key=e.id:\n        tbody navigationKey=`${{e.id}}`:\n          tr:\n            td:\n              button e.name press=go\n", shell.split_once("    column navigationKey").unwrap().0);
+    let literal = |style: &str| {
+        format!("{shell}      column navigationKey=(top(nav).name == \"far\" ? \"0\" : `${{top(nav).id}}`){style}:\n        text \"Home\"\n      column navigationKey=(top(nav).name == \"far\" ? `${{top(nav).id}}` : \"far\") position=\"absolute\":\n        text \"Far\"\n")
+    };
+    let tabs = |style: &str| {
+        format!("{shell}      row role=\"tablist\":\n        button \"Home\" role=\"tab\" aria-controls=\"panel-home\" aria-selected=(nav.tab == \"home\") press=pick(\"home\")\n        button \"Other\" role=\"tab\" aria-controls=\"panel-other\" aria-selected=(nav.tab == \"other\") press=pick(\"other\")\n      for t in nav.tabs key=t.name:\n        column role=\"tabpanel\" id=`panel-${{t.name}}`{style}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
+    };
+    for (source, flows) in [
+        (stack("column"), true),
+        (stack("column position=\"relative\""), true),
+        (
+            stack("column navigationPresentation=(e.name == \"far\" ? \"modal\" : \"none\")"),
+            true,
+        ),
+        (stack("column position=\"absolute\""), false),
+        (stack("column position=\"fixed\""), false),
+        (table, false),
+        (
+            stack("column navigationSplit=(e.name == \"home\" ? \"280\" : \"none\")"),
+            false,
+        ),
+        (literal(""), true),
+        (literal(" position=\"absolute\""), false),
+        (tabs(" position=\"absolute\""), false),
+        (tabs(""), true),
+    ] {
+        for development in [false, true] {
+            let (_dir, mut build) = crate::regressions_tests::fixture(&source);
+            build.development = development;
+            let site = crate::prepare(&build).unwrap();
+            let found = |text: &str| {
+                site.files
+                    .values()
+                    .any(|file| String::from_utf8_lossy(file).contains(text))
+            };
+            for part in ["r._nav!==nav", "node.style.cssText+=node._box"] {
+                assert_eq!(found(part), flows, "{part}: {source}");
+            }
+            let modal = source.contains("navigationPresentation");
+            assert_eq!(found("--exact-page-w"), modal, "{source}");
+        }
+    }
+}

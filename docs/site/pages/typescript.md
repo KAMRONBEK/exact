@@ -303,7 +303,8 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - On the web, each file can be at most 256 KiB.
 - Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`.
-- `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android), but cannot import a standard package (`@exact/*`). Call a standard package's operations from Contract instead.
+- `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android).
+- `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
 ## What a function can use
 
@@ -331,7 +332,7 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a sta
 | --- | --- |
 | Read a setting | [`import.meta.env`](#read-a-public-setting) |
 | Keep data on the device | [`persist` or a `collection`](data.md) in Contract |
-| Read a file, or use a device feature such as haptics | [A standard package](../../@main/modules/PACKAGES.md) called from Contract, or [a module of your own](../../@main/modules/AUTHORING.md) |
+| Read a file, or use a device feature such as haptics | [A standard package](../../@main/modules/PACKAGES.md) called from Contract or `app.ts`, or [a module of your own](../../@main/modules/AUTHORING.md) |
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 

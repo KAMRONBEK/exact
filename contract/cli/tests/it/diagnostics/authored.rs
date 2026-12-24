@@ -101,7 +101,7 @@ fn authored_refusals_name_the_fix() {
             "write `s.replaceAll(find, with)`",
         ),
         ("substring(s, 1)", "write `s.slice(start, end)`"),
-        ("padStart(s, 2, \"0\")", "LLP 1088 D2 defers it"),
+        ("padStart(s, 2, \"0\")", "`padStart` is not in Contract"),
         ("parseInt(s)", "write `parseNumber(s)` for `parseInt`"),
         ("Number(s)", "`none` for anything else"),
         ("random()", "random-rolls.md"),

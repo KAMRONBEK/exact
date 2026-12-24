@@ -160,7 +160,13 @@ extension SessionView {
         resetRecycledInput(old, view)
       }
       let keptLayer = detachRecycledLayer(old)
-      if let keptLayer { cancelFoldPaintTree(self, keptLayer) }
+      if let keptLayer {
+        cancelFoldPaintTree(self, keptLayer)
+        // An entering item sends no record of a transform or an opacity that it does not have.
+        if presentsTransforms(self) {
+          (keptLayer.transform, keptLayer.opacity) = (CATransform3DIdentity, 1)
+        }
+      }
       if keptView != nil || keptLayer != nil { detached.append((new, keptView, keptLayer)) }
     }
     return detached
@@ -201,6 +207,7 @@ private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
 private func resetRecycledMaterial(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledBoxShadow(_: some UIView, _: UInt32) {}
 private func resetRecycledTransform(_: some UIView, _: UInt32, _: UIView) {}
+private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledScrollEdge(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledRefreshHook(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}

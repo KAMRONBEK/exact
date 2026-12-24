@@ -6,7 +6,7 @@
 //    Contract state, clean `destroy` on unmount, and nonce-dropped post-destroy events.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, resolve } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
@@ -24,7 +24,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, pipSite, routedSite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pipSite, routedSite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -333,8 +333,15 @@ export default {
     }
     jumpTo({padding, ...camera}) {
       if (padding) this.padding = padding.bottom
-      if (Object.keys(camera).length) this.camera = camera
+      if (Object.keys(camera).length) this.camera = {...this.camera, ...camera}
     }
+    getCenter() {
+      const [lng, lat] = this.camera?.center ?? [0, 0]
+      return {wrap: () => ({lat, lng, toArray: () => [lng, lat]})}
+    }
+    getZoom() { return this.camera?.zoom ?? 0 }
+    isMoving() { return !!this.dragging }
+    getBounds() { return {getWest: () => -122.5, getEast: () => -122.3, getNorth: () => 38, getSouth: () => 37} }
     addSource(id, {data}) {
       this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
     }
@@ -357,6 +364,13 @@ export default {
 }
 `);
   buildWeb(metro, metroSite);
+  placesSite = resolve(temp, 'places-site');
+  for (const file of ['app.contract', 'app.json']) {
+    writeFileSync(resolve(metro, file), readFileSync(resolve(root, 'modules/packages/maps/tests/places', file)));
+  }
+  buildWeb(metro, placesSite);
+  writeFileSync(resolve(metro, 'app.contract'), readFileSync(resolve(root, 'modules/packages/maps/tests/places/camera.contract')));
+  buildWeb(metro, resolve(temp, 'camera-site'));
 
   // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
@@ -370,8 +384,8 @@ export default {
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/pip/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -937,51 +951,152 @@ test('the price card lifts both control corners and pads only the part of the sa
   }
 }, 60000);
 
-test('metro overlays change in place and the view retires its price button', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/metro/?edit`, 'window.metro?.layers.length === 3');
+test('an unused preview adds no layers to the published camera', () => {
+  const asset = site => {
+    const dir = resolve(site, 'exact-pkg/local/maps');
+    return readFileSync(resolve(dir, readdirSync(dir)[0]), 'utf8');
+  };
+  const camera = asset(resolve(temp, 'camera-site'));
+  const full = asset(placesSite);
+  expect(camera).toContain('MapRegion');
+  for (const token of ['MapPolyline', 'MapMarker', 'markerpress', 'Give each overlay']) {
+    expect(full).toContain(token);
+    expect(camera.includes(token)).toBe(false);
+  }
+});
+
+for (const site of ['metro', 'places']) {
+  test(site + ' overlays change in place and the view retires its price button', async () => {
+    await openUrl(`http://127.0.0.1:${server.port}/${site}/?edit`, 'window.metro?.layers.length === 3');
+    const result = await evaluate(`(async () => {
+      const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+      const standard = '${site}' === 'places';
+      const View = (await import(asset.name)).roster[standard ? 'Map' : 'map-view'].view;
+      const center = {latitude: 10, longitude: 20};
+      const east = {...center, longitude: 21};
+      const north = {...center, latitude: 11};
+      const line = {id: 'metro', coordinates: [center, east], color: '#000000', width: 2, zIndex: 0};
+      const implementation = {styleUrl: '/style.json'};
+      const props = {...(standard ? {zoom: 13} : {...implementation, zoomLevel: 13}), center, polylines: [line],
+        polygons: [{...line, coordinates: [center, east, north], fillColor: '#ffffff', zIndex: 0}],
+        markers: [{id: 'flat', coordinate: center, label: '$249'}]};
+      const emitted = [];
+      const view = new View({element: document.body, implementation, props, events: {emit: (...args) => emitted.push(args)}});
+      await Promise.resolve();
+      const {map} = view;
+      const {layers: [fill, stroke, route], pin} = map;
+      const order = [fill.type, stroke.type, route.type, fill.source === stroke.source];
+      const source = map.getSource(route.source);
+      pin.focus();
+      const camera = map.camera;
+      view.setProps({...props, zoom: 14, zoomLevel: 14, markers: [], polylines: [{...line, coordinates: [center]}]});
+      const rejected = emitted.shift();
+      view.setProps({...props, cameraPaddingBottom: -1, zoomLevel: 14});
+      const invalidPadding = emitted.shift();
+      const unchanged = map.camera === camera && map.layers[2] === route && pin.getRootNode().activeElement === pin;
+      view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
+      const retained = map.getSource(route.source) === source && map.layers[0] === route
+        && map.layers[1] === fill && map.layers[2] === stroke && pin.getRootNode().activeElement === pin;
+      if (standard) {
+        view.setProps({...props, center: {...center, latitude: 91}});
+        view.setProps({...props, markers: [{...props.markers[0], coordinate: {...center, longitude: 181}}]});
+      } else {
+        for (const styleUrl of ['/bad.json', '/missing.json']) {
+          view.setProps({...props, styleUrl});
+          map.error();
+          map.error();
+        }
+      }
+      view.destroy();
+      pin.click();
+      return {order, rejected, invalidPadding, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
+        emitted: emitted.map(([name]) => name),
+        released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
+    })()`);
+    expect(result.order).toEqual(['fill', 'line', 'line', true]);
+    expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
+    expect(result.invalidPadding).toEqual(['unavailable', expect.stringContaining('cameraPaddingBottom')]);
+    expect(result.unchanged).toBe(true);
+    expect(result.points).toEqual([[20, 11], [21, 10]]);
+    expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});
+    expect(result.retained).toBe(true);
+    expect(result.emitted).toEqual(['unavailable', 'unavailable']);
+    expect(result.released).toBe(true);
+  }, 60000);
+}
+
+test('standard map wraps bounds and ignores both echoes after two pans', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/?camera`, 'window.metro?.layers.length === 3');
   const result = await evaluate(`(async () => {
     const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
-    const View = (await import(asset.name)).roster['map-view'].view;
-    const center = {latitude: 10, longitude: 20};
-    const east = {...center, longitude: 21};
-    const north = {...center, latitude: 11};
-    const line = {id: 'metro', coordinates: [center, east], color: '#000000', width: 2, zIndex: 1};
-    const props = {styleUrl: '/style.json', center, zoomLevel: 13, polylines: [line],
-      polygons: [{...line, coordinates: [center, east, north], fillColor: '#ffffff', zIndex: 0}],
-      markers: [{id: 'flat', coordinate: center, label: '$249'}]};
-    const emitted = [];
-    const view = new View({element: document.body, props, events: {emit: (...args) => emitted.push(args)}});
-    await Promise.resolve();
+    const View = (await import(asset.name)).roster.Map.view;
+    const regions = [];
+    const props = {center: {latitude: 0, longitude: 0}, zoom: -1};
+    const view = new View({element: document.body, props, implementation: {styleUrl: '/style.json'},
+      events: {emit: (_, region) => regions.push(region)}});
     const {map} = view;
-    const {layers: [fill, stroke, route], pin} = map;
-    const source = map.getSource(route.source);
-    pin.focus();
-    const camera = map.camera;
-    view.setProps({...props, zoomLevel: 14, markers: [], polylines: [{...line, coordinates: [center]}]});
-    const rejected = emitted.shift();
-    view.setProps({...props, cameraPaddingBottom: -1, zoomLevel: 14});
-    const invalidPadding = emitted.shift();
-    const unchanged = map.camera === camera && map.layers[2] === route && pin.getRootNode().activeElement === pin;
-    view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
-    const retained = map.getSource(route.source) === source && map.layers[0] === route
-      && map.layers[1] === fill && map.layers[2] === stroke && pin.getRootNode().activeElement === pin;
-    for (const styleUrl of ['/bad.json', '/missing.json']) {
-      view.setProps({...props, styleUrl});
-      map.error();
-      map.error();
+    const low = map.camera.zoom;
+    view.setProps({...props, zoom: 23});
+    const high = map.camera.zoom;
+    function move(lng, zoom, west, east) {
+      map.camera = {center: [lng, 0], zoom};
+      map.getBounds = () => ({getWest: () => west, getEast: () => east, getNorth: () => 5, getSouth: () => -5});
+      map.moveend();
     }
+    move(179, 8, 170, 190);
+    move(170, 9, 160, 180);
+    const pan = map.camera;
+    view.setProps(regions[0]);
+    view.setProps(regions[1]);
+    const stayed = map.camera === pan;
+    view.setProps(regions[0]);
+    const returned = map.camera.center[0] === 179 && map.camera.zoom === 8;
+    move(0, 0, -200, 200);
     view.destroy();
-    pin.click();
-    return {rejected, invalidPadding, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
-      emitted: emitted.map(([name]) => name),
-      released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
+    return {low, high, stayed, returned, bounds: regions.map(({bounds: b}) => [b.west, b.east])};
   })()`);
-  expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
-  expect(result.invalidPadding).toEqual(['unavailable', expect.stringContaining('cameraPaddingBottom')]);
-  expect(result.unchanged).toBe(true);
-  expect(result.points).toEqual([[20, 11], [21, 10]]);
-  expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});
-  expect(result.retained).toBe(true);
-  expect(result.emitted).toEqual(['unavailable', 'unavailable']);
-  expect(result.released).toBe(true);
-}, 60000);
+  expect(result).toEqual({low: 0, high: 22, stayed: true, returned: true, bounds: [[170, -170], [160, 180], [-180, 180]]});
+});
+
+test('standard map accepts an immediate return and a camera change during a gesture', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/?return`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const at = (longitude, zoom) => ({center: {latitude: 10, longitude}, zoom});
+    const view = new View({element: document.body, props: at(10, 5), implementation: {styleUrl: '/style.json'},
+      events: {emit() {}}});
+    const {map} = view;
+    const jump = map.jumpTo.bind(map);
+    map.jumpTo = camera => { jump(camera); map.moveend() };
+    view.setProps(at(20, 8));
+    view.setProps(at(40, 9));
+    view.setProps(at(20, 8));
+    const home = map.camera;
+    // Pan to 60, then start dragging again before the app requests a closer look at 60.
+    map.camera = {center: [60, 10], zoom: 8};
+    map.moveend();
+    map.dragging = true;
+    map.camera = {center: [70, 10], zoom: 8};
+    view.setProps(at(60, 12));
+    view.destroy();
+    return {home, duringDrag: map.camera};
+  })()`);
+  expect(result).toEqual({home: {center: [20, 10], zoom: 8}, duringDrag: {center: [60, 10], zoom: 12}});
+});
+
+test('standard map children retain the panned camera and price', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/`, 'window.metro?.layers.length === 3');
+  expect(await evaluate('metro.camera')).toEqual({center: [-122.42, 37.78], zoom: 12});
+  await evaluate('window.pan = metro.camera = {center: [-122.40, 37.78], zoom: 12}; metro.moveend()');
+  await fixtureReady({ evaluate }, 'region delivered', "document.body.innerText.includes('Panned')");
+  await evaluate(`window.press = label => [...document.querySelectorAll('button')].find(b => b.innerText === label).click();
+    window.pin = metro.pin; pin.focus(); press('Show store')`);
+  await fixtureReady({ evaluate }, 'map padded', 'metro.padding === 88');
+  expect(await evaluate('metro.camera === pan && metro.pin === pin')).toBe(true);
+  await evaluate("press('Filter')");
+  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2');
+  expect(await evaluate('metro.pin === pin && metro.camera === pan && pin.getRootNode().activeElement === pin')).toBe(true);
+  await evaluate('pin.click()');
+  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+});

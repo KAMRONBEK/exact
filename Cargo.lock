@@ -761,6 +761,7 @@ dependencies = [
  "exact-forma",
  "exact-grants",
  "exact-js-admit",
+ "exact-js-api",
  "exact-kernel-style",
  "exact-layout",
  "exact-layout-block",
@@ -790,6 +791,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "toml",
 ]
 
@@ -2772,6 +2774,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2991,6 +2994,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-block",
+ "exact-layout-grid",
  "exact-layout-unit",
  "libm",
 ]

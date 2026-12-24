@@ -191,6 +191,19 @@ pub(super) fn local_modules(
         .filter(|m| !m.live && plan.str(m.package).starts_with("local/"))
 }
 
+/// The calls TypeScript can make while it answers a source.
+pub(super) fn imported_modules(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = &exact_plan::ModulesRow> {
+    plan.modules.iter().filter(|m| {
+        m.send
+            && !m.live
+            && ["local/", "@exact/"]
+                .iter()
+                .any(|scope| plan.str(m.package).starts_with(scope))
+    })
+}
+
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     local_modules(plan)
         .map(|m| plan.str(plan.source(m.source).name).to_owned())

@@ -184,7 +184,7 @@ pub(crate) fn refused(a: &Attr) -> Option<LowerError> {
         )
     } else if reserved(w) {
         format!(
-            "`{}` is written by the web host on its own elements; give the app's word another name (LLP 1075.003 §3.3)",
+            "`{}` is written by the web host on its own elements; give the app's word another name",
             a.name
         )
     } else {

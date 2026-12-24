@@ -16,13 +16,13 @@ fn plain(direction: FlexDirection) -> BoxStyle {
 fn nest(levels: impl Iterator<Item = (BoxStyle, bool)>) -> (SimpleTree, NodeKey) {
     let root_style = BoxStyle {
         size: [LengthValue::Px(300.), LengthValue::Px(400.)],
-        ..container()
+        ..plain(FlexDirection::Column)
     };
     let (mut tree, root) = flat(root_style, &[]);
     let mut at = root;
     for (style, declines) in levels {
         at = tree.insert(Some(at), style);
-        tree.insert(Some(at), item(20.));
+        tree.insert(Some(at), sized([LengthValue::Px(20.); 2]));
         if declines {
             let reverse = BoxStyle {
                 flex_wrap: FlexWrap::WrapReverse,
@@ -43,15 +43,32 @@ fn work((tree, root): (SimpleTree, NodeKey)) -> (u32, usize) {
 
 /// As [`work`], followed by the same for each width then given to the root.
 fn works(tree: SimpleTree, root: NodeKey, widths: &[f32]) -> Vec<(u32, usize)> {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    let resized = |&width| {
+        let mut style = tree.style(root).clone();
+        style.size[0] = LengthValue::Px(width);
+        (root, style)
+    };
+    let edits: Vec<_> = widths.iter().map(resized).collect();
+    works_of(tree, root, &edits)
+}
+
+/// As [`work`], followed by the same for each edit.
+fn works_of(tree: SimpleTree, root: NodeKey, edits: &[(NodeKey, BoxStyle)]) -> Vec<(u32, usize)> {
+    let mut registry = SolverRegistry::new(|node, q| {
+        let block = exact_layout_block::block_factory_with_measured_leaves(node, q)?;
+        Ok(Box::new(Counted(block)))
+    });
     registry.flex = counted;
+    registry.grid = |_, q| {
+        Ok(Box::new(Counted(Box::new(
+            exact_layout_grid::GridFrame::new(q),
+        ))))
+    };
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    let mut lay_out = |width: Option<&f32>| {
+    let mut lay_out = |edit: Option<&(NodeKey, BoxStyle)>| {
         job.begin_txn();
-        if let Some(&width) = width {
-            let mut style = job.tree().style(root).clone();
-            style.size[0] = LengthValue::Px(width);
-            job.txn_set_style(root, style);
+        if let Some((node, style)) = edit {
+            job.txn_set_style(*node, style.clone());
         }
         let slices = LayoutCheckpoints::default();
         let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
@@ -66,9 +83,8 @@ fn works(tree: SimpleTree, root: NodeKey, widths: &[f32]) -> Vec<(u32, usize)> {
         while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
         work
     };
-    let widths = widths.iter().map(Some);
     core::iter::once(None)
-        .chain(widths)
+        .chain(edits.iter().map(Some))
         .map(&mut lay_out)
         .collect()
 }
@@ -87,6 +103,129 @@ fn a_declined_box_leaves_the_boxes_above_it_on_the_fast_path() {
         steps
     };
     assert_eq!(columns(4), columns(16));
+}
+
+/// A box can begin and stop being declined by an edit, and be edited while it is, with the
+/// boxes around it kept or laid out again.
+#[test]
+fn edits_in_and_around_a_declined_box_give_a_fresh_layout() {
+    let wrapping = |flex_wrap| BoxStyle {
+        flex_wrap,
+        ..plain(FlexDirection::Row)
+    };
+    let small = |height| sized([200., height].map(LengthValue::Px));
+    let build = |styles: &[BoxStyle; 4]| {
+        let (mut tree, root) = nest((0..3).map(|_| (plain(FlexDirection::Column), false)));
+        tree.set_style(root, styles[0].clone());
+        let mut at = root;
+        while let Some(&next) = tree.children(at).first() {
+            at = next;
+        }
+        let outer = tree.parent(at).unwrap();
+        let declined = tree.insert(Some(outer), styles[1].clone());
+        let inside = tree.insert(Some(declined), styles[2].clone());
+        tree.insert(Some(declined), small(30.));
+        let beside = tree.insert(Some(outer), styles[3].clone());
+        (tree, [root, declined, inside, beside])
+    };
+    let root_style = |width| BoxStyle {
+        size: [width, 400.].map(LengthValue::Px),
+        ..container()
+    };
+    let steps = [
+        (1, wrapping(FlexWrap::WrapReverse)),
+        (2, small(50.)),
+        (0, root_style(500.)),
+        (3, small(70.)),
+        (2, small(10.)),
+        (0, root_style(380.)),
+        (1, wrapping(FlexWrap::Wrap)),
+        (0, root_style(300.)),
+        (1, wrapping(FlexWrap::WrapReverse)),
+        (0, root_style(420.)),
+    ];
+    for first in [FlexWrap::Wrap, FlexWrap::WrapReverse] {
+        let start = [root_style(300.), wrapping(first), small(20.), small(40.)];
+        let mut now = start.clone();
+        let mut edits = vec![];
+        for (at, style) in &steps {
+            let (tree, nodes) = build(&start);
+            edits.push((nodes[*at], style.clone()));
+            now[*at] = style.clone();
+            let edited = edits::relaid_by(flex_factory, true, tree, nodes[0], &edits);
+            let (tree, nodes) = build(&now);
+            let fresh = turn(tree, nodes[0], general_flex_factory, false);
+            assert_eq!(edited, shapes(&fresh), "after {} edits", edits.len());
+        }
+    }
+}
+
+/// A declined box around a box that every edit changes. Before the last edits it stops being
+/// declined.
+fn often_declined() -> (impl Fn() -> (SimpleTree, NodeKey), Vec<(NodeKey, BoxStyle)>) {
+    let small = |height| sized([200., height].map(LengthValue::Px));
+    let build = move || {
+        let (mut tree, root) = nest((0..3).map(|i| (plain(FlexDirection::Column), i == 2)));
+        let reverse = declined_in(&tree, root);
+        tree.insert(Some(reverse), small(50.));
+        (tree, root)
+    };
+    let (tree, root) = build();
+    let declined = declined_in(&tree, root);
+    let inside = *tree.children(declined).last().unwrap();
+    let mut edits: Vec<_> = (0..40)
+        .map(|i| (inside, small([60., 70., 80.][i % 3])))
+        .collect();
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..plain(FlexDirection::Row)
+    };
+    edits.insert(24, (declined, wrapping));
+    (build, edits)
+}
+
+/// The last box of the last box, down to the declined one.
+fn declined_in(tree: &SimpleTree, root: NodeKey) -> NodeKey {
+    let mut at = root;
+    while tree.style(at).flex_wrap != FlexWrap::WrapReverse {
+        let inner = |&&child: &&NodeKey| !tree.children(child).is_empty();
+        at = *tree.children(at).iter().find(inner).unwrap();
+    }
+    at
+}
+
+/// After some declines the general solver answers the box at once, also when it was hidden
+/// for some edits.
+#[test]
+fn a_box_declined_many_times_is_laid_out_as_in_a_fresh_layout() {
+    let (build, mut edits) = often_declined();
+    let (tree, root) = build();
+    let declined = declined_in(&tree, root);
+    let shown = tree.style(declined).clone();
+    let mut hidden = shown.clone();
+    hidden.display = Display::None;
+    edits.insert(16, (declined, hidden));
+    edits.insert(20, (declined, shown));
+    for n in 1..=edits.len() {
+        let (tree, root) = build();
+        let edited = edits::relaid_by(flex_factory, true, tree, root, &edits[..n]);
+        let (mut tree, root) = build();
+        for (node, style) in &edits[..n] {
+            tree.set_style(*node, style.clone());
+        }
+        let fresh = turn(tree, root, general_flex_factory, false);
+        assert_eq!(edited, shapes(&fresh), "after {n} edits");
+    }
+}
+
+/// The box is left out for a while only.
+#[test]
+fn a_box_that_stops_being_declined_comes_back_to_the_fast_path() {
+    let (build, edits) = often_declined();
+    let (tree, root) = build();
+    let works = works_of(tree, root, &edits);
+    assert!(works[1..=24].iter().all(|&(_, steps)| steps > 0));
+    assert_eq!(works.last().unwrap().1, 0, "{works:?}");
 }
 
 /// A 300 px column around `outer`, each inside the one before it, and `boxes` in the last.

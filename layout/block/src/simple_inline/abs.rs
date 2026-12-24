@@ -64,15 +64,36 @@ pub(super) fn place_simple_abs_children(
             },
             ..Default::default()
         };
+        // A run that records leaves the parent to the general solver, whose records of its
+        // children let later edits stop at more of them.
+        if cs.margin.contains(&LengthValue::Auto) && cold.recording_obs() {
+            return None;
+        }
         let mut abs = containing.resolve(cs, static_entry, tree.calc_table());
         let abs = abs.as_mut()?;
         let slot = abs_start + abs_idx;
         abs_idx += 1;
         let (cid, child_run, in_slot, child) = if !cinfo.children.is_empty() {
             let is_grid = matches!(cs.display, Display::Grid | Display::GridLanes);
-            // An automatic width with an automatic inset shrinks to fit the content.
-            if abs.shrinks || cinfo.has_leaf || (is_grid && !non_scrolling_overflow(cs)) {
+            if cinfo.has_leaf || (is_grid && !non_scrolling_overflow(cs)) {
                 return None;
+            }
+            // An automatic width with an automatic inset shrinks to fit the content.
+            if abs.shrinks {
+                let question = QuestionKind::Intrinsic(abs.space.intrinsic_input(cinfo.epoch));
+                let child = ctx.cold_child(ch);
+                let answer = cold.try_answer(
+                    cs.display.child_solver(),
+                    &question,
+                    &child,
+                    None,
+                    depth,
+                    budget,
+                )?;
+                let Ok(FrameAnswer::Intrinsic(sizes)) = answer else {
+                    return None;
+                };
+                abs.space.available[0] = Available::Definite(sizes.fit(abs.space.available[0]));
             }
             let prev_slot = prev.map(|pf| (pf, slot));
             let asked = (ch, &cinfo);

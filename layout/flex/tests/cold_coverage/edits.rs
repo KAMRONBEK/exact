@@ -753,10 +753,9 @@ fn an_edit_does_not_go_past_a_box_that_may_keep_its_height() {
     }
 }
 
-/// Before a box is laid out again, the check of the boxes in it goes into those that changed.
-/// The earlier layout of the others is enough, at every level.
+/// A box is checked only when it is laid out again, so an edit leaves the others unchecked.
 #[test]
-fn an_edit_does_not_look_into_the_items_beside_the_changed_one() {
+fn an_edit_does_not_check_the_items_beside_the_changed_one() {
     let column = BoxStyle {
         flex_direction: FlexDirection::Column,
         size: [LengthValue::Auto; 2],
@@ -783,9 +782,9 @@ fn an_edit_does_not_look_into_the_items_beside_the_changed_one() {
         flush(&mut job, root, true);
     }
     let gen = job.tree().natural_gen().unwrap();
-    // The mark a check leaves on a container it went into.
-    let looked = items.map(|(inner, _)| job.arena().natural_flag(inner, gen, 3).is_some());
-    assert_eq!(looked, [false, true, false]);
+    // The mark a check leaves on a container.
+    let checked = items.map(|(inner, _)| job.arena().natural_flag(inner, gen, 3).is_some());
+    assert_eq!(checked, [false, true, false]);
 }
 
 /// The rows a column saved answer only at the width they were laid out at.

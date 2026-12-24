@@ -142,3 +142,51 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
         .collect();
     assert_eq!(bare_ids, vec!["s:z", "d1:s:z", "n:7"]);
 }
+
+#[test]
+fn a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children() {
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let items = b.constant(&Value::list(Vec::new()));
+    let on = b.constant(&Value::Bool(true));
+    let mut key = Asm::new();
+    key.load_item(0);
+    let key = b.code(key);
+    let mut rows = Vec::new();
+    // Enough arms for several words of flags.
+    for order in 0..90 {
+        let (_, arms) = b.region(RegionKind::Each, Some(root), None, order, items, key, 1);
+        let arm = Some(arms[0]);
+        let mut node = |parent, order| b.node(0, parent, arm, order, &[], &[], None);
+        let row = node(None, 0);
+        let leaf = node(Some(row), 0);
+        node(Some(row), 1);
+        let passes = match order % 3 {
+            0 => false,
+            1 => {
+                node(Some(leaf), 0);
+                true
+            }
+            _ => {
+                b.region(RegionKind::When, Some(row), arm, 2, on, on, 2);
+                true
+            }
+        };
+        rows.push((arms[0], passes));
+    }
+    let p = b.finish().unwrap();
+    let forest = template::Template::declared(
+        &p,
+        Vec::new(),
+        None,
+        |_, _| Some(LayoutKind::Container),
+        |_, _| Ok(None),
+    )
+    .unwrap()
+    .lower_forest(&p, exact_core_eval::lower)
+    .unwrap();
+    for (arm, passes) in rows {
+        assert_eq!(forest.forwards(arm), passes, "arm {}", arm.0);
+        assert!(!forest.scoped(arm.0 as usize), "arm {}", arm.0);
+    }
+}

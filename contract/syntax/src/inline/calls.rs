@@ -1076,7 +1076,7 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// A name as its author wrote it, without its component or view suffix.
+/// A name as its author wrote it, without its component, view or data suffix.
 pub fn shown(name: &str) -> &str {
-    name.split('#').next().unwrap_or(name)
+    crate::data_name(name.split('#').next().unwrap_or(name))
 }

@@ -23,6 +23,7 @@ pub struct AbsoluteBox {
     pub shrinks: bool,
     insets: [Option<U>; 4],
     margin: [U; 4],
+    auto_margin: [bool; 4],
     padding: LayoutSides,
     /// Padding and border together, in each axis.
     edges: [U; 2],
@@ -64,10 +65,12 @@ impl AbsoluteParent {
         let cb = self.containing_block;
         let [width, height] = [cb.width, cb.height].map(Some);
         let (mut insets, mut margin) = ([Some(U::ZERO); 4], [U::ZERO; 4]);
+        let mut auto_margin = [false; 4];
         let mut room = [cb.width.max(U::ZERO), cb.height.max(U::ZERO)];
         if !all_zero_edges(&style.inset) || !all_zero_edges(&style.margin) {
             insets = resolve_lengths(style.inset, [height, width, height, width], calc).ok()?;
             margin = resolve_signed_edges(&style.margin, width, calc).ok()?;
+            auto_margin = style.margin.map(|m| m == LengthValue::Auto);
             room = simple_positioned_room(cb, insets, margin);
         }
         let (padding, edges) = pad_and_edges(&style.padding, style.border, width, calc).ok()?;
@@ -100,6 +103,7 @@ impl AbsoluteParent {
             room,
             insets,
             margin,
+            auto_margin,
             padding: physical_sides(padding),
             edges,
             static_entry,
@@ -120,6 +124,18 @@ impl AbsoluteParent {
             insets[low],
             insets[high],
         ) {
+            (Some(start), Some(end)) if child.auto_margin != [false; 4] => {
+                let spare = (extent - start - end).max(U::ZERO) - size - margin[low] - margin[high];
+                // Between two insets, automatic margins share the space that is left.
+                let shift = match [child.auto_margin[low], child.auto_margin[high]] {
+                    [true, true] if axis == 1 || spare >= U::ZERO => {
+                        abspos_margin_share(spare, false)
+                    }
+                    [true, false] => spare,
+                    _ => U::ZERO,
+                };
+                origin + start + margin[low] + shift
+            }
             (Some(inset), _) => origin + inset + margin[low],
             (None, Some(inset)) => origin + extent - inset - size - margin[high],
             (None, None) => {
