@@ -16,7 +16,9 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub use appkit::appkit_workspace_refusal;
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;

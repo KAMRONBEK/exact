@@ -653,6 +653,7 @@ grow = [
   [42, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [11, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [5, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [7, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
 ]
 
 [[piece]]
@@ -2625,7 +2626,8 @@ grow = [
   [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
-  [16, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
+  [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
+  [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
 ]
 
 [[piece]]
@@ -3191,6 +3193,7 @@ grow = [
   [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
+    [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -3233,6 +3236,7 @@ grow = [
   [29, "Report each producer’s resource pool use, lifetime peak and refusals independently."],
   [88, "Validate immutable RGBA8 mip chains, upload them once per device generation and check frame range overflow (LLP 1183.007 L7)."],
   [42, "Describe pending pipeline handles in priority order without removing them from the renderer."],
+  [27, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -3829,6 +3833,7 @@ grow = [
   [72, "Apply local AppKit safe areas to WebKit viewport limits and retire heights measured at obsolete widths (LLP 1253.002 D6)."],
   [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
+  [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
 ]
 
 [[piece]]
@@ -3977,7 +3982,6 @@ grow = [
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
-  [9, "Android apps take a tap in the -exact-hit-slop around a control, as iOS and the web do."],
 ]
 
 [[piece]]

@@ -206,7 +206,7 @@ pub type Counters = (
 struct QueuedInput {
     arrival_ms: Option<f64>,
     event: Event,
-    #[cfg(exact_native)]
+    #[cfg(any(exact_native, exact_engine_development))]
     secure: bool,
     #[cfg(not(exact_core_no_std))]
     captured: bool,
@@ -476,6 +476,14 @@ where
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
+        let log = TurnLog {
+            #[cfg(any(exact_native, exact_engine_development))]
+            passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
+                true => input::fields::declared::<SELECT>(plan),
+                false => None,
+            },
+            ..TurnLog::default()
+        };
         Ok(Self {
             plan: shared.clone(),
             links,
@@ -499,7 +507,7 @@ where
             reply_epoch,
             window,
             host,
-            log: TurnLog::default(),
+            log,
             timing: ClockState::default(),
             view: PublicationState::new(scene, generation, sites),
             kept: None,
@@ -541,7 +549,7 @@ where
             if self.queue.len() == QUEUE_BOUND {
                 return Verdict::QueueFull;
             }
-            #[cfg(exact_native)]
+            #[cfg(any(exact_native, exact_engine_development))]
             let secure = _secure || self.secure(&event);
             let arrival_ms = if DATA
                 && self.links.data.is_some_and(|links| links.has_schedule())
@@ -554,7 +562,7 @@ where
             self.queue.push_back(QueuedInput {
                 arrival_ms,
                 event,
-                #[cfg(exact_native)]
+                #[cfg(any(exact_native, exact_engine_development))]
                 secure,
             });
             Verdict::Queued
@@ -742,6 +750,8 @@ where
         };
         if self.session.is_some() {
             if routed {
+                #[cfg(any(exact_native, exact_engine_development))]
+                self.start_password_turn();
                 let mut writes = Vec::new();
                 let root = self.view.sites.roots.first().copied();
                 let handler = root.and_then(|id| {
@@ -1001,10 +1011,8 @@ where
         } else {
             &mut event
         };
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         let secure = queued.secure || self.secure(input);
-        #[cfg(all(exact_engine_development, not(exact_native)))]
-        let secure = matches!(input, Event::Key { node, .. } if self.secure_node(*node));
         // A masked key cannot reproduce the action when the test reopens this turn.
         #[cfg(exact_engine_development)]
         if secure && matches!(input, Event::Key { .. }) {
@@ -1058,6 +1066,8 @@ where
             None
         };
         let mut writes = Vec::new();
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(exact_dispatch_receipt)]
         {
@@ -1065,9 +1075,27 @@ where
         }
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         if secure {
-            input::mask(&mut event, &mut writes);
+            let edit = input::mask(&mut event);
+            if const { input::fields::typed(SELECT) } {
+                let passwords = self.log.passwords.get_or_insert_default();
+                passwords.edit = Some(edit);
+                #[cfg(exact_engine_development)]
+                if let (input::SecureEdit::Text, Some((_, _, old))) = (edit, &dev_aimed) {
+                    passwords.records.extend(
+                        old.iter()
+                            .filter(|(name, value)| {
+                                value.starts_with('[') && writes.iter().any(|w| w.slot == *name)
+                            })
+                            .cloned(),
+                    );
+                }
+            } else {
+                for write in &mut writes {
+                    write.value = format!("\"{}\"", input::MASKED);
+                }
+            }
         }
         #[cfg(not(exact_core_no_std))]
         let arrival = queued.arrival;

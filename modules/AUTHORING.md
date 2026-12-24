@@ -156,8 +156,15 @@ receive one message per failed style load or rejected edit. If an edit
 leaves a route with only one point, for example, the map keeps the
 previous route and camera until you supply a valid update.
 
-The [metro example](schema/src/local/install/maps/metro.contract) toggles
-a route over a search area. Pass `polygons=[area]` with a `MapPolygon`
+In the [metro example](schema/src/local/install/maps/metro.contract),
+select a price to open an 88 px card. The view binds
+`cameraPaddingBottom=(card ? 88 : 0)` to lift the attribution and bottom
+controls and keep the center pin above the card. Supply a nonnegative
+height in CSS pixels. While the map’s bottom edge is in the screen’s
+bottom safe area, the view adds the distance from that edge to the safe
+boundary. Zero or an omitted value clears all web map padding.
+
+Toggle the route to see the search area alone. Pass `polygons=[area]` with a `MapPolygon`
 that adds `fillColor` to the line fields. Supply at least two distinct
 points for a line or three for a polygon. The map closes the polygon.
 Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.

@@ -3,6 +3,7 @@ use exact_core_plan::{vocab::NodeType, AdmissionSite};
 use exact_plan::{BindingsRow, EventKind, Plan};
 use std::collections::BTreeSet;
 
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn appkit_workspace_refusal(
     plan: &Plan,
     table: &exact_core_plan::native_tables::WorkspaceTable,

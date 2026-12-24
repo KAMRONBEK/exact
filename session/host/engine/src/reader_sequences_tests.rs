@@ -127,11 +127,16 @@ fn interleave_type(host: &mut Interim, session: PathBuf, text: &str) -> JournalR
 }
 
 #[test]
-fn reader_a1_embedded_record_keeps_accepted_and_refused_passwords() {
+fn reader_a1_embedded_record_hides_accepted_and_refused_passwords() {
     with_host("record", &FIELD.replace("INITIAL", "true"), |host, _| {
         accepted(&typed(host, "0731"));
-        let result = host.call(Op::Record(Range::Last)).unwrap();
-        assert!(format!("{result:?}").contains("0731"));
+        for read in [Op::Record(Range::Last), Op::Why("value".into())] {
+            let answer = format!("{:?}", host.call(read).unwrap());
+            assert!(
+                answer.contains("•••") && !answer.contains("0731"),
+                "{answer}"
+            );
+        }
         let node = host.node("pin").unwrap().unwrap();
         let checkpoint = host.client.checkpoint();
         let refused = host.call(Op::Input(Event::Text {
@@ -139,8 +144,14 @@ fn reader_a1_embedded_record_keeps_accepted_and_refused_passwords() {
             text: "abort".into(),
         }));
         assert!(matches!(refused, Ok(Said::Verdict(Verdict::CommitRefused))));
-        assert!(format!("{:?}", host.call(Op::Record(Range::Last)).unwrap()).contains("abort"));
+        let answer = host.call(Op::Record(Range::Last)).unwrap();
+        assert!(!format!("{answer:?}").contains("abort"), "{answer:?}");
         assert_eq!(host.client.checkpoint(), checkpoint);
+        let refusal = host.call(Op::Reopen(checkpoint)).unwrap_err();
+        assert!(
+            refusal.message.contains("secure field input"),
+            "{refusal:?}"
+        );
     });
 }
 

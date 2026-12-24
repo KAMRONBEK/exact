@@ -104,7 +104,7 @@ where
                 .collect()
         };
         // A session that has not opened reads the store when it boots.
-        let Some(session) = self.session.as_mut() else {
+        let Some(session) = self.session.as_ref() else {
             return;
         };
         let plan = &self.plan;
@@ -121,6 +121,9 @@ where
         }
         let shared = shared.clone();
         *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
         shared.adopting.lock().unwrap().clear();
         self.record_root_state(settled);
@@ -128,13 +131,16 @@ where
 
     /// Settle the `writes` that differ in one turn. A refused turn leaves every slot alone.
     pub fn settle_root_state(&mut self, mut writes: Vec<(SlotsId, Value)>) -> Verdict {
-        let Some(session) = self.session.as_mut() else {
+        let Some(session) = self.session.as_ref() else {
             return Verdict::Dropped;
         };
         writes.retain(|(id, value)| session.slot(*id) != Some(value));
         if writes.is_empty() {
             return Verdict::Idle;
         }
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
         self.record_root_state(settled)
     }
@@ -143,6 +149,8 @@ where
         let cause = Cause::Open(self.url.clone());
         match settled {
             Ok(changed) => {
+                #[cfg(any(exact_native, exact_engine_development))]
+                self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
                 let recorded = changed

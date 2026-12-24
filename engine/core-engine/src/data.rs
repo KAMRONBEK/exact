@@ -595,6 +595,8 @@ where
         cutoff: f64,
         windows: &mut WindowCommit,
     ) -> (Verdict, Vec<Write>) {
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
@@ -932,6 +934,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return empty(verdict);
         }
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let Some(session) = self.session.as_mut() else {
             return empty(Verdict::StaleGeneration);
         };

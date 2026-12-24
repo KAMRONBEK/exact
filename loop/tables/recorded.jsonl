@@ -1609,3 +1609,4 @@
 {"command":"cargo test -p exact-android-delivery","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-android --test updates -- --ignored --nocapture","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/focus-controls-browser.test.mjs --timeout 120000","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"env RUSTFLAGS='--cfg=exact_game_two_contacts --cfg=exact_world_snapshot' cargo test --manifest-path game/Cargo.toml -p exact-apple-world","seconds":10.0,"build_seconds":0.0,"evidence":"apportioned"}
