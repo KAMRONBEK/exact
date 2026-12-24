@@ -1187,21 +1187,22 @@ compile_host() {
     if [ "$has_image_sizes" = 0 ]; then
         rm -f "$stage/classes/exact/android/images/ImageSizesStubKt.class" "$stage/classes/exact/android/images/ImageSizesStub.class"
     fi
-    # Kotlin inlines these stand-ins or uses them as type aliases, so that no DEX needs their classes.
-    for stub in \
-        ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class SettingsStubKt.class \
-        ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class power/WakeActivityStubKt.class \
-        StatusBarStubKt.class BoxShadowStubKt.class PopoverStubKt.class RoundedClipsStubKt.class \
-        VirtualHitTestStubKt.class InlineControlsStubKt.class OpenUrlStubKt.class \
-        ExactGradientsStubKt.class ExactBackdropBlurStubKt.class CanvasEffectsKt.class \
-        SceneOverflowStubKt.class TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class \
-        CaretStubKt.class ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
-        ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
-        ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
-        MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-        InputEditTextStubKt.class GrowingFieldStubKt.class; do
-        rm -f "$stage/classes/exact/android/$stub"
-    done
+    # These hold only constants, inlined functions or type aliases: no DEX needs them.
+    (
+        cd "$stage/classes/exact/android"
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+            SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
+            power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
+            PopoverStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
+            ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
+            TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
+            ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
+            ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
+            MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            InputEditTextStubKt.class GrowingFieldStubKt.class
+    )
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi

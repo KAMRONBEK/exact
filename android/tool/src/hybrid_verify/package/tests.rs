@@ -672,9 +672,11 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let expected: HashSet<_> = build
         .lines()
         .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(|args| args.split('"'))
+        .flat_map(str::split_whitespace)
         .filter_map(|arg| {
-            arg.strip_prefix("$stage/classes/exact/android/")?
+            let path = arg.trim_matches('"');
+            path.strip_prefix("$stage/classes/exact/android/")
+                .unwrap_or(path)
                 .strip_suffix(".class")
         })
         .collect();
