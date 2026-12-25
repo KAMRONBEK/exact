@@ -824,7 +824,7 @@ impl Pass<'_> {
                 _ => self.unknown_call(Form::Number, args, input),
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
-            Trim => Value::measured(first.size, Form::Text, input),
+            Trim | FirstGraphemes => Value::measured(first.size, Form::Text, input),
             Stack => {
                 let size = self.graph.input(Input::RouteStack);
                 let entry = self.opaque(Input::Route);

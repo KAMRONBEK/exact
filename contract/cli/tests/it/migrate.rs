@@ -430,59 +430,6 @@ fn list_projection_matches_the_current_plan_after_migration() {
 }
 
 #[test]
-fn migration_preserves_published_properties_in_slate() {
-    let source = r#"component App:
-  state n = 42
-  view:
-    column --ink="red" --progress=n:
-      box --2-axis=2
-      text "Label" color="var(--ink)"
-"#;
-    let after = contract::migrate_source(source).unwrap();
-    assert_eq!(after, source.replace("var(--ink)", "red"));
-    contract::compile(&after).unwrap();
-    assert_eq!(contract::migrate_source(&after).unwrap(), after);
-}
-
-#[test]
-fn slate_keeps_unread_css_even_when_migration_cannot_inline_it() {
-    for attrs in [
-        r#"--ink="var(--alias)" --alias="var(--ink)""#,
-        r#"--ink="var()""#,
-        r#"--ink="var(1)""#,
-    ] {
-        let source = format!("component App:\n  view:\n    box {attrs}\n");
-        contract::compile(&source).unwrap();
-        assert_eq!(contract::migrate_source(&source).unwrap(), source);
-    }
-}
-
-#[test]
-fn slate_leaves_computed_reads_and_cycle_checks_to_the_compiler() {
-    for attrs in ["--ink=color", r#"--ink="var(--ink)""#] {
-        let source = format!(
-            r#"component App:
-  state color = "red"
-  view:
-    column --ink="blue":
-      box {attrs}:
-        text "Label" color="var(--ink)"
-"#
-        );
-        let after = contract::migrate_source(&source).unwrap();
-        assert_eq!(after, source);
-        if attrs == "--ink=color" {
-            contract::compile(&after).unwrap();
-        } else {
-            assert!(contract::compile(&after)
-                .unwrap_err()
-                .message
-                .contains("cycle"));
-        }
-    }
-}
-
-#[test]
 fn migration_preserves_module_inputs_in_legacy_files() {
     let source = r#"shape Note
   id: string
@@ -498,182 +445,113 @@ component App:
 }
 
 #[test]
-fn migrate_scoped_properties_reaches_the_compiler_and_preserves_shadowing() {
-    let app = App::new("scoped-css");
-    let before = r##"component App:
-  state on = true
-  view:
-    column --ink="#112233" --gap="12px":
-      text "var(--ink)" color="var(--ink)" padding="var(--gap)"
-      if on:
-        column --ink="#abcdef":
-          text "Nested" color="var(--ink, red)"
-      text "Outer" color="var(--ink)"
-"##;
-    let path = app.write("app.contract", before);
-    let migrate = || {
-        Command::new(env!("CARGO_BIN_EXE_contract"))
-            .args(["migrate"])
-            .arg(&path)
-            .output()
-            .unwrap()
-    };
-    assert!(migrate().status.success());
-    let after = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        after.contains(r##"text "var(--ink)" color="#112233" padding="12px""##),
-        "{after}"
-    );
-    assert!(
-        after.contains(r##"text "Nested" color="#abcdef""##),
-        "{after}"
-    );
-    assert!(
-        after.contains(r##"text "Outer" color="#112233""##),
-        "{after}"
-    );
-    contract::compile(&after).unwrap();
-    assert!(migrate().status.success());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
-}
-
-#[test]
-fn property_aliases_bind_at_the_declaration_and_keep_css_token_boundaries() {
-    let before = r##"shape Note
+fn migration_keeps_element_properties_and_their_reads() {
+    let app = App::new("migrate-properties");
+    let before = r##"shape Mark
   id: string
-component App:
+component App
+  state progress = 42
+  state wide = true
   state dark = false
-  view:
-    column --frozen="var(--ink)" --n="5" --gap="12px" --ink="#123456":
-      column --ink="#abcdef":
-        text "é" color=(dark ? "var(--frozen)" : "VAR(--ink, var(--other))") margin-left="calc(var(--gap) + 2px)"
-        text "var(--ink)" aria-label="var(--gap)"
+  state tint = "#112233"
+  view
+    column --rail="200px" width="var(--rail)" // the rail
+      column --slider-thumb-position=`${progress}%`
+        box width="var(--slider-thumb-position, 0%)"
+        Rating(value=3)
+      column --carousel-progress=(wide and not dark ? "75%" : "25%")
+        Fill()
+      box --color-picker-color=tint background-color="var(--color-picker-color)"
+      column --frame-ink="var(--ink)" --ink="#445566"
+        Frame()
+          text "var(--ink) and é" color="var(--frame-ink)"
+component Rating
+  props
+    value: number
+  view
+    row --rating-fill=(value > 2 or value == 0 ? value * 20 : 0)
+      box width="calc(var(--rating-fill) * 1%)"
+component Fill
+  view
+    box width="var(--carousel-progress)"
+component Frame
+  slot
+  view
+    column --ink="#ffffff"
+      children
 "##;
-    let after = contract::migrate_source(before).unwrap();
-    let expanded = r##"type Note = {
+    let expected = r##"type Mark = {
   id: string,
 }
 component App:
+  state progress = 42
+  state wide = true
   state dark = false
+  state tint = "#112233"
   view:
-    column:
-      column:
-        text "é" color=(dark ? "#123456" : "#abcdef")
-          margin-left="calc(12px + 2px)"
-        text "var(--ink)" aria-label="var(--gap)"
+    column --rail="200px" width="var(--rail)": // the rail
+      column --slider-thumb-position=`${progress}%`:
+        box width="var(--slider-thumb-position, 0%)"
+        Rating(value=3)
+      column --carousel-progress=(wide && !dark ? "75%" : "25%"):
+        Fill()
+      box --color-picker-color=tint background-color="var(--color-picker-color)"
+      column --frame-ink="var(--ink)" --ink="#445566":
+        Frame():
+          text "var(--ink) and é" color="var(--frame-ink)"
+component Rating:
+  props:
+    value: number
+  view:
+    row --rating-fill=(value > 2 || value == 0 ? value * 20 : 0):
+      box width="calc(var(--rating-fill) * 1%)"
+component Fill:
+  view:
+    box width="var(--carousel-progress)"
+component Frame:
+  slot
+  view:
+    column --ink="#ffffff":
+      children
 "##;
-    assert_eq!(after, expanded);
-    assert_eq!(
-        contract::compile(&after).unwrap().encode(),
-        contract::compile(expanded).unwrap().encode()
-    );
-    let fragments = before.replace("calc(var(--gap) + 2px)", "var(--n)px");
-    assert!(contract::migrate_source(&fragments)
-        .unwrap()
-        .contains(r#"margin-left="5 px""#));
+    let path = app.write("app.contract", before);
+    for _ in 0..2 {
+        migrate(&path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
+    let mut session = contract::CompileSession::default();
+    for host in ["web", "ios", "android"] {
+        session
+            .check_target(&path, Some(host), &mut Default::default())
+            .unwrap();
+    }
 }
 
 #[test]
-fn scoped_properties_keep_source_trivia_and_unrelated_design_reads() {
-    let before = "component App:\r\n  view:\r\n    column:\r\n      column:\r\n        --ink=\"red\" // keep the comment\r\n        text \"été\" color=\"var(--ink)\"\r\n      text \"outside\" color=\"var(--ink)\"\r\n";
-    let after = contract::migrate_source(before).unwrap();
-    assert_eq!(after, before.replacen("var(--ink)", "red", 1));
-    let legacy = format!("shape Note\r\n  id: string\r\n{before}");
-    let after = contract::migrate_source(&legacy).unwrap();
-    assert!(after.contains("// keep the comment\n"));
-    assert!(after.contains("text \"été\" color=\"red\"\n"));
-    assert!(after.ends_with("text \"outside\" color=\"var(--ink)\"\n"));
-    let multiline = "shape Note\n  id: string\ncomponent App:\n  view:\n    column --ink=(\n      `red`\n    ):\n      text \"x\" color=`var(--ink)`\n";
-    assert_eq!(
-        contract::migrate_source(multiline).unwrap(),
-        "type Note = {\n  id: string,\n}\ncomponent App:\n  view:\n    column:\n      text \"x\" color=\"red\"\n"
-    );
-}
-
-#[test]
-fn captured_safe_area_suggests_padding_on_the_declaring_box() {
-    let source = r#"shape Note
-  id: string
-component App
-  view
-    column -exact-safe-area="left right bottom" --diary-right="var(--exact-safe-area-inset-right)"
-      text "Today" padding-right="var(--diary-right)"
-"#;
-    let error = contract::migrate_source(source).unwrap_err().remove(0);
-    assert_eq!(error.id, "migrate-scoped-property");
-    assert_eq!((error.span.line, error.span.col), (5, 49));
-    let padding = r#"padding-right="var(--exact-safe-area-inset-right)""#;
-    assert!(
-        error
-            .message
-            .contains(&format!("`{padding}` on the declaring box"))
-            && error.message.contains("env(safe-area-inset-right)")
-            && error.message.contains("`-exact-safe-area`"),
-        "{error:?}"
-    );
-    contract::compile(&format!(
-        "component App:\n  view:\n    column {padding}:\n      text \"Today\"\n"
-    ))
-    .unwrap();
-}
-
-#[test]
-fn migration_refuses_properties_whose_value_or_read_would_move() {
-    let app = App::new("refuse-scoped-css");
-    for (decl, reader, why) in [
-        ("--ink=value", "text \"hi\"", "computed value"),
+fn migration_locates_a_property_declared_outside_an_element() {
+    let app = App::new("migrate-misplaced-property");
+    for (source, position) in [
         (
-            "--ink=\"var(--b)\" --b=\"var(--ink)\"",
-            "text \"hi\"",
-            "cycle",
+            "shape Note\n  id: string\nstyle Card\n  color=\"red\"\n  --ink=\"red\"\ncomponent App\n  view\n    box --ink=\"red\" class=Card\n",
+            "5:3",
         ),
         (
-            "--ink=\"var(--good, var(--ink))\" --good=\"red\"",
-            "text \"hi\"",
-            "cycle",
+            "shape Note\n  id: string\ncomponent App\n  state on = true\n  view\n    box --ink=\"red\"\n    button \"été\" disabled=(not on and on)\n      :hover\n        --ink=\"red\"\n",
+            "9:9",
         ),
         (
-            "--ink=\"/*rule*/ inherit\"",
-            "text \"hi\"",
-            "cascade keyword",
+            "shape Note\n  id: string\ncomponent App\n  view\n    box --ink=\"red\"\n      @media (min-width: 700px)\n        --ink=\"red\"\n",
+            "7:9",
         ),
-        (
-            "--ink=\"var(--exact-safe-area-inset-top, 0px)\"",
-            "text \"hi\"",
-            r#"padding-top="var(--exact-safe-area-inset-top)""#,
-        ),
-        (
-            "--ink=\"var(--exact-safe-area-inset-middle)\"",
-            "text \"hi\"",
-            "resolve --exact-safe-area-inset-middle",
-        ),
-        ("--ink=\"red\"", "Child()", "component or slot"),
-        ("--ink=\"red\"", "outlet", "routed component"),
-        (
-            "--ink=\"red\"",
-            "text \"hi\" color=\"var(--ink\"",
-            "close the CSS value",
-        ),
-        ("--ink=\"red\"", "text \"hi\" color=value", "computed style"),
     ] {
-        let source = format!("shape Note\n  id: string\ncomponent App:\n  state value = \"red\"\n  view:\n    column {decl}:\n      {reader}\n");
-        let errors = contract::migrate_source(&source).unwrap_err();
+        let error = refused(&app, source);
         assert!(
-            errors
-                .iter()
-                .any(|e| e.id == "migrate-scoped-property" && e.message.contains(why)),
-            "{source}: {errors:?}"
+            error.starts_with(&format!(
+                "app.contract:{position} [syntax-expected-attr] `--ink` cannot be declared in "
+            )) && error.contains("Write it on the element"),
+            "{error}"
         );
     }
-    let source = "component App:\n  state v = \"blue\"\n  view:\n    column --first=\"red\":\n      text \"été\" --second=v\n";
-    let legacy = format!("shape Meal\n  title: string\n\n{source}");
-    let refusal = contract::migrate_source(&legacy).unwrap_err().remove(0);
-    assert_eq!((refusal.span.line, refusal.span.col), (8, 20));
-    let error = refused(&app, &legacy);
-    assert!(
-        error.starts_with("app.contract:8:18 [migrate-scoped-property]"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -681,11 +559,13 @@ fn migration_omits_the_source_position_for_a_converted_error() {
     let app = App::new("migrate-converted");
     let error = refused(
         &app,
-        "shape Note\n  id: string\ncomponent App:\n  view:\n    column(--pad=4, gap=2)\n",
+        "component App\n  view\n    button(\"é\", -exact-press-scale=0.5, padding=4)\n",
     );
-    assert!(error.starts_with(
-        "app.contract: [syntax-expected-expression] At line 6, column 12 after the syntax conversion, "
-    ), "{error}");
+    assert!(
+        error.starts_with("app.contract: [syntax-expected-expression] At line ")
+            && error.contains(" after the syntax conversion, "),
+        "{error}"
+    );
 }
 
 #[test]
@@ -712,138 +592,6 @@ fn press_feedback_keeps_block_children_and_trailing_attributes() {
         assert_eq!(contract::migrate_source(&after).unwrap(), after);
         assert_eq!(contract::compile(&after).unwrap().encode(), expected);
     }
-}
-
-#[test]
-fn migration_reports_each_inset_capture_at_its_original_declaration() {
-    let source = r#"shape Place
-  title: string
-
-component App
-  view
-    main --top="var(--exact-safe-area-inset-top, 0px)"
-      Child()
-      column --top="var(--exact-safe-area-inset-top)" --right="var(--exact-safe-area-inset-right)"
-        --left="var(--exact-safe-area-inset-left)" --bottom="max(0px, var(--exact-safe-area-inset-bottom))"
-        --ink="red" --resolved="var(--ink, var(--exact-safe-area-inset-top))"
-        text "Corner" top="var(--top)" color="var(--resolved)"
-
-component Child
-  view
-    text "Title"
-"#;
-    let errors = contract::migrate_source(source).unwrap_err();
-    let expected = [
-        (6, "top"),
-        (8, "top"),
-        (8, "right"),
-        (9, "left"),
-        (9, "bottom"),
-    ];
-    assert_eq!(errors.len(), expected.len(), "{errors:?}");
-    for (issue, (line, edge)) in errors.iter().zip(expected) {
-        let row = source.lines().nth(line - 1).unwrap();
-        let col = row.find(&format!("--{edge}=")).unwrap() + 1;
-        assert_eq!(issue.id, "migrate-scoped-property");
-        assert!(issue.message.contains(&format!("--{edge}")));
-        assert_eq!(
-            (issue.span.line as usize, issue.span.col as usize),
-            (line, col)
-        );
-        assert!(issue
-            .message
-            .contains(&format!("env(safe-area-inset-{edge})")));
-    }
-}
-
-#[test]
-fn migration_limits_inset_diagnostics_and_keeps_the_original_file() {
-    let app = App::new("inset-captures");
-    let mut source =
-        String::from("shape Note\n  id: string\ncomponent App\n  view\n    column --ink=\"red\"\n");
-    for _ in 0..=contract::MAX_DIAGNOSTICS {
-        source.push_str("      column --gap=\"var(--exact-safe-area-inset-bottom)\"\n");
-    }
-    let errors = refused(&app, &source);
-    assert_eq!(
-        errors.matches("[migrate-scoped-property]").count(),
-        contract::MAX_DIAGNOSTICS
-    );
-}
-
-#[test]
-fn migration_places_a_refusal_on_its_own_occurrence_of_repeated_or_rewritten_text() {
-    // `@` surrounds the reported text, which also stands elsewhere in the converted file.
-    for body in [
-        r##"
-    column width=`${wide}`
-      column --pad="4px"
-        column width=@`${wide}`@
-      column width=`${wide}`
-"##,
-        r##"
-    text "a" color=(on and wide == "1px" ? "red" : wide)
-    column --pad="4px"
-      text `${on and off}` color=(on and off ? "red" : @wide@)
-"##,
-        r##"
-    text "a" color=(wide + "b")
-    column --pad="4px"
-      text "a" color=@(@wide +
-        "b")
-"##,
-        r##"
-    text "a" color=length(trim(wide))
-    column --pad="4px"
-      text "é" opacity=@length(trim(wide))@
-"##,
-        r##"
-    text "a" color=length(trim(wide))
-    column --pad="4px"
-      text "é" opacity=@length@(
-        trim(wide)
-      )
-"##,
-        r##"
-    button press=go -exact-press-color=wide
-      text wide
-    column --pad="4px"
-      button press=go -exact-press-color=@wide@ padding=4
-        text wide
-"##,
-    ] {
-        let marked = format!(
-            "shape Note\n  id: string\n\ncomponent App\n  state wide = \"1px\"\n  view{body}"
-        );
-        let source = marked.replace('@', "");
-        let parts: Vec<_> = marked.split('@').collect();
-        let line = parts[0].matches('\n').count() + 1;
-        let col = parts[0].len() - parts[0].rfind('\n').unwrap();
-        let errors = contract::migrate_source(&source).unwrap_err();
-        let [error] = errors.as_slice() else {
-            panic!("{errors:?}");
-        };
-        assert_eq!(error.id, "migrate-scoped-property");
-        assert!(
-            error.message.starts_with("make the computed style"),
-            "{error:?}"
-        );
-        let span = error.span;
-        assert_eq!(
-            [span.line, span.col, span.end_col],
-            [line, col, col + parts[1].len()].map(|n| n as u32),
-            "{source}"
-        );
-    }
-}
-
-#[test]
-fn migration_writes_an_inlined_control_character_as_an_escape_contract_reads() {
-    let source = "shape Note\n  id: string\ncomponent App:\n  view:\n    column --pad=\"a\\u{8}b\":\n      text \"a\" font-family=\"var(--pad)\"\n";
-    assert_eq!(
-        contract::migrate_source(source).unwrap(),
-        "type Note = {\n  id: string,\n}\ncomponent App:\n  view:\n    column:\n      text \"a\" font-family=\"a\\u{8}b\"\n"
-    );
 }
 
 #[test]

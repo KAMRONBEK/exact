@@ -1,5 +1,7 @@
 package android.media
 
+import android.graphics.Bitmap
+
 class AudioManager {
     companion object {
         const val AUDIOFOCUS_GAIN = 1
@@ -32,16 +34,19 @@ class AudioFocusRequest(val change: (Int) -> Unit) {
     }
 }
 
-class MediaMetadata(private val fields: Map<String, String?>) {
+class MediaMetadata(private val fields: Map<String, Any?>) {
     companion object {
         const val METADATA_KEY_TITLE = "title"
         const val METADATA_KEY_ARTIST = "artist"
         const val METADATA_KEY_ALBUM = "album"
         const val METADATA_KEY_DURATION = "duration"
+        const val METADATA_KEY_ALBUM_ART = "art"
     }
-    fun getString(key: String) = fields[key]
+    fun getString(key: String) = fields[key] as String?
+    fun getBitmap(key: String) = fields[key] as Bitmap?
     class Builder {
-        private val fields = mutableMapOf<String, String?>()
+        private val fields = mutableMapOf<String, Any?>()
+        fun putBitmap(key: String, value: Bitmap?) = apply { fields[key] = value }
         fun putString(key: String, value: String?) = apply { fields[key] = value }
         fun putLong(key: String, value: Long) = this
         fun build() = MediaMetadata(fields)

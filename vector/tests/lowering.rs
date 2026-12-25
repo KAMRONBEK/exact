@@ -620,3 +620,18 @@ fn line_coordinates_round_like_their_decimal_spelling() {
     x.expr = width;
     assert_eq!(exact_vector::bake(&plan).unwrap(), expected);
 }
+
+#[test]
+fn quarter_millimetres_size_the_viewport_and_its_shapes() {
+    let source = r#"component App:
+  view:
+    svg width="40Q" height="10mm":
+      line x1="0" y1=0 x2="40q" y2="10mm"
+"#;
+    let (records, refusals) = lower_plan(&contract::compile(source).unwrap(), None);
+    assert!(refusals.is_empty(), "{refusals:?}");
+    let side = (96.0 * 10.0 / 25.4) as f32;
+    assert_eq!(records[0].size, Some((side, side)));
+    let line = records[0].record.nodes[0].shape.as_ref().unwrap();
+    assert_eq!(line.geometry, Geometry::Path(vec![Seg::Move(0., 0.), Seg::Line(side, side)]));
+}

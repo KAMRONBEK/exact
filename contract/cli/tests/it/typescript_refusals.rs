@@ -61,6 +61,36 @@ fn the_reversal_reverse_names_is_the_list_last_to_first() {
 }
 
 #[test]
+fn a_prefix_of_characters_is_one_function_and_a_whole_count() {
+    contract::compile(&app("firstGraphemes(s, n)")).unwrap();
+    contract::compile(&app("firstGraphemes(s, -1)")).unwrap();
+    for (expr, want) in [
+        ("s.firstGraphemes(1)", "write `firstGraphemes(text, n)`"),
+        ("s.prefix(1)", "write `firstGraphemes(text, n)`"),
+        ("s.take(1)", "write `firstGraphemes(text, n)`"),
+        ("s.charAt(0)", "write `firstGraphemes(text, 1)`"),
+        (
+            "firstGraphemes(s, 1.5)",
+            "it is a whole number; given `1.5`",
+        ),
+        (
+            "firstGraphemes(s, -1.5)",
+            "it is a whole number; given `-1.5`",
+        ),
+        ("firstGraphemes(s)", "given 1"),
+        ("firstGraphemes(xs, 1)", "argument 1 of `firstGraphemes`"),
+        ("firstGraphemes(s, s)", "argument 2 of `firstGraphemes`"),
+    ] {
+        let (_, message) = refused(expr);
+        assert!(message.contains(want), "{expr}: {message}");
+    }
+    // An app's own function keeps the name, and its range still proves a caller's.
+    let own =
+        "fn firstGraphemes() -> number = 2\nfn few() -> number where 0..10 = firstGraphemes()\n";
+    contract::compile(&format!("{own}{}", app("few()"))).unwrap();
+}
+
+#[test]
 fn each_refused_form_names_an_edit_that_compiles() {
     for name in ["floor", "sqrt", "sin", "cos", "cbrt", "exp", "log"] {
         let call = format!("{name}(n)");

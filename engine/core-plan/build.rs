@@ -51,9 +51,10 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let (inline, grid_rows) = product::style_readers();
+            let [inline, grid_rows, order] = product::style_readers();
             StyleId::ALL.into_iter()
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
+                .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -121,10 +122,12 @@ macro_rules! admission {
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
             let localized = localized();
             let grid_rows = styles.contains(&StyleId::GridTemplateRows);
+            let order = styles.contains(&StyleId::Order);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
                 && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (grid_rows || $key != "style.grid_template_rows")
+                && (order || $key != "style.order")
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask")) {

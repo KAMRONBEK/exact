@@ -130,7 +130,7 @@ def roster : List String :=
    "endsWith", "slice", "replaceAll", "toLowerCase", "concat", "indexOf", "split",
    "elementFromPoint", "parseNumber", "ceil", "round", "calendarDiff", "calendarAdd",
    "toFixed", "formatDecimal", "formatDay", "sin", "cos", "sqrt", "sum", "sortBy", "toUpperCase", "range",
-   "flat", "Array.from(...).length", "cbrt", "atan2", "exp", "log", "pow", "formatShortcut"]
+   "flat", "Array.from(...).length", "cbrt", "atan2", "exp", "log", "pow", "formatShortcut", "firstGraphemes"]
 
 /-- A roster entry's result type. -/
 def rosterTy (f : String) (args : List STy) : STy :=
@@ -140,7 +140,7 @@ def rosterTy (f : String) (args : List STy) : STy :=
   else if f = "isEmpty" ∨ f = "includes" ∨ f = "startsWith" ∨ f = "endsWith" then .bool
   else if f = "toString" ∨ f = "trim" ∨ f = "encodeURIComponent" ∨ f = "join"
     ∨ f = "replaceAll" ∨ f = "toLowerCase" ∨ f = "toUpperCase" ∨ f = "formatTime" ∨ f = "formatDate" ∨ f = "formatNumber"
-    ∨ f = "t" ∨ f = "toFixed" ∨ f = "formatDecimal" ∨ f = "formatDay" ∨ f = "formatShortcut" then .string
+    ∨ f = "t" ∨ f = "toFixed" ∨ f = "formatDecimal" ∨ f = "formatDay" ∨ f = "formatShortcut" ∨ f = "firstGraphemes" then .string
   -- Text's, or a list's own type (LLP 1088 §9.1).
   else if f = "slice" then
     match args with

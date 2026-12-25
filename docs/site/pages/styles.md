@@ -153,7 +153,7 @@ To refer to another property in a declaration, write the reference in a string l
 
 When a value is `none` or `""`, Exact tries the next declaration outward, then a [design token](forma.md) of that name, then the fallback. If none supplies a value, the row clears. If the property is declared only in another branch, provide a fallback or a token. A name the app never declares is an error even with a fallback.
 
-`contract migrate` preserves declarations in current-format Slate files. It inlines local literals and leaves computed reads for the compiler. It removes the declarations only when converting older syntax to Slate.
+`contract migrate` keeps declarations and reads as written, in [older files](migrate.md#update-contract-files) too.
 
 ## States
 

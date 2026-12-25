@@ -26,6 +26,8 @@ fn candidates() -> Vec<StyleValue> {
         // A declared track template, which the driver resolves by its ID, and a count.
         V::GridTracks(1),
         V::Integer(2),
+        // An `order` below its siblings'.
+        V::Integer(-1i32 as u32),
     ];
     out.extend(wire::DISPLAYS.map(V::Display));
     out.extend(FlexDirection::BY_TAG.map(V::FlexDirection));

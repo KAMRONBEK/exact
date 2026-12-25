@@ -6,7 +6,8 @@ what to write for a name Contract lacks. The web's methods are called on their v
 
 - **Text:** `s.trim()` · `s.toLowerCase()` · `s.toUpperCase()` ·
   `s.includes(t)` · `s.startsWith(t)` · `s.endsWith(t)` · `s.indexOf(t)` ·
-  `s.slice(start, end?)` · `s.split(sep)` · `s.replaceAll(find, with)` ·
+  `s.slice(start, end?)` · `firstGraphemes(s, n)`, characters as people see them ·
+  `s.split(sep)` · `s.replaceAll(find, with)` ·
   `x.toString()` · `parseNumber(s) -> option<number>` · `encodeURIComponent(s)`.
 - **Lists:** `x.length` and `x.isEmpty()` (text too) · `xs.map((x, i) => y)` ·
   `xs.filter(x => bool)` · `first(xs) -> option<T>` · `xs.at(i) -> option<T>` ·

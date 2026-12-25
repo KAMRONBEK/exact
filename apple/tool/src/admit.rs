@@ -279,6 +279,8 @@ pub struct Playback {
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
+    /// A player can name a picture for the system's controls.
+    pub artwork: bool,
 }
 
 pub(crate) fn playback(
@@ -330,6 +332,7 @@ pub(crate) fn playback(
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
+        artwork: link::plan_uses_media_artwork(plan),
     })
 }
 

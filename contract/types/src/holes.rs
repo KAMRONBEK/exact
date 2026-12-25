@@ -1278,6 +1278,13 @@ impl<'a> HoleWalker<'a, '_> {
                 }
                 return;
             }
+            "firstGraphemes" if args.len() == 2 => {
+                let text = Expected::Ty(Ty::String);
+                self.check_expr(&args[0], &text, "firstGraphemes text", scope, comp);
+                let count = Expected::Ty(Ty::Number);
+                self.check_expr(&args[1], &count, "firstGraphemes count", scope, comp);
+                return;
+            }
             "at" if args.len() == 2 => {
                 self.check_expr(&args[0], &Expected::ListOf, "at list", scope, comp);
                 self.check_expr(&args[1], &Expected::Ty(Ty::Number), "at index", scope, comp);

@@ -44,7 +44,6 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     if links == [WEIGHT] {
         links.extend(holding([
             (crate::height_drag::releases(plan), HEIGHT_DRAG),
-            (crate::routes::loose_root(plan), LOOSE_ROOT),
             (crate::region_tx::relays_move(plan), RELAYED),
         ]));
     }
@@ -77,7 +76,6 @@ pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
 const RELAYED: &str =
     "A component's action calls one that its caller passes, and an action changes the route";
-const LOOSE_ROOT: &str = "A route other than the first root has neither a parent nor tab";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";

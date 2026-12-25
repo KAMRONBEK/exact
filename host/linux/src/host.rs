@@ -602,11 +602,21 @@ where
         self.settle_from(false)
     }
 
+    /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
+    /// makes another frame due, and a fast sender would never let the display return.
+    fn settle_shown(&mut self) -> Result<(), String> {
+        self.settle_with(false, false)
+    }
+
     fn drain_input(&mut self) {
         while self.engine.run() != Verdict::Idle {}
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
+        self.settle_with(press, true)
+    }
+
+    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         for turn in 0..64 {
@@ -653,7 +663,9 @@ where
             #[cfg(feature = "notifications")]
             self.calls.flush_reminders();
             // What a function answered at once is here already; the rest arrives later.
-            let mail = self.take_mail();
+            // A stream can send faster than the page settles, so each settling takes its
+            // values once.
+            let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet =
                 calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
@@ -670,6 +682,10 @@ where
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "services")]
+                    Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(test, not(feature = "services")))]
+                    Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     Mail::Typed(field, text) => {
                         self.typing = None;

@@ -947,6 +947,7 @@ pub(crate) fn collect(
                 || !(binding.id == PropId::ImageSource as u16
                     || binding.id == PropId::HeadImage as u16 && manifest.is_some()
                     || binding.id == PropId::Poster as u16
+                    || binding.id == PropId::MediaArtwork as u16
                     || is_media_src)
             {
                 continue;

@@ -91,6 +91,7 @@ const ANY: &[StyleId] = {
         JustifyContent,
         AlignItems,
         AlignSelf,
+        Order,
         RowGap,
         ColumnGap,
         GridTemplateColumns,
@@ -771,10 +772,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let package = plan.str(row.package);
         if !package.starts_with("local/") {
             let message = format!("Windows does not have the native package `{package}` yet.");
-            report.refuse(message, None);
-        } else if row.live {
-            let message =
-                format!("Windows does not run a stream or published value of `{package}` yet.");
             report.refuse(message, None);
         }
     }

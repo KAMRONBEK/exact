@@ -598,6 +598,11 @@ grow = [
   [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
   [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
   [4, "An answer of app.ts that a route guard waits for comes after the commit, so the guard is asked again."],
+  [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
+  [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
+  [112, "Allow a fixed web viewport fit for a shared root. A root can change its viewport fit at runtime on native hosts."],
+  [80, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [9, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
 ]
 
 [[piece]]
@@ -1934,6 +1939,7 @@ grow = [
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
   [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
 ]
 
 [[piece]]
@@ -2974,6 +2980,11 @@ grow = [
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
+  [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
+  [15, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
 ]
 
 [[piece]]
@@ -4118,6 +4129,7 @@ grow = [
   [63, "The text measure takes a pill as one run with its own room."],
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
   [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]
@@ -4224,6 +4236,7 @@ grow = [
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
   [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
   [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
 ]
 
 [[piece]]
@@ -5252,6 +5265,7 @@ grow = [
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
 ]
 
 [[piece]]
@@ -5342,6 +5356,7 @@ grow = [
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]
@@ -5838,6 +5853,7 @@ grow = [
   [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
   [67, "Rows and buttons in a native Mac popover react to the pointer."],
   [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]

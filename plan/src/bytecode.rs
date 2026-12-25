@@ -383,7 +383,7 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | Open | Push | Replace | Back | Select | Go
         | Reset | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
-        | Pow | Fragment => true,
+        | Pow | FirstGraphemes | Fragment => true,
     }
 }
 
@@ -402,7 +402,7 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
         | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
         | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
-        | Fragment => false,
+        | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -421,7 +421,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatShortcut | FormatDay | Sin | Cos
-        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => false,
+        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -439,7 +439,7 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | FormatDate | StartsWith | EndsWith | Ceil | Round | FormatShortcut | FormatDay
-        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => false,
+        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
     }
 }
 

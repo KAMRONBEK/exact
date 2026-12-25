@@ -605,6 +605,13 @@ pub fn android_background_playback(
     Ok(playback && (video || exact_core_plan::native_tables::uses_audio(plan)))
 }
 
+/// Whether a player can name a picture for the system's controls.
+pub fn plan_uses_media_artwork(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::MediaArtwork) && b.direct_text(p) != Some(""))
+}
+
 pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
     if !plan_uses_video(plan) && !exact_core_plan::native_tables::uses_audio(plan) {
         return Ok(false);

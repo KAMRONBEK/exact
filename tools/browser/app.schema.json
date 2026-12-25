@@ -411,6 +411,12 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "web_viewport_fit": {
+      "type": "string",
+      "enum": ["auto", "contain", "cover"],
+      "description": "Set a fixed viewport-fit on standalone documents when a shared root chooses its fit at runtime on other hosts.",
+      "x-ios-impact": "metadata-only"
+    },
     "web_previews": {
       "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages.",
       "oneOf": [

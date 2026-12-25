@@ -685,6 +685,7 @@ final class Snapshot {
   var all: [UInt32] = []
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func parent(_ id: UInt32) -> Int64 { -1 }
+  func children(_ id: UInt32) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nil }
   func name(_ id: UInt32) -> String { "" }
   func text(_ id: UInt32) -> String { "" }

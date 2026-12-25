@@ -71,6 +71,12 @@ macro_rules! helpers {
 helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
+    // Unicode's grapheme boundaries are the same in every locale.
+    FirstGraphemes => concat!(
+        "const $clusters=new Intl.Segmenter('en');",
+        "const $graphemes=(s,n)=>{n=Math.trunc(n);let i=0;",
+        "for(const c of $clusters.segment(s))if(!(i++<n))return s.slice(0,c.index);return s};",
+    ),
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
@@ -249,6 +255,7 @@ pub(crate) fn call_form(
         Stdlib::Sin => Some(Sin),
         Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
+        Stdlib::FirstGraphemes => Some(FirstGraphemes),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),

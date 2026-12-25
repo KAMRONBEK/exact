@@ -375,6 +375,8 @@ To check a function each time the app compiles, add an [assertion](testing.md#ch
 
 Lists and strings have a `length` property (`xs.length`) and methods with the web's names: `map`, `filter`, `find`, `some`, `every`, `concat`, `slice`, `join`, `includes`, `indexOf`, `at`, `isEmpty`, `toLowerCase`, `toUpperCase`, `startsWith`, `endsWith`, `trim`, `split` and `replaceAll`. A callback is written `x => expr`.
 
+`slice` counts UTF-16 code units, so `word.slice(0, 1)` can separate a letter from its accent or break an emoji. To take the first characters as people see them, write `firstGraphemes(word, 1)`.
+
 ```contract
 type Item = {
   name: string,

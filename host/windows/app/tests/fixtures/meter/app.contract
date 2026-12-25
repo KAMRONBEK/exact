@@ -1,10 +1,21 @@
-use read, hold, unit, Reading from "local/meter"
+use read, hold, unit, turns, beats, Reading from "local/meter"
 
 component App:
   mutation reading as shape Reading then show
   mutation held as shape bool
   state shown = "Nothing read"
   state count = 1
+  state spinning = false
+  state stops = 0
+  state last = 9
+  state beating = false
+  state heard = ""
+  resource turn = turns(step=count) when spinning as shape Reading else empty()
+  task follow key=turn.label:
+    change(count_stops)
+  resource beat = beats(last=last) when beating as shape number else empty()
+  task listen key=beat:
+    change(hear)
   resource label = unit(count=count) as shape string else empty()
   action start:
     send reading = read(label="Process")
@@ -15,6 +26,19 @@ component App:
     held = none
   action more:
     count = count + 1
+  action spin:
+    spinning = !spinning
+  action count_stops:
+    if turn.label == "Stopped":
+      stops = stops + 1
+  action start_beats:
+    beating = true
+  action fail:
+    last = last == 9 ? 0 : -1
+  action hear:
+    if beat > 0:
+      heard = `${heard}${beat}`
+      focus()
   action show:
     match reading:
       some(value):
@@ -27,5 +51,11 @@ component App:
       button "Hold" press=wait testId="hold"
       button "Skip" press=skip testId="skip"
       button "More" press=more testId="more"
+      button "Spin" press=spin testId="spin"
+      text `${failed(turn) ? "No turns" : turn.label} of ${count}, ${stops} stops` testId="turn"
+      button "Beat" press=start_beats testId="beat"
+      button "Fail" press=fail testId="fail"
+      text (failed(beat) ? `Failed at ${last}` : `${beat} of ${last}, heard ${heard}`) testId="beats"
+      text (turn.label == "" ? "Still" : "Turning")
       text label testId="label"
       text (failed(reading) ? "Failed" : shown) testId="shown"

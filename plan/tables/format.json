@@ -2291,6 +2291,12 @@
       "platform": true,
       "returns": "string",
       "_comment": "One ARIA chord in the reader’s keyboard notation. The compiler supplies the platform after the chord. An unknown platform, an invalid chord or a list gives the empty string."
+    },
+    {
+      "name": "firstGraphemes",
+      "params": ["string", "number"],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: the first n extended grapheme clusters of the text in its own spelling, the whole text when it has fewer. n truncates toward zero, and NaN or a negative n is 0. Exact's own function: JavaScript segments text with `Intl.Segmenter`, and `slice` counts UTF-16 code units. Linked by use: it reads the grapheme properties."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

@@ -6,7 +6,7 @@
 
 use crate::{
     EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
-    TypeRef,
+    StreamDecl, TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -948,6 +948,19 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     const HOST: &str = "Windows";
     let id = &schema.package_id;
+    if let Some(value) = schema.published_values.first() {
+        return Err(format!(
+            "Windows has no published values yet. Declare `value {}` of {id} as a `latest-value` stream",
+            value.name
+        ));
+    }
+    // A stream opens as an operation does, and then has a sender.
+    let mut linked = schema.clone();
+    let streams = std::mem::take(&mut linked.streams);
+    linked
+        .operations
+        .extend(streams.iter().map(StreamDecl::call));
+    let schema = &linked;
     let operations = worker_operations(HOST, schema)?;
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
         if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
@@ -958,10 +971,10 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
         }
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
-    out.push_str("pub use exact_windows_app::modules::{windows_sys, Context};\n");
+    out.push_str("pub use exact_windows_app::modules::{windows_sys, Context, Sender};\n");
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
     service::results(HOST, false, schema, &mut out)?;
-    service::operations(HOST, false, &operations, &mut out)?;
+    service::operations(HOST, false, &operations, &streams, &mut out)?;
     Ok(out)
 }
 
@@ -976,7 +989,7 @@ pub fn generate_ios_rust(schema: &ModuleSchema) -> Result<String, String> {
     out.push_str("pub use super::worker::Context;\n");
     out.push_str("use super::worker::{Fields, Json, Service};\n");
     service::results("Rust", true, schema, &mut out)?;
-    service::operations("Rust", true, &operations, &mut out)?;
+    service::operations("Rust", true, &operations, &[], &mut out)?;
     Ok(out)
 }
 

@@ -35,7 +35,9 @@ component App:
     assert_eq!(allowed, (0, String::new()));
 
     let photos = clipboard.replace("clipboard.write", "photos.read");
-    let live = format!("{DECLARED}  stream events: string lossless(4)\n");
+    let stream = format!("{DECLARED}  stream events(from: number): string lossless(4)\n");
+    assert_eq!(check("", &stream, &[PROVIDER]), (0, String::new()));
+    let live = format!("{DECLARED}  value level: number\n");
     let second = "modules/meter/windows/other.rs";
     let providers = [PROVIDER];
     for (grants, module, providers, reason) in [
@@ -54,7 +56,7 @@ component App:
             &providers,
             "`async`",
         ),
-        ("", &live, &providers, "no streams"),
+        ("", &live, &providers, "as a `latest-value` stream"),
     ] {
         let (code, found) = check(grants, module, providers);
         assert!(code == 1 && found.contains(reason), "{reason}: {found}");

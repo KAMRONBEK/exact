@@ -290,6 +290,18 @@ extension AudioPlayer {
     seek(to: 500)
     let end = (next(2) + next()).filter { $0.kind != .timeupdate || about($0.seconds, 120) }
     precondition(end.map(\.kind) == [.timeupdate, .ended], "the end by a seek: \(end)")
+    for (second, last) in [(500, SceneNativeEvent.ended), (50, .timeupdate)] {
+      set(1)
+      set(0)
+      _ = next(2)
+      seek(to: Double(second))
+      reachedEnd()
+      let overtaken = next(2) + next()
+      precondition(overtaken.last!.kind == last, "the end during a seek: \(overtaken)")
+      precondition(ended == (second == 500) && player!.rate == 0)
+    }
+    seek(to: 500)
+    _ = next(1)
     seek(to: -5)
     expect([.timeupdate], 0, "a seek before the start")
     seek(to: 30)

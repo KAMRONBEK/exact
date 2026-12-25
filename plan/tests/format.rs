@@ -1237,12 +1237,12 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// The roster appends `formatShortcut` with its hidden platform argument.
+/// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xf96754df87e32e73,
+        FORMAT_DIGEST, 0x71981dd93b47d18d,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

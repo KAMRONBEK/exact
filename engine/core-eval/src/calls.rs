@@ -177,6 +177,7 @@ roster! {
         Sum => sum,
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
+        FirstGraphemes => first_graphemes,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -583,12 +584,18 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn trim(&mut self) -> Result<Value, Trap> {
-        let text = self.text(0)?;
-        let trimmed = exact_stdlib::text::trim(text);
-        Ok(if trimmed.len() == text.len() {
+        self.part(exact_stdlib::text::trim(self.text(0)?))
+    }
+    fn first_graphemes(&mut self) -> Result<Value, Trap> {
+        let count = self.number(1)?;
+        self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    /// Part of the first argument. The whole of it keeps its storage.
+    fn part(&self, part: &str) -> Result<Value, Trap> {
+        Ok(if part.len() == self.text(0)?.len() {
             self.values[0].clone()
         } else {
-            Value::str(trimmed)
+            Value::str(part)
         })
     }
     fn min(&mut self) -> Result<Value, Trap> {

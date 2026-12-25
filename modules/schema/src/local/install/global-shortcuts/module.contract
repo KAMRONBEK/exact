@@ -1,0 +1,5 @@
+type GlobalShortcut = { registered: bool, reason: string, presses: number }
+
+module:
+  requires device.global-shortcuts
+  stream globalShortcut(keys: string): GlobalShortcut latest-value

@@ -139,12 +139,14 @@ impl TransformList {
             let open = rest.find('(')?;
             let name = rest[..open].trim();
             let close = rest[open..].find(')')? + open;
-            let mut iter = rest[open + 1..close]
-                .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                .filter(|a| !a.is_empty());
-            let args = std::array::from_fn(|_| iter.next());
-            if iter.next().is_some() {
-                return None;
+            let mut args = [None; 6];
+            let mut slots = args.iter_mut();
+            for group in rest[open + 1..close].split(',') {
+                let mut words = group.split_ascii_whitespace();
+                *slots.next()? = Some(words.next()?);
+                for word in words {
+                    *slots.next()? = Some(word);
+                }
             }
             let f = function(name, args)?;
             if out.is_empty() {

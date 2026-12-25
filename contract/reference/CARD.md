@@ -25,6 +25,7 @@ escapeHtml(text) -> string
 exp(x) -> number
 xs.filter(x => bool) -> T[]
 first(xs) -> T?
+firstGraphemes(text, n) -> string
 xs.flat() -> T[]
 floor(n) -> number
 formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
@@ -199,23 +200,23 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
 a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
-  test "a pick survives a relaunch":
+  test "a pick stays":
     tap "pick"
     clock data
     reload
     expect text "n" == "1"
-composing a screen: Use `buttonStyle="filled"` for one primary action. Put `input(type="search")` in `header`. Use `grouped-form` for forms. In empty lists, indent a `button` under `EmptyState:`.
+composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. In empty lists, indent a `button` under `EmptyState:`.
   use SummaryCard from "exact:content"
   column(gap=16, padding=16):
-    SummaryCard(label="Streak", value="12", detail="days in a row", progress=none, symbol=none)
-    button("Log today", buttonStyle="filled")
+    SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
+    button("Log", buttonStyle="filled")
 
 rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.

@@ -189,6 +189,11 @@ import AVFoundation
     goal = nil
     guard let player, let item = player.currentItem else { return }
     let atEnd = item.duration.isNumeric && player.currentTime() >= item.duration
+    if ended {
+      // The end overtook this seek and has reported the time.
+      if atEnd { return }
+      (ended, held) = (false, true)
+    }
     // The end reports the time itself, unless the player goes on from the beginning.
     if atEnd && player.rate != 0 && !looping { return reachedEnd() }
     reportTime()

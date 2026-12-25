@@ -234,16 +234,18 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
         P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
-        | P::PlaybackVisibilityThreshold => {
+        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
         P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
-        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback
-        | P::AudiovisualBackgroundPlaybackPolicy => {
+        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
             Behaviour("platform video player hints have no HTML attribute equivalent on the web")
+        }
+        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork => {
+            Elsewhere("the media controller passes them to the system's controls")
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
         P::EstimatedItemHeight => List("data-exact-estimate", Printer::Number),
@@ -295,7 +297,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollStart | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
-        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
+        P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
@@ -1050,59 +1052,6 @@ fn alert_targets(
     }
     Ok(out)
 }
-pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usize, String)> {
-    let root = plan.nodes.iter().position(|node| node.parent.is_none());
-    let mut content = String::new();
-    for (prop, name, choices) in [
-        (
-            PropId::ViewportFit,
-            "viewport-fit",
-            ["auto", "contain", "cover"],
-        ),
-        (
-            PropId::InteractiveWidget,
-            "interactive-widget",
-            ["resizes-content", "resizes-visual", "overlays-content"],
-        ),
-    ] {
-        if fragment && prop == PropId::ViewportFit {
-            continue;
-        }
-        let mut selected = None;
-        for (site, node) in plan.nodes.iter().enumerate() {
-            for binding in crate::plan::bindings(plan, &node).filter(|binding| {
-                binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
-            }) {
-                if prop == PropId::InteractiveWidget && (fragment || root != Some(site)) {
-                    return Err((
-                        site,
-                        format!("{name} belongs on the first root of a standalone document"),
-                    ));
-                }
-                let value: String = lower(plan, binding.expr, &Scope::default())
-                    .ok()
-                    .and_then(|value| serde_json::from_str(&value).ok())
-                    .ok_or_else(|| (site, format!("{name} needs constant document metadata")))?;
-                if !choices.contains(&value.as_str())
-                    || selected.as_ref().is_some_and(|old| old != &value)
-                {
-                    return Err((
-                        site,
-                        format!(
-                            "{name} conflicts or has an invalid value {value:?}; choose one of {}",
-                            choices.join(", ")
-                        ),
-                    ));
-                }
-                selected = Some(value);
-            }
-        }
-        if let Some(value) = selected {
-            content.push_str(&format!(",{name}={value}"));
-        }
-    }
-    Ok(content)
-}
 
 pub(crate) fn attribute_at(
     plan: &Plan,
@@ -1267,7 +1216,10 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> Strin
 
 #[path = "symbol.rs"]
 pub(crate) mod artwork;
+#[path = "viewport_meta.rs"]
+mod viewport;
 pub(crate) use artwork::symbol;
+pub(crate) use viewport::{settle_fits, viewport_meta};
 
 pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; use a symbol or inline SVG with currentColor";
 

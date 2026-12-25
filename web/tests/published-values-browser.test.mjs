@@ -596,16 +596,40 @@ component App:
   await page.getByText('Count 1', {exact: true}).waitFor();
 });
 
-published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
-  home "/" render=request
+for (const [what, name, state, shown, query = ''] of [
+  ['text', 'text', '', 'text fragment(top(nav)) testId="part"'],
+  ['a derive', 'derive', '  derive part = fragment(top(nav))\n', 'text part testId="part"'],
+  ['the address of a link beside a button', 'link', '  state count = 0\n  action add:\n    count = count + 1\n',
+    'button `Add ${count}` press=add\n        link "Same part" href=`/articles/intro#${fragment(top(nav))}` testId="part"'],
+  ['text of a page with a query parameter', 'query', '', 'text fragment(top(nav)) testId="part"', ' ?q: string = ""'],
+]) published(`a page beside static documents follows its fragment in ${what}`, 'fragment-documents-' + name, `routes nav:
+  home "/"${query} render=request
   article "/articles/:slug" render=build pages=["intro"]
 component App:
-  view:
+${state}  view:
     column:
-      link "Home" href="/"
+      link "Second part" href="/#second"
+      link "Intro" href="/articles/intro"
       if top(nav).name == "home":
-        text fragment(top(nav)) testId="part"
-`, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+        ${shown}
+`, '/#first', async page => {
+  const shows = part => page.waitForFunction(part => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node?.getAttribute('href')?.split('#')[1] ?? node?.textContent) === part;
+  }, part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second part'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+  await page.goForward();
+  await shows('second');
+  // The page after the link has the script with the router.
+  await page.getByRole('link', {name: 'Intro'}).click();
+  await page.getByTestId('part').waitFor({state: 'detached'});
+  await page.goBack();
+  await shows('second');
+});
 
 for (const [what, name, routes] of [
   ['', 'markdown-link', ''],

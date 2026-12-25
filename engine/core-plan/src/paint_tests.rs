@@ -1413,6 +1413,7 @@ fn unreadable_paint_names_the_binding_at_open_and_on_a_later_mount() {
 component App:
   state open = false
   state delay = 1200
+  state prefix = "0."
   action show:
     open = true
   view:
@@ -1460,7 +1461,7 @@ component App:
             "background-image=`linear-gradient(${delay}deg, red, blue)`",
             "background-image",
         ),
-        ("z-index=`0.${delay}`", "z-index"),
+        ("z-index=`${prefix}${delay}`", "z-index"),
         ("border-width=`0.${delay}`", "border-width-top"),
     ] {
         let source = source.replace("PAINT", attr);

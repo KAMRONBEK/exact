@@ -143,3 +143,6 @@ pub const INLINE_SIDES: &str = "// logical inline sides\n";
 
 /// Fixed products only need the row cascade and resolver when a grid declares rows.
 pub const GRID_ROWS: &str = "// grid row templates\n";
+
+/// Fixed products only need the `order` cascade when a box declares one.
+pub const ITEM_ORDER: &str = "// flex and grid item order\n";

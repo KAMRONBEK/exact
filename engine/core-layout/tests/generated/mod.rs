@@ -143,6 +143,7 @@ impl Coverage {
         for property in [
             StylePropId::GRID_COLUMNS,
             StylePropId::GRID_ROWS,
+            StylePropId::ORDER,
             StylePropId::LINE_CLAMP,
         ] {
             if !table.iter().any(|(p, _)| *p == property) {

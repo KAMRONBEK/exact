@@ -52,6 +52,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - Name a control with `aria-label` in an app that ships on Linux, which refuses `aria-labelledby`. On iOS, macOS and Android, `aria-labelledby` works for the literal `id` of a `text` in the same part of the view. They ignore any other `id` without a message, and the control has no name.
 - `aria-description` adds a hint on the web and on iOS. `aria-describedby` works only on the web. Put help that everyone needs in visible text.
 
+## Read a title before the label above it
+
+A screen reader follows the order of the elements in the view, not where they are drawn. Write a row in the order it should be read, then use CSS `order` to move an element on screen:
+
+```contract
+type Article = { id: string, title: string, source: string }
+
+component App:
+  state articles: Article[8] = [
+    Article(id="a", title="Tide tables", source="Harbour News"),
+    Article(id="b", title="Seed swaps", source="Garden Weekly"),
+  ]
+  state saved = ""
+  action bookmark(id: string):
+    saved = id
+  view:
+    main:
+      list listStyle="none" gap=16 padding=16:
+        for a in articles key=a.id:
+          row role="listitem" gap=8 align-items="center":
+            column flex=1:
+              text a.title font="-exact-headline"
+              text a.source order=-1 font="-exact-caption1"
+            button (saved == a.id ? "Saved" : "Bookmark") press=bookmark(a.id)
+```
+
+The source is drawn above the title. VoiceOver reads the title, the source and the button as three stops, then moves to the next row.
+
+- `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
+- On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
+- On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
+- Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
+
 ## States
 
 A state that a host does not pass on is silent there, even though `exact check` accepts it. Linux is stricter and refuses most of the ones it cannot use.

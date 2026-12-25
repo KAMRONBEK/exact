@@ -921,6 +921,11 @@ if [ "$has_video$has_audio" != "00" ]; then
     [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
     if [ "$has_background_playback" = "1" ]; then
         set -- "$@" "$host_dir/media/PlaybackService.kt"
+        if [ "$has_media_artwork" = "1" ]; then
+            set -- "$@" "$host_dir/media/MediaArtwork.kt"
+        else
+            set -- "$@" "$host_dir/media/MediaArtworkStub.kt"
+        fi
     else
         set -- "$@" "$host_dir/media/PlaybackServiceStub.kt"
     fi
@@ -1310,8 +1315,12 @@ Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 delivery_manifest
 
+has_pictures=$has_images
+if [ "$has_background_playback$has_media_artwork" = "11" ]; then
+    has_pictures=1
+fi
 if [ "$has_images$has_video$has_audio$has_fonts" != "0000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_pictures" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
 import os, shutil, sys
 src_root, dst_root, has_images, has_video, has_fonts, has_audio = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:7])
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"}

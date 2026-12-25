@@ -441,15 +441,8 @@ impl Calc {
                 let n = number_of(text);
                 let lower = unit.to_ascii_lowercase();
                 let px_per = match lower.as_str() {
-                    "px" => Some(1.0),
-                    "in" => Some(96.0),
-                    "cm" => Some(96.0 / 2.54),
-                    "mm" => Some(96.0 / 25.4),
-                    "q" => Some(96.0 / 101.6),
-                    "pt" => Some(96.0 / 72.0),
-                    "pc" => Some(16.0),
                     "ch" => Some(f64::from(super::super::cells::COLUMN)),
-                    _ => None,
+                    _ => exact_svg_parse::pixels_per_unit(&lower),
                 };
                 if let Some(scale) = px_per {
                     Ok((Node::Value(n * scale, Unit::Px), Ty::Length))

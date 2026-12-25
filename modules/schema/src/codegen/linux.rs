@@ -181,7 +181,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
         .operations
         .iter()
         .partition(|op| op.affinity == ExecutionAffinity::Pool);
-    service::operations(HOST, false, &pool, out)?;
+    service::operations(HOST, false, &pool, &[], out)?;
     let presenter = if main.is_empty() {
         "None"
     } else {

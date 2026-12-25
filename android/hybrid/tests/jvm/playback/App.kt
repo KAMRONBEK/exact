@@ -2,6 +2,7 @@ package android.app
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.session.MediaSession
 
 abstract class Service : Context() {
@@ -44,7 +45,7 @@ class PendingIntent(val intent: Intent) {
     }
 }
 
-class Notification(val title: String?, val action: Action) {
+class Notification(val title: String?, val picture: Bitmap?, val action: Action) {
     class MediaStyle {
         fun setMediaSession(token: MediaSession.Token) = this
         fun setShowActionsInCompactView(index: Int) = this
@@ -56,13 +57,15 @@ class Notification(val title: String?, val action: Action) {
     }
     class Builder(context: Context, channel: String) {
         private var title: String? = null
+        private var picture: Bitmap? = null
         private lateinit var action: Action
         fun setSmallIcon(icon: Int) = this
         fun setContentTitle(value: String?) = apply { title = value }
         fun setContentText(value: String?) = this
+        fun setLargeIcon(value: Bitmap?) = apply { picture = value }
         fun setStyle(style: MediaStyle) = this
         fun setOnlyAlertOnce(value: Boolean) = this
         fun addAction(value: Action) = apply { action = value }
-        fun build() = Notification(title, action)
+        fun build() = Notification(title, picture, action)
     }
 }

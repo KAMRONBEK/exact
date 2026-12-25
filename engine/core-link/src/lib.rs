@@ -266,6 +266,9 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }
+    if module_development || has("style.order") {
+        out.push_str(exact_plan::code_links::ITEM_ORDER);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }

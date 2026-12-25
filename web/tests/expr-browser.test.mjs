@@ -159,6 +159,24 @@ for (const part of ['branches', 'names']) {
   });
 }
 
+test('a hint keeps whole characters through edits and presses', async () => {
+  const {html, ids, turns} = data.graphemes;
+  await show(html, ids);
+  for (const hints of turns) {
+    for (const [word, expected] of hints) {
+      const shown = await evaluate(`(() => {
+        const field = document.querySelector('input');
+        field.value = ${JSON.stringify(word)};
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        const shown = ${texts};
+        return Object.fromEntries(${JSON.stringify(ids)}.map(id => [id, shown[id]]));
+      })()`);
+      expect(shown, JSON.stringify(word)).toEqual(expected);
+    }
+    await evaluate("document.querySelector('button').click()");
+  }
+});
+
 test('Save follows the scalar limit and keeps the spelling of each edit', async () => {
   expect(data.html).not.toContain('$scalars');
   const {html, edits} = data.scalars;

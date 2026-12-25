@@ -1,0 +1,24 @@
+type Article = { id: string, title: string, source: string, saved: bool }
+
+component App:
+  state articles: Article[8] = [
+    Article(id="a", title="Tide tables", source="Harbour News", saved=false),
+    Article(id="b", title="Seed swaps", source="Garden Weekly", saved=false),
+  ]
+  state rank = -1
+  action bookmark(id: string):
+    rank = rank - 1
+    articles = articles.map(a => a.id == id ? Article(id=a.id, title=a.title, source=a.source, saved=!a.saved) : a)
+  view:
+    column width="100%" height="100%" padding="80px 16px":
+      column:
+        text "Library"
+        text "Thursday" order=rank
+      list flex=1 gap=16:
+        for a in articles key=a.id:
+          row gap=8 align-items="center":
+            column flex=1 gap=2:
+              text a.title font="-exact-headline"
+              text a.source order=-1 font="-exact-caption1"
+            button press=bookmark(a.id) aria-label=(a.saved ? "Saved" : "Bookmark"):
+              image "symbol:star" aria-hidden=true

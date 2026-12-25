@@ -1204,7 +1204,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     let refuse = |value: &str| {
         err(
             "lower-svg-length",
-            format!("`{value}` on SVG `{name}` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit"),
+            format!("`{value}` on SVG `{name}` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit"),
             span,
         )
     };
@@ -1217,7 +1217,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     }
     for word in text.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
         // Apart from its number a unit is no length (CSS Values 4 §6), and draws at 0.
-        let alone = |(unit, _): &(&str, f32)| !unit.is_empty() && word.eq_ignore_ascii_case(unit);
+        let alone = |(unit, _): &(&str, f64)| word.eq_ignore_ascii_case(unit);
         if word == "%" || Length::ABSOLUTE_UNITS.iter().any(alone) {
             return refuse(&format!(" {word}"));
         }

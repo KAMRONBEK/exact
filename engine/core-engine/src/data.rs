@@ -55,6 +55,11 @@ pub trait DataPath {
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn released_calls(&mut self) -> Vec<Call<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
+    /// Commit value `sequence` of a subscription, for a host that is generic over its engine.
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    fn publish_module_value(&mut self, _: &Capability, _: u64, _: exact_plan::Value) -> Verdict {
+        Verdict::AppRefused
+    }
     /// Settle request `ticket` as a failed reply, unless `running` moved its deadline.
     #[cfg(exact_timeouts)]
     fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>);
@@ -230,6 +235,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
 
     fn released_calls(&mut self) -> Vec<Call<Capability>> {
         Calls::take_calls(self)
+    }
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    fn publish_module_value(
+        &mut self,
+        cap: &Capability,
+        sequence: u64,
+        value: exact_plan::Value,
+    ) -> Verdict {
+        CoreEngine::<true, EDITS, ROUTES, SELECT>::publish_module_value(self, cap, sequence, value)
     }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         let cancelled = self

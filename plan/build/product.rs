@@ -158,7 +158,7 @@ fn readers(plan: &str) -> Selection {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> (bool, bool) {
+pub fn style_readers() -> [bool; 3] {
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     let links = std::env::var_os("EXACT_CORE_LINKS").map(|path| {
         let path = std::path::Path::new(&path);
@@ -173,8 +173,9 @@ pub fn style_readers() -> (bool, bool) {
         }
         enabled
     };
-    (
+    [
         select("exact_inline_sides", code_links::INLINE_SIDES),
         select("exact_grid_rows", code_links::GRID_ROWS),
-    )
+        select("exact_item_order", code_links::ITEM_ORDER),
+    ]
 }

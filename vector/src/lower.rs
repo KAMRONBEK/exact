@@ -513,8 +513,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut size = (None, None);
         for &(id, v) in &b.styles {
             match (StyleId::from_bit(id as u32), v) {
-                (Some(StyleId::Width), Value::Num(n)) => size.0 = Some(n as f32),
-                (Some(StyleId::Height), Value::Num(n)) => size.1 = Some(n as f32),
+                (Some(StyleId::Width), v) => size.0 = length(v),
+                (Some(StyleId::Height), v) => size.1 = length(v),
                 (Some(StyleId::OverflowX | StyleId::OverflowY), v) if !matches!(v, Value::Str("hidden" | "clip")) => {
                     self.refuse(
                         site,
@@ -1267,14 +1267,11 @@ fn aspect(s: &str) -> Option<(Align, bool)> {
     Some((Align::Fit(pos(align.strip_prefix('x')?.get(..3)?)?, pos(align.get(4..)?.strip_prefix('Y')?)?), slice))
 }
 
-/// A length in user units: a number, or a number with `px`.
+/// An absolute length in SVG user units.
 fn length(v: Value) -> Option<f32> {
     let n = match v {
         Value::Num(n) => n as f32,
-        Value::Str(s) => {
-            let t = s.trim();
-            t.strip_suffix("px").unwrap_or(t).parse::<f32>().ok()?
-        }
+        Value::Str(s) => svg::absolute_length(s.trim(), true)?,
         _ => return None,
     };
     n.is_finite().then_some(n)

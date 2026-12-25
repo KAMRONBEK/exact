@@ -113,6 +113,11 @@ pub fn parse_exact(input: &str) -> Option<Parsed> {
 fn parsed(color: exact_color::Parsed) -> Option<Parsed> {
     match color {
         exact_color::Parsed::Current => Some(Parsed::Current),
+        // An opaque legacy canvas colour reads back as hex. Otherwise
+        // missing components need the original space alongside the pixels.
+        exact_color::Parsed::Legacy(c, w) if w.alpha < 1. && w.missing.contains(&true) => {
+            Some(Parsed::Wide(rgba(c), w.css()))
+        }
         exact_color::Parsed::Legacy(c, _) => Some(Parsed::Color(rgba(c))),
         exact_color::Parsed::Wide(w) => wide(w),
     }

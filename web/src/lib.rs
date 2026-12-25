@@ -320,8 +320,10 @@ fn prepare_for(
     };
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
+        let outer_fit = census.embed.is_some();
         let mut census = census::Census::default();
         census.check_only = true;
+        census.outer_fit = outer_fit;
         prepare_for(
             options,
             &mut census,
@@ -365,6 +367,7 @@ fn prepare_for(
             "The navigation bindings emitted no cold activation".into()
         };
         census.check_only = previous.check_only;
+        census.outer_fit = previous.outer_fit;
         census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
@@ -566,6 +569,13 @@ fn prepare_inner(
         || json!({"bytes":inputs.values().map(Vec::len).sum::<usize>()}),
     );
     let comparing = timed();
+    let standalone = options.fragment.is_none() && census.embed.is_none();
+    // The page around a fragment or an embedded module owns the fit.
+    let document_fit =
+        (manifest["web_viewport_fit"].as_str()).filter(|_| standalone && !census.outer_fit);
+    if let Some(fit) = document_fit {
+        projection::props::settle_fits(&mut compiled, fit, census.test_hooks);
+    }
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
         census.pointer = viewport_pointer::lower(&mut compiled);
@@ -641,7 +651,6 @@ fn prepare_inner(
     let locations = routes::CheckedLocations::new(&location_rows);
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
-    let standalone = options.fragment.is_none() && census.embed.is_none();
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(map.expansions());
     readers.check_baked(&plan, &mut replies, map, app)?;
@@ -751,7 +760,7 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     let motion_warning = motion::check(&plan, map, app, census);
     plan.facts.motion = census.motion.clone();
-    media::Media::init(&mut plan, census);
+    media::Media::init(manifest, &mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
@@ -776,16 +785,19 @@ fn prepare_inner(
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
-    let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some())
-        .map_err(|(site, why)| {
-            let mut diagnostic = refusal(
-                diagnostic::STATIC,
-                why,
-                "Give the standalone document one constant viewport policy",
-            );
-            diagnostic.range = provenance::range(map, site, app).ok();
-            diagnostic
-        });
+    let viewport_meta =
+        projection::props::viewport_meta(&plan, options.fragment.is_some(), document_fit).map_err(
+            |(site, why)| {
+                let fix = if standalone {
+                    "Use one constant fit. If the root's fit reads state or a resource, set web_viewport_fit"
+                } else {
+                    "Give the standalone document one constant viewport policy"
+                };
+                let mut diagnostic = refusal(diagnostic::STATIC, why, fix);
+                diagnostic.range = provenance::range(map, site, app).ok();
+                diagnostic
+            },
+        );
     let mut digest = Sha256::new();
     digest.update(b"exact-static-web-v1\0");
     for (name, bytes) in &inputs {

@@ -75,6 +75,33 @@ pub(crate) fn digits_argument(
     )
 }
 
+/// The value of a number written as a literal, with its sign.
+pub(crate) fn number_literal(e: &Expr) -> Option<f64> {
+    match e {
+        Expr::Number(v, _) => Some(*v),
+        Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
+            Expr::Number(v, _) => Some(-v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A count written as a literal is a whole number. The runner truncates a computed one.
+pub(crate) fn whole_count(name: &str, i: usize, arg: &Expr) -> Result<(), TypeError> {
+    match number_literal(arg) {
+        Some(v) if v.fract() != 0.0 => err(
+            "type-argument",
+            format!(
+                "{} is a count, so it is a whole number; given `{v}`",
+                contract_syntax::idioms::argument(name, i)
+            ),
+            arg.span(),
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// `formatNumber`'s third argument, a currency's ISO 4217 code, is written
 /// with `"currency"` and only with it (@ref LLP 1116 D8): the code picks the
 /// symbol and the fraction digits, and no other style has one. A fraction

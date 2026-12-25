@@ -1,0 +1,30 @@
+use GlobalShortcut, globalShortcut from "local/global-shortcuts"
+
+component App:
+  state listening = true
+  state heard = 0
+  state turn = 0
+  resource show = globalShortcut(keys="Control+Shift+F9") when listening as shape GlobalShortcut else empty()
+  resource respelled = globalShortcut(keys=(turn % 2 == 0 ? "Control+Shift+F8" : "Shift+Mod+F8")) as shape GlobalShortcut
+  resource typed = globalShortcut(keys="Shift+A") as shape GlobalShortcut
+  resource unknown = globalShortcut(keys="Control++F7") as shape GlobalShortcut
+  resource plus = globalShortcut(keys="Control+Alt++") as shape GlobalShortcut
+  resource again = globalShortcut(keys="Alt+Control+Plus") as shape GlobalShortcut
+  task follow key=show.presses:
+    change(pressed)
+  action pressed:
+    if show.presses > 0:
+      heard = heard + 1
+      focus()
+  action toggle:
+    listening = !listening
+  action respell:
+    turn = turn + 1
+  view:
+    column padding=24 gap=12 align-items="start":
+      text (!listening ? "Off" : show.reason != "" ? `Choose other keys: ${show.reason}` : show.registered ? "Ready" : "Asked") testId="keys"
+      text `Heard ${heard}`
+      button (listening ? "Stop" : "Listen") press=toggle
+      button "Respell" press=respell
+      text (pending(respelled) ? "Asked" : `Respelled ${turn}, ${respelled.registered}`)
+      text `Refused ${typed.reason} ${unknown.reason} ${plus.reason}${again.reason}`

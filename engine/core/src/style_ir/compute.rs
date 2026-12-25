@@ -371,6 +371,14 @@ impl ComputedStyle {
         }
     }
 
+    #[inline]
+    pub fn order(&self) -> i32 {
+        match self.extension(StylePropId::ORDER) {
+            Some(StyleValue::Integer(bits)) if cfg!(exact_item_order) => bits as i32,
+            _ => 0,
+        }
+    }
+
     pub fn grid_columns(&self) -> Option<u32> {
         self.grid_tracks(StylePropId::GRID_COLUMNS)
     }

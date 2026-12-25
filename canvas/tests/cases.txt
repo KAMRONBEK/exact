@@ -562,6 +562,18 @@ fillStyle = "hsl(120 -20 30)"
 fillStyle = "hsl(120 50 -10)"
 ? fillStyle => #000000
 
+## Missing colour channels survive style readback
+fillStyle = "rgb(10 none 30 / none)"
+? fillStyle => color(srgb 0.0392157 none 0.117647 / none)
+strokeStyle = "rgba(none 50% 255)"
+? strokeStyle => #0080ff
+strokeStyle = "hsl(none 25% 50% / 0.5)"
+? strokeStyle => hsl(none 25% 50% / 0.5)
+fillStyle = "hwb(none 25% 0% / none)"
+? fillStyle => hwb(none 25% 0% / none)
+shadowColor = "rgb(255 0 0 / none)"
+? shadowColor => color(srgb 1 0 0 / none)
+
 ## fillStyle computes calc(), min(), max() and clamp()
 fillStyle = "rgb(calc(10 + 20) 0 0)"
 ? fillStyle => #1e0000

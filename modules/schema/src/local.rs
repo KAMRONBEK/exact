@@ -386,7 +386,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+        // Windows is the one host whose adapter reads them.
+        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
+        let keyed = keyed.find(|_| target != Target::Windows);
+        let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
                 st.name, target.as_str()

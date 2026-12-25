@@ -977,6 +977,45 @@ component App:";
 }
 
 #[test]
+fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |grants: &str| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"example.show","name":"Show"}},"packages":["local/global-shortcuts"],"grants":[{grants}]}}"#
+        );
+        fs::write(app.join("app.json"), manifest).unwrap();
+    };
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.show","name":"Show"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "global-shortcuts"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let page = include_str!("../../host/windows/app/tests/fixtures/shortcuts.contract");
+    fs::write(app.join("app.contract"), page).unwrap();
+    let check = |host: &str| {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
+    };
+    let (passed, said) = check("windows");
+    assert!(
+        !passed && said.contains("device.global-shortcuts"),
+        "{said}"
+    );
+    write(r#""device.global-shortcuts""#);
+    let (passed, said) = check("windows");
+    assert!(passed, "{said}");
+    let (passed, said) = check("macos");
+    assert!(
+        !passed && said.contains("cannot take stream arguments on macos"),
+        "{said}"
+    );
+}
+
+#[test]
 fn installed_audio_and_midi_check_on_each_playback_host() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();

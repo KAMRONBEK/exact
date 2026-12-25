@@ -60,6 +60,7 @@ others are called as functions.
 | `text.endsWith(suffix)` | Boolean, case-sensitive | `"photo.png".endsWith(".png")` is `true` |
 | `text.trim()` | String, JavaScript whitespace/line-terminator trimming | `"  milk ".trim()` is `"milk"` |
 | `text.slice(start, end?)` | String; JavaScript's `slice` over UTF-16 code units: fractions truncate, NaN is 0, a negative index counts from the end, an omitted `end` is the end; a cut surrogate half is U+FFFD | `"Tuesday".slice(0, 3)` is `"Tue"` |
+| `firstGraphemes(text, n)` | String; Exact's own, not the web's: the first `n` characters as people see them (Unicode's extended grapheme clusters), in the text's own spelling. `""` for `n` of 0 or less, the whole text when it has fewer. A computed `n` truncates; a literal one is a whole number | `firstGraphemes("👩‍💻A", 1)` is `"👩‍💻"` |
 | `xs.slice(start, end?)` | `T[]`; the items, the indices clamped as text's are | `[1, 2, 3, 4].slice(1)` is `[2, 3, 4]` |
 | `xs.concat(T[])` | `T[]`; both lists' items in order (`[...xs, x]` is `xs.concat([x])`) | `[1, 2].concat([3])` is `[1, 2, 3]` |
 | `xs.flat()` | `T[]`; a list of lists' items in order, one level, as the web's `flat()`. It takes no depth (`flat(2)` is refused): two levels are `xs.flat().flat()`, and the web's `flatMap` is `xs.map(x => …).flat()` when the callback returns a list (`xs.map(x => …)` when it returns one value) | `[[1], [2, 3]].flat()` is `[1, 2, 3]` |
@@ -147,6 +148,14 @@ as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
 `text.split("").length` still count UTF-16 code units. Contract accepts
 `Array.from` only with one string and an immediate `.length`. A local binding
 named `Array` takes precedence.
+
+`firstGraphemes(text, n)` cuts between characters as a reader sees them.
+`firstGraphemes(word, 1)` keeps `か` with a U+3099 after it, a flag, a joined
+emoji and a carriage return with its line feed whole, where `word.slice(0, 1)`
+takes one UTF-16 code unit. The compiler and the native hosts use Unicode 18's
+boundary rules and the web uses the browser's `Intl.Segmenter`. For a character
+or a joined emoji newer than the browser's Unicode version, the page can end
+the prefix at another place.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no

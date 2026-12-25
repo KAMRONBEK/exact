@@ -70,16 +70,3 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 }
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<false, EDITS, ROUTES, SELECT>
-{
-    pub fn publish_module_value(
-        &mut self,
-        _: &Capability,
-        _: u64,
-        _: exact_plan::Value,
-    ) -> Verdict {
-        Verdict::AppRefused
-    }
-}

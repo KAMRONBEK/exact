@@ -512,6 +512,10 @@ fn delivery_records_the_host_features_a_plan_selects() {
     let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
     assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
 
+    // An installed app without the code would read the reordered items by frame.
+    let ordered = view("column:\n      text \"Hello\" order=-1");
+    assert!(has(&ordered, "item_order") && !has(&text, "item_order"));
+
     // A pan handler needs the engine's presentation table, which pointer input alone lacks.
     let pointer = |event: &str, arguments: &str| {
         let source = format!(

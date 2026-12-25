@@ -263,6 +263,9 @@ pub(super) fn infer_call(
         if f == Stdlib::FormatNumber {
             literals::currency_code(args, span)?;
         }
+        if f == Stdlib::FirstGraphemes {
+            literals::whole_count(name, 1, &args[1])?;
+        }
         Ok(match (f, first_ty) {
             // `first(list<T>)` is `option<T>` (LLP 1054.000 C4).
             (Stdlib::First, Some(Ty::List(item) | Ty::BoundedList(item, _))) => Ty::Option(item),

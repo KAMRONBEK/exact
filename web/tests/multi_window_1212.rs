@@ -744,7 +744,7 @@ component NotFound
     let start = script
         .find("const routeSplitMedia=")
         .expect("routeSplitMedia in emitted script");
-    let marker = "routeFoldMedia.addEventListener('change',routeSplitDeclCommit);";
+    let marker = "routeFoldMedia.addEventListener('change',routeSplitChanged);";
     let end = script
         .find(marker)
         .expect("routeFoldMedia listener in emitted script")

@@ -101,6 +101,13 @@ fn transform_list_parse_css_and_case_folding_parity() {
         TransformList::parse("rotate(1e2gRaD)").unwrap().0,
         [TransformFn::Rotate(90.0, 0.0, 0.0)]
     );
+    for bad in ["scale(1,)", "scale(1,,1)", "scale(,1)", "scale(1, ,2)"] {
+        assert!(TransformList::parse(bad).is_none(), "{bad}");
+    }
+    assert_eq!(
+        TransformList::parse("scale(1, 2)").unwrap().0,
+        [TransformFn::Scale(1., 2.)]
+    );
     assert!(TransformList::parse("translate(2πx)").is_none());
     assert_eq!(TransformList::parse("NONE").unwrap().css(), "none");
     assert!(TransformList::parse("matrix(1, 2, 3, 4, 5, 6, 7)").is_none());

@@ -10,6 +10,7 @@ mod alert_parts;
 mod anatomy;
 mod anatomy_slot;
 mod ancestor_row_state;
+mod app_json;
 mod aria;
 mod asset_paths;
 mod assignment_diagnostics;

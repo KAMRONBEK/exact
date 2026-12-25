@@ -1,7 +1,8 @@
 // A small app that lists a route in `web_routes.separate` (LLP 1177.022.000). The home page
-// holds none of the listed view. Following the link fetches it once and keeps the counter,
-// a press while it loads still counts, and a failed fetch opens the route as a document. Each
-// document runs under the policy its build records.
+// holds none of the listed view. The listed page is a top-level page, so it opens above the home
+// page. Following the link fetches it once and keeps the counter, a press while it loads still
+// counts, and a failed fetch opens the route as a document. Each document runs under the policy its
+// build records.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -11,18 +12,21 @@ import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
 const rows = name => Array.from({length: 14}, (_, i) => `        text "${name} paragraph ${i}"`).join('\n');
 const source = `routes nav:
-  home "/" render=build:
-    admin "/admin" render=build
+  home "/" render=build
+  admin "/admin" render=build
 component App:
   state n = 0
   action inc:
     n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
   view:
-    column:
+    column navigationKey="main" navigate=follow:
       link href=path("admin") testId="open":
         text "Admin"
       button press=inc testId="count":
         text \`count \${n}\`
+      text \`\${depth(nav)} of \${nav.tabs.length}\` testId="depth"
       if top(nav).name == "home":
 ${rows('HOME-VIEW')}
       if top(nav).name == "admin":
@@ -73,7 +77,8 @@ export function listedRouteTests(engines, work, publish) {
       }
     };
     const state = page => page.evaluate(() => [location.pathname, window.sameDocument === true,
-      document.querySelector('[data-testid=count]').textContent]);
+      document.querySelector('[data-testid=count]').textContent,
+      document.querySelector('[data-testid=depth]').textContent]);
 
     test(`${engine} a listed route is fetched once, and a press while it loads counts`, async () => {
       await visit(async (page, origin) => {
@@ -92,13 +97,14 @@ export function listedRouteTests(engines, work, publish) {
         await page.getByTestId('count').click();
         held.resolve();
         await page.getByTestId('admin').waitFor();
-        assert.deepEqual(await state(page), ['/admin', true, 'count 2']);
+        assert.deepEqual(await state(page), ['/admin', true, 'count 2', '2 of 1']);
         await page.goBack();
         await page.waitForURL(origin);
+        assert.deepEqual(await state(page), ['/', true, 'count 2', '1 of 1']);
         await page.getByTestId('open').click();
         await page.getByTestId('admin').waitFor();
         assert.equal(views.length, 1, views.join(' '));
-        assert.deepEqual(await state(page), ['/admin', true, 'count 2']);
+        assert.deepEqual(await state(page), ['/admin', true, 'count 2', '2 of 1']);
       });
     }, 60000);
 
@@ -111,7 +117,7 @@ export function listedRouteTests(engines, work, publish) {
         await page.getByTestId('open').click();
         await page.waitForFunction(() => location.pathname === '/admin' && window.sameDocument === undefined);
         await page.getByTestId('admin').waitFor();
-        assert.deepEqual(await state(page), ['/admin', false, 'count 0']);
+        assert.deepEqual(await state(page), ['/admin', false, 'count 0', '2 of 1']);
       });
     }, 60000);
   }

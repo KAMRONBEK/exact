@@ -602,13 +602,13 @@ fn seeded_viewport_metadata_refuses_conflicting_values() {
     let plan = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&plan);
     assert_eq!(
-        props::viewport_meta(&plan, false).unwrap(),
+        props::viewport_meta(&plan, false, None).unwrap(),
         ",viewport-fit=cover"
     );
     let plan =
         contract::compile(&format!("{source}      view viewport-fit=\"contain\"\n")).unwrap();
     let plan = crate::plan::Plan::new(&plan);
-    assert!(props::viewport_meta(&plan, false)
+    assert!(props::viewport_meta(&plan, false, None)
         .unwrap_err()
         .1
         .contains("conflicts"));

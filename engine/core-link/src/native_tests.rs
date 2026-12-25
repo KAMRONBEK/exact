@@ -958,21 +958,26 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 }
 
 #[test]
-fn only_a_row_template_or_a_replaceable_plan_selects_the_row_reader() {
-    use exact_plan::code_links::GRID_ROWS;
-    for axis in ["rows", "columns"] {
+fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
+    use exact_plan::code_links::{GRID_ROWS, ITEM_ORDER};
+    for (attrs, declared) in [
+        (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
+        (r#"grid-template-columns="1fr max-content""#, None),
+        ("order=-1", Some(ITEM_ORDER)),
+    ] {
         let plan = contract::compile(&format!(
-            r#"component App:
-  view:
-    view display="grid" grid-template-{axis}="minmax(0, 1fr) max-content"
-"#
+            "component App:\n  view:\n    view display=\"grid\" {attrs}\n"
         ))
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            assert_eq!(links.contains(GRID_ROWS), axis == "rows");
+            for marker in [GRID_ROWS, ITEM_ORDER] {
+                assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
+            }
             enable_plan_updates(&mut links);
-            assert_eq!(links.matches(GRID_ROWS).count(), 1);
+            for marker in [GRID_ROWS, ITEM_ORDER] {
+                assert_eq!(links.matches(marker).count(), 1, "{attrs}");
+            }
         }
     }
 }

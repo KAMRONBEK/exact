@@ -1085,3 +1085,18 @@ fn a_geometry_attribute_is_a_css_number() {
     compile("5.5").unwrap();
     assert!(compile("5.").is_err());
 }
+
+#[test]
+fn z_index_templates_must_allow_an_integer_or_auto() {
+    let compile = |value: &str| {
+        let src = format!("component App:\n  state a = 1\n  view:\n    view z-index=`{value}`\n");
+        lower_all_with_design(&src, None)
+    };
+    for bad in ["${a}.5", "0.${a}", "${a}px"] {
+        let errors = compile(bad).err().expect(bad);
+        assert_eq!(errors[0].span.line, 4);
+        assert!(errors[0].message.contains("z-index"));
+        assert!(errors[0].message.contains("integer"));
+    }
+    compile("-${a}").unwrap();
+}

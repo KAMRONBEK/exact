@@ -8,3 +8,5 @@ module:
   async read(label: string) -> Reading
   async hold() -> bool
   read unit(count: number) -> string
+  stream turns(step: number): Reading latest-value
+  stream beats(last: number): number lossless(2)

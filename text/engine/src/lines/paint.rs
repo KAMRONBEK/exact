@@ -885,6 +885,21 @@ impl PaintJob {
         self.cursor += 1;
     }
 
+    fn aligned_origin(&self, p: PreparedRef<'_>, base: u8, spare: f64) -> f64 {
+        // Measurement includes the indent for tab stops. The available width
+        // already reserves it on the right of a right-to-left line.
+        let left =
+            self.origin - super::line_indent(p.settings.indent, base == 1 && self.start == 0);
+        left + match p.styles[0].text_align {
+            TextAlign::Center => spare / 2.,
+            TextAlign::Right => spare,
+            TextAlign::End if base == 0 => spare,
+            TextAlign::Start if base == 1 => spare,
+            TextAlign::Justify if base == 1 && self.share == 0. => spare,
+            _ => 0.,
+        }
+    }
+
     fn start_visual(&mut self, p: PreparedRef<'_>) {
         let base = p.base_at(self.start);
         let keep_spaces = self.text_ends.is_some_and(|(first, i)| {
@@ -959,15 +974,7 @@ impl PaintJob {
         {
             self.share = spare / self.spaces as f64;
         }
-        self.aligned = self.origin
-            + match align {
-                TextAlign::Center => spare / 2.,
-                TextAlign::Right => spare,
-                TextAlign::End if base == 0 => spare,
-                TextAlign::Start if base == 1 => spare,
-                TextAlign::Justify if base == 1 && self.share == 0. => spare,
-                _ => 0.,
-            };
+        self.aligned = self.aligned_origin(p, base, spare);
         self.x = if base == 1 {
             self.aligned - (hanging - retained)
         } else {

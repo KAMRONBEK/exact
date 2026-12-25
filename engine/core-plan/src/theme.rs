@@ -252,6 +252,9 @@ pub fn fixed_value(p: &Plan, id: StyleId, name: &str) -> Option<Value> {
 // Product admission excludes sliced tokens. Development mounts their default
 // number, so the paint parser and the choice index need that same value.
 pub(crate) fn paint_token<'p>(p: &'p Plan, id: u16, name: &str) -> Option<(u8, &'p str)> {
+    if id == StyleId::ColorScheme as u16 {
+        return None;
+    }
     let row = entry(p, name)?;
     read_token(p, row, row.kind == 2 && takes_number(id))
 }
@@ -281,6 +284,7 @@ fn resolve<const FULL: bool>(p: &Plan, order: &[u32], field: Field, v: &Value) -
         Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => return None,
         Field::Style(id, _) => matches!(id, StylePropId::OPACITY | StylePropId::FLEX_GROW),
         Field::Border { .. } => false,
+        Field::HostStyle(id) if id == StyleId::ColorScheme as u16 => return None,
         Field::HostStyle(id) => takes_number(id),
         _ => return None,
     };

@@ -405,6 +405,15 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
     let audio = compile(r#"audio "clip.mp3" metadata=MediaMetadata(title="Story", artist="Reader", album="", artwork="")"#).unwrap();
     check_playback(&check(&audio, &manifest, true), true, false);
     check_playback(&check(&audio, &mix, true), true, true);
+    let cover = compile(r#"audio "clip.mp3" metadata=MediaMetadata(title="Story", artist="Reader", album="", artwork="assets/a.png")"#).unwrap();
+    for (plan, json, loads) in [
+        (&audio, &manifest, false),
+        (&cover, &manifest, true),
+        (&cover, &mix, false),
+    ] {
+        let swift = check(plan, json, true).config.playback.swift();
+        assert_eq!(swift.contains("import ImageIO"), loads);
+    }
     let both = compile(&format!(
         "audio \"clip.mp3\"\n      video \"clip.mp4\" {policy}=\"pauses\""
     ))

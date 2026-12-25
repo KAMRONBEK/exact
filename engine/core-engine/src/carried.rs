@@ -197,7 +197,12 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
     if src.contains('\0') || column_text(set, PropId::MediaTitle).is_none() {
         return Ok(0);
     }
-    for id in [PropId::MediaTitle, PropId::MediaArtist, PropId::MediaAlbum] {
+    for id in [
+        PropId::MediaTitle,
+        PropId::MediaArtist,
+        PropId::MediaAlbum,
+        PropId::MediaArtwork,
+    ] {
         src.push('\0');
         if let Some(text) = column_text(set, id) {
             src.push_str(&text.try_string()?.replace('\0', "�"));

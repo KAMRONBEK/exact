@@ -4,7 +4,11 @@ use exact_plan::Plan;
 use exact_windows::{place::Place, tree::Watch, Display, Input};
 use exact_windows_api::{admit, describe, encode, App, Art};
 use exact_windows_app::{check, saved::Folder, Notify, Standard};
-use std::{path::Path, sync::mpsc, time::Duration};
+use std::{
+    path::Path,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 /// The window that every test opens, in layout pixels.
 pub const SIZE: (u32, u32) = (400, 400);
@@ -135,7 +139,7 @@ pub fn middle(display: &Display<Standard>, name: &str) -> (i32, i32) {
 pub struct Page {
     pub display: Display<Standard>,
     watch: Watch,
-    woken: mpsc::Receiver<()>,
+    pub woken: mpsc::Receiver<()>,
 }
 
 impl Page {
@@ -155,6 +159,7 @@ impl Page {
 
     /// Wait for a function's answer to reach the page.
     pub fn says(&mut self, text: &str) {
+        let start = Instant::now();
         loop {
             send(&mut self.display, Input::Tick);
             show(&mut self.display);
@@ -162,8 +167,10 @@ impl Page {
             if tree.items.iter().any(|e| e.name.contains(text)) {
                 return;
             }
-            let answer = self.woken.recv_timeout(Duration::from_secs(20));
-            answer.unwrap_or_else(|_| panic!("no {text:?} in {:?}", tree.items));
+            let limit = Duration::from_secs(20);
+            let answer = self.woken.recv_timeout(limit);
+            let late = answer.is_err() || start.elapsed() > limit;
+            assert!(!late, "no {text:?} in {:?}", tree.items);
         }
     }
 }

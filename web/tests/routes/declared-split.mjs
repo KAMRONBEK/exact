@@ -240,7 +240,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await resizeAndPaint(page, 900);
       assert.ok(await reading.evaluate(node => !!node.closest('[inert]')));
       assert.equal(await reading.textContent(), 'true', 'the covered primary keeps its last text');
-      await press(page, button === 'Two' ? 'One' : 'Back');
+      await (button === 'Open' ? page.goBack() : press(page, button === 'Two' ? 'One' : 'Back'));
       await frames(page);
       assert.equal(await reading.textContent(), 'false', 'the primary catches up when shown');
     }

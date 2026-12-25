@@ -1,6 +1,6 @@
 //! What the program of an app with native modules links (LLP 1271.008).
 use crate::{App, Plan, Standard};
-pub use exact_windows::modules::{Context, Fields, Json, Package, Service};
+pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
 use exact_windows::modules::{Services, SessionGrants, Target};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;

@@ -857,6 +857,10 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
             let button: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
             button.Invoke()
         };
+        press("Beat")?;
+        window.shows("9 of 9, heard 123456789");
+        press("Spin")?;
+        window.shows("Turning");
         press("Hold")?;
         window.close()?;
 
@@ -900,7 +904,86 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     std::fs::write(&provider, reads).unwrap();
     let (built, said) = build();
     assert!(!built && said.contains("self-contained"), "{said}");
-    Ok(())
+
+    // The ready-made module.
+    std::fs::write(&provider, source).unwrap();
+    let arguments = ["module", "install", "global-shortcuts"];
+    let mut install = std::process::Command::new(&cli);
+    assert!(install
+        .args(arguments)
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
+    let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["grants"] = serde_json::json!(["device.global-shortcuts"]);
+    manifest["host"]["windows"]["window"]["keepRunning"] = true.into();
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let page = include_str!("fixtures/shortcuts.contract");
+    std::fs::write(root.join("app.contract"), page).unwrap();
+    let (built, said) = build();
+    assert!(built, "{said}");
+    operated(&program, &id, shortcut)
+}
+
+/// Windows sends a registered chord to the thread that asked for it. The keyboard belongs to the
+/// person's own desktop, so the test sends the message to each thread of the program.
+#[cfg(feature = "modules")]
+unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
+    use exact_windows_app::modules::windows_sys::Win32::{
+        System::Diagnostics::ToolHelp::*, UI::Input::KeyboardAndMouse::*,
+        UI::WindowsAndMessaging::PostThreadMessageW,
+    };
+    use std::ptr::null_mut;
+    let window = Window::open(desktop, program)?;
+    let process = GetProcessId(*window.process.0);
+    let press = || {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        let mut thread = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..std::mem::zeroed()
+        };
+        let mut more = Thread32First(list, &mut thread);
+        while more != 0 {
+            if thread.th32OwnerProcessID == process {
+                PostThreadMessageW(thread.th32ThreadID, WM_HOTKEY, 1, 0);
+            }
+            more = Thread32Next(list, &mut thread);
+        }
+        CloseHandle(HANDLE(list)).unwrap();
+    };
+    let take = || RegisterHotKey(null_mut(), 2, MOD_CONTROL | MOD_SHIFT, VK_F9.into()) != 0;
+    window.shows("Ready");
+    window.shows("Heard 0");
+    // One of two spellings of the same keys gets them.
+    window.shows("Refused unsupported unsupported taken");
+    assert!(!take(), "the app holds its keys");
+    press();
+    window.shows("Heard 1");
+    // The window comes back when the keys are pressed.
+    PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+    window.wait_visible(false);
+    press();
+    window.wait_visible(true);
+    window.shows("Heard 2");
+
+    window.press("Stop")?;
+    window.shows("Off");
+    until("the free keys", || take().then_some(()));
+    window.press("Listen")?;
+    window.shows("Choose other keys: taken");
+    assert_ne!(UnregisterHotKey(null_mut(), 2), 0);
+    window.press("Stop")?;
+    window.press("Listen")?;
+    window.shows("Ready");
+    press();
+    window.shows("Heard 3");
+    // An action closes one shortcut and opens the next with the same keys.
+    window.press("Respell")?;
+    window.shows("Respelled 1, true");
+    TerminateProcess(*window.process.0, 0)?;
+    ended(&window.process)
 }
 
 #[cfg(feature = "modules")]

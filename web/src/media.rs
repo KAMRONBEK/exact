@@ -18,13 +18,26 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    /// A player names what the system's controls show.
+    metadata: bool,
+    /// A player can go on in a hidden page.
+    background: bool,
+    /// `audio_session` lets every `audio` go on in one.
+    sounds: bool,
 }
 
 impl Media {
-    pub(crate) fn init(plan: &mut Plan, census: &mut Census) {
+    pub(crate) fn init(manifest: &serde_json::Value, plan: &mut Plan, census: &mut Census) {
+        let session = manifest["audio_session"].as_str();
+        let playback = matches!(session, Some("playback" | "playback-mix"));
         let mut media = Self::default();
         for (site, node) in plan.view_nodes() {
             media.enabled |= node.node_type == NodeType::Video as u8;
+            media.metadata |= props::has_prop(plan, site, PropId::MediaTitle);
+            media.sounds |=
+                playback && props::direct(plan, site, PropId::SemanticTag) == Some("audio");
+            media.background |= media.sounds
+                || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
                 if matches!(
                     event,
@@ -108,6 +121,7 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
         return Ok(String::new());
     }
     let mut entries = Vec::new();
+    let mut metadata = Vec::new();
     for b in crate::plan::bindings(plan, node) {
         if b.kind != BindingKind::Prop {
             continue;
@@ -126,15 +140,33 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
             PropId::PlaybackVisibilityThreshold => "playbackVisibilityThreshold",
             PropId::Disablepictureinpicture => "disablepictureinpicture",
             PropId::AllowsPictureInPicturePlayback => "allowsPictureInPicturePlayback",
+            PropId::AudiovisualBackgroundPlaybackPolicy => "policy",
+            PropId::MediaTitle => "title",
+            PropId::MediaArtist => "artist",
+            PropId::MediaAlbum => "album",
+            PropId::MediaArtwork => "artwork",
             _ => continue,
         };
-        let value = lower(plan, b.expr, scope)?;
-        let expr = if prop == PropId::Src {
-            props::Printer::Media.live_text(plan, &value, crate::projection::nodes::HTML)?
-        } else {
-            value
+        let mut expr = lower(plan, b.expr, scope)?;
+        let address = match prop {
+            PropId::Src => Some(props::Printer::Media),
+            PropId::MediaArtwork => Some(props::Printer::Image),
+            _ => None,
         };
-        entries.push(format!("{key}:{expr}"));
+        if let Some(address) = address {
+            expr = address.live_text(plan, &expr, crate::projection::nodes::HTML)?;
+        }
+        let list = match prop {
+            PropId::MediaTitle
+            | PropId::MediaArtist
+            | PropId::MediaAlbum
+            | PropId::MediaArtwork => &mut metadata,
+            _ => &mut entries,
+        };
+        list.push(format!("{key}:{expr}"));
+    }
+    if !metadata.is_empty() {
+        entries.push(format!("metadata:{{{}}}", metadata.join(",")));
     }
     Ok(format!(",media:{{{}}}", entries.join(",")))
 }
@@ -427,6 +459,11 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
+    let media = &plan.facts.media;
+    let sounds = pick(media.sounds, "el.localName==='audio'||");
+    let source = crate::routes::select_template(&source, "media.session", media.metadata);
+    let source = crate::routes::select_template(&source, "media.background", media.background)
+        .replace("/*media.sounds*/", sounds);
     crate::events::compact_script(&source)
 }
 
@@ -535,6 +572,8 @@ mod tests {
         assert!(html.contains("<video"), "{html}");
         assert!(!html.contains("requestPictureInPicture"));
         assert!(!html.contains("pictureInPictureElement"));
+        assert!(!html.contains("mediaSession"));
+        assert!(!html.contains("mediaContinues"));
         assert!(html.contains("mediaSync("), "{html}");
         assert!(html.contains("mediaDestroyAll()"), "{html}");
         assert!(html.contains("mediaUnmount("), "{html}");

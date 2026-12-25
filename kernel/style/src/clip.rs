@@ -116,7 +116,7 @@ impl ClipPath {
     pub fn css(&self) -> String {
         let (rule, commands) = match &self.0 {
             Clip::None => return "none".into(),
-            Clip::Url(id) => return format!("url(#{id})"),
+            Clip::Url(id) => return crate::svg::url_text(id, crate::gradient::ColorText::Wire),
             Clip::Shape(shape) => return shape.css(),
             Clip::Path(rule, commands) => (rule, commands),
         };
@@ -159,6 +159,8 @@ mod tests {
             "polygon(evenodd, 0 0, 100% 0, 0 100%)",
             "path('M 0 0 C 1 2 3 4 5 6 Z')",
             "url(#crop)",
+            "url('#edge(ink)')",
+            "url('#a)b')",
             "none",
         ] {
             let clip = ClipPath::parse(css).unwrap();

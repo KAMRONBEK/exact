@@ -222,7 +222,7 @@ fn seeded_presentations_require_a_press_and_reserve_until_dismissal() {
     drop(driver.services);
     assert!(!gone.live());
     gone.finish(Ok("unowned".into()));
-    assert!(driver.mail.take().is_empty());
+    assert!(driver.mail.take(true).is_empty());
     assert!(driver.entered.try_recv().is_err());
 }
 
@@ -389,7 +389,7 @@ impl Driver {
     fn reply(&self, id: u64) -> Result<Value, String> {
         self.ready.recv_timeout(LIMIT).unwrap();
         let [Mail::Called(key, reply)]: [Mail; 1] =
-            self.mail.take().try_into().ok().expect("one reply")
+            self.mail.take(true).try_into().ok().expect("one reply")
         else {
             panic!("expected module reply")
         };

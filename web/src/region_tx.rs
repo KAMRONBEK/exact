@@ -165,12 +165,10 @@ fn holds_mark(plan: &Plan) -> bool {
         .any(|s| marks.iter().any(|mark| s.contains(mark)))
 }
 
-/// Whether the split's weight is all that keeps an unsplit app off it. An app with a route that has
-/// neither a parent nor `tab` gets no waiver: how the split opens such a route is tried only in
-/// apps above the weight. Neither does an app whose visit the split cannot see.
+/// Whether the split's weight is all that keeps an unsplit app off it. An app whose visit the split
+/// cannot see gets no waiver.
 pub(crate) fn only_weight(plan: &Plan) -> bool {
-    !(holds_mark(plan) || routes::loose_root(plan) || relays_move(plan))
-        && blockers(plan) == [WEIGHT]
+    !(holds_mark(plan) || relays_move(plan)) && blockers(plan) == [WEIGHT]
 }
 
 /// Every rule of the plan's own that keeps it off this splitter. The weight is measured only

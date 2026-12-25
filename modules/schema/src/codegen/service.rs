@@ -20,8 +20,10 @@ pub(super) fn operations(
     host: &str,
     deep: bool,
     operations: &[&OperationDecl],
+    streams: &[StreamDecl],
     out: &mut String,
 ) -> Result<(), String> {
+    let streams: BTreeSet<_> = streams.iter().map(|stream| &stream.name).collect();
     if operations.is_empty() {
         out.push_str("#[derive(Default)] pub(super) struct Provider;\n");
     } else {
@@ -29,19 +31,26 @@ pub(super) fn operations(
     }
     out.push_str("pub trait Operations: Send {\n");
     for op in operations {
+        let (name, args) = (snake_ident(&op.name), rust_args(&op.name));
+        let value = result(host, deep, op)?;
+        let (sender, reply) = match streams.contains(&op.name) {
+            true => (format!(", sender: Sender<{value}>"), "()"),
+            false => (String::new(), &*value),
+        };
         writeln!(
             out,
-            "fn {}(&mut self, context: &Context, args: {}) -> Result<{}, String>;",
-            snake_ident(&op.name),
-            rust_args(&op.name),
-            result(host, deep, op)?
+            "fn {name}(&mut self, context: &Context, args: {args}{sender}) -> Result<{reply}, String>;"
         )
         .unwrap();
     }
     out.push_str("}\nimpl Service for Provider {\nfn invoke(&mut self, context:&Context, method:&str, fields:&Fields) -> Result<Json,String> {\nmatch method {\n");
     for op in operations {
         arguments(host, out, op)?;
-        writeln!(out,"}}; args.validate()?; let result = Operations::{}(self,context,args)?; Ok(Json::from(result)) }}",snake_ident(&op.name)).unwrap();
+        let sender = match streams.contains(&op.name) {
+            true => ",context.sender()?",
+            false => "",
+        };
+        writeln!(out,"}}; args.validate()?; let result = Operations::{}(self,context,args{sender})?; Ok(Json::from(result)) }}",snake_ident(&op.name)).unwrap();
     }
     out.push_str("_=>Err(\"unknown module method\".into()),\n}\n}\n}\n");
     Ok(())
