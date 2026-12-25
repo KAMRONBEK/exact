@@ -741,6 +741,7 @@ grow = [
   [138, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
   [3, "A web build prints the size of its largest page, as it is and compressed."],
+  [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
@@ -5069,6 +5070,7 @@ grow = [
   [1, "An app with a `timeout` on a source links the code that keeps it."],
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
   [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
+  [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
@@ -5157,6 +5159,7 @@ grow = [
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
