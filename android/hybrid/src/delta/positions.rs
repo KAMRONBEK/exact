@@ -6,7 +6,7 @@
 //! Per-node geometry signatures (`Session::sent_geom`) are populated lazily on the first
 //! position-only candidate revision so static apps allocate nothing per node (`P9`).
 
-use super::{push_f32, push_u32, wire_role, MASK_GEOM};
+use super::{push_f32, push_u32, sent_state, wire_role, MASK_GEOM};
 use crate::{
     Session, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED, FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID,
     FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF, FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED,
@@ -182,7 +182,7 @@ impl Session {
                 || next.flags & flag::SCROLLS != 0
                 || next.width.to_bits() != prev.width.to_bits()
                 || next.height.to_bits() != prev.height.to_bits()
-                || self.sent_nodes.get(&next.node) != Some(&next.generation)
+                || self.sent_nodes.get(&next.node) != Some(&sent_state(next))
             {
                 return false;
             }
@@ -289,7 +289,7 @@ impl Session {
                 return false;
             };
             let n = &item.node;
-            if n.flags & flag::SCROLLS != 0 || self.sent_nodes.get(&id) != Some(&n.generation) {
+            if n.flags & flag::SCROLLS != 0 || self.sent_nodes.get(&id) != Some(&sent_state(n)) {
                 return false;
             }
         }
@@ -335,7 +335,7 @@ impl Session {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
             };
-            if self.sent_nodes.get(&id) != Some(&item.node.generation) {
+            if self.sent_nodes.get(&id) != Some(&sent_state(&item.node)) {
                 continue;
             }
             let n = &item.node;

@@ -367,8 +367,9 @@ pub fn suppress_focus_ring<const SELECT: u32>(p: &Plan, node: &NodesRow) -> bool
         && !(node.node_type == NodeType::Text as u8 && passive(p, node))
 }
 
-fn grid_binding(b: &BindingsRow) -> bool {
+pub fn grid_binding(b: &BindingsRow) -> bool {
     b.is_style(StyleId::GridTemplateColumns)
+        || (cfg!(exact_grid_rows) && b.is_style(StyleId::GridTemplateRows))
 }
 
 /// Whether a grid or list binding can read the frame that owns its guard.
@@ -430,15 +431,15 @@ pub fn grid_template_id<const CHOICES: bool>(p: &Plan, b: &BindingsRow, word: &s
     grid_templates::<CHOICES>(p, b).find_map(|(id, s)| (s == word).then_some(id))
 }
 
-/// The fewest columns need the most rows. Every alternative must be linked.
-pub fn grid_column_count<const CHOICES: bool>(
+/// The fewest tracks a binding can choose. Every alternative must be linked.
+pub fn grid_track_count<const CHOICES: bool>(
     p: &Plan,
     b: &BindingsRow,
-    columns: fn(&str) -> Option<usize>,
+    tracks: fn(&str) -> Option<usize>,
 ) -> Option<usize> {
     let mut templates = grid_templates::<CHOICES>(p, b);
-    let first = columns(templates.next()?.1)?;
-    templates.try_fold(first, |count, (_, word)| Some(count.min(columns(word)?)))
+    let first = tracks(templates.next()?.1)?;
+    templates.try_fold(first, |count, (_, word)| Some(count.min(tracks(word)?)))
 }
 
 pub(super) fn centered_caption<'a>(
@@ -534,8 +535,9 @@ pub(super) fn solver_gaps(
         |node| {
             let grid = styles?.grid?;
             let n = plan.node(NodesId(node as u32));
-            let binding = node_bindings(plan, &n).filter(grid_binding).last()?;
-            (grid.columns)(plan, &binding)
+            let columns = |b: &BindingsRow| b.is_style(StyleId::GridTemplateColumns);
+            let binding = node_bindings(plan, &n).filter(columns).last()?;
+            (grid.tracks)(plan, &binding)
         },
         positions,
         gap,

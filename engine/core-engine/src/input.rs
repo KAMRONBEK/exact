@@ -1119,6 +1119,8 @@ where
                 return Verdict::Dropped;
             }
         }
+        #[cfg(not(exact_core_no_std))]
+        self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {

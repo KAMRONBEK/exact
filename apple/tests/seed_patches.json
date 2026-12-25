@@ -1887,8 +1887,8 @@
         "css-pointer-auto"
       ],
       "infrastructure": false,
-      "find": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = CGFloat(r?.opacity ?? 1)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      if !nativeSearchField(view) && !(gated && r == nil) {\n        let interactive = r?.interactive != 0\n        #if HOVER\n",
-      "replace": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = seeded(\"css-alpha\") ? CGFloat(1) : CGFloat(r?.opacity ?? 1)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      let (cssPtr, cssAuto) = (seeded(\"css-pointer\"), seeded(\"css-pointer-auto\"))\n      if !nativeSearchField(view) && !(gated && r == nil && !cssPtr && !cssAuto) {\n        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0)\n        #if HOVER\n"
+      "find": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = drawnAlpha(n, r)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      if !nativeSearchField(view) && !(gated && r == nil) {\n        let interactive = r?.interactive != 0\n        #if HOVER\n",
+      "replace": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = seeded(\"css-alpha\") ? CGFloat(1) : drawnAlpha(n, r)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      let (cssPtr, cssAuto) = (seeded(\"css-pointer\"), seeded(\"css-pointer-auto\"))\n      if !nativeSearchField(view) && !(gated && r == nil && !cssPtr && !cssAuto) {\n        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0)\n        #if HOVER\n"
     },
     {
       "file": "Button.swift",

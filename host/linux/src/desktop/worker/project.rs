@@ -154,6 +154,7 @@ pub(super) fn project<const MOTION: bool>(
             .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         if matches!(kind, Kind::Button | Kind::Pressable) {
             meta.retain_focus = companion.retains_focus(scene, node);
+            meta.opacity = item.node.drawn_opacity(meta.opacity, meta.disabled_styled);
         }
         let mut name = scene.name(node).unwrap_or_default();
         let role = if meta.href.is_some() {

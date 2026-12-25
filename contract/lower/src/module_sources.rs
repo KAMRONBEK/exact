@@ -117,6 +117,9 @@ impl Lowerer<'_> {
                 if f.live.is_some() {
                     self.b.live(id);
                 }
+                if let Some(ms) = f.timeout {
+                    self.b.timeout(id, ms);
+                }
                 self.b.fetch(
                     id,
                     &f.method,

@@ -15,7 +15,8 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let nodeId: UInt32
     let enabled: Bool
     let leading: Bool
-    var searchFlags: UInt32 = 0
+    var flags: UInt32 = 0
+    var searchFlags: UInt32 { flags & ~macHeaderDefaultFlag }
     var scopeContents: String?
   }
 
@@ -130,7 +131,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let icon = spec.symbolName.flatMap {
       macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
     }
-    if let icon, spec.searchFlags == 0, !MacShare.anchorsItems {
+    if let icon, spec.flags == 0, !MacShare.anchorsItems {
       item.image = icon
     } else {
       let btn = NSButton(title: spec.title, target: self, action: #selector(handleItem(_:)))

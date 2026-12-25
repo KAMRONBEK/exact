@@ -63,6 +63,8 @@ struct Table {
     #[serde(default)]
     live_extension: bool,
     #[serde(default)]
+    timeout_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
     #[serde(default)]
     default_extension: bool,
@@ -344,6 +346,7 @@ fn validate(schema: &Schema) {
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
                 + usize::from(t.live_extension)
+                + usize::from(t.timeout_extension)
                 + usize::from(t.timer_extension)
                 + usize::from(t.default_extension)
                 + usize::from(t.function_extension),
@@ -522,6 +525,7 @@ fn main() {
         functions,
         live,
         zones,
+        timeouts,
         ..
     } = product::selected(".");
     if flat {
@@ -557,6 +561,9 @@ fn main() {
     }
     if !live {
         schema.tables.retain(|t| !t.live_extension);
+    }
+    if !timeouts {
+        schema.tables.retain(|t| !t.timeout_extension);
     }
     // Leave the row type available to shared callers even in a product with no reader.
     let unlinked = if field_defaults {

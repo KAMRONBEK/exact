@@ -637,7 +637,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             _ => {}
                         }
                     }
-                } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
+                } else if rule
+                    .style()
+                    .is_some_and(|p| p == P::DISPLAY || p.grid_template())
                     || crate::presentation::rotates(&b)
                     || b.is_style(crate::vocab::StyleId::Filter)
                 {

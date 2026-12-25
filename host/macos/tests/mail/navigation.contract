@@ -148,8 +148,10 @@ component App:
               else:
                 button "Cancel" id="cancel" commandfor="discard" command="show-modal" testId="cancel-edit"
               h1 "Compose"
-              button press=previous testId="save":
-                text "Save"
+              if draft == "":
+                button "Save" press=previous testId="save" disabled=true -exact-return-presses="default"
+              else:
+                button "Save" press=previous testId="save" -exact-return-presses="default"
             column testId="local-top" position="absolute" top=0 left=0 width=4 height="var(--exact-safe-area-inset-top, 0px)" pointer-events="none"
             column testId="window-top" position="absolute" top=0 left=5 width=4 height="env(safe-area-inset-top)" pointer-events="none"
             link href="/compose/proof" testId="open-proof":
@@ -164,6 +166,8 @@ component App:
             button press=edge("P") pan=slide pancancel=cancelSlide pointerdown=contact pointermove=edge("M") pointerup=edge("U") position="absolute" left=220 top=168 width=160 height=40 testId="picker-row":
               text "Select landmark"
             text edges testId="sheet-edges" position="absolute" left=220 top=220
+            input type="text" input=compose aria-label="Subject" testId="subject" width=180 height=28
+            input type="text" submit=edge("T") aria-label="Recipient" testId="recipient" width=180 height=28
             textarea(id="message", value=draft, input=compose, keydown=messageKey, aria-label="Message", testId="sheet-draft", width=180, height=36)
             dialog id="discard" role="dialog" aria-label="Discard changes?":
               button "Keep editing" commandfor="discard" command="close" testId="keep-editing"
@@ -212,8 +216,14 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="recent":
             header:
               h1 "Recent"
-              button press=switchSource testId="all":
-                text "All"
+              if ranked:
+                button "Sort" press=reorder
+                button press=switchSource testId="all" aria-label="All" title="Show all addresses" -exact-return-presses="default":
+                  image "symbol:sf/person.2" width=18 height=18
+              else:
+                button "Sort" press=reorder -exact-return-presses="default"
+                button press=switchSource testId="all" aria-label="All" title="Show all addresses":
+                  image "symbol:sf/person.2" width=18 height=18
             column testId="recent-top" width=4 height="var(--exact-safe-area-inset-top, 0px)"
             button press=reorder tabindex=(ranked ? 2 : 0) testId="recent-order":
               text (ranked ? "Ranked" : "Natural") testId="recent-mode"

@@ -63,6 +63,7 @@ final class SessionView: SessionViewBase {
   var selectPicks = MacSelectPicks()
   var windowUpdates = AppWindowUpdates()
   var pendingCompletions = MacPendingCompletions()
+  var fieldReturn = MacFieldReturn()
   let protocolOpens = AppProtocolOpens()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
@@ -479,6 +480,7 @@ final class SessionView: SessionViewBase {
         settleMacAccessory(self)
         viewport.applied(self, session, revision)
         routeSheets.settle(self)
+        fieldReturn.applied()
         pointerInput.revalidate(self)
         if accepted {
           liveRegions.applied(self, revision)

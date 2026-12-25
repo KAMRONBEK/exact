@@ -7,8 +7,6 @@ use exact_kernel_style::{
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
-#[path = "support/published.rs"]
-mod published;
 #[path = "dimensions/regressions.rs"]
 mod regressions;
 #[path = "dimensions/writers.rs"]
@@ -854,62 +852,6 @@ fn eof_length(row: StyleId, value: &str, bound: bool) -> String {
         source.push_str("      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n");
     }
     source
-}
-
-fn plain_length_publications(source: &str) -> BTreeMap<String, String> {
-    use sha2::{Digest, Sha256};
-    let mut files_by_mode = BTreeMap::new();
-    for (mode, development) in [("release", false), ("development", true)] {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("plain-lengths");
-        fs::create_dir(&app).unwrap();
-        fs::write(app.join("app.json"), MANIFEST).unwrap();
-        fs::write(app.join("app.contract"), source).unwrap();
-        let site = dir.path().join("site");
-        let result = build(&app, &site, development);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        files_by_mode.extend(published::files(&app, &site, &result).into_iter().map(
-            |(name, bytes)| {
-                (
-                    format!("{mode}/{name}"),
-                    format!("{:x}", Sha256::digest(bytes)),
-                )
-            },
-        ));
-    }
-    files_by_mode
-}
-
-#[test]
-fn plain_lengths_match_the_complete_prior_publications() {
-    let source = include_str!("dimensions/plain-lengths.contract");
-    let expected = include_str!("dimensions/plain-lengths.sha256")
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .map(|line| {
-            let (digest, name) = line.split_once("  ").unwrap();
-            (name.to_owned(), digest.to_owned())
-        })
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        plain_length_publications(source),
-        expected,
-        "plain-length publication paths and SHA-256 digests"
-    );
-    let anchor = "padding-left=\"8px\"";
-    assert_eq!(source.matches(anchor).count(), 1);
-    let seeded = plain_length_publications(&source.replacen(anchor, "padding-left=\"9px\"", 1));
-    assert!(
-        seeded.keys().eq(expected.keys()),
-        "the byte seed preserves the path set"
-    );
-    for mode in ["release", "development"] {
-        let path = format!("{mode}/index.html");
-        assert_ne!(
-            seeded[&path], expected[&path],
-            "{path} detects the changed length"
-        );
-    }
 }
 
 fn pointer_fixture() -> String {

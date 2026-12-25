@@ -330,6 +330,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("fetches", "source method url origin params headers body document pointer"),
         ("refusals", "source field"),
         ("lives", "source"),
+        ("timeouts", "source ms"),
         ("module_events", "extension package declared action raised hold budget"),
         ("tools", "name consequence additive idempotent closed description action returns fails available face"),
         ("source_params", "ty"),

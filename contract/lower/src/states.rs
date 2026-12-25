@@ -719,7 +719,7 @@ impl Lowerer<'_> {
             }
         }
         let disabled_look = parts.iter().any(|(s, ..)| *s == "disabled");
-        let base_styled = disabled_look::styled(&base);
+        let base_styled = self.styles_disabled(&base, scope);
         let expanded_class_len = class_len;
         let class_len = expanded[..class_len.min(expanded.len())]
             .iter()

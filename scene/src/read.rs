@@ -826,6 +826,19 @@ pub(crate) fn takes(flags: u32) -> bool {
     flags & (flag::PRESSABLE | flag::EDITABLE) != 0 && flags & flag::DISABLED == 0
 }
 
+impl Node {
+    /// `opacity` as a host draws it. A pressable box has no platform look, so it fades while
+    /// it is disabled, unless its author drew that state (`styled`, the `DisabledStyled` mark).
+    pub fn drawn_opacity(&self, opacity: f32, styled: bool) -> f32 {
+        let disabled = self.kind == Kind::Pressable as u32 && self.flags & flag::DISABLED != 0;
+        if disabled && !styled && opacity == 1. {
+            0.45
+        } else {
+            opacity
+        }
+    }
+}
+
 #[cfg(exact_scene_colours)]
 impl Snapshot {
     /// A drawing reader without a platform palette stops before projecting the snapshot.

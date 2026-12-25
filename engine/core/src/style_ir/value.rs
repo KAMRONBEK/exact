@@ -87,7 +87,7 @@ pub enum StyleValue {
     /// A separator painted inside the box without taking space from its children.
     OverlayWidth(u32),
     /// A template in the session layout driver’s selected table.
-    GridColumns(u32),
+    GridTracks(u32),
     Integer(u32),
     Inset(InsetLength),
     Em(u32),

@@ -70,6 +70,9 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         #[cfg(exact_live_reads)]
         crate::Due::Feed(index) => session.ask_feed(index),
         crate::Due::Poll(_) => Ok(Vec::new()),
+        // The engine settles it as a failed reply.
+        #[cfg(exact_timeouts)]
+        crate::Due::Timeout(_) => Ok(Vec::new()),
         crate::Due::LiveTime => session.tick_live_times(),
     }
 }

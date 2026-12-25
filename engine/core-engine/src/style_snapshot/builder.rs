@@ -47,11 +47,12 @@ type DevSlotLink = (
     Option<ComponentUsesId>,
 );
 
-fn eval_prop(plan: &Plan, id: u16, val: &Value) -> Result<(PropId, PropValue), String> {
-    let (prop, val) = bridge::prop_value(id, val).map_err(|r| {
-        let name = PropId::from_wire(id).map_or("prop", |p| p.name());
-        format!("({name}) invalid: {r:?}")
-    })?;
+fn eval_prop(
+    plan: &Plan,
+    id: u16,
+    val: &Value,
+) -> Result<(PropId, PropValue), bridge::BridgeError> {
+    let (prop, val) = bridge::prop_value(id, val)?;
     let val = bridge::icon_source(plan, prop, val);
     Ok((
         prop,
@@ -357,6 +358,7 @@ impl<'a> Builder<'a> {
             match b.kind {
                 BindingKind::Prop => match (!dyn_p).then(|| eval_prop(plan, b.id, &val)) {
                     Some(Ok(pair)) => static_props.push(pair),
+                    Some(Err(bridge::BridgeError::Unset(_))) => {}
                     _ => {
                         dyn_p = true;
                         dynamic_bindings.push(b_id);
@@ -463,7 +465,12 @@ impl<'a> Builder<'a> {
             match b.kind {
                 BindingKind::Prop => match eval_prop(self.plan, b.id, &val) {
                     Ok((prop, value)) => self.ops.push(Op::SetProp { id, prop, value }),
-                    Err(msg) => self.journal.push(format!("binding {} {msg}", b_id.0)),
+                    Err(bridge::BridgeError::Unset(_)) => {}
+                    Err(error) => {
+                        let name = PropId::from_wire(b.id).map_or("prop", |p| p.name());
+                        self.journal
+                            .push(format!("binding {} ({name}) invalid: {error:?}", b_id.0));
+                    }
                 },
                 BindingKind::Style => {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {

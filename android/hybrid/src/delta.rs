@@ -1,7 +1,7 @@
 //! Scene delta wire encoding for [`Session`].
 
 use exact_scene::{
-    flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot, Table, Text,
+    flag, ClipRect, Font, Heading, Kind, Label, Node, Paint, Revision, Role, Snapshot, Table, Text,
     TextColour, TextStyle,
 };
 #[cfg(exact_native)]
@@ -36,6 +36,11 @@ pub(crate) const MASK_CHILDREN: u8 = 1 << 5;
 pub(crate) const MASK_TEXT_STR: u8 = 1 << 6;
 pub(crate) const MASK_META_STR: u8 = 1 << 7;
 pub(crate) const MASK_ALL: u8 = 0xFF;
+
+/// What `Session::sent_nodes` keeps of a node.
+fn sent_state(n: &Node) -> (u32, bool) {
+    (n.generation, n.flags & flag::DISABLED != 0)
+}
 
 #[inline]
 fn child_authored_inert(
@@ -497,7 +502,9 @@ impl Session {
                             };
                             if !retained
                                 && snapshot.item(id).is_some_and(|item| {
-                                    self.sent_nodes.get(&id) == Some(&item.node.generation)
+                                    self.sent_nodes
+                                        .get(&id)
+                                        .is_some_and(|s| s.0 == item.node.generation)
                                 })
                             {
                                 moved.push(id);
@@ -662,7 +669,9 @@ impl Session {
                     continue;
                 };
                 let mut mask = masks.get(&id).copied().unwrap_or(0);
-                let is_new = self.sent_nodes.get(&id) != Some(&item.node.generation);
+                let (generation, disabled) = sent_state(&item.node);
+                let sent = self.sent_nodes.get(&id);
+                let is_new = sent.map(|s| s.0) != Some(generation);
                 if force_full || is_new {
                     mask = MASK_ALL;
                 } else {
@@ -674,6 +683,10 @@ impl Session {
                     }
                     if item.node.flags & flag::SCROLLS != 0 {
                         mask |= MASK_SCROLL;
+                    }
+                    // A disabled box's fade is in its opacity.
+                    if sent.is_some_and(|s| s.1 != disabled) {
+                        mask |= MASK_TEXT_STYLE;
                     }
                     #[cfg(exact_native)]
                     if (mask & MASK_GEOM) != 0
@@ -799,7 +812,7 @@ impl Session {
                 continue;
             };
             let n = &item.node;
-            self.sent_nodes.insert(id, n.generation);
+            self.sent_nodes.insert(id, sent_state(n));
             if mask & MASK_CHILDREN != 0 {
                 self.sent_children.insert(id, item.children.clone());
             }
@@ -994,7 +1007,7 @@ impl Session {
                 #[allow(unused_mut)]
                 let mut text_flags = 0u8;
                 #[allow(unused_mut)]
-                let mut opacity = 1.0f32;
+                let (mut opacity, mut styled) = (1.0f32, false);
                 #[allow(unused_mut)]
                 let (mut line_height, mut font_family, mut spacing, mut max_lines) = (0., 0, 0., 0);
                 #[cfg(exact_canvas_images)]
@@ -1065,10 +1078,12 @@ impl Session {
                 #[cfg(exact_native)]
                 if let Some((ef, _)) = self.snapshot.row::<Effect>(id) {
                     opacity = ef.opacity;
+                    styled = ef.disabled_styled != 0;
                     if ef.interactive == 0 {
                         text_flags |= 1 << 5;
                     }
                 }
+                let opacity = n.drawn_opacity(opacity, styled);
                 if !caption
                     && text_color_opt.is_none()
                     && (n.kind == Kind::Text as u32

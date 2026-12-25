@@ -132,6 +132,22 @@ impl<'a> Sharing<'a> {
     }
 }
 
+// A later header can be first only if the preceding siblings can all be empty.
+fn always_has_content(node: &Node) -> bool {
+    let content = |nodes: &[Node]| nodes.iter().any(always_has_content);
+    match node {
+        Node::Element { .. } => !crate::warnings::metadata(node),
+        Node::Use { .. } => true,
+        Node::WithStyle { body, .. } | Node::Let { body, .. } => content(body),
+        Node::When {
+            then, otherwise, ..
+        } => content(then) && content(otherwise),
+        Node::Match { some, none, .. } => content(&some.1) && content(none),
+        Node::MatchArms { arms, .. } => arms.iter().all(|arm| content(&arm.body)),
+        _ => false,
+    }
+}
+
 impl Lowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn nodes(
@@ -179,9 +195,18 @@ impl Lowerer<'_> {
         } else {
             (Vec::new(), nodes)
         };
+        let mut passed_bar = false;
+        let mut previous = None;
         for (n, svg_limit) in folded.into_iter().chain(plain.iter().map(|n| (n, None))) {
             if self.cx.stops_at_refusal() && !self.errors.is_empty() {
                 break;
+            }
+            if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
+                if *bar_child && previous.is_some_and(always_has_content) {
+                    *bar_child = false;
+                    passed_bar = true;
+                }
+                previous = Some(n);
             }
             if let Node::Let {
                 name,
@@ -227,6 +252,9 @@ impl Lowerer<'_> {
             if let Err(e) = self.node(n, parent, arm, order, scope, locals, parent_tag, svg_limit) {
                 self.errors.push(e);
             }
+        }
+        if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
+            *bar_child |= passed_bar;
         }
         (self.sharing.arm, self.sharing.instance) = outer;
         Ok(())

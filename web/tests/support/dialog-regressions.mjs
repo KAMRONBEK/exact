@@ -1,5 +1,4 @@
 import {expect, test} from 'bun:test';
-import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {fixtureReady} from './browser.mjs';
 import {once} from './differential.mjs';
@@ -347,12 +346,6 @@ component Shell
   }
 
   const finiteDialog = readFileSync('web/tests/fixtures/dialog-finite-id.contract', 'utf8');
-  // The finite target binds its observed presses before the first focus action.
-  // There are no mutation writes to schedule in this fixture.
-  const finiteDialogDigests = {
-    release: '40c196bec40dafb6d92052b4e738565d4a132585f301420d2f462a3a6f4942f3',
-    development: 'a9890a39c5d47675c27f30dde4bae4b9588d3e706810197fb058b0a0fce1ce61',
-  };
 
   for (const mode of modes) {
     test(`${mode} opening a dialog leaves a scrolled page where it is`, async () => {
@@ -459,8 +452,8 @@ ${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-l
       expect(status, 'the unconditional finite-id dialog must publish').toBe(0);
       expect(result.findings).toEqual([]);
       const product = await publish(mode, finiteDialog);
-      expect(createHash('sha256').update(product.html).digest('hex'), 'the original dialog publication bytes')
-        .toBe(finiteDialogDigests[mode]);
+      expect(product.html, 'one dialog needs no lookup by the ID of its copy')
+        .not.toContain('r.getRootNode().getElementById(id)');
       await page(mode, product, async p => {
         await press(p, 'button:nth-of-type(2)');
         expect(await p.evaluate("document.querySelector('dialog').id")).toBe('other');

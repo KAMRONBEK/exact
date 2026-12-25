@@ -670,6 +670,11 @@ fn a_shared_cancel_guards_the_keyed_editor_sheet() {
   home "/":
     editor "/editor" modal
 component App:
+  state dirty = false
+  action edit:
+    dirty = true
+  action leave:
+    nav = back(nav)
   action open:
     nav = push(nav, "/editor")
   view:
@@ -679,14 +684,19 @@ component App:
           if e.name == "home":
             button "Edit" press=open testId="open" id="other"
           else:
-            input aria-label="Draft"
-      button "Cancel" id="shared" commandfor="discard" command="show-modal"
+            button "Edit draft" testId="edit" press=edit
+      if dirty:
+        button "Cancel" id="shared" commandfor="discard" command="show-modal"
+      else:
+        button "Cancel" id="shared" press=leave
       dialog id="discard" testId="prompt":
         text "Discard?"
 "#;
     let open_sheet = |control: &str| {
         let mut host = presented(&source.replace("CONTROL", control));
         assert_eq!(host.apply(&Op::Press("open")), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        assert_eq!(host.apply(&Op::Press("edit")), "(Queued, Accepted)");
         host.apply(&Op::Present);
         let sheet = *host
             .scene
@@ -769,6 +779,28 @@ component App:
       dialog id="discard" testId="prompt":
         text "Discard?"
 "#;
+
+#[test]
+fn a_header_default_survives_validation_and_cancel_replacement() {
+    let mut host = presented(include_str!(
+        "../../../apps/apple-navigation/sheet-editor/app.contract"
+    ));
+    for (op, disabled) in [
+        (Op::Press("edit"), true),
+        (Op::Type("name", "Notes".into()), false),
+        (Op::Type("name", "".into()), true),
+    ] {
+        assert!(host.apply(&op).contains("Accepted"));
+        host.apply(&Op::Present);
+        let done = host.node("done");
+        let item = host.scene.row::<ChromeItem>(done).unwrap().0;
+        assert_ne!(item.flags & (1 << 12), 0);
+        assert_eq!(item.flags & 2 != 0, disabled);
+        let cancel = host.node("cancel");
+        let cancel = host.scene.row::<ChromeItem>(cancel).unwrap().0;
+        assert_eq!(cancel.flags & (1 << 12), 0);
+    }
+}
 
 #[test]
 fn queued_back_requires_enabled_mounts() {

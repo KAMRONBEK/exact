@@ -370,7 +370,13 @@ pub(super) fn publish_redirects(source: &str, redirect: &str) {
     let guard = guarded(&cold, "    nav = push(nav, \"/redirect\")\n", "/redirect");
     publish("blur-guard-cold-release", &guard, false);
     let session = include_str!("../fixtures/turn-blur-guard.contract");
-    publish("blur-guard-session", session, true);
+    // Opening the login page brings its parent. Replacing the refused page would not.
+    let nested = replace_fixture(
+        session,
+        "  login \"/login\" Login\n",
+        "  welcome \"/welcome\" Home:\n    login \"/welcome/login\" Login\n",
+    );
+    publish("blur-guard-session", &nested, true);
     let controlled = replace_fixture(
         session,
         "  action signOut:",

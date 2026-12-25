@@ -5,7 +5,8 @@
 //! foldable hinge updates, or modal sheet container size updates—strictly *before*
 //! `layout.flush()`—so split columns, modal sheet routes, and active `empty=` placeholders
 //! lay out at exact container bounds with zero second layout turn. Returns immediately in
-//! O(1) with no splits, presentation requests, modal bounds or mounted owners.
+//! O(1) with no splits, presentation requests, modal bounds or mounted owners, unless a
+//! page covers another: the page below leaves the flow of its outlet here too.
 use super::State;
 
 use alloc::collections::BTreeMap;
@@ -13,12 +14,13 @@ use alloc::vec::Vec;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
-    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, StackPresentation,
-    ViewportGeometry,
+    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, ProjectedVisit,
+    Router, StackPresentation, ViewportGeometry, WidthClass,
 };
 use exact_plan::{Plan, Value};
 
 pub use exact_core::layout_seam::OwnerBlock;
+use exact_core::layout_seam::Rect;
 
 #[derive(Clone, Copy)]
 struct PaneBounds {
@@ -27,21 +29,25 @@ struct PaneBounds {
     height: Option<i32>,
 }
 
+fn detents(plan: &Plan, route_one_based: u32) -> impl Iterator<Item = &str> {
+    let route = route_one_based.checked_sub(1);
+    let route = route.and_then(|at| plan.routes.get(at as usize));
+    route.into_iter().flat_map(|route| plan.sheet_stops(route))
+}
+
 fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
-    let Some(idx) = route_one_based.checked_sub(1) else {
-        return false;
-    };
-    let Some(route) = plan.routes.get(idx as usize) else {
-        return false;
-    };
-    plan.str(route.detents)
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .any(|w| w == "fit-content")
+    detents(plan, route_one_based).any(|stop| stop == "fit-content")
+}
+
+/// Android draws a modal route without heights in the main window, over the pages below.
+fn opens_sheet(plan: &Plan, route: u32) -> bool {
+    !cfg!(exact_android_canvas) || detents(plan, route).next().is_some()
 }
 
 #[derive(Clone, Default)]
 pub(super) struct SavedPane {
-    props: [Option<StyleOperand>; 8],
+    props: [Option<StyleOperand>; PANE_PROPS.len()],
+    held: Option<Held>,
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
     owner: Option<OwnerBlock>,
@@ -50,6 +56,9 @@ pub(super) struct SavedPane {
     intrinsic_height: bool,
     policy: OwnerPolicy,
 }
+
+/// The box of a page when another page covered it, or nothing if it was never laid out.
+type Held = Option<Rect>;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct OwnerPolicy {
@@ -123,14 +132,50 @@ impl SavedPane {
             .or_else(|| self.compact_width.map(|w| (w, None)))
     }
 
-    fn overrides(&self) -> [Option<StyleValue>; 8] {
+    /// A page below another stands aside in the box it had, so that its lists and scrollers
+    /// keep theirs and a back gesture shows it where it was. An absolute box would still
+    /// extend a scroller around the outlet. A page with no box yet fills the window's width.
+    fn aside(&self) -> Overrides {
+        use StyleValue::{Auto, Keyword, Length, Percent};
+        // No binding writes an implied size, so one that writes the size of the box is seen.
+        let own = |value| Some(StyleOperand::Implied(value));
+        // Only a written side takes precedence over an authored logical one.
+        let written = |value| Some(StyleOperand::Value(value));
+        let fixed = own(Keyword(StylePropId::ASIDE));
+        match self.held {
+            None => [None; PANE_PROPS.len()],
+            Some(None) => {
+                let mut props = [None; PANE_PROPS.len()];
+                (props[0], props[2], props[3]) = (fixed, written(Length(0)), written(Length(0)));
+                props
+            }
+            Some(Some(at)) => [
+                fixed,
+                own(Length(at.y)),
+                written(Length(at.x)),
+                written(Auto),
+                own(Auto),
+                written(Keyword(1)),
+                own(Length(at.width)),
+                own(Length(at.height)),
+                own(Auto),
+                own(Auto),
+                own(Auto),
+                own(Auto),
+                own(Length(0)),
+                written(Percent(0)),
+            ],
+        }
+    }
+
+    fn overrides(&self) -> Overrides {
         // A dialog already has a separate solver viewport. Keep its authored size.
         if self.policy.dialog {
-            return [None; 8];
+            return [None; PANE_PROPS.len()];
         }
         use StyleValue::{Auto, Keyword, Length};
         let Some((x, y, width, height)) = self.allocation() else {
-            return [None; 8];
+            return self.aside();
         };
         [
             Some(Keyword(2)),
@@ -145,14 +190,21 @@ impl SavedPane {
             Some(Keyword(1)),
             Some(Length(width)),
             height.map(Length),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
         ]
+        .map(|value| value.map(StyleOperand::Value))
     }
 
     fn apply(
         &mut self,
         turn: &mut Turn<'_>,
         slot: SlotId,
-        previous: [Option<StyleValue>; 8],
+        previous: Overrides,
     ) -> Result<(), CoreFault> {
         let next = self.overrides();
         for (i, prop) in PANE_PROPS.into_iter().enumerate() {
@@ -161,10 +213,10 @@ impl SavedPane {
             }
             // Retain reactive writes made while the host controlled this property.
             let live = turn.inline_style_value(slot, prop);
-            if previous[i].is_none() || live != previous[i].map(StyleOperand::Value) {
+            if previous[i].is_none() || live != previous[i] {
                 self.props[i] = live;
             }
-            let value = next[i].map(StyleOperand::Value).or(self.props[i]);
+            let value = next[i].or(self.props[i]);
             if live != value {
                 turn.set_style_value(slot, prop, value)?;
             }
@@ -176,10 +228,7 @@ impl SavedPane {
         PANE_PROPS
             .into_iter()
             .zip(self.overrides())
-            .any(|(prop, value)| {
-                value.is_some()
-                    && turn.inline_style_value(slot, prop) != value.map(StyleOperand::Value)
-            })
+            .any(|(prop, value)| value.is_some() && turn.inline_style_value(slot, prop) != value)
     }
 }
 
@@ -188,9 +237,31 @@ pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
     pub(super) requests: Option<BTreeMap<u64, StackPresentation>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
+    /// Whether the router holds more than one visit, so that a page can cover another.
+    deep: bool,
+    /// The width for which that was judged: a page can be a sheet in a narrow window only.
+    width: WidthClass,
+    /// The pages that then stand in the flow. When one unmounts, the page below it is on top.
+    tops: Vec<SlotId>,
 }
 
 impl PaneStyleState {
+    /// Whether this turn mounts, unmounts or presents anew a page that covers another.
+    fn stack_changed(&self, turn: &Turn<'_>, geom: Option<ViewportGeometry>) -> bool {
+        self.deep
+            && (turn.pane_mounted()
+                || geom.is_some_and(|geom| geom.width_class() != self.width)
+                || self.tops.iter().any(|&page| !turn.is_live(page)))
+    }
+
+    /// Whether no page has bounds from a column, a sheet or a requested presentation.
+    fn plain(&self, plan: &Plan) -> bool {
+        plan.route_splits.is_empty()
+            && self.modal_bounds.is_empty()
+            && self.requests.is_none()
+            && self.saved.values().all(|pane| pane.bounds.is_none())
+    }
+
     // A route write can replace authored styles without changing the viewport.
     pub(super) fn any_saved_pane_overwritten(&self, turn: &Turn<'_>) -> bool {
         self.saved.iter().any(|(&slot, entry)| {
@@ -335,7 +406,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             return Ok(false);
         }
         let saved = &mut self.state.as_mut().unwrap().split_saved_styles.saved;
-        if pane.container().is_none() {
+        if pane.container().is_none() && pane.held.is_none() {
             saved.remove(&slot);
         } else {
             saved.insert(slot, pane);
@@ -464,7 +535,65 @@ fn enclosing_outlet(turn: &Turn<'_>, mut id: SlotId, outlets: &[SlotId]) -> Opti
     None
 }
 
-const PANE_PROPS: [StylePropId; 8] = [
+fn out_of_flow(position: Option<StyleOperand>) -> bool {
+    use StyleValue::Keyword;
+    matches!(
+        position,
+        Some(StyleOperand::Value(Keyword(2 | 4)) | StyleOperand::Implied(Keyword(2 | 4)))
+    )
+}
+
+/// For each page, the box to keep while it stands aside, or nothing where it stands in the
+/// flow: the last mounted page of the selected stack in each outlet and, on a host with
+/// sheets, the last page of each, whose presenter stays in place below it.
+fn covered_pages(
+    plan: &Plan,
+    turn: &Turn<'_>,
+    router: &Router,
+    projected: &[ProjectedVisit],
+    pages: &[(SlotId, u64, SlotId)],
+    sheets: bool,
+) -> Vec<Option<Held>> {
+    let others = router.tabs.iter().take_while(|tab| tab.name != router.tab);
+    let start: usize = others.map(|tab| tab.stack.len()).sum();
+    let selected = router.tabs.iter().find(|tab| tab.name == router.tab);
+    let end = start + selected.map_or(0, |tab| tab.stack.len());
+    let mut sheet = None;
+    let place = |(at, page): (usize, &ProjectedVisit)| {
+        sheet = match page.presentation {
+            StackPresentation::Sheet if sheets && opens_sheet(plan, page.route) => page.modal_group,
+            // AppKit shows it in the window of the page below, which can be a sheet.
+            StackPresentation::FullScreen if cfg!(exact_host_appkit) => sheet,
+            StackPresentation::Push if page.modal_group.is_some() => sheet,
+            _ => None,
+        };
+        (page.visit_id, (at, sheet))
+    };
+    let places: BTreeMap<_, _> = projected.iter().enumerate().map(place).collect();
+    let mut tops = BTreeMap::new();
+    for (_, visit, outlet) in pages {
+        if let Some(&(at, sheet)) = places.get(visit).filter(|p| (start..end).contains(&p.0)) {
+            let top = tops.entry((outlet, sheet)).or_insert(at);
+            *top = at.max(*top);
+        }
+    }
+    let aside = |(slot, visit, outlet): &(SlotId, u64, SlotId)| {
+        let (at, sheet) = places.get(visit)?;
+        let top = |sheet| tops.get(&(outlet, sheet));
+        // A page in the main window also covers the sheets that opened before it.
+        if top(*sheet) == Some(at) && top(None).is_none_or(|main| main <= at) {
+            return None;
+        }
+        // A page with content only out of the flow takes no room, and would contain it.
+        let held = turn.settled_rect(*slot);
+        held.is_none_or(|r| r.width > 0 && r.height > 0)
+            .then_some(held)
+    };
+    pages.iter().map(aside).collect()
+}
+
+type Overrides = [Option<StyleOperand>; PANE_PROPS.len()];
+const PANE_PROPS: [StylePropId; 14] = [
     StylePropId::POSITION,
     StylePropId::TOP,
     StylePropId::LEFT,
@@ -473,6 +602,12 @@ const PANE_PROPS: [StylePropId; 8] = [
     StylePropId::BOX_SIZING,
     StylePropId::WIDTH,
     StylePropId::HEIGHT,
+    StylePropId::MIN_WIDTH,
+    StylePropId::MIN_HEIGHT,
+    StylePropId::MAX_WIDTH,
+    StylePropId::MAX_HEIGHT,
+    StylePropId::MARGIN_TOP,
+    StylePropId::MARGIN_LEFT,
 ];
 
 // A folded desktop column retains its zero width. A compact visit has no
@@ -504,8 +639,10 @@ fn set_pane_bounds(
     slot: SlotId,
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
+    covered: Option<Held>,
 ) -> Result<(), CoreFault> {
-    if bounds.is_none() && compact_width.is_none() && !saved.contains_key(&slot) {
+    if bounds.is_none() && compact_width.is_none() && covered.is_none() && !saved.contains_key(&slot)
+    {
         return Ok(());
     }
     let pane = saved.entry(slot).or_default();
@@ -516,11 +653,18 @@ fn set_pane_bounds(
     }
     pane.bounds = bounds;
     pane.compact_width = compact_width;
+    let position = match previous[0] {
+        Some(_) => pane.props[0],
+        None => turn.inline_style_value(slot, StylePropId::POSITION),
+    };
+    pane.held = covered
+        .filter(|_| !out_of_flow(position))
+        .map(|rect| pane.held.unwrap_or(rect));
     if pane.container() != previous_size {
         turn.set_owner(slot, None, pane.container())?;
     }
     pane.apply(turn, slot, previous)?;
-    if pane.container().is_none() {
+    if pane.container().is_none() && pane.held.is_none() {
         saved.remove(&slot);
     }
     Ok(())
@@ -542,7 +686,7 @@ fn set_placeholder_bounds(
         StylePropId::DISPLAY,
         Some(StyleOperand::Value(StyleValue::Display(display))),
     )?;
-    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None)
+    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None, None)
 }
 
 pub(super) fn stage_columns(
@@ -555,11 +699,11 @@ pub(super) fn stage_columns(
 ) -> Result<(), CoreFault> {
     let staged_router = plan.router.and_then(|slot| changes.get(&(slot.0 as usize)));
     let needs_pane_styles = !plan.route_splits.is_empty()
+        || staged_router.is_some()
+        || state.split_saved_styles.stack_changed(turn, state.split_geometry)
         || (state.split_saved_styles.requests.is_some()
             && turn.pane_requests_changed(crate::vocab::PropId::NavigationPresentation as u16))
-        || ((staged_router.is_some()
-            || has_demands
-            || state.split_saved_styles.any_saved_pane_overwritten(turn))
+        || ((has_demands || state.split_saved_styles.any_saved_pane_overwritten(turn))
             && (!state.split_saved_styles.modal_bounds.is_empty()
                 || !state.split_saved_styles.saved.is_empty()));
     if needs_pane_styles {
@@ -579,7 +723,8 @@ pub(super) fn route_columns(
     geom: ViewportGeometry,
 ) -> Result<(), CoreFault> {
     let has_splits = !plan.route_splits.is_empty();
-    let has_modal_bounds = !state.split_saved_styles.modal_bounds.is_empty();
+    let plain = state.split_saved_styles.plain(plan);
+    let changed = state.split_saved_styles.stack_changed(turn, Some(geom));
     let saved = &mut state.split_saved_styles.saved;
     saved.retain(|&slot, _| turn.layout_parent(slot).is_some());
     for (&slot, pane) in saved.iter_mut() {
@@ -590,18 +735,14 @@ pub(super) fn route_columns(
         {
             pane.apply(turn, slot, previous)?;
             turn.set_owner(slot, pane.owner, pane.container())?;
-        } else if pane.owner.is_some() && pane.overwritten(turn, slot) {
+        } else if (pane.owner.is_some() || pane.held.is_some()) && pane.overwritten(turn, slot) {
             pane.apply(turn, slot, previous)?;
         }
     }
-    let requests = &mut state.split_saved_styles.requests;
-    if !has_splits
-        && !has_modal_bounds
-        && requests.is_none()
-        && saved.values().all(|p| p.bounds.is_none())
-    {
+    if plain && router_override.is_none() && !changed {
         return Ok(());
     }
+    let requests = &mut state.split_saved_styles.requests;
     let Some((table, _)) = &state.routes else {
         return Ok(());
     };
@@ -615,6 +756,13 @@ pub(super) fn route_columns(
     let Some(router) = routes.router(router_value) else {
         return Ok(());
     };
+    let depth = router.tabs.iter().map(|tab| tab.stack.len()).sum::<usize>();
+    state.split_saved_styles.deep = depth > 1;
+    state.split_saved_styles.width = geom.width_class();
+    state.split_saved_styles.tops.clear();
+    if plain && depth < 2 && saved.values().all(|pane| pane.held.is_none()) {
+        return Ok(());
+    }
     // Read the staged key and presentation together. Layout and publication
     // must agree on which visit owns each set of modal bounds.
     use crate::vocab::PropId;
@@ -679,6 +827,11 @@ pub(super) fn route_columns(
         return Ok(());
     }
 
+    // A split reads its outlet below, which settles this turn's layout. Read the pages first.
+    let covered = covered_pages(plan, turn, &router, &projected, &outlet_keyed, !DESKTOP);
+    let tops = outlet_keyed.iter().zip(&covered);
+    let tops = tops.filter_map(|((page, ..), held)| held.is_none().then_some(*page));
+    state.split_saved_styles.tops.extend(tops);
     let mut visit_bounds: Vec<(u64, Option<PaneBounds>)> = Vec::new();
     for item in &projected {
         if let Some(group) = item.modal_group {
@@ -767,7 +920,7 @@ pub(super) fn route_columns(
 
     let saved = &mut state.split_saved_styles.saved;
     visit_bounds.sort_unstable_by_key(|&(visit, _)| visit);
-    for &(slot, visit, outlet) in &outlet_keyed {
+    for (&(slot, visit, outlet), covered) in outlet_keyed.iter().zip(covered) {
         let entry = visit_bounds.binary_search_by_key(&visit, |&(v, _)| v).ok();
         let width = compact
             .filter(|(id, _)| *id == outlet && entry.is_none())
@@ -778,6 +931,7 @@ pub(super) fn route_columns(
             slot,
             entry.and_then(|i| visit_bounds[i].1),
             width,
+            covered,
         )?;
     }
     for &(slot, _) in &outlet_placeholders {

@@ -1,12 +1,12 @@
 {
-  "apps/notes": {
-    "404.html": "2c0bab3c3fab0794242c0fe52eb6b831c627b2f44482000b9e1af38ee555ddb3",
-    "index.html": "33bd6cca8248a8d2901db46900ba092d05bbd11db9caff761bc45e46b94282a6",
-    "regions/3tqJaC2ydkX7LxzUb50rY8nu-aLzgyLN6m2w3lvkjcI.js": "deda89682db27645fb2f1cd46f9d2b63c9eef9a2f38322cdea6db0de5be48dc2",
-    "regions/Img1skZXfIPC5twKPtfT_8l31WqhVpa8Vh3cFeVbZiw.js": "226835b246577c83c2e6dc0a3ed7d3ffc977d56aa15696bc561ddc15e55b662c",
-    "regions/MpDp0Mef5GpmuP0O22mhQzex_N9z0lqNIiDcMNGuu-0.js": "3290e9d0c79fe46a66b8fd0edb69a14337b1fcdf73d25a8d2220dc30d1aebbed",
-    "regions/hi0UF70dVBmwUbSnd6HcgdBZl-CWe0xVB6PEVqjRFc0.js": "862d1417bd1d5419b051b4a777a1dc81d05997e0967b4c5507a3c456a8d115cd",
-    "routes.json": "6245e74a9b66704fa1d908488b520305ef7b5e4636217bdded1a487b440ac627",
-    "routes/1.html": "5075be73193a656ce620ae523128c0828ad280163ffc9ac5032b67455def8a58"
-  }
+  "apps/notes": [
+    "404.html",
+    "index.html",
+    "regions/*.js",
+    "regions/*.js",
+    "regions/*.js",
+    "regions/*.js",
+    "routes.json",
+    "routes/1.html"
+  ]
 }

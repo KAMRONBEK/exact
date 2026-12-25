@@ -254,19 +254,21 @@ pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
 pub(crate) fn fragment_document(
     root: &str,
     scheme: Option<&str>,
-    mode_css: &str,
     layout_css: &str,
     page_html: &str,
 ) -> String {
     let scheme = scheme
         .map(|s| format!(";color-scheme:{s}"))
         .unwrap_or_default();
-    const SHEET: &str = " data-exact-mode-sheet";
-    let sheet = if mode_css.is_empty() { "" } else { SHEET };
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
-    format!("<style{sheet}>{style_body}</style>{page_html}")
+    // Only a script that moves or removes the mount's rows looks for the mark.
+    let mark = crate::control_emission::pick(
+        page_html.contains(crate::bindings::SHEET),
+        " data-exact-sheet",
+    );
+    format!("<style{mark}>{style_body}</style>{page_html}")
 }
 
 /// Bundle a projected root page into a self-contained ES module (`index.js`).

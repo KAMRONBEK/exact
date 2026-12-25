@@ -1156,13 +1156,29 @@ pub(crate) fn cache_runtime(
     Ok(format!("{journal}{runtime}"))
 }
 
-pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
+/// Finds the newest fragment sheet in the mount. `embed_build::fragment_document`
+/// marks the sheet of a fragment whose script contains this.
+pub(crate) const SHEET: &str = "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);";
 
-pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
-    source.patch(
-        "for(const row of rows){let node=",
-        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
-    )
+/// A host may leave a loading placeholder or append a replacement fragment.
+/// Keep only the newest fragment sheet out of both removal and placement.
+pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
+    if sheet {
+        source.insert_str(0, SHEET);
+        source.before(
+            "for(const row of rows){let node=",
+            "if(cursor===sheet)cursor=sheet.nextElementSibling;",
+        )?;
+        source.before(CLAIM, "if(node!==sheet)")?;
+    }
+    if scans {
+        source.after(
+            "for(const node of [...parent.children])",
+            "{$work.domScans++;",
+        )?;
+        source.before("let cursor=parent.firstElementChild", "}")?;
+    }
+    Ok(())
 }
 
 pub(crate) fn dom(
@@ -1173,17 +1189,7 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    if sheet {
-        skip_sheet(&mut source)?;
-        source.before(CLAIM, "if(node!==modeSheet)")?;
-    }
-    if scans {
-        source.after(
-            "for(const node of [...parent.children])",
-            "{$work.domScans++;",
-        )?;
-        source.before("let cursor=parent.firstElementChild", "}")?;
-    }
+    index_rows(&mut source, sheet, scans)?;
     source.patch_all(&[
         (
             "function patch(parent,rows){",

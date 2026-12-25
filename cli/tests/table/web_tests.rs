@@ -455,6 +455,58 @@ test "read":
 }
 
 #[test]
+fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
+    let check = |host: &str, app: &[u8]| {
+        let manifest = br#"{"app":{"id":"org.example.widgets","name":"Widgets"}}"#;
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app), ("app.json", manifest)],
+        )
+        .0
+    };
+    let app = br#"component App:
+  view:
+    column:
+      row role="tablist" aria-multiselectable=true aria-label="Views"
+      table aria-rowcount=80 aria-colcount=5:
+        tr aria-rowindex=2:
+          td aria-colindex=2:
+            text "Record"
+      button "On" role="checkbox" aria-readonly=true
+      button "Choice" role="radio" aria-setsize=-1 aria-posinset=2 aria-roledescription="dial"
+"#;
+    for host in ["web", "ios", "macos", "android"] {
+        let out = check(host, app);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (role, name, value) in [
+        ("listbox", "multiselectable", "false"),
+        ("checkbox", "readonly", "true"),
+        ("radio", "posinset", "3"),
+        ("radio", "setsize", "-1"),
+        ("table", "rowcount", "0"),
+        ("table", "colcount", "1"),
+        ("row", "rowindex", "2"),
+        ("row", "colindex", "1"),
+        ("group", "roledescription", r#""carousel""#),
+    ] {
+        let attr = format!("aria-{name}");
+        let source = format!("component App:\n  view:\n    box role=\"{role}\" aria-label=\"Probe\" {attr}={value}\n");
+        for host in ["linux", "windows"] {
+            let out = check(host, source.as_bytes());
+            assert_ne!(out.exit_code, 0, "{host} accepted {attr}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&attr) && f.message.contains("Remove")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn fixed_position_is_web_only_and_outside_virtual_rows() {
     let manifest = br#"{"app":{"id":"org.example.page","name":"Page"}}"#;
     let check = |host: &str, app: &str| {

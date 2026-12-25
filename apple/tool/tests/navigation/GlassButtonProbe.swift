@@ -17,8 +17,10 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 1 << 6
 }
 
+enum SceneKind: UInt32 { case box, pressable }
 struct ExactSceneNode {
   var node: UInt32
+  var kind: UInt32 = SceneKind.box.rawValue
   var generation: UInt32 = 1
   var flags: UInt32 = 0
 }

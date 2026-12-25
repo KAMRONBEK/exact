@@ -20,8 +20,16 @@ mod calls;
 mod finite_eval;
 use finite_eval::StyleType;
 pub(crate) use finite_eval::{StyleFacts, Swatch};
+#[path = "expr_lower.rs"]
+mod lowered;
+pub(crate) use lowered::{
+    collect, collect_with_sites, expr, finite, lower, lower_with_literal_length_arms,
+    CollectedError,
+};
 #[path = "expr_print.rs"]
 mod printer;
+#[path = "expr_scope.rs"]
+mod scope;
 #[path = "expr_script.rs"]
 mod scripts;
 pub(crate) use analysis::{
@@ -113,87 +121,6 @@ pub(crate) struct Scope {
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
-}
-
-impl Scope {
-    pub(crate) fn with_command_args(&self, args: exact_plan::ArgsRange) -> Self {
-        Self {
-            command_args: Some(args),
-            ..self.clone()
-        }
-    }
-    /// The name the next frame binds its item or match value to.
-    pub fn next(&self, joined: bool) -> String {
-        match self.visible_frames().len() {
-            n if n == 0 || joined => "v".into(),
-            n => format!("v{n}"),
-        }
-    }
-    /// The scope inside a row or arm binding `value` and `index`, by name;
-    /// `failure` when the value is a resource's failure record.
-    pub fn with(&self, value: Option<String>, index: Option<String>, failure: bool) -> Scope {
-        debug_assert_eq!(self.shift, 0);
-        let mut inner = self.clone();
-        inner.root_text = false;
-        inner.frames.push((value, index, failure, None));
-        inner
-    }
-    pub fn in_region(mut self, region: u32) -> Self {
-        self.frames.last_mut().expect("a region adds a frame").3 = Some(region);
-        self
-    }
-    pub(crate) fn owner(&self, plan: &Plan, owner: Option<exact_plan::ArmsId>) -> Checked<Self> {
-        let frames = plan
-            .owner_frames(self.visible_frames(), owner, |f| f.3)
-            .ok_or("derive owner is outside its lexical scope")?;
-        Ok(Self {
-            shift: (self.frames.len() - frames.len()) as u32,
-            timer_clock: false,
-            ..self.clone()
-        })
-    }
-    pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if (self.instances || self.component_def.is_some()) && plan.instance_value(id) {
-            if self.flat || self.component_def.is_some() {
-                format!("(routeLocal({index},k).value)")
-            } else {
-                format!("routeLocal({index},k).value")
-            }
-        } else {
-            format!("s{index}")
-        }
-    }
-    pub(crate) fn shift(&self) -> u32 {
-        self.shift
-    }
-    pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
-        self.visible_frames()
-            .iter()
-            .enumerate()
-            .flat_map(|(i, (value, index, ..))| {
-                if self.uses_route_frames(plan) {
-                    let at = self.frames.len() - 1 - i;
-                    let mut values = vec![format!("items[{at}]")];
-                    if crate::expr::indexed(plan) {
-                        values.push(format!("indices[{at}]"));
-                    }
-                    values
-                } else {
-                    value.iter().chain(index.iter()).cloned().collect()
-                }
-            })
-            .collect()
-    }
-    /// Component factories bind row arguments by name, including on a routed page.
-    pub(crate) fn uses_route_frames(&self, plan: &Plan) -> bool {
-        self.component_def.is_none() && crate::routes::joined(plan)
-    }
-    fn visible_frames(&self) -> &[Frame] {
-        &self.frames[..self.frames.len() - self.shift as usize]
-    }
-    fn frame(&self, depth: u64) -> Option<&Frame> {
-        self.visible_frames().iter().rev().nth(depth as usize)
-    }
 }
 
 /// A printed value: its script, whether it is a number, string or bool,
@@ -321,82 +248,6 @@ impl AsRef<str> for Entry {
 }
 
 type Checked<T> = Result<T, String>;
-
-/// Code `code` as a script expression, or the statements of an action.
-pub(crate) fn expr(plan: &Plan, code: Code) -> Checked<String> {
-    lower(plan, code, &Scope::default())
-}
-
-/// Code `code` as script inside `scope`.
-pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
-    lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
-}
-
-pub(crate) fn lower_with_literal_length_arms(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-) -> Checked<(String, bool)> {
-    fn has_non_number(value: &Entry) -> Option<bool> {
-        if let Some((_, yes, no)) = value.choice.as_deref() {
-            return Some(has_non_number(yes)? | has_non_number(no)?);
-        }
-        let text = value.value.as_ref()?.as_str()?;
-        let mut input = cssparser::ParserInput::new(text);
-        let mut parser = cssparser::Parser::new(&mut input);
-        Some(parser.expect_number().is_err() || !parser.is_exhausted())
-    }
-
-    let value = lower_checked(plan, code, scope, None, &mut false, None)?;
-    // Bare numeric text already takes pixels through the numeric style writer.
-    let literal_length_arms = value.choice.is_some() && has_non_number(&value) == Some(true);
-    Ok((value.js, literal_length_arms))
-}
-
-/// Continue past refused values while retaining the compiled result shape.
-#[derive(Debug)]
-pub(crate) struct CollectedError {
-    pub message: String,
-    pub command_pc: Option<usize>,
-}
-
-pub(crate) fn collect(plan: &Plan, code: Code, scope: &Scope) -> (String, Vec<String>) {
-    let (value, errors) = collect_with_sites(plan, code, scope);
-    (
-        value,
-        errors.into_iter().map(|error| error.message).collect(),
-    )
-}
-
-pub(crate) fn collect_with_sites(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-) -> (String, Vec<CollectedError>) {
-    let mut errors = vec![];
-    let value = match lower_checked(plan, code, scope, Some(&mut errors), &mut false, None) {
-        Ok(value) => value.js,
-        Err(why) => {
-            errors.push(CollectedError {
-                message: why,
-                command_pc: None,
-            });
-            "undefined".into()
-        }
-    };
-    (value, errors)
-}
-
-/// Map only the result's finite leaves, leaving its conditions in their original scopes.
-/// The flag records whether lowering emitted a potentially throwing helper.
-pub(crate) fn finite(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-    map: &mut impl FnMut(&Value) -> Checked<String>,
-) -> Checked<(String, bool)> {
-    finite_eval::finite_lower(plan, code, scope, map)
-}
 
 pub(crate) use alternatives::matches as any_finite_alternative;
 
@@ -1327,7 +1178,7 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !crate::commands::other_host(plan, &ops, at) {
+                    if !exact_plan_analysis::page::skips_share(plan, &ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,

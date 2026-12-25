@@ -327,6 +327,14 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     })
 }
 
+/// Whether a pressable box can be disabled. `NativeAppearance.swift` fades it.
+pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.node_type == exact_schema::NodeType::Pressable as u8
+            && selection::has_prop(plan, &n, PropId::Disabled)
+    })
+}
+
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -432,6 +440,7 @@ pub(super) struct SwiftHooks {
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
+    pub header_default: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,
@@ -1096,6 +1105,8 @@ struct HistoryPop {
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
         self.emit_media_hooks(out);
         swift_sources! { out;
+            self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
+                else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";
             self.button && self.button_face => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\

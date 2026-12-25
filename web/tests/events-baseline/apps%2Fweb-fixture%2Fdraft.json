@@ -1,6 +1,6 @@
 {
-  "apps/web-fixture/draft": {
-    "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "index.html": "dc5e693090998a72d9ae8ea72497341baa84eab8b93a5a7a1bd9cd69af0f768f"
-  }
+  "apps/web-fixture/draft": [
+    "404.html",
+    "index.html"
+  ]
 }

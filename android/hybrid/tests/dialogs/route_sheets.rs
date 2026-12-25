@@ -208,6 +208,22 @@ fn a_modal_without_heights_covers_the_window_and_the_sheet_below() {
     assert_eq!(app.placed("home"), (true, false));
 }
 
+/// Without heights the page is drawn in the outlet, so the page below leaves the flow.
+#[cfg(exact_android_canvas)]
+#[test]
+fn a_modal_without_heights_opens_where_the_page_below_began() {
+    let below = "bottom=(e.name == \"note\" ? \"auto\" : \"0px\")";
+    let source = APP
+        .replace(" detents=\"medium\"", "")
+        .replace("position=\"absolute\" top=0 left=0 right=0 ", "")
+        .replace(below, "height=700");
+    let mut app = App::open(&source, "/", false);
+    let home = app.1.nodes[&app.page("home")].frame;
+    app.press("home-draft");
+    assert_eq!(app.placed("draft"), (true, false));
+    assert_eq!(app.1.nodes[&app.page("draft")].frame, home);
+}
+
 #[test]
 fn a_page_over_a_fitted_one_takes_the_height_of_the_sheet() {
     let mut app = App::boot();

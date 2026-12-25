@@ -119,12 +119,12 @@ impl LineHeights {
 
 pub type TypographyLink = fn(Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>;
 
-/// The explicit columns used by both plan admission and the layout driver.
+/// The explicit tracks used by both plan admission and the layout driver.
 #[derive(Clone, Copy)]
 pub struct GridLink {
     pub guard_in_scope: Option<fn(&Plan, Option<ArmsId>, ArmsId) -> bool>,
     pub configure: fn(&Plan, Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String>,
-    pub columns: fn(&Plan, &BindingsRow) -> Option<usize>,
+    pub tracks: fn(&Plan, &BindingsRow) -> Option<usize>,
 }
 
 /// All declarations use the scalar layout operands. No parser or mount table is needed.

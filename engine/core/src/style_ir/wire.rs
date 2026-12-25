@@ -88,7 +88,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         19 => V::ColorPair([u32_le(input)?, u32_le(input)?]),
         16 => V::Em(u32_le(input)?),
         17 => V::Points(u32_le(input)?),
-        20 => V::GridColumns(u32_le(input)?),
+        20 => V::GridTracks(u32_le(input)?),
         21 => V::Integer(u32_le(input)?),
         22 => V::Inset(InsetLength {
             edge: byte(input)?,
@@ -200,7 +200,7 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&[22, inset.edge]);
             out.extend_from_slice(&inset.adjustment.to_le_bytes());
         }
-        V::GridColumns(id) => word(out, 20, id),
+        V::GridTracks(id) => word(out, 20, id),
         V::Integer(id) => word(out, 21, id),
         V::Factor(bits) => word(out, 13, bits),
         V::OverlayWidth(x) => word(out, 34, x),

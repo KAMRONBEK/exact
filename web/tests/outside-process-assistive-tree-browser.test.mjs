@@ -275,7 +275,7 @@ describe('Chrome accessibility tree', () => {
         'outside-process-assistive-tree',
         `location.origin === ${targetOrigin} && typeof get === 'function' && document.readyState === 'complete' && (${readyCondition})`,
       );
-      await run({evaluate, clickAxNode, backendNodeIdFor, axTree});
+      await run({evaluate, clickAxNode, backendNodeIdFor, axTree, send});
       await assertCleanPage();
     } finally {
       try {
@@ -494,6 +494,117 @@ describe('Chrome accessibility tree', () => {
       await refuse(staleCheckedSeed, 'checkbox state stale in outside-process AXTree: Accept terms checked=false');
     }
     console.info(`seed refused: dialog-show-exposes-covered-ax-controls :: ${releaseWitness}`);
+  }, 60000);
+
+  test('a static table omits computed counts outside the ARIA range', async () => {
+    const {html} = await publish('counts', `component App:
+  state known = true
+  state rows = 2147483648
+  state cols = 0
+  view:
+    box role=(known ? "table" : "group") aria-rowcount=rows aria-colcount=cols
+`, 'release');
+    expect(html).toContain('role="table"');
+    expect(html).toContain('aria-colcount="0"');
+    expect(html).not.toContain('aria-rowcount');
+  });
+
+  test('copied list items drop an out-of-range position', async () => {
+    const source = `routes nav:
+  tab home "/" render=build
+  tab away "/away" render=build
+  notfound render=build
+type Viewport = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state current = 1
+  state rows = [1]
+  action more:
+    rows = [1, 2, 0, 3]
+    current = 2
+  view:
+    column:
+      button "Grow" press=more
+      text viewport.width.toString()
+      column role="list":
+        for i in rows key=i:
+          text i.toString() role="listitem" font-weight=(current == i ? 700 : 400) aria-posinset=i
+`;
+    const product = await publish('positions', source, 'release');
+    expect(product.html).toContain('viewportFill');
+    const fixed = source.replace('aria-posinset=i', 'aria-posinset=3 aria-setsize=-1 aria-roledescription="slide"');
+    const {html} = await publish('fixed', fixed, 'release');
+    expect(html).not.toContain('Number.isInteger(v)');
+    expect(html).not.toContain('v?.trim()');
+    expect(html).not.toContain('if(value===null)node.removeAttribute(name)');
+    await withPage(product, "!!document.querySelector('[role=listitem]')", async ({evaluate, axTree, clickAxNode}) => {
+      await clickAxNode((await axTree()).find('button', 'Grow'), 'Grow');
+      const items = "document.querySelectorAll('[role=listitem]')";
+      await fixtureReady({evaluate}, 'list growth', items + '.length === 4');
+      expect(await evaluate(`Array.from(${items}, e => e.getAttribute('aria-posinset'))`)).toEqual(['1', '2', null, '3']);
+    });
+  }, 60000);
+
+  test('composite widgets report positions in the whole set as the window changes', async () => {
+    const source = `component App:
+  state pos = 3
+  state total = 200
+  state many: bool? = some(true)
+  state description = "carousel"
+  action advance:
+    description = pos == 3 ? "carousel" : ""
+    many = pos == 3 ? some(false) : none
+    pos = pos == 3 ? 4 : 0
+    total = total + 1
+  action keys(k: string):
+    if k == "ArrowDown":
+      advance()
+  view:
+    column:
+      column role="listbox" aria-label="Fruits" aria-multiselectable=many keydown=keys:
+        row role="option" aria-selected=true aria-posinset=pos aria-setsize=total press=advance:
+          text "Apple"
+      column role="grid" aria-label="Orders" aria-readonly=(pos == 3) aria-rowcount=total aria-colcount=-1 keydown=keys:
+        row role="row" aria-rowindex=pos:
+          text "Pear" role="gridcell" aria-colindex=2
+      box role="region" aria-label="Photos" aria-roledescription=description testId="photos"
+`;
+    for (const mode of modes) {
+      const verify = product => withPage(product, "!!get('photos')", async ({axTree, clickAxNode, send}) => {
+        // CDP omits set positions and table coordinates from getFullAXTree.
+        // Read them on the DOM node Chromium attached to each exposed role.
+        const attrs = async node => {
+          const {node: {attributes}} = await send('DOM.describeNode', {backendNodeId: node.backendDOMNodeId});
+          const result = {};
+          for (let i = 0; i < attributes.length; i += 2) result[attributes[i]] = attributes[i + 1];
+          return result;
+        };
+        for (const [pos, total, many] of [[3, 200, true], [4, 201, false], [null, 202, null]]) {
+          const tree = await axTree();
+          const fruits = tree.find('listbox', 'Fruits');
+          const apple = tree.find('option', 'Apple');
+          const orders = tree.find('grid', 'Orders');
+          expect(axProp(fruits, 'multiselectable')).toBe(many ?? false);
+          expect(axProp(orders, 'readonly')).toBe(pos === 3);
+          expect((await attrs(fruits))['aria-multiselectable']).toBe(many === null ? undefined : String(many));
+          const option = await attrs(apple);
+          if (option['aria-setsize'] !== String(total)) throw Error('wrong size for Apple');
+          const index = pos ? String(pos) : undefined;
+          expect(option['aria-posinset']).toBe(index);
+          expect(await attrs(orders)).toMatchObject({
+            'aria-readonly': String(pos === 3), 'aria-rowcount': String(total), 'aria-colcount': '-1',
+          });
+          expect((await attrs(tree.find('row', 'Pear')))['aria-rowindex']).toBe(index);
+          expect((await attrs(tree.find('gridcell', 'Pear')))['aria-colindex']).toBe('2');
+          expect((await attrs(tree.find('region', 'Photos')))['aria-roledescription']).toBe(pos ? 'carousel' : undefined);
+          if (pos) await clickAxNode(apple, 'Apple');
+        }
+      });
+      await verify(await publish('widgets', source, mode));
+      const mountedCount = once(source, 'aria-setsize=total', 'aria-setsize=1');
+      const seed = await publish('mounted-count', mountedCount, mode);
+      expect(await rejectionMessage(verify(seed))).toBe('wrong size for Apple');
+    }
   }, 60000);
 
   test('a covered route stays mounted and leaves the tree until Back', async () => {

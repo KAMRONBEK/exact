@@ -875,7 +875,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let mut runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
     // No visit of this page gives an element a tab index.
     if crate::active::takes_focus(plan) {
-        crate::active::keep_focused_row(plan, &mut runtime)?;
+        let embedded = census.fragment.is_some() || census.embed.is_some();
+        crate::active::keep_focused_row(plan, embedded, &mut runtime)?;
     }
     if census.fragment.is_some() {
         // The stylesheet of a fragment stands before its rows and has no key.

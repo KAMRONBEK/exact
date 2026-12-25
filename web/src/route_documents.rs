@@ -84,8 +84,6 @@ pub(crate) use worker_inputs;
 pub(crate) struct Sheets {
     pub(crate) root_css: String,
     layout_css: String,
-    /// The rules that no development edit can replace.
-    fixed_css: String,
     scheme: Option<&'static str>,
 }
 
@@ -114,15 +112,15 @@ pub(crate) fn sheets(
     }
     let scheme = (paint_scheme || !page.grouped_style.is_empty()).then_some(census.edit_scheme);
     let mode_css = census.mode_css.values().cloned().collect::<String>();
-    // A page takes an edited accent with its sheet. A fragment has no sheet to edit.
-    let fixed_css = format!(
-        "{mode_css}{}",
-        pick(census.fragment.is_some(), accent.css.as_str())
-    );
-    if let Some(file) = file.filter(|_| census.edit_scripts.is_some() && !fixed_css.is_empty()) {
-        census
-            .edit_mode_css
-            .insert(file.to_owned(), fixed_css.clone());
+    if let Some(file) = file.filter(|_| census.edit_scripts.is_some()) {
+        // A fragment keeps its accent when a development edit replaces the page's sheet.
+        let mut fixed = mode_css.clone();
+        if census.fragment.is_some() {
+            fixed.push_str(&accent.css);
+        }
+        if !fixed.is_empty() {
+            census.edit_mode_css.insert(file.to_owned(), fixed);
+        }
     }
     use projection::styles::{html_css, local_insets, HtmlCss};
     let (pointer, _) = census.pointer.sheets();
@@ -184,7 +182,6 @@ pub(crate) fn sheets(
     Ok(Sheets {
         root_css,
         layout_css,
-        fixed_css,
         scheme,
     })
 }
@@ -522,7 +519,6 @@ pub(crate) fn project(
         let Sheets {
             root_css,
             layout_css,
-            fixed_css,
             scheme,
         } = sheets(
             plan,
@@ -583,7 +579,7 @@ pub(crate) fn project(
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
         } else if let Some(root) = &options.fragment {
-            embed_build::fragment_document(root, scheme, &fixed_css, &layout_css, &page.html)
+            embed_build::fragment_document(root, scheme, &layout_css, &page.html)
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();

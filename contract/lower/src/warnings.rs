@@ -306,7 +306,7 @@ fn kids(node: &Node) -> &[Node] {
 }
 
 // Document metadata contributes no box to a route or its bar.
-fn metadata(node: &Node) -> bool {
+pub(crate) fn metadata(node: &Node) -> bool {
     match node {
         Node::Element { tag, .. } => {
             crate::tags::tag(tag).is_some_and(|t| t.node_type.is_metadata())

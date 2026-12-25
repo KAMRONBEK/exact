@@ -1,7 +1,0 @@
-# SHA-256 of the complete publications for plain-lengths.contract.
-# Development output includes the source ranges and request reader for the published page.
-eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265  release/404.html
-bcbbf6f6c8de2913e4b05b847443c7c3e38d0d32828969056472467dbd644362  release/index.html
-eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265  development/404.html
-fdb9ce8ec86d64219a95bad154cbc9678df1258817cdcada2113f802b988c310  development/index.html
-698d20468a8e24f5264284b395bcabc3f97fe7c9949b8c65c4e418284b172a3a  development/provenance.json

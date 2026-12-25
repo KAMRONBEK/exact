@@ -247,6 +247,7 @@ source-line = ( "url" STRING
               | "pointer" STRING
               | "refusal" ( STRING | "none" )
               | "live"
+              | "timeout" ( NUMBER | "none" )
               | "next" ( "link" | "from" STRING "query" STRING )
               | "max-pages" NUMBER ) NL ;
 ```
@@ -262,6 +263,7 @@ source-line = ( "url" STRING
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
 | `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
+| `timeout 20000` | [Ends a request](contract.md#limit-how-long-a-request-may-take) that takes longer than this many milliseconds, at least 100. Use `timeout none` to clear the limit set by an `api`. |
 | `next link` | Follows the next link in a served collection's `GET` response. |
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
 | `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
@@ -691,7 +693,7 @@ component App:
 | `keep` | Keeps the last answer while a new one is on its way. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight. |
-| `refreshes a, b` | Asks these resources again after a reply. |
+| `refreshes a, b` | Asks these resources again after a reply or a failure. |
 | `then act` | Calls the action after a success. `parallel` excludes it. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 
@@ -1668,7 +1670,7 @@ and returns immediately.
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS. The web shares `text` without `html` and refuses `files`; iOS and macOS accept only `"#id"` element pictures in `files`. |
+| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html` and refuse `files`; iOS and macOS accept only `"#id"` element pictures in `files`. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks files](../../@main/web/DATA.md) |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |

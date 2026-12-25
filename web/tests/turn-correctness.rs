@@ -4,9 +4,15 @@ use std::path::{Path, PathBuf};
 #[path = "support/blur_redirects.rs"]
 mod blur_redirects;
 use blur_redirects::change_before_blur;
+#[path = "support/members.rs"]
+mod members;
+use members::{
+    gated_members, member_reader_failure, member_selector, stack_members, stack_visit_loop,
+    window_members,
+};
 #[path = "support/script_bytes.rs"]
 mod script_bytes;
-use script_bytes::{inline_script_sizes, script_failures};
+use script_bytes::{script_failures, script_sizes};
 
 const MANIFEST: (&str, &str) = ("app.json", include_str!("../../apps/hello/app.json"));
 
@@ -893,12 +899,10 @@ fn covered_members_fixture_publishes() {
     let mut ratchet: RedoScriptRatchet =
         toml::from_str(include_str!("../ratchets/route_redo_scripts.toml")).unwrap();
     let mut document_failures = Vec::new();
-    let mut check = |name: &str, source: &str, development, digest| {
+    let mut check = |name: &str, source: &str, development| {
         publish_with(name, source, development, |out| {
             failures.extend(ratchet.check(name, out, "index.html"));
-            if digest {
-                failures.extend(covered_fallback_digest(name, out));
-            }
+            failures.extend(member_reader_failure(name, out));
         })
     };
     for development in [false, true] {
@@ -955,7 +959,7 @@ fn covered_members_fixture_publishes() {
             ),
             ("member-ordinary-panels", panels.clone()),
         ] {
-            check(&format!("{name}-{mode}"), &fixture, development, true);
+            check(&format!("{name}-{mode}"), &fixture, development);
         }
         for (name, fixture) in [
             ("members", source),
@@ -968,7 +972,7 @@ fn covered_members_fixture_publishes() {
             ("member-request", request),
             ("member-request-group", &request_group),
         ] {
-            check(&format!("{name}-{mode}"), fixture, development, false);
+            check(&format!("{name}-{mode}"), fixture, development);
         }
         let owned = include_str!("fixtures/covered-owned-version.contract");
         for rows in [8, 64] {
@@ -976,7 +980,6 @@ fn covered_members_fixture_publishes() {
                 &format!("member-owned-version-{rows}-{mode}"),
                 &replace_fixture(owned, "range(8)", &format!("range({rows})")),
                 development,
-                false,
             );
         }
         // Brotli document ceilings include mount admission and refusal settlement, and
@@ -996,7 +999,7 @@ fn covered_members_fixture_publishes() {
             ("member-selector-3", &small_selector, 10367, 17753),
             ("member-selector-12", &large_selector, 11081, 19032),
         ] {
-            let site = check(&format!("{name}-{mode}"), source, development, false);
+            let site = check(&format!("{name}-{mode}"), source, development);
             let document = site.result["files"]
                 .as_array()
                 .unwrap()
@@ -1022,12 +1025,11 @@ fn covered_members_fixture_publishes() {
                 &format!("member-gates-{gates}-{mode}"),
                 &gated_members(gates),
                 development,
-                false,
             );
         }
     }
     member_vector_fixtures_publish(|name, source, development| {
-        check(name, source, development, false);
+        check(name, source, development);
     });
 
     for (app, documents) in [
@@ -1073,6 +1075,62 @@ fn covered_members_fixture_publishes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The document with a fixed name for each module, in the order of its import map. A name is a
+/// digest of the module, whose letters alone move the Brotli size of the scripts that list it.
+fn with_fixed_module_names(root: &Path, file: &str) -> String {
+    let mut html = script_bytes::activation::document(root, file);
+    let map = html.find("importmap").unwrap_or(0);
+    let mut modules: Vec<_> = std::fs::read_dir(root.join("regions"))
+        .into_iter()
+        .flatten()
+        .filter_map(|module| {
+            let name = module.unwrap().file_name().into_string().unwrap();
+            let name = name.strip_suffix(".js")?.to_owned();
+            // The integrity of a module spells the same digest in the other base64 alphabet.
+            let integrity = name.replace('-', "+").replace('_', "/");
+            let place = |text: &str| text.find(&name).or_else(|| text.find(&integrity));
+            place(&html)?;
+            Some((place(&html[map..]), name, integrity))
+        })
+        .collect();
+    modules.sort();
+    for (index, (_, name, integrity)) in modules.iter().enumerate() {
+        let fixed = fixed_name(index, name.len());
+        html = html.replace(name, &fixed).replace(integrity, &fixed);
+    }
+    html
+}
+
+fn fixed_name(index: usize, len: usize) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = (0..).flat_map(|part| Sha256::digest(format!("{index} {part}")));
+    bytes
+        .map(char::from)
+        .filter(char::is_ascii_alphanumeric)
+        .take(len)
+        .collect()
+}
+
+#[test]
+fn seeded_module_costs_its_name_in_a_documents_scripts() {
+    let site = tempfile::tempdir().unwrap();
+    std::fs::create_dir(site.path().join("regions")).unwrap();
+    let sizes = |modules: &[char]| {
+        let mut map = String::new();
+        for letter in modules {
+            let name = letter.to_string().repeat(43);
+            std::fs::write(site.path().join(format!("regions/{name}.js")), "").unwrap();
+            map += &format!("\"/regions/{name}.js\":\"sha256-{name}=\",");
+        }
+        let html = format!("<script type=\"importmap\">{map}</script>");
+        std::fs::write(site.path().join("index.html"), html).unwrap();
+        script_sizes(&with_fixed_module_names(site.path(), "index.html"))
+    };
+    let two = sizes(&['a', 'b']);
+    assert_eq!(two, sizes(&['c', 'd']));
+    assert!(sizes(&['a', 'b', 'e'])[0] > two[0] + 20);
+}
+
 #[derive(serde::Deserialize)]
 struct RedoScriptRatchet {
     route_redo_scripts: ScriptLimits,
@@ -1096,7 +1154,7 @@ impl RedoScriptRatchet {
             .remove(name)
             .or_else(|| limits.release_ceilings.remove(name))
             .unwrap_or_else(|| base.iter().map(|bytes| bytes + 130).collect());
-        let sizes = inline_script_sizes(root, file);
+        let sizes = script_sizes(&with_fixed_module_names(root, file));
         if matches!(
             name,
             "member-selector-12-release" | "member-selector-distinct-16-release"
@@ -1202,23 +1260,6 @@ fn member_vector_fixtures_publish(mut publish: impl FnMut(&str, &str, bool)) {
             publish(&format!("{fixture}-{mode}"), source, development);
         }
     }
-}
-
-fn covered_fallback_digest(name: &str, root: &Path) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    let filename = format!("{name}.html");
-    let expected = include_str!("fixtures/covered-fallback.sha256")
-        .lines()
-        .filter_map(|line| line.split_once("  "))
-        .find_map(|(digest, file)| (file == filename).then_some(digest))
-        .unwrap();
-    let html = script_bytes::activation::document(root, "index.html");
-    let actual = format!("{:x}", Sha256::digest(html));
-    (actual != expected).then(|| {
-        format!(
-            "{name}: digest {actual} differs from the recorded membership publication {expected}"
-        )
-    })
 }
 
 #[test]
@@ -1329,164 +1370,6 @@ fn gate_references(reader: &str) -> usize {
         .filter_map(|word| word.strip_prefix('s')?.parse::<usize>().ok())
         .filter(|&slot| slot != 0)
         .count()
-}
-
-fn member_selector(arms: usize, distinct: bool) -> String {
-    use std::fmt::Write;
-    let mut source = String::from("routes nav:\n  tab zhome \"/\"");
-    source.push_str(if arms > 1 { ":\n" } else { "\n" });
-    for arm in 1..arms {
-        writeln!(source, "    arm{arm:02} \"/arm{arm:02}\"").unwrap();
-    }
-    source.push_str(
-        r#"  tab away "/away"
-  notfound
-
-component App:
-  state count = 0
-  state enabled = true
-"#,
-    );
-    if distinct {
-        for gate in 1..arms {
-            writeln!(source, "  state enabled{gate} = true").unwrap();
-        }
-    }
-    source.push_str(
-        r#"  action visit(path: string):
-    nav = push(nav, path)
-  action cover:
-    nav = select(nav, "away")
-  action increment:
-    count = count + 1
-  action toggle:
-    enabled = !enabled
-"#,
-    );
-    if distinct {
-        for gate in 1..arms {
-            writeln!(
-                source,
-                "  action toggle{gate}:\n    enabled{gate} = !enabled{gate}"
-            )
-            .unwrap();
-        }
-    }
-    source.push_str(
-        r#"  view:
-    main navigationKey=`${top(nav).id}`:
-      button press=cover testId="away":
-        text "Cover"
-      button press=increment testId="increment":
-        text "Increment"
-      button press=toggle testId="toggle":
-        text "Toggle"
-      text `${count}` testId="count"
-"#,
-    );
-    for arm in 1..arms {
-        writeln!(
-            source,
-            "      button press=visit(\"/arm{arm:02}\") testId=\"go-{arm}\":\n        text \"Open\""
-        )
-        .unwrap();
-        if distinct {
-            writeln!(
-                source,
-                "      button press=toggle{arm} testId=\"toggle-{arm}\":\n        text \"Toggle {arm}\""
-            )
-            .unwrap();
-        }
-    }
-    source.push_str("      for tab in nav.tabs key=tab.name:\n        for visit in tab.stack key=visit.id:\n          column navigationKey=`${visit.id}`:\n");
-    for arm in (1..arms).chain([0]) {
-        let name = if arm == 0 {
-            "zhome".into()
-        } else {
-            format!("arm{arm:02}")
-        };
-        let gate = if distinct && arm != 0 {
-            format!("enabled{arm}")
-        } else {
-            "enabled".into()
-        };
-        writeln!(
-            source,
-            r#"            if visit.name == "{name}":
-              text `${{count}}`
-              if {gate}:
-                for row in [0] key=row:
-                  text "{name}" testId=`visit-${{visit.id}}`"#
-        )
-        .unwrap();
-    }
-    source
-}
-
-fn stack_members(source: &str) -> String {
-    let stack = replace_fixture(
-        source,
-        "  tab home \"/\"\n  tab search \"/search\"",
-        "  home \"/\" render=build:\n    search \"/search\" render=build",
-    );
-    let stack = replace_fixture(
-        &stack,
-        "    nav = select(nav, name)",
-        "    nav = name == \"home\" ? back(nav) : push(nav, \"/search\")",
-    );
-    stack_visit_loop(&stack)
-}
-
-fn stack_visit_loop(source: &str) -> String {
-    let tabs =
-        "      for tab in nav.tabs key=tab.name:\n        for visit in tab.stack key=visit.id:\n";
-    assert_eq!(source.matches(tabs).count(), 1);
-    let (root, views) = source.split_once(tabs).unwrap();
-    let end = views
-        .lines()
-        .take_while(|line| line.starts_with("          "))
-        .map(|line| line.len() + 1)
-        .sum();
-    let (visits, rest) = views.split_at(end);
-    let visits = visits
-        .lines()
-        .map(|line| &line[2..])
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{root}      for visit in stack(nav) key=visit.id:\n{visits}\n{rest}")
-}
-
-fn window_members(source: &str) -> String {
-    let viewport = replace_fixture(
-        source,
-        "component App:\n",
-        "type Window = {\n  height: number,\n}\n\ncomponent App:\n  resource window = exactViewport() as shape Window\n",
-    );
-    let viewport = replace_fixture(
-        &viewport,
-        "for row in members key=",
-        "for row in members.slice(0, window.height >= 600 ? 8 : 1) key=",
-    );
-    replace_fixture(
-        &viewport,
-        "      text `${rows.length}` testId=\"loaded\"",
-        "      text `${rows.length}` testId=\"loaded\"\n      text (window.height >= 600 ? \"tall\" : \"short\") testId=\"height\"",
-    )
-}
-
-fn gated_members(gates: usize) -> String {
-    let mut source = include_str!("fixtures/covered-gates.contract").to_owned();
-    for i in 0..gates {
-        source = replace_fixture(
-            &source,
-            "  state count = 0",
-            &format!("  state gate{i} = true\n  state count = 0"),
-        );
-        source.push_str(&format!(
-            "                if gate{i}:\n                  for id in [0] key=id:\n                    button press=increment testId=`row-${{id + {i}}}`:\n                      text `${{id}}`\n"
-        ));
-    }
-    source
 }
 
 fn replace_fixture(source: &str, from: &str, to: &str) -> String {

@@ -458,6 +458,7 @@ for option in \
     "$has_press_detail:press_detail" \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
+    "$has_share:android_share" \
     "$has_root_settings:root_settings" \
     "$has_wakelock:wakelock"
 do
@@ -743,6 +744,9 @@ for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
     if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
+    fi
+    if [ "$base" = ShareStub.kt ] && [ "$has_share" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/url/Share.kt"
     fi
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
@@ -1131,7 +1135,7 @@ compile_host() {
         rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
-            HapticsStubKt.class \
+            HapticsStubKt.class ShareStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
             PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \

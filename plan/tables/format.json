@@ -1360,6 +1360,14 @@
         {"name": "name", "codec": "str"},
         {"name": "rules", "codec": "bytes"}
       ]
+    },
+    {
+      "name": "timeouts", "format_extension": true, "timeout_extension": true,
+      "_comment": "LLP 1162.002. The most milliseconds one request of an HTTP source may take, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"},
+        {"name": "ms", "codec": "u32"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

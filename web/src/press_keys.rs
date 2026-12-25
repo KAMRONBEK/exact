@@ -52,6 +52,14 @@ pub(crate) fn tab_stop(role: Option<&str>) -> bool {
     role.is_some_and(|r| STOPS.contains(&r))
 }
 
+/// Whether the page can give a box that takes presses a tab stop. A role that changes can name one.
+pub(crate) fn can_stop(plan: &Plan, site: usize) -> bool {
+    use PropId::AccessibilityRole;
+    auto_index(plan, site)
+        && props::has_prop(plan, site, AccessibilityRole)
+        && props::literal(plan, site, AccessibilityRole).is_none_or(|role| tab_stop(applied(&role)))
+}
+
 pub(crate) fn role_props(plan: &Plan, site: usize, code: Code, value: &str) -> Option<String> {
     // A grouped list puts listitem on the wrapper, even when the inner role changes.
     let wrapped = crate::grouped::part(plan, site).wrapper.is_some();

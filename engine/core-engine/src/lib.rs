@@ -1324,5 +1324,7 @@ mod routing_tests;
 mod scene_wide_tests;
 #[cfg(all(test, exact_native))]
 mod selection_tests;
+#[cfg(all(test, exact_timeouts))]
+mod timeout_tests;
 #[cfg(all(test, debug_assertions))]
 mod work_tests;

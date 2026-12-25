@@ -227,6 +227,10 @@ describe('law 2: the engine line holds', () => {
       await everyCommandRefuses(game, refusal(file, key));
       rmSync(dirname(file), { recursive: true });
     }
+    for (const text of ['[profile.dev]\ndebug = 0\nopt-level = 0\n', '[profile.release]\nstrip = "symbols"\n', '[profile.dev]\nstrip = true\n', '[profile.dev.package.half]\ndebug = 0\n', '[profile.dev.build-override]\ndebug = 0\n', '[profile]\ndev = 0\n', 'profile = 0\n']) {
+      stating(join(home, 'config.toml'), text);
+      assert.throws(() => holds(readGame(game), undefined, { home }), /cargo-home\/config\.toml states profile, /, text);
+    }
     stating(join(home, 'config.toml'), '[build]\ntarget = "wasm32-unknown-unknown"\n');
     assert.throws(() => holds(readGame(game), undefined, { home }), { message: `${join(home, 'config.toml')} states build.target, which changes what Cargo builds for this game; fix: remove build.target from ${join(home, 'config.toml')}, or give CARGO_HOME a directory whose configuration states none` });
     assert.throws(() => holds(readGame(game), undefined, { env: { CARGO_HOME: home } }), /cargo-home\/config\.toml states build\.target/, 'Cargo\'s home is read from the environment');
@@ -235,7 +239,7 @@ describe('law 2: the engine line holds', () => {
     symlinkSync(game, alias, 'dir');
     assert.throws(() => holds(readGame(alias), undefined, { env: { CARGO_HOME: '../cargo-home' } }), /cargo-home\/config\.toml states build\.target/, 'Cargo runs in the physical game directory');
     // What a command sets over a file, and what changes no build, are not refused.
-    stating(join(home, 'config.toml'), '[build]\njobs = 2\nrustflags = ["-C", "target-cpu=native"]\ntarget-dir = "/elsewhere"\n\n[target.aarch64-apple-darwin]\nrustflags = ["-C", "link-arg=-s"]\n\n[net]\noffline = false\n\n[registries.mirror]\nindex = "sparse+https://mirror.invalid/"\n\n[alias]\nt = "test"\n');
+    stating(join(home, 'config.toml'), '[build]\njobs = 2\nrustflags = ["-C", "target-cpu=native"]\ntarget-dir = "/elsewhere"\n\n[target.aarch64-apple-darwin]\nrustflags = ["-C", "link-arg=-s"]\n\n[net]\noffline = false\n\n[registries.mirror]\nindex = "sparse+https://mirror.invalid/"\n\n[alias]\nt = "test"\n\n[profile.dev]\ndebug = 0\nstrip = "none"\n\n[profile.release]\ndebug = "line-tables-only"\nstrip = "debuginfo"\n');
     stating(join(at, '.cargo/config.toml'), '[term]\ncolor = "never"\n');
     assert.doesNotThrow(() => holds(readGame(game), undefined, { home }));
     stating(join(game, '.cargo/config.toml'), 'not toml = = =\n');

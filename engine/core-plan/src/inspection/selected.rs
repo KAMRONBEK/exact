@@ -101,6 +101,18 @@ impl BoxCache {
     }
 }
 
+/// A bound choice cannot replay another declaration when the guard changes.
+pub(super) fn single_writer(style: Option<exact_core::style_ir::StylePropId>) -> Option<usize> {
+    use exact_core::style_ir::StylePropId as P;
+    match style? {
+        P::DISPLAY => Some(0),
+        P::GRID_COLUMNS => Some(1),
+        #[cfg(exact_grid_rows)]
+        P::GRID_ROWS => Some(2),
+        _ => None,
+    }
+}
+
 pub(super) fn needs_node_check<const SELECT: u32>(
     b: &exact_plan::BindingsRow,
     rule: Option<Lower>,
@@ -118,7 +130,10 @@ pub(super) fn needs_node_check<const SELECT: u32>(
             | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
             | LayoutTransition,
         ) => true,
-        Some(OverflowX | GridTemplateColumns | Display) => SELECT & BOUND_STYLE != 0 && computed,
+        Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,
+        _ if single_writer(rule.and_then(Lower::style)).is_some() => {
+            SELECT & BOUND_STYLE != 0 && computed
+        }
         _ => {
             (const { SELECT & support::PLAIN_TEXT_NONE != 0 }
                 && rule.is_some()

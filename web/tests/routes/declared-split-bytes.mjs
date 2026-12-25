@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { brotliCompressSync, constants } from 'node:zlib';
 import { inlineDevelopment } from '../support/route-scripts.mjs';
 import { parseAst } from 'rolldown/parseAst';
-
-const quality = 11;
-const window = 22;
 
 function activation(html) {
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -55,18 +51,6 @@ function blocks(html, kind) {
     .map(([, text]) => text).join('');
 }
 
-function measure(text, compress) {
-  const bytes = Buffer.byteLength(text);
-  if (!compress) return { bytes };
-  const brotli = brotliCompressSync(text, {
-    params: {
-      [constants.BROTLI_PARAM_QUALITY]: quality,
-      [constants.BROTLI_PARAM_LGWIN]: window,
-    },
-  }).length;
-  return { bytes, brotli };
-}
-
 function read(root, dir, profile, seed) {
   const site = resolve(root, dir, profile);
   let html = readFileSync(resolve(site, 'first/index.html'), 'utf8');
@@ -75,18 +59,19 @@ function read(root, dir, profile, seed) {
     html = seedPublication(html, seed);
   }
   const parts = { document: html, script: scriptText(html), style: blocks(html, 'style') };
-  return Object.fromEntries(Object.entries(parts).map(([name, text]) => [name, measure(text, profile === 'release')]));
+  return Object.fromEntries(Object.entries(parts).map(([name, text]) =>
+    [name, { bytes: Buffer.byteLength(text) }]));
 }
 
 if (import.meta.main) {
   const [root, seed] = process.argv.slice(2);
-  const record = { path: '/first', compression: { quality, window }, profiles: {} };
+  // Only uncompressed sizes: the difference of two compressed pages moves with every word they share.
+  const record = { path: '/first', profiles: {} };
   for (const [profile, name] of [['dev', 'development'], ['release', 'release']]) {
     const baseline = read(root, 'price-unsplit', profile, seed);
     const split = read(root, 'price-split', profile, seed);
-    const delta = Object.fromEntries(Object.entries(split).map(([part, counts]) => [part,
-      Object.fromEntries(Object.entries(counts).map(([unit, n]) => [unit, n - baseline[part][unit]])),
-    ]));
+    const delta = Object.fromEntries(Object.entries(split).map(([part, { bytes }]) =>
+      [part, { bytes: bytes - baseline[part].bytes }]));
     record.profiles[name] = { delta };
   }
   console.log(JSON.stringify(record, null, 2));

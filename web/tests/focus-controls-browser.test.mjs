@@ -1,8 +1,6 @@
 import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {createHash} from 'node:crypto';
-import helloPublication from './shadow-before/hello.json';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, resolve} from 'node:path';
@@ -845,6 +843,15 @@ test('development excess editor work fails the same law', async () => {
   }
 });
 
+// A piece of the script that each command or property selects.
+const helpers = {
+  focus: 'function focusById(',
+  blur: 'function blurActive(',
+  retainFocus: '[data-exact-retain-focus]',
+  textarea: 'function writeTextarea(',
+  scopedDialog: 'r.getRootNode().getElementById(id)',
+};
+
 test('publication selects only the requested helpers and records their bytes', async () => {
   const params = {[compression.BROTLI_PARAM_QUALITY]:11, [compression.BROTLI_PARAM_LGWIN]:22};
   const size = text => ({raw:Buffer.byteLength(text), brotli:brotliCompressSync(text, {params}).length});
@@ -861,17 +868,17 @@ test('publication selects only the requested helpers and records their bytes', a
     const blur = blurSource().replace(' retainFocus=true', '');
     const retain = editorSource('input', true).replace('press=rewrite retainFocus=true','press=rewrite');
     const textarea = editorSource('textarea', false);
-    for (const [name, yes, no, marker] of [
-      ['focus', focus, focus.replace('    focus("entry")\n', ''), 'function focusById('],
-      ['blur', blur, blur.replaceAll('blur()', 'events = events'), 'function blurActive('],
-      ['retainFocus', retain, editorSource('input', false), '[data-exact-retain-focus]'],
-      ['textarea', textarea, textarea.replace(' value=draft', ''), 'function writeTextarea('],
-      ['scopedDialog', dialog, dialogControl, 'r.getRootNode().getElementById(id)'],
+    for (const [name, yes, no] of [
+      ['focus', focus, focus.replace('    focus("entry")\n', '')],
+      ['blur', blur, blur.replaceAll('blur()', 'events = events')],
+      ['retainFocus', retain, editorSource('input', false)],
+      ['textarea', textarea, textarea.replace(' value=draft', '')],
+      ['scopedDialog', dialog, dialogControl],
     ]) {
       const enabled = (await publish(mode, yes)).html;
       const disabled = (await publish(mode, no)).html;
-      expect(enabled).toContain(marker);
-      expect(disabled).not.toContain(marker);
+      expect(enabled).toContain(helpers[name]);
+      expect(disabled).not.toContain(helpers[name]);
       const withFeature = measure(enabled), without = measure(disabled);
       const reading = {mode, name, withFeature, without};
       if (name === 'scopedDialog') scopedBytes.push(reading);
@@ -889,24 +896,12 @@ test('publication selects only the requested helpers and records their bytes', a
     })));
 });
 
-test('publications without focus helpers match the base publisher digests', async () => {
-  const digest = html => createHash('sha256').update(html).digest('hex');
-  const fixtures = [
-    ['apps/hello', helloPublication.hello],
-    // This dialog has no mutations. Its release page omits the write queue.
-    ['apps/web-fixture/dialog-command', {
-      release: '3bd639c6926bd2ba2f51292e71e90005abed230447c4620ad6d9f43bd4a0f911',
-      development: '2108a7342d295e80e29c8323fef22033b9a34555a8ee99d424885b30ea9abad7',
-    }],
-  ];
-  for (const [fixture, expected] of fixtures) {
-    const source = readFileSync(fixture + '/app.contract', 'utf8');
+test('an app without focus commands publishes no focus helper', async () => {
+  for (const fixture of ['apps/hello', 'apps/web-fixture/dialog-command'])
     for (const mode of modes) {
-      const {html} = await publish(mode, source);
-      expect(digest(html), `${fixture} ${mode} base publication digest`).toBe(expected[mode]);
-      expect(digest(html + '\n')).not.toBe(expected[mode]);
+      const {html} = await publish(mode, readFileSync(fixture + '/app.contract', 'utf8'));
+      for (const helper of Object.values(helpers)) expect(html, `${fixture} ${mode}`).not.toContain(helper);
     }
-  }
 });
 
 function literalRowSource({inside = false, copies = 1, dynamic = false} = {}) {

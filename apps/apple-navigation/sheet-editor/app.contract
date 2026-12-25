@@ -1,0 +1,37 @@
+routes nav:
+  home "/":
+    editor "/editor" modal
+
+component App:
+  state draft = ""
+  state name = ""
+  state saved = ""
+  action edit:
+    draft = ""
+    name = ""
+    nav = push(nav, "/editor")
+  action leave:
+    nav = back(nav)
+  action save:
+    saved = name
+    leave()
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="cancel" position="absolute" inset=0:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationBar="auto" position="absolute" inset=0 padding=16 gap=12:
+          if entry.name == "home":
+            button "Edit" press=edit testId="edit"
+            text saved testId="saved"
+          else:
+            header:
+              if draft != "" || name != "":
+                button "Cancel" id="cancel" testId="cancel" commandfor="discard" command="show-modal"
+              else:
+                button "Cancel" id="cancel" testId="cancel" press=leave
+              h1 "Editor"
+              button "Done" testId="done" press=save disabled=(name == "") -exact-return-presses="default"
+            input aria-label="Name" placeholder="Name" height=44 bind=name testId="name"
+            textarea aria-label="Notes" placeholder="Notes" height=120 bind=draft testId="notes"
+            dialog id="discard" role="alertdialog" aria-label="Discard changes?":
+              button "Keep editing" commandfor="discard" command="close"
+              button "Discard changes" commandfor="discard" command="close" press=leave

@@ -176,6 +176,9 @@ pub struct Tables {
     /// Sources whose answers are kept up to date.
     #[cfg(exact_live_reads)]
     pub lives: bool,
+    /// Limits on one request.
+    #[cfg(exact_timeouts)]
+    pub timeouts: bool,
     /// Expressions read when gated or keyed one-shots arm.
     pub timer_delays: bool,
     /// Declared scalar literals for omitted fields.
@@ -219,6 +222,10 @@ impl Tables {
         #[cfg(exact_live_reads)]
         if self.lives {
             mask |= crate::table_id::LIVE_MASK;
+        }
+        #[cfg(exact_timeouts)]
+        if self.timeouts {
+            mask |= crate::table_id::TIMEOUT_MASK;
         }
         #[cfg(exact_field_defaults)]
         if self.field_defaults {
@@ -274,13 +281,22 @@ impl Tables {
                 }
             }};
         }
-        macro_rules! failures {
+        macro_rules! lives {
             ($extra:expr) => {{
                 #[cfg(exact_live_reads)]
                 if self.lives {
                     return refusals!($extra | crate::table_id::LIVE_MASK);
                 }
                 refusals!($extra)
+            }};
+        }
+        macro_rules! failures {
+            ($extra:expr) => {{
+                #[cfg(exact_timeouts)]
+                if self.timeouts {
+                    return lives!($extra | crate::table_id::TIMEOUT_MASK);
+                }
+                lives!($extra)
             }};
         }
         match (self.timer_delays && TIMER_MASK != 0, self.failures) {

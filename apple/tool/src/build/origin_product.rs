@@ -25,6 +25,9 @@ pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArch
     if archive.rereads {
         code.push_str(exact_plan::code_links::REREAD_SUFFIX);
     }
+    if archive.timeouts {
+        code.push_str(exact_plan::code_links::TIMEOUT_SUFFIX);
+    }
     cargo.env("EXACT_ORIGIN_CODE", code);
 }
 

@@ -716,17 +716,15 @@ fn a_grid_past_its_track_limit_is_refused_by_name() {
     );
 }
 
-/// A grid that declares a column template on a driver with no template resolver is
-/// refused as malformed, not laid out with no declared columns.
+/// Both axes need a template resolver even when the grid has only one child.
 #[test]
 fn a_grid_template_without_a_resolver_is_refused() {
-    let grid = |columns: Option<u32>| {
+    let grid = |property: Option<StylePropId>| {
         let mut s = session();
         s.turn(|t| {
             let space = Constraints::new(800 * 64, 600 * 64);
             let mut rules = vec![(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))];
-            rules
-                .extend(columns.map(|id| (StylePropId::GRID_COLUMNS, StyleValue::GridColumns(id))));
+            rules.extend(property.map(|p| (p, StyleValue::GridTracks(1))));
             let grid = t.layout_node("", None, LayoutKind::Container, space, site(&rules))?;
             let cell = site(&[(StylePropId::HEIGHT, px(1))]);
             t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
@@ -734,16 +732,14 @@ fn a_grid_template_without_a_resolver_is_refused() {
         })
     };
     assert!(grid(None).is_ok());
-    assert!(
-        matches!(
-            grid(Some(1)),
+    for axis in [StylePropId::GRID_COLUMNS, StylePropId::GRID_ROWS] {
+        assert!(matches!(
+            grid(Some(axis)),
             Err(CoreVerdict::Refused(RefusalCause::Fault(
                 CoreFault::MalformedStyle
             )))
-        ),
-        "{:?}",
-        grid(Some(1)).map(|_| ())
-    );
+        ));
+    }
 }
 
 /// A field's sample is measured at the width it is offered: with the monospace grid and

@@ -956,7 +956,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     }
     let (mut out, mut body, has_body) = (
         format!(
-            "args=>({{method:{},url:{}",
+            "args=>({{{}method:{},url:{}",
+            crate::resource::sources::limit(plan, f),
             quote(plan.str(f.method)),
             quote(plan.str(f.url))
         ),

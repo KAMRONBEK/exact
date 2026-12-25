@@ -86,14 +86,12 @@ component Badge:
     for path in ["fragment/index.html", "embed/index.js"] {
         let bytes = std::fs::read_to_string(temp.path().join(path)).unwrap();
         assert!(bytes.contains("windowAdopt"), "{path}");
-        for helper in [
-            "persistHydrate",
-            "publishedView",
-            "filter(n=>n.dataset.k",
-            "_bakedSlots",
-        ] {
+        for helper in ["persistHydrate", "publishedView", "_bakedSlots"] {
             assert!(!bytes.contains(helper), "{path} contains {helper}");
         }
+        // A fragment skips its stylesheet and scripts, which stand beside its rows.
+        let skips = bytes.contains("filter(n=>n.dataset.k");
+        assert_eq!(skips, path.starts_with("fragment"), "{path}");
     }
 }
 

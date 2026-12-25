@@ -423,7 +423,8 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         hooks.accessibility = own.config.list_selection || enabled(selection::accessibility);
         hooks.test_identifiers = enabled(selection::test_identifiers);
-        hooks.visual_effects = is_resident || selection::visual_effects(&plan);
+        hooks.visual_effects =
+            is_resident || selection::visual_effects(&plan) || swift_hooks::fades_disabled(&plan);
         hooks.snap = is_resident || selection::snap(&plan);
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
@@ -1013,7 +1014,8 @@ fn build_at(
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        hooks.group_opacity = is_resident || selection::group_opacity(&plan);
+        hooks.group_opacity =
+            is_resident || selection::group_opacity(&plan) || swift_hooks::fades_disabled(&plan);
         sources.swift(hooks.group_opacity, "swift/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
@@ -1105,6 +1107,7 @@ fn build_at(
         hooks.select_image_readers(&plan, reloadable);
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         hooks.select_chrome_extras(flags.nav_chrome, &plan, reloadable, &mut sources);
+        own.config.header_default = hooks.header_default;
         hooks.select_menus(
             &mut registry,
             &mut sources,

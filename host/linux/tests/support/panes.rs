@@ -34,6 +34,28 @@ fn unsplit_back_restores_the_keyboard_target() {
     }
 }
 
+/// The pages have no `position="absolute"`. A `modal` route has no sheet on these hosts.
+#[test]
+fn a_page_in_the_flow_opens_where_the_page_below_began() {
+    for kind in ["", "modal "] {
+        let source = ORDINARY
+            .replace("more \"/more\" ", &format!("more \"/more\" {kind}"))
+            .replace("height=44", "height=900")
+            .replace("text \"Detail\"", "text \"Detail\" testId=\"detail\"");
+        let mut d = Driver::launch(&source, "/", 667);
+        let top = |d: &Driver, name| {
+            let node = d.host.find(name).unwrap();
+            d.host.snapshot().window_frame(node).unwrap().1
+        };
+        d.key("Tab");
+        d.key("Enter");
+        assert_eq!(d.host.url(), "/more");
+        assert_eq!(top(&d, "detail"), 0., "{kind}");
+        d.key("BrowserBack");
+        assert_eq!(top(&d, "go"), 0., "{kind}");
+    }
+}
+
 #[test]
 fn unsplit_navigation_skips_pane_queries() {
     let mut d = Driver::launch(ORDINARY, "/", 667);

@@ -1,0 +1,11 @@
+type VideoSize = { width: int, height: int }
+
+module:
+  view live-video:
+    prop source: string
+    prop format: string
+    prop description: string
+    prop paused: boolean = false
+    prop rotation: int = 0
+    event playing(size: VideoSize)
+    event stalled(reason: string)

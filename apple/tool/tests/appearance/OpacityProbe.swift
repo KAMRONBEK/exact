@@ -309,6 +309,17 @@ struct OpacityProbe {
       host.style(id)
     }
 
+    func check(_ alpha: Float) {
+      let context = CGContext(
+        data: nil, width: 96, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+      host.layer.render(in: context)
+      let row = context.data!.assumingMemoryBound(to: UInt8.self) + 12 * 96
+      let fills = boxes.indices.map { row[32 * $0 + 4] }
+      let ink = boxes.indices.map { row[32 * $0 + 16] }
+      precondition(fills.allSatisfy { abs(Float($0) - 255 * (1 - alpha)) <= 1 }, "fills \(fills)")
+      precondition(ink == [255, 255, 255], "white children at \(alpha) opacity: \(ink)")
+    }
     for alpha: Float in [0.5, 1, 0.25] {
       for id in host.views.keys {
         if alpha == 0.25 {
@@ -323,15 +334,18 @@ struct OpacityProbe {
         host.style(id)
         host.applyNativeAppearance(id)
       }
-      let context = CGContext(
-        data: nil, width: 96, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
-        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-      host.layer.render(in: context)
-      let row = context.data!.assumingMemoryBound(to: UInt8.self) + 12 * 96
-      let fills = boxes.indices.map { row[32 * $0 + 4] }
-      let ink = boxes.indices.map { row[32 * $0 + 16] }
-      precondition(fills.allSatisfy { abs(Float($0) - 255 * (1 - alpha)) <= 1 }, "fills \(fills)")
-      precondition(ink == [255, 255, 255], "white children at \(alpha) opacity: \(ink)")
+      check(alpha)
+    }
+    // A disabled pressable box fades with what is in it.
+    for disabled in [true, false] {
+      for id in host.views.keys {
+        scene.nodes[id]!.kind = SceneKind.pressable.rawValue
+        scene.nodes[id]!.flags = disabled ? SceneFlag.disabled : 0
+        scene.effects[id] = nil
+        host.style(id)
+        host.applyNativeAppearance(id)
+      }
+      check(disabled ? 0.45 : 1)
     }
   }
 }

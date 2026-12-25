@@ -48,6 +48,9 @@ pub enum Due {
     /// The next ask of a resource over a `live` source.
     #[cfg(exact_live_reads)]
     Feed(usize),
+    /// The end of the request with this ticket.
+    #[cfg(exact_timeouts)]
+    Timeout(u64),
     LiveTime,
 }
 
@@ -461,6 +464,8 @@ impl<
                         request,
                         forced: false,
                         cacheable: false,
+                        #[cfg(exact_timeouts)]
+                        timeout: plan.request_timeout(decl.source),
                     })
                 })
             } else if CALLS {

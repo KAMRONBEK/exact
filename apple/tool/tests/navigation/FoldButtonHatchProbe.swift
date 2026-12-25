@@ -39,6 +39,7 @@ enum SceneKind: UInt32 {
   case date = 11
   case time = 12
   case select = 13
+  case pressable = 14
 }
 enum SceneRole: UInt32 {
   case none = 0

@@ -29,6 +29,11 @@ pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
 pub const REREAD_SUFFIX: &str = "+rereads";
 
+/// The engine's build input for a plan with a `timeout` on a source.
+pub const TIMEOUTS: &str = ".with_timeouts()";
+/// Archive marker for request limits, after every other marker.
+pub const TIMEOUT_SUFFIX: &str = "+timeouts";
+
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {
     match (paged, defaults) {
@@ -58,3 +63,6 @@ pub const FAMILY_HEADINGS: &str = "// family headings\n";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
+
+/// Fixed products only need the row cascade and resolver when a grid declares rows.
+pub const GRID_ROWS: &str = "// grid row templates\n";

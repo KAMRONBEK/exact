@@ -13,7 +13,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .feed_work(&self.plan, index)
             .ok_or(ActionError::MissingRouter)?;
         let core = &mut self.core;
-        data.ask_feed(index, work, &mut |old| {
+        data.ask_feed(index, work, self.now_ms, &mut |old| {
             core.turn(|turn| {
                 if let Some(old) = old {
                     turn.cancel_work(old)?;

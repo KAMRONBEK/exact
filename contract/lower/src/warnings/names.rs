@@ -121,7 +121,7 @@ fn widget(attrs: &[Attr]) -> Result<(&'static str, bool), Option<&str>> {
         let (role, by_content) = match text {
             None => ("control", true),
             Some(text) => {
-                let role = super::roles::applied(text);
+                let role = crate::roles::applied(text);
                 if computed && (text.trim().is_empty() || role == Some("none")) {
                     cleared = Some(text);
                     return Ok(());

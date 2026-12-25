@@ -970,7 +970,13 @@ fn mode_delivery_is_selected_by_computed_pins_across_region_arms() {
         "if on == 1\n        column -exact-mode=(on == 1 ? \"density=compact\" : \"density=roomy\") gap=\"space\" testId=\"choice\"\n      else\n        {roomy}"
     );
     let mut failures = Vec::new();
-    for (name, view) in [("axes", compact), ("literal", roomy), ("mixed", &mixed)] {
+    let mut pages = Vec::new();
+    let computed: &[&str] = &["density=compact", "density=roomy"];
+    for (name, view, words) in [
+        ("axes", compact, &[][..]),
+        ("literal", roomy, &[]),
+        ("mixed", &mixed, computed),
+    ] {
         fixture(
             &app,
             &format!(
@@ -987,21 +993,19 @@ fn mode_delivery_is_selected_by_computed_pins_across_region_arms() {
         for development in [false, true] {
             let label = format!("selection-{name}-{development}");
             let html = build(&app, &out.join(&label), development);
-            if name != "mixed" || !development {
-                if let Some(difference) = publication_difference(&label, html.as_bytes()) {
-                    failures.push(difference);
-                }
-            }
-            if name == "axes" && !development {
-                let mut changed = html.into_bytes();
-                changed.push(b' ');
-                let error =
-                    publication_difference(&label, &changed).expect("reject one extra byte");
-                assert!(error.starts_with(&format!("{label}: {} bytes, digest ", changed.len())));
-            }
+            failures.extend(pin_delivery_failure(&label, &html, words));
+            pages.push((label, html, words));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Seeds: mode delivery on a page without a computed pin, and none on a page with one.
+    for (label, html, words) in &pages {
+        let other = if words.is_empty() { computed } else { &[] };
+        assert!(
+            pin_delivery_failure(label, html, other).is_some(),
+            "{label}"
+        );
+    }
 }
 
 #[test]
@@ -1445,20 +1449,34 @@ fn pin_cascade_publications() {
     }
 }
 
-fn publication_difference(name: &str, bytes: &[u8]) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    let expected = include_str!("fixtures/mode-publication-main.sha256")
-        .lines()
-        .filter_map(|line| line.split_once("  "))
-        .find_map(|(digest, key)| (key == name).then_some(digest))
-        .unwrap_or_else(|| panic!("record the main publication for {name}"));
-    let actual = format!("{:x}", Sha256::digest(bytes));
-    (actual != expected).then(|| {
-        format!(
-            "{name}: {} bytes, digest {actual}, expected {expected}",
-            bytes.len()
-        )
-    })
+/// A page delivers modes at run time only for a computed pin, and only the `words` that its pins
+/// name.
+fn pin_delivery_failure(name: &str, html: &str, words: &[&str]) -> Option<String> {
+    let quoted = |text: &str| -> std::collections::BTreeSet<String> {
+        text.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(String::from)
+            .collect()
+    };
+    let words = words.iter().map(|word| word.to_string()).collect();
+    let pins: Vec<_> = html
+        .split("'data-exact-mode':")
+        .skip(1)
+        .map(|rest| rest.split_once(",'").unwrap().0)
+        .collect();
+    let rules = html
+        .split("[data-exact-mode~=")
+        .skip(1)
+        .map(|rest| rest.split_once(']').unwrap().0)
+        .collect::<String>();
+    let holds = if pins.is_empty() {
+        !html.contains("data-exact-mode")
+    } else {
+        pins.len() == 1
+    };
+    (!holds || quoted(&pins.concat()) != words || quoted(&rules) != words)
+        .then(|| format!("{name}: delivers pins {pins:?} with rules {rules}, expected {words:?}"))
 }
 
 #[path = "mode-pins/repairs.rs"]

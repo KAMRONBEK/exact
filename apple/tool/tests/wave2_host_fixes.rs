@@ -912,6 +912,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let support = [
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
+        "../confirmation/BarConfirmation.swift",
         "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
@@ -984,6 +985,14 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         compile_swift,
         |bin| run_on_sim(&sim, bin),
     );
+    sources.push(&harness_path);
+    compile_swift(&sources, &["TEXT_STYLES", "ALERTS"], &bin);
+    let res = run_on_sim(&sim, &bin);
+    assert!(
+        res.status.success(),
+        "confirmation without a native button: {res:?}"
+    );
+    assert!(String::from_utf8_lossy(&res.stdout).contains("CONFIRMATION_PASSED"));
 }
 
 #[test]

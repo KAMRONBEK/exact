@@ -19,6 +19,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut failure_mask: u128 = 0;
     let mut refusal_mask: u128 = 0;
     let mut live_mask: u128 = 0;
+    let mut timeout_mask: u128 = 0;
     let mut paginated_mask: u128 = 0;
     let mut core_mask: u128 = 0;
     let mut opt_mask: u128 = 0;
@@ -72,6 +73,8 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             refusal_mask |= bit;
         } else if t.live_extension {
             live_mask |= bit;
+        } else if t.timeout_extension {
+            timeout_mask |= bit;
         } else if t.paginated_extension {
             paginated_mask |= bit;
         } else {
@@ -92,6 +95,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         | timer_mask
         | refusal_mask
         | live_mask
+        | timeout_mask
         | default_mask;
     let _ = writeln!(
         w,
@@ -102,6 +106,10 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let _ = writeln!(
         w,
         "    /// Sources declared `live`.\n    pub const LIVE_MASK: u128 = {live_mask:#034x};"
+    );
+    let _ = writeln!(
+        w,
+        "    /// Limits on one request.\n    pub const TIMEOUT_MASK: u128 = {timeout_mask:#034x};"
     );
     let _ = writeln!(w, "    /// Mask admitting delays evaluated at arm time.\n    pub const TIMER_MASK: u128 = {timer_mask:#034x};");
     let _ = writeln!(w, "    /// Mask admitting mutation failure handlers.\n    pub const FAILURE_MASK: u128 = {failure_mask:#034x};");
@@ -1082,6 +1090,12 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         let _ = writeln!(
             w,
             "        if (ADMITTED & table_id::LIVE_MASK) != 0 {{ self.validate_lives()?; }}"
+        );
+    }
+    if schema.tables.iter().any(|t| t.timeout_extension) {
+        let _ = writeln!(
+            w,
+            "        if (ADMITTED & table_id::TIMEOUT_MASK) != 0 {{ self.validate_timeouts()?; }}"
         );
     }
     let _ = writeln!(w, "        if (ADMITTED & table_id::DEFAULT_MASK) != 0 {{ self.validate_field_defaults()?; }}");

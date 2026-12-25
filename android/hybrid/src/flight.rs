@@ -56,6 +56,23 @@ impl FlightState {
     }
 }
 
+/// The title, and the one text an Android app reads from a share: the words, then the link.
+/// The Activity refuses a request that leaves no text, as it does a picture or a file.
+#[cfg(exact_android_share)]
+fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 2]> {
+    let mut text = request.text;
+    if let Some(url) = request.url {
+        if crate::window::url_scheme(&url)?.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&url);
+    }
+    request.pictures.is_empty().then_some([request.title, text])
+}
+
 impl Session {
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
@@ -77,7 +94,20 @@ impl Session {
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.engine.android_launches().push(url),
+                OpenUrl(url) => {
+                    // NUL marks a share. The Activity refuses an empty URL in its place.
+                    let marked = cfg!(exact_android_share) && url.starts_with('\0');
+                    let url = if marked { String::new() } else { url };
+                    self.engine.android_launches().push(url);
+                }
+                // NUL starts no URL, so it marks a share and ends the title.
+                #[cfg(exact_android_share)]
+                Share(request) => {
+                    let [title, text] = request.and_then(|r| share_text(*r)).unwrap_or_default();
+                    let title = title.replace('\0', "");
+                    let share = format!("\0{title}\0{text}");
+                    self.engine.android_launches().push(share);
+                }
                 #[cfg(all(exact_native, exact_android_frames))]
                 ReloadFrame(_) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]

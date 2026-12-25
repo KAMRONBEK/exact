@@ -144,3 +144,17 @@ fn only_unknown_exact_tint_suggests_the_accent_role() {
         );
     }
 }
+
+#[test]
+fn a_fixed_length_ratio_folds_to_a_number() {
+    let source = "forma t\n\ntheme\n  row = 18px\n  scale: number = calc(row / 4px)\n";
+    let design = check(source, &vocab()).unwrap();
+    assert_eq!(
+        design.value("scale", 0),
+        Some(&exact_forma::Value::Number(4.5))
+    );
+    for divisor in ["0px", "2rem", "2"] {
+        let errors = check(&source.replace("4px", divisor), &vocab()).unwrap_err();
+        assert_eq!(errors[0].id, "forma-kind", "{divisor}");
+    }
+}

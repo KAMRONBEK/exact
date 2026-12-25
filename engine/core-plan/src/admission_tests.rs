@@ -678,14 +678,15 @@ fn an_action_that_nothing_calls_links_no_haptics() {
 }
 
 #[test]
-fn android_open_url_needs_the_command_drain() {
-    let compile = |args: &str| {
+fn android_open_url_and_share_need_the_command_drain() {
+    let compile = |command: &str| {
         contract::compile(&format!(
-            "component App:\n  action go:\n    openURL({args})\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
+            "component App:\n  action go:\n    {command}\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
         )).unwrap()
     };
-    let open = compile("\"app-settings:\"");
-    let reply = compile("\"https://example.com\", \"status\"");
+    let open = compile("openURL(\"app-settings:\")");
+    let share = compile("share(text=\"Hi\")");
+    let reply = compile("openURL(\"https://example.com\", \"status\")");
     assert!(open_url_required(&open) && !open_url_required(&reply));
     for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
         for drain in [false, true] {
@@ -696,11 +697,14 @@ fn android_open_url_needs_the_command_drain() {
             }
             let missing =
                 |plan: &exact_plan::Plan| links.admit_on(host, plan, |_, _| {}).unwrap().missing;
-            let bridge = host == AdmissionHost::AndroidCanvas && support::URL_ROWS;
-            assert_eq!(
-                missing(&open).contains_key("command.openURL"),
-                !(bridge && drain)
-            );
+            let canvas = host == AdmissionHost::AndroidCanvas;
+            let bridge = canvas && support::URL_ROWS;
+            for (plan, key, linked) in [
+                (&open, "command.openURL", bridge),
+                (&share, "command.share", canvas && support::SHARE_ROWS),
+            ] {
+                assert_eq!(missing(plan).contains_key(key), !(linked && drain), "{key}");
+            }
             let refused = missing(&reply);
             assert_eq!(refused.contains_key("command.openURL.reply"), bridge);
             assert_eq!(refused.contains_key("command.openURL"), !bridge);

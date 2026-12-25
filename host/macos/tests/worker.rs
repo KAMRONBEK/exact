@@ -208,12 +208,35 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
 }
 
 #[test]
+fn return_presses_links_the_default_only_for_a_marked_header() {
+    let config = MacosAppConfig::defaults_for("Editor");
+    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
+    let plain = editor.replace(r#" -exact-return-presses="default""#, "");
+    for (source, enabled) in [(editor, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.header_default, enabled);
+        assert!(!selected.return_presses && !selected.alert_default);
+        assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
+    }
+}
+
+#[test]
 fn return_presses_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keys");
-    let prompt = contract::compile(include_str!("mail/rename.contract")).unwrap();
-    let selected = select_for_plan(&prompt, &config, true);
-    assert!(selected.alert_default);
-    assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+    let rename = include_str!("mail/rename.contract");
+    let header = rename.replace("column:", "header:");
+    for source in [
+        rename,
+        &header,
+        &format!("routes nav:\n  home \"/\"\n{header}"),
+    ] {
+        let prompt = contract::compile(source).unwrap();
+        let selected = select_for_plan(&prompt, &config, true);
+        assert!(selected.alert_default && !selected.archive_plan.header_default);
+        assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+    }
 
     for (attr, policy) in [
         ("", false),

@@ -935,6 +935,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
     for name in [
         "scroll",
         "loading",
+        "aria",
         "plural",
         "choice",
         "select",

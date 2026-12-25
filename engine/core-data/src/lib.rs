@@ -84,6 +84,7 @@ mod book;
 #[cfg(exact_live_reads)]
 pub mod feeds;
 pub mod host_facts;
+mod http;
 pub mod kept;
 mod members;
 mod mutations;
@@ -91,9 +92,12 @@ mod pages;
 pub mod polls;
 pub mod terminal_reload;
 pub mod terminal_surface;
+#[cfg(exact_timeouts)]
+mod timeouts;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
 pub use exact_core_eval::{same, Demand};
+pub use http::*;
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
@@ -228,52 +232,6 @@ pub const fn selected_link<const P: bool, const F: usize, const OWNERS: usize>(
         (true, false) => select::<true, false, P, F, OWNERS>(members),
         (true, true) => select::<true, true, P, F, OWNERS>(members),
     }
-}
-
-pub type FetchRequest =
-    fn(&Plan, &FetchesRow, &[Value], Option<&str>) -> Result<HttpRequest, Failure>;
-/// A page reply uses the nodes and string bytes left after the committed prefix.
-/// The decoder owns its diagnostics so a refused page is never projected twice.
-pub type PageReply = fn(&Plan, &FetchesRow, TypesId, &[u8], (u64, usize)) -> Answer;
-/// A reply decoded against the value its target holds: what the reply leaves equal is the
-/// held value's own allocation.
-pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> Option<Value>;
-
-/// Linked only when the plan reads failure records.
-pub struct FetchFailures {
-    pub decode: fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure,
-    pub http_reason: fn(&Plan, &FetchesRow, &[u8]) -> String,
-}
-
-#[derive(Clone, Copy)]
-pub struct FetchLink {
-    pub request: FetchRequest,
-    pub page: Option<PageReply>,
-    pub reply: FetchReply,
-    pub failure: Option<&'static FetchFailures>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-#[cfg_attr(debug_assertions, derive(Debug))]
-pub struct HttpRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-#[derive(Clone)]
-#[cfg_attr(debug_assertions, derive(Debug))]
-pub struct HttpWork {
-    pub target: String,
-    pub request: HttpRequest,
-    pub forced: bool,
-    pub cacheable: bool,
-}
-
-pub struct IssuedHttp {
-    pub capability: Capability,
-    pub work: HttpWork,
 }
 
 /// Issued work's authority. Only the book issues one; its target is read from the
@@ -530,6 +488,8 @@ impl Resource {
                 request,
                 forced,
                 cacheable,
+                #[cfg(exact_timeouts)]
+                timeout: plan.request_timeout(row.source),
             })
         } else {
             Work::Call(Call {
@@ -725,6 +685,8 @@ struct Data<
     polls: Option<Box<polls::Samples>>,
     #[cfg(exact_live_reads)]
     feeds: feeds::Feeds,
+    #[cfg(exact_timeouts)]
+    limits: timeouts::Limits,
     local_slots: usize,
     failure_readers: Vec<usize>,
     mutation_by_slot: FastMap<exact_plan::SlotsId, usize>,
@@ -999,8 +961,11 @@ impl<
         Ok(prepared)
     }
 
-    fn push_work(&mut self, capability: Capability, work: Work) {
+    fn push_work(&mut self, capability: Capability, work: Work, _now: f64) {
         self.events.released.push(capability.ticket);
+        #[cfg(exact_timeouts)]
+        self.limits
+            .start(capability.ticket, &work, _now, &self.live);
         match work {
             Work::Call(call) => self.issued.push(Issued { capability, call }),
             Work::Http(work) => self.http.push(IssuedHttp { capability, work }),
@@ -1070,12 +1035,12 @@ impl<
                 Question::Rejected { args, .. } => Some(args),
                 Question::Ask { args, work } => {
                     for (capability, work) in q.early {
-                        self.push_work(capability, work);
+                        self.push_work(capability, work, now);
                     }
                     let capability = q.cap.expect("prepared work recorded a ticket");
                     self.live
                         .insert(capability.ticket, (capability, Target::Resource(q.index)));
-                    self.push_work(capability, work);
+                    self.push_work(capability, work, now);
                     self.resources[q.index].held.asked = Some(args);
                     continue;
                 }
@@ -1111,7 +1076,7 @@ impl<
             if !self.retired.contains(capability.ticket as usize) {
                 self.live.insert(capability.ticket, (capability, target));
             }
-            self.push_work(capability, work);
+            self.push_work(capability, work, now);
         }
         #[cfg(not(exact_core_no_std))]
         if self.live.capacity() > 32 && self.live.len().saturating_mul(4) < self.live.capacity() {
@@ -1371,6 +1336,8 @@ fn lower<
         polls: poll_samples,
         #[cfg(exact_live_reads)]
         feeds,
+        #[cfg(exact_timeouts)]
+        limits: Default::default(),
         resources,
         local_slots: plan.slots.len(),
         failure_readers,

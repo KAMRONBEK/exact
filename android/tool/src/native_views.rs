@@ -530,7 +530,8 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         let schemes = grants.iter().chain(routes.keys()).collect::<BTreeSet<_>>();
         let names = kotlin_literals(schemes)?;
         let grants = format!(
-            "package exact.android\n\ninternal val openUrlGrants: Set<String> = setOf({names})\n"
+            "package exact.android\n\ninternal const val OPENS_URLS = {}\ninternal val openUrlGrants: Set<String> = setOf({names})\n",
+            exact_core_plan::open_url_required(plan)
         );
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;

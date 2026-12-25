@@ -243,7 +243,7 @@ pub fn project_with_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> 
 /// Use the same host selection for the page fact and the share command.
 pub const NATIVE_SHARE: bool = cfg!(all(
     not(exact_core_no_std),
-    any(exact_host_appkit, target_os = "ios")
+    any(exact_host_appkit, exact_android_share, target_os = "ios")
 ));
 
 pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
@@ -257,7 +257,8 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
     project_record::<16>(plan, row.ty, |name, _| {
         Some(match name {
             "name" => Value::str(window_name),
-            "canShare" | "canSharePictures" if NATIVE_SHARE => Value::Bool(true),
+            "canShare" if NATIVE_SHARE => Value::Bool(true),
+            "canSharePictures" if NATIVE_SHARE && !cfg!(exact_android_share) => Value::Bool(true),
             "platform" => Value::str(
                 plan.page_platform()
                     .unwrap_or(exact_plan::page::HOST_PLATFORM),

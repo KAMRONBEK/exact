@@ -1565,7 +1565,7 @@ component Group:
 ### `syntax-source-line`
 
 ```text
-Keep only one `refusal` default on an `api`.
+Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
@@ -10159,6 +10159,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
 `…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 

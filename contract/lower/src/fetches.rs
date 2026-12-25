@@ -56,6 +56,8 @@ pub(crate) struct Fetch {
     pub refusal: Option<String>,
     /// Where `live` is written.
     pub live: Option<Span>,
+    /// The most milliseconds one request may take.
+    pub timeout: Option<u32>,
     paging: Option<Paging>,
     /// The first kept secret a header names (`{secret:s}`), read by the template parser
     /// that checked it.
@@ -167,6 +169,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         pointer: String::new(),
         refusal: None,
         live: None,
+        timeout: None,
         paging: None,
         secret: None,
     };
@@ -305,6 +308,16 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 }
                 fetch.live = Some(at);
             }
+            key if key == SourceForm::Timeout.word() => {
+                if decl.profile != SourceProfile::Shape {
+                    bad("Use `timeout` only on an HTTP source that returns JSON.".into());
+                } else {
+                    match line.timeout_ms(false) {
+                        Ok(ms) => fetch.timeout = ms,
+                        Err(why) => bad(why.into()),
+                    }
+                }
+            }
             "pointer" => match one() {
                 Some(p) if pointer_ok(&p) => fetch.pointer = p,
                 _ => bad("`pointer` takes a JSON Pointer in quotes (RFC 6901): `\"/data/items\"`, `\"\"` for the whole reply; `~` is written `~0` and `/` in a key `~1`".into()),
@@ -316,7 +329,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 at,
             )),
             other => bad(format!(
-                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal` and `live`"
+                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live` and `timeout`"
             )),
         }
     }

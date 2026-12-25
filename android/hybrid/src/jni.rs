@@ -1293,12 +1293,12 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
         return ptr::null_mut();
     };
     let current = session.engine.seen_auth_epoch() == epoch as u64;
-    let urls = session.engine.android_launches();
+    let launches = session.engine.android_launches();
     let mut result = ptr::null_mut();
-    if current && !urls.is_empty() {
-        result = new_string_array(env, urls);
+    if current && !launches.is_empty() {
+        result = new_string_array(env, launches);
     }
-    urls.clear();
+    launches.clear();
     result
 }
 

@@ -110,6 +110,27 @@ impl super::SourceLine {
     }
 }
 
+/// The largest delay a browser timer takes, about 24.8 days.
+const MAX_TIMEOUT_MS: u64 = i32::MAX as u64;
+
+impl super::SourceLine {
+    /// The limit a `timeout` line sets, in milliseconds; none for `timeout none`.
+    pub fn timeout_ms(&self, api: bool) -> Result<Option<u32>, &'static str> {
+        let ms = match self.words.as_slice() {
+            [SourceWord::Bare(word)] if !api && word == "none" => return Ok(None),
+            [SourceWord::Bare(word)] if word == "none" => {
+                return Err("Remove `timeout none` from the `api`. Without a `timeout` line its sources have no limit of their own.")
+            }
+            [SourceWord::Number(n)] => n.replace('_', "").parse::<u64>().ok(),
+            _ => None,
+        };
+        match ms {
+            Some(ms @ 100..) => Ok(Some(ms.min(MAX_TIMEOUT_MS) as u32)),
+            _ => Err("`timeout` takes a whole number of milliseconds, at least 100, such as `timeout 20000` for 20 seconds."),
+        }
+    }
+}
+
 /// Optional forms of a declared HTTP source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceForm {
@@ -119,6 +140,8 @@ pub enum SourceForm {
     Refusal,
     /// `live` keeps the answer on screen up to date (LLP 1016.004).
     Live,
+    /// `timeout` limits one whole request (LLP 1162.002).
+    Timeout,
 }
 
 impl SourceForm {
@@ -128,6 +151,7 @@ impl SourceForm {
             Self::Paged => "next",
             Self::Refusal => "refusal",
             Self::Live => "live",
+            Self::Timeout => "timeout",
         }
     }
 
@@ -138,6 +162,9 @@ impl SourceForm {
                 "source get() -> string:\n  url \"https://example.com/item\"\n  refusal \"error\"\n"
             }
             Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
+            Self::Timeout => {
+                "source get() -> string:\n  url \"https://example.com/item\"\n  timeout 20000\n"
+            }
             Self::Paged => {
                 "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"
             }

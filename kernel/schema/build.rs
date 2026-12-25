@@ -370,6 +370,33 @@ fn generate(schema: &Schema, digest: u64) -> String {
         }
     }
     writeln!(w, "        _ => return None, }}) }}").unwrap();
+    writeln!(w, "    pub const WIDGET_ARIA: &[super::WidgetAria] = &[").unwrap();
+    let widgets = schema.props.iter().filter_map(|row| {
+        let (attr, min) = row.widget_aria.as_ref()?;
+        assert_eq!(min.is_some(), row.kind == "int");
+        Some((pascal(&row.name), attr, min))
+    });
+    let mut lookup = String::new();
+    for (index, (prop, attr, min)) in widgets.enumerate() {
+        writeln!(
+            w,
+            "        super::WidgetAria {{ name: {attr:?}, prop: Self::{prop}, min: {min:?} }},"
+        )
+        .unwrap();
+        writeln!(lookup, "        Self::{prop} => {index},").unwrap();
+    }
+    writeln!(w, "    ];").unwrap();
+    writeln!(
+        w,
+        "    pub fn widget_aria(self) -> Option<&'static super::WidgetAria> {{"
+    )
+    .unwrap();
+    writeln!(
+        w,
+        "        Some(&Self::WIDGET_ARIA[match self {{
+{lookup}        _ => return None, }}]) }}"
+    )
+    .unwrap();
     writeln!(w, "    /// Decode a wire id; unknown ids are `None`.").unwrap();
     writeln!(w, "    pub fn from_wire(value: u16) -> Option<Self> {{").unwrap();
     writeln!(w, "        match value {{").unwrap();

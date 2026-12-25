@@ -94,6 +94,28 @@ impl Palette {
         None
     }
 
+    /// High contrast draws what is in a disabled box in the colour of a disabled control.
+    #[cfg(feature = "contrast")]
+    pub(super) fn quiet(mut self) -> Self {
+        if let Some(c) = &mut self.contrast {
+            (c.text, c.link) = (c.disabled, c.disabled);
+        }
+        self
+    }
+
+    /// How opaque `node` is over a `parent` of that alpha. High contrast has a colour for what is
+    /// disabled, so nothing fades for it.
+    pub(super) fn opacity(
+        self,
+        parent: u32,
+        node: &exact_scene::Node,
+        meta: Option<&TerminalNodeMeta>,
+    ) -> u32 {
+        let (own, styled) = meta.map_or((1.0, false), |m| (m.opacity, m.disabled_styled));
+        let styled = styled || self.contrast().is_some();
+        (parent as f32 * node.drawn_opacity(own, styled).clamp(0.0, 1.0)).round() as u32
+    }
+
     /// The colour of a control's part. `pair` holds the light and the dark one.
     pub fn tone(self, tone: Tone, pair: [u32; 2]) -> u32 {
         self.contrast().map_or_else(

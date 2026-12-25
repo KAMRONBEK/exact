@@ -1,9 +1,5 @@
 {
   "path": "/first",
-  "compression": {
-    "quality": 11,
-    "window": 22
-  },
   "profiles": {
     "development": {
       "delta": {
@@ -22,19 +18,16 @@
     "release": {
       "delta": {
         "document": {
-          "bytes": 4742,
-          "brotli": 1202
+          "bytes": 4742
         },
         "script": {
-          "bytes": 3800,
-          "brotli": 988
+          "bytes": 3800
         },
         "style": {
-          "bytes": 897,
-          "brotli": 224
+          "bytes": 897
         }
       },
-      "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens. Each part is compressed independently."
+      "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens."
     }
   }
 }

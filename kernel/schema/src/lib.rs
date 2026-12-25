@@ -19,6 +19,25 @@ mod generated {
 
 pub use generated::*;
 
+/// An ARIA state or property of a composite widget.
+pub struct WidgetAria {
+    /// Attribute as written in Contract and HTML.
+    pub name: &'static str,
+    /// Kernel property carrying this attribute.
+    pub prop: PropId,
+    /// Lower bound for counts and indices. Other attributes have no numeric range.
+    pub min: Option<i32>,
+}
+
+impl WidgetAria {
+    /// Whether a number is a valid count or index for this attribute.
+    pub fn accepts_number(&self, n: f64) -> bool {
+        self.min.is_some_and(|min| {
+            n % 1.0 == 0.0 && (f64::from(min)..=f64::from(i32::MAX)).contains(&n)
+        })
+    }
+}
+
 pub mod bars;
 pub mod confirmation;
 pub mod control;

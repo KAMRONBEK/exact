@@ -543,7 +543,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
   buttons.push(['buttonListeners','button with two listeners'], ['mixedListeners','button with two listeners beside a field']);
   buttons.push(['buttonListeners','seed/button property guard',true], ['mixedListeners','seed/mixed button property guard',true]);
   for (const [fixture, label, seeded = false] of buttons) test([engine, mode, label].join('/'), async () => {
-    const condition = fixture==='mixedListeners'?'action.call(n,e);':'action?.call(n,e);';
+    const condition = fixture==='mixedListeners'?'action.call(n,e);':'acts.get(n)?.call(n,e);';
     const edit = editSource(condition, 'if(n.onclick)'+condition);
     const origin=site(published.dirs.get(fixture+'/'+mode),'script',seeded ? edit.apply : undefined);
     const page=await (await browserFor(engine,'none')).newPage();
@@ -831,7 +831,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const guard = 'if(t===n&&e instanceof Event&&e.isTrusted)';
     const edit = mode === 'release'
       ? editSource(guard + 'press(e);', (seeded ? 'if(false)' : guard) + '{window.delivered++;press(e);}')
-      : editSource('action?.call(n,e);', 'if(action)window.delivered++;action?.call(n,e);');
+      : editSource('acts.get(n)?.call(n,e);', '{if(acts.get(n))window.delivered++;acts.get(n)?.call(n,e);}');
     const origin = site(published.dirs.get('literalMode/'+mode),'script',edit.apply);
     const page = await (await browserFor(engine,'none')).newPage();
     try {

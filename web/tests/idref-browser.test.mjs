@@ -1213,11 +1213,100 @@ theme
   }
 });
 
-test('a fragment keeps its accent when a resource fills the first row', async () => {
-  const source = `source load() -> string:
+const loadAnswer = `source load() -> string:
   origin serving
   url "/answer"
+`;
+
+test.each([
+  ['a condition', `component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" press=show testId="go"
+      if shown:
+        text "Ready" testId="result"
+`],
+  ['repeated rows', `component App:
+  state rows = ["First"]
+  action add:
+    rows = ["Ready", "First"]
+  view:
+    column:
+      button "Add" press=add testId="go"
+      for row in rows key=row:
+        text row testId="result"
+`],
+  ['a resource', loadAnswer + `component App:
+  state shown = false
+  resource answer = load() when shown as shape string else empty()
+  action show:
+    shown = true
+  view:
+    column:
+      button "Load" press=show testId="go"
+      text answer testId="result"
+`],
+  ['a resource and a mutation', loadAnswer + `source save() -> string:
+  origin serving
+  url "/answer"
+  method "POST"
 component App:
+  resource answer = load() as shape string
+  mutation saved as shape string
+  action submit:
+    send saved = save()
+  view:
+    column:
+      button "Save" press=submit testId="go"
+      text answer
+      text (saved ?? "") testId="result"
+`],
+])('a release fragment keeps its scoped font across a press with %s', async (_, source) => {
+  const out = accepted(await publish('release', source, undefined, undefined, undefined, 'mount'));
+  const file = join(out, 'index.html');
+  writeFileSync(file, `<!doctype html><body style="font-family:monospace"><main id="mount">${readFileSync(file, 'utf8')}</main>`);
+  await open(out, {ready:active('go')});
+  const font = () => evaluate("getComputedStyle(document.getElementById('mount')).fontFamily");
+  const before = await font();
+  await click('go');
+  await fixtureReady({evaluate}, 'press result', `${query('result')}?.textContent==='Ready'`);
+  expect(await font()).toBe(before);
+  expect(before).toBe('system-ui, sans-serif');
+});
+
+// A script inserted with createContextualFragment runs after the whole insertion, so it sees the host's style.
+test('a fragment inserted with a later host style keeps its own sheet', async () => {
+  const out = accepted(await publish('release', `component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" press=show testId="go"
+      if shown:
+        text "Ready" testId="result"
+`, undefined, undefined, undefined, 'mount'));
+  const file = join(out, 'index.html');
+  const inserted = readFileSync(file, 'utf8') + '<style>#other { color: red }</style>';
+  writeFileSync(file, '<!doctype html><body style="font-family:monospace"><main id="mount"></main>');
+  await open(out);
+  await evaluate(`{
+    const mount = document.getElementById('mount'), range = document.createRange();
+    range.selectNodeContents(mount);
+    mount.append(range.createContextualFragment(${JSON.stringify(inserted)}));
+  }`);
+  const font = () => evaluate("getComputedStyle(document.getElementById('mount')).fontFamily");
+  expect(await font()).toBe('system-ui, sans-serif');
+  await click('go');
+  await fixtureReady({evaluate}, 'press result', `${query('result')}?.textContent==='Ready'`);
+  expect(await font()).toBe('system-ui, sans-serif');
+});
+
+test('a fragment keeps its accent when a resource fills the first row', async () => {
+  const source = loadAnswer + `component App:
   resource answer = load() as shape string
   view:
     text answer background-color="AccentColor" testId="answer"

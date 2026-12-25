@@ -63,7 +63,12 @@ internal fun ExactActivity.drainActions(handle: Long, app: Long, active: () -> B
         for (text in urls) {
             if (!active() || isDestroyed || isFinishing) return@postOwnerResult
             if (epoch != Native.appAuthEpoch(app)) return@postOwnerResult
-            val scheme = openUrlScheme(text)
+            // The engine marks a share with NUL, which starts no URL.
+            if (SHARE_COMMANDS && text.startsWith('\u0000')) {
+                share(text)
+                continue
+            }
+            val scheme = if (OPENS_URLS) openUrlScheme(text) else null
             if (scheme == null) {
                 Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")
                 continue

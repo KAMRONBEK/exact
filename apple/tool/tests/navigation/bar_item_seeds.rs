@@ -41,6 +41,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "symbol item lost its authored foreground",
         ),
         (
+            "if !applyBarConfirmation(self, scene, id)",
+            "if true",
+            "missing confirmation prominence",
+        ),
+        (
             "applyBarProminence(self, scene, id)",
             "",
             "missing bar prominence",

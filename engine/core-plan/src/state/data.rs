@@ -521,6 +521,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
             .map_or_else(Vec::new, |d| d.take_cancelled())
     }
 
+    /// The capability of the request `ticket` if its limit ends it now.
+    #[cfg(exact_timeouts)]
+    pub fn time_out(&mut self, ticket: u64, running: bool) -> Option<Capability> {
+        let now = self.now_ms;
+        self.data_mut()?.time_out(ticket, now, running)
+    }
+
     /// The result type from the issuing record of a live app call.
     pub fn call_type(&self, cap: Capability) -> Option<exact_plan::TypesId> {
         let data = self.data()?;

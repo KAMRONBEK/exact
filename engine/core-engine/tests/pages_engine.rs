@@ -264,11 +264,17 @@ component App:
         let Some(Value::Record(page)) = engine.resource_by_name("page") else {
             panic!("missing page facts");
         };
-        let available = cfg!(any(exact_host_appkit, target_os = "ios"));
+        let available = cfg!(any(
+            exact_host_appkit,
+            exact_android_share,
+            target_os = "ios"
+        ));
         assert_eq!(page[0], Value::Bool(available));
         assert_eq!(page[1], Value::Bool(false));
         assert_eq!(page[2], Value::Bool(focused));
-        assert_eq!(page[3], Value::Bool(available));
+        // Android shares no picture.
+        let pictures = available && !cfg!(exact_android_share);
+        assert_eq!(page[3], Value::Bool(pictures));
     }
 }
 

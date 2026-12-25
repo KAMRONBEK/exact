@@ -230,11 +230,7 @@ fn binding_in<const SELECT: u32>(
             };
             Some(Binding::Paint(field, false))
         }
-        (Lower::Style(id), _)
-            if id == StylePropId::GRID_COLUMNS && links.styles?.grid.is_none() =>
-        {
-            None
-        }
+        (Lower::Style(id), _) if id.grid_template() && links.styles?.grid.is_none() => None,
         (Lower::Style(id), v) if SELECT & STYLE_MASK != 0 => {
             // A line-height token can name a number. The linked parser needs its type.
             let theme = links.theme.filter(|_| id != StylePropId::LINE_HEIGHT);
@@ -426,7 +422,7 @@ pub(super) fn with_support(
     }
     for b in p.bindings.iter() {
         let resource = match linked_literal(p, &b, links) {
-            Some(StyleValue::GridColumns(_)) => "a grid template",
+            Some(StyleValue::GridTracks(_)) => "a grid template",
             Some(StyleValue::Inset(_)) => "a safe-area inset",
             Some(StyleValue::Math(_)) => "a calculated length",
             // Standalone translation also lacks the session's text transformation.

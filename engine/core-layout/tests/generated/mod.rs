@@ -140,8 +140,11 @@ impl Coverage {
                 out.push(format!("property {property:?}"));
             }
         }
-        // A declared column template and a line clamp are restyles the driver is handed.
-        for property in [StylePropId::GRID_COLUMNS, StylePropId::LINE_CLAMP] {
+        for property in [
+            StylePropId::GRID_COLUMNS,
+            StylePropId::GRID_ROWS,
+            StylePropId::LINE_CLAMP,
+        ] {
             if !table.iter().any(|(p, _)| *p == property) {
                 out.push(format!("restyle table lacks {property:?}"));
             }
@@ -369,7 +372,7 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
     use exact_core_layout::templates::{Breadth, Track};
     let columns = [Track::Size(Breadth::Fr(1.)), Track::Size(Breadth::Px(24.))];
     s.set_layout_driver(Some(Box::new(Probe {
-        inner: inspectable_driver().with_columns(BTreeMap::from([(1, columns.into())])),
+        inner: inspectable_driver().with_tracks(BTreeMap::from([(1, columns.into())])),
         seed,
         seen: seen.clone(),
         before: None,

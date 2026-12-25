@@ -64,12 +64,32 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-invalid` | Yes | No | No | Yes | On fields |
 | `aria-busy` | Yes | No | No | No | Yes |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused |
+| `aria-multiselectable`, `aria-readonly` | Yes | No | No | No | Refused |
+| `aria-posinset`, `aria-setsize` | Yes | No | No | No | Refused |
+| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | No | Refused |
+| `aria-roledescription` | Yes | No | No | No | Refused |
 
 - Use `disabled`, not `aria-disabled`.
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
+
+### Describe a partial list or grid
+
+When only part of a set is on screen, give each item its position in the full set. This web listbox shows the third of 200 options.
+
+```contract
+column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
+  row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
+    text "Apple"
+```
+
+Use `aria-rowcount` and `aria-colcount` for a grid's dimensions and `aria-rowindex` and `aria-colindex` for the row and column. Positions and indices start at 1. A size or count can be 0. Use `-1` for an unknown total. Use `none` to omit a value. A Boolean `false` stays in the HTML.
+
+These attributes describe the widget. Your component still handles selection, editing and keys. Use `readonly` to prevent edits to text, number, date and time inputs and to `textarea`. On a checkbox, switch, range or `select`, `aria-readonly` describes the state. Your app still controls changes. To describe a custom role in the reader's language, write a nonempty string such as `role="region" aria-label="Photos" aria-roledescription="carousel"`.
+
+Windows and Linux refuse these nine attributes. They are silent on iOS, macOS and Android. Hosts check roles separately. For example, iOS refuses `role="listbox"` and `role="option"`.
 
 ## Announce a result
 

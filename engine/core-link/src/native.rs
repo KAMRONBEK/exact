@@ -287,13 +287,13 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES, REREADS] {
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
@@ -431,6 +431,9 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     }
     if p.has_live_sources() {
         decoder.push_str(exact_plan::code_links::LIVE_READS);
+    }
+    if p.has_timeouts() {
+        decoder.push_str(exact_plan::code_links::TIMEOUTS);
     }
     decoder
 }

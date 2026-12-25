@@ -1,0 +1,27 @@
+use { live-video, VideoSize } from "local/live-video"
+
+component App:
+  state paused = false
+  state status = "Connecting"
+  action toggle:
+    paused = !paused
+    status = "Connecting"
+  action ready(size: VideoSize):
+    status = "Live"
+  action report(reason: string):
+    status = reason
+  view:
+    column padding=20 gap=12:
+      row align-items="center" justify-content="space-between":
+        text "Workshop monitor" font-size=20 font-weight=600
+        text (paused ? "Paused" : status)
+        button (paused ? "Resume" : "Pause") press=toggle
+      live-video source="http://127.0.0.1:8090/frames"
+        format="mjpeg"
+        description="Workshop monitor"
+        paused=paused
+        rotation=0
+        playing=ready
+        stalled=report
+        width="100%"
+        height=480

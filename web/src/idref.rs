@@ -1,4 +1,5 @@
 //! Prove IDs and native references from plan sites and their component calls.
+use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
@@ -24,6 +25,27 @@ pub(crate) struct MountedIds {
 }
 
 impl MountedIds {
+    // A reference can precede its target, including in another root.
+    pub(crate) fn check(
+        &self,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        census: &mut crate::census::Census,
+    ) {
+        for (name, &(count, site, id)) in &self.names {
+            if count > 1 {
+                census.refuse(
+                    property_owner(runner, site, id),
+                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
+                );
+            }
+        }
+        for (name, site, id) in &self.references {
+            if !self.names.contains_key(name) {
+                census.refuse(property_owner(runner, *site, *id), nonconstant());
+            }
+        }
+    }
+
     // A shared declaration can print once per call. Generated alert IDs
     // have no declaration in the plan, even on a page without shared calls.
     pub(super) fn declare(&mut self, plan: &Plan, name: String, site: NodesId, id: PropId) {

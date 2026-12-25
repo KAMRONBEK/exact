@@ -358,6 +358,14 @@ where
         }
     }
 
+    /// A sign-out in a `cancel` handler retires the launches before it.
+    #[cfg(all(exact_native, not(exact_core_no_std)))]
+    pub(super) fn collect_before_cancel(&mut self, event: exact_plan::EventKind) {
+        if exact_core_plan::ANDROID_URL_BRIDGE && event == exact_plan::EventKind::Cancel {
+            self.collect_host_commands(None);
+        }
+    }
+
     /// Drain host commands in order (LLP 1258.001 D3).
     pub(super) fn collect_host_commands(&mut self, origin: Option<exact_core::SlotId>) {
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {

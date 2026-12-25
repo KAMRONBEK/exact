@@ -406,3 +406,74 @@ fn refusal_must_name_one_http_member_at_its_declaration() {
     assert!(refused(&format!("{api}\n  refusal none{app}")).contains("refusal"));
     assert!(refused(&format!("{remote}\n  refusal \"error\"{app}")).contains("refusal"));
 }
+
+/// LLP 1162.002: an `api` sets a limit for its sources, and each can replace or clear it.
+#[test]
+fn a_timeout_is_whole_milliseconds_that_a_source_can_override() {
+    let source = APP.replace("  pointer", "  timeout 20000\n  pointer");
+    assert_eq!(contract_syntax::fmt::format(&source).unwrap(), source);
+    let limit = |source: &str, name: &str| {
+        let plan = contract::compile(source).unwrap();
+        plan.request_timeout(plan.fetch_named(name).unwrap().source)
+    };
+    assert_eq!(limit(APP, "weather"), None, "no source has a limit unasked");
+    assert_eq!(limit(&source, "weather"), Some(20_000));
+    let api = |line: &str| {
+        format!(
+            "api demo:\n  url \"https://posts.example\"\n  timeout 20000\n  source read() -> string:\n    get \"/item\"{line}\ncomponent App:\n  resource item = demo.read()\n  view:\n    text item\n"
+        )
+    };
+    assert_eq!(limit(&api(""), "demo__read"), Some(20_000));
+    assert_eq!(limit(&api("\n    timeout 100"), "demo__read"), Some(100));
+    assert_eq!(limit(&api("\n    timeout none"), "demo__read"), None);
+    // A browser fires a longer timer at once (HTML, "timers").
+    let longest = "\n    timeout 99999999999";
+    assert_eq!(limit(&api(longest), "demo__read"), Some(i32::MAX as u32));
+    for line in ["99", "0", "1.5", "\"20s\"", "20 s", "soon", ""] {
+        let why = refused(&api(&format!("\n    timeout {line}")));
+        assert!(
+            why.contains("whole number of milliseconds"),
+            "{line}: {why}"
+        );
+    }
+    let why = refused(&api("").replacen("timeout 20000", "timeout none", 1));
+    assert!(
+        why.contains("Remove `timeout none` from the `api`"),
+        "{why}"
+    );
+    let twice = "timeout 20000\n  timeout 100";
+    let why = refused(&api("").replacen("timeout 20000", twice, 1));
+    assert!(why.contains("Keep only one `timeout` default"), "{why}");
+}
+
+/// A stream has no last byte, so it takes no limit, not even its `api`'s.
+#[test]
+fn an_event_stream_refuses_a_timeout() {
+    let app = std::env::temp_dir().join(format!("exact-timeout-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    let source = r#"api posts:
+  url "https://requests.example"
+  timeout 20000
+  source changes() -> string:
+    get "/changes"
+component App:
+  state latest = ""
+  resource event = posts.changes()
+  action record():
+    latest = event
+  view:
+    text latest
+"#;
+    let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.stream","name":"Stream"},"event_streams":{"event":{"on_event":"record"}}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(&entry, source).unwrap();
+    let compile = || contract::compile_path_mapped_with_omissions(&entry, false).map(|_| ());
+    let errors = format!("{:?}", compile().unwrap_err());
+    assert!(errors.contains("`timeout none`"), "{errors}");
+    assert!(errors.contains("idle_ms"), "{errors}");
+    let cleared = source.replace("\"/changes\"\n", "\"/changes\"\n    timeout none\n");
+    std::fs::write(&entry, cleared).unwrap();
+    compile().unwrap();
+    std::fs::remove_dir_all(&app).unwrap();
+}

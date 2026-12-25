@@ -43,7 +43,7 @@ component App:
               else:
                 button "Cancel" id="cancel" testId="cancel" press=discard
               h1 "Editor"
-              button "Done" testId="done" press=discard
+              button "Done" testId="done" press=discard -exact-return-presses="default"
             button "Make edit" press=edit
             if dirty:
               text "Edited"

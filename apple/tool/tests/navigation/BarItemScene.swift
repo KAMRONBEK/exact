@@ -290,6 +290,54 @@ struct ChromeBarItemsMain {
     let snap = Snapshot()
     session.snapshot = snap
 
+    #if BUTTON
+      checkBarItems(session, snap)
+    #else
+      checkConfirmation(session, snap)
+      print("CONFIRMATION_PASSED")
+    #endif
+  }
+
+  static func checkConfirmation(_ session: SessionView, _ snap: Snapshot) {
+    let sheet = UIViewController()
+    session.controllers[3] = sheet
+    session.modals.navigation[9] = UINavigationController(rootViewController: sheet)
+    session.modal = ExactSceneEntry(visit: 3, node: 30, outlet: 1, column: 0)
+    snap.entries.append(session.modal!)
+    snap.chromes[30] = ExactSceneChrome(
+      node: 30, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 32)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 34] = "4:Done0:0:"
+    // The last edit replaces Cancel without changing either label or disabling Done.
+    for (cancel, enabled) in [(UInt32(33), false), (33, true), (35, true)] {
+      snap.kids[32] = [cancel, 34]
+      snap.chromeItems[33] = nil
+      snap.chromeItems[cancel] = ExactSceneChromeItem(
+        node: cancel, route: 30, header: 32, ordinal: 0, flags: 0)
+      snap.chromeItems[34] = ExactSceneChromeItem(
+        node: 34, route: 30, header: 32, ordinal: 0, flags: (1 << 12) | (enabled ? 1 : 3))
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(cancel)] =
+        "6:Cancel0:0:"
+      session.applyModalChrome()
+      check(session.projectedModal === sheet, "module missed a modal route")
+      guard let done = sheet.navigationItem.rightBarButtonItem else {
+        fatalError("missing confirmation")
+      }
+      check(done.isEnabled == enabled && done.title == "Done", "stale confirmation")
+      if #available(iOS 26, *) {
+        check(done.style == .prominent, "missing confirmation prominence")
+      }
+    }
+    snap.chromes[30] = nil
+    snap.kids[32] = nil
+    snap.chromeItems[35] = nil
+    snap.chromeItems[34] = nil
+    snap.entries.removeLast()
+    session.modal = nil
+    session.modals.navigation[9] = nil
+    session.controllers[3] = nil
+  }
+
+  static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
     let rootVC = UIViewController()
     let detailVC = UIViewController()
     let nav = UINavigationController(rootViewController: rootVC)
@@ -397,17 +445,7 @@ struct ChromeBarItemsMain {
     check(session.pressed.isEmpty, "disabled, rebound or removed shortcut fired")
     checkPlacedShortcut(screen, session, snap)
 
-    let sheet = UIViewController()
-    session.controllers[3] = sheet
-    session.modals.navigation[9] = UINavigationController(rootViewController: sheet)
-    session.modal = ExactSceneEntry(visit: 3, node: 30, outlet: 1, column: 0)
-    snap.entries.append(session.modal!)
-    session.applyModalChrome()
-    check(session.projectedModal === sheet, "module missed a modal route")
-    snap.entries.removeLast()
-    session.modal = nil
-    session.modals.navigation[9] = nil
-    session.controllers[3] = nil
+    checkConfirmation(session, snap)
 
     // Trailing items preserve left-to-right visual order via UIKit rightBarButtonItems reversal:
     // index 0 is rightmost (Settings gear), index 1 is to its left (Restore).

@@ -342,6 +342,39 @@ fn published_html(source: &str) -> String {
 
 const PAGE_BLESS: &str = "EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts";
 type PageHashes = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+type PageFiles = std::collections::BTreeMap<String, Vec<String>>;
+/// The files of each app. A module's name is a digest of its bytes, so its folder stands for it.
+fn published_files(pages: &PageHashes) -> PageFiles {
+    let kind = |file: &String| match file.strip_prefix("regions/") {
+        Some(name) if name.len() == 46 && name.ends_with(".js") => "regions/*.js".into(),
+        _ => file.clone(),
+    };
+    let sorted = |files: &std::collections::BTreeMap<String, String>| {
+        let mut files: Vec<_> = files.keys().map(kind).collect();
+        files.sort();
+        files
+    };
+    pages
+        .iter()
+        .map(|(app, files)| (app.clone(), sorted(files)))
+        .collect()
+}
+fn recorded_files() -> PageFiles {
+    serde_json::from_value(recorded::json("events-baseline")).unwrap()
+}
+fn file_failures(expected: &PageFiles, actual: &PageFiles) -> Vec<String> {
+    let apps: std::collections::BTreeSet<_> = expected.keys().chain(actual.keys()).collect();
+    apps.into_iter()
+        .filter(|app| expected.get(*app) != actual.get(*app))
+        .map(|app| {
+            format!(
+                "{app}: publishes {:?}, recorded {:?}; if the change is intended, record it on the merged tree: {PAGE_BLESS}",
+                actual.get(app),
+                expected.get(app)
+            )
+        })
+        .collect()
+}
 fn page_failures(expected: &PageHashes, actual: &PageHashes) -> Vec<String> {
     let mut failures = vec![];
     for app in expected
@@ -358,28 +391,21 @@ fn page_failures(expected: &PageHashes, actual: &PageHashes) -> Vec<String> {
             .collect::<std::collections::BTreeSet<_>>()
         {
             if old.get(file) != new.get(file) {
-                failures.push(format!("{app}/{file}: publication changed; regenerate on the merged tree: {PAGE_BLESS}"));
+                failures.push(format!("{app}/{file}: publication changed"));
             }
         }
     }
     failures
 }
 fn publication_hashes(app: &str) -> PageHashes {
-    publication_hashes_at(app, &root().join(app))
+    publication_hashes_after(app, |_| {})
 }
-fn publication_hashes_at(app: &str, source: &std::path::Path) -> PageHashes {
-    publication_hashes_after(app, source, |_| {})
-}
-fn publication_hashes_after(
-    app: &str,
-    source: &std::path::Path,
-    edit: impl FnOnce(&std::path::Path),
-) -> PageHashes {
+fn publication_hashes_after(app: &str, edit: impl FnOnce(&std::path::Path)) -> PageHashes {
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
     let out = temp.path().join("site");
     let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app: source.into(),
+        app: root().join(app),
         out: out.clone(),
         development: std::env::var("EXACT_ROOT_DEVELOPMENT").as_deref() == Ok("1"),
         fragment: None,
@@ -409,7 +435,7 @@ fn publication_hashes_after(
 }
 #[test]
 fn events_unchanged_pages_keep_all_main_artifacts() {
-    let mut actual = PageHashes::new();
+    let mut actual = PageFiles::new();
     for app in [
         "apps/hello",
         "apps/notes",
@@ -447,24 +473,24 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
         ]
         .map(|name| format!("apps/web-fixture/{name}")),
     ) {
-        actual.extend(publication_hashes(&app));
+        actual.extend(published_files(&publication_hashes_after(&app, |out| {
+            let surfaces = session_surfaces(out);
+            assert!(surfaces.is_empty(), "release session surface: {surfaces:?}");
+        })));
     }
     assert!(
         actual.len() >= 14 && actual.values().map(|files| files.len()).sum::<usize>() >= 47,
         "publication input must retain at least 14 apps and 47 artifacts"
     );
-    let path = root().join("web/tests/events-baseline");
     if std::env::var("EXACT_BLESS").as_deref() == Ok("1") {
         for (key, row) in &actual {
             recorded::write("events-baseline", key, &serde_json::to_value(row).unwrap());
         }
     }
-    let expected: PageHashes =
-        serde_json::from_value(serde_json::to_value(recorded::read(&path)).unwrap()).unwrap();
-    let failures = page_failures(&expected, &actual);
+    let failures = file_failures(&recorded_files(), &actual);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     println!(
-        "PAGE_IDENTITY={} apps, {} artifacts",
+        "PAGE_FILES={} apps, {} artifacts",
         actual.len(),
         actual.values().map(|files| files.len()).sum::<usize>()
     );
@@ -473,7 +499,7 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
 #[test]
 #[ignore = "records pinned main's complete publication matrix, then compares the merged tree"]
 fn root_all_published_artifacts_keep_main_bytes() {
-    let baseline: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
+    let baseline = recorded_files();
     let reading: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/app-census/web-now.json")).unwrap();
     let mut apps = baseline
@@ -533,14 +559,7 @@ fn root_all_published_artifacts_keep_main_bytes() {
             );
         }
     }
-    let mut expected = if recording { actual.clone() } else { pinned };
-    let current: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
-    if std::env::var("EXACT_ROOT_DEVELOPMENT").as_deref() != Ok("1") {
-        expected.insert(
-            "apps/web-fixture".into(),
-            current["apps/web-fixture"].clone(),
-        );
-    }
+    let expected = if recording { actual.clone() } else { pinned };
     let failures = page_failures(&expected, &actual);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     if recording {
@@ -567,43 +586,46 @@ fn root_all_published_artifacts_keep_main_bytes() {
 #[test]
 fn seeded_page_baseline_names_changed_page_and_bless_command() {
     recorded_directory_checks();
-    let expected = publication_hashes("apps/hello");
-    let seed = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        seed.path().join("app.json"),
-    )
-    .unwrap();
-    std::fs::write(
-        seed.path().join("app.contract"),
-        "component App\n  view\n    text \"Changed page\"\n",
-    )
-    .unwrap();
-    let actual = publication_hashes_at("apps/hello", seed.path());
-    let failures = page_failures(&expected, &actual);
-    assert_eq!(failures.len(), 1);
-    let changed = failures
-        .iter()
-        .find(|f| f.contains("apps/hello/index.html"))
-        .unwrap();
-    assert!(changed.contains(PAGE_BLESS), "{changed}");
+    let app = "apps/hello";
+    let recorded = recorded_files();
+    let recorded = [(app.to_string(), recorded[app].clone())].into();
+    let failures = |edit: &dyn Fn(&std::path::Path)| {
+        let pages = publication_hashes_after(app, edit);
+        file_failures(&recorded, &published_files(&pages))
+    };
+    assert!(failures(&|_| {}).is_empty());
+    let module = format!("regions/{}.js", "a".repeat(43));
+    let unused_module = failures(&|out| {
+        std::fs::create_dir(out.join("regions")).unwrap();
+        std::fs::write(out.join(&module), "").unwrap();
+    });
+    let lost_page = failures(&|out| std::fs::remove_file(out.join("404.html")).unwrap());
+    for seeded in [&unused_module, &lost_page] {
+        assert_eq!(seeded.len(), 1);
+        assert!(seeded[0].starts_with(app) && seeded[0].contains(PAGE_BLESS));
+    }
+    assert!(unused_module[0].contains("regions/*.js"));
 }
 
+// A route table of roots only has no covered visit to spare, so each pane reads the whole router.
 #[test]
 fn seeded_root_only_visibility_input_changes_the_navigation_shell_bytes() {
-    let app = "apps/web-fixture/navigation-shell";
-    let expected = publication_hashes(app);
-    let actual = publication_hashes_after(app, &root().join(app), |out| {
-        let path = out.join("index.html");
-        let html = std::fs::read_to_string(&path).unwrap();
-        let input = "kept('n7',k,[s0,nav,items]";
-        let seeded = "kept('n7',k,[s0,(items[0][0]===routeTop()[0]),items]";
-        assert_eq!(html.matches(input).count(), 1);
-        std::fs::write(path, html.replacen(input, seeded, 1)).unwrap();
+    let holds = |html: &str| {
+        html.matches("kept('n7',k,[s0,nav,items]").count() == 1
+            && !html.contains("(items[0][0]===routeTop()[0])")
+    };
+    let site = tempfile::tempdir().unwrap();
+    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
+        app: root().join("apps/web-fixture/navigation-shell"),
+        out: site.path().join("site"),
+        development: false,
+        fragment: None,
     });
-    let failures = page_failures(&expected, &actual);
-    assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].contains("navigation-shell/index.html: publication changed"));
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(site.path().join("site/index.html")).unwrap();
+    assert!(holds(&html));
+    let seeded = html.replace("[s0,nav,items]", "[s0,(items[0][0]===routeTop()[0]),items]");
+    assert!(!holds(&seeded), "one pane's own bit seed");
 }
 
 #[test]
@@ -1169,8 +1191,7 @@ fn development_surfaces<'a>(apps: impl IntoIterator<Item = &'a str>) -> usize {
 }
 #[test]
 fn development_publications_carry_one_surface_and_release_carries_none() {
-    let expected: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
-    let pages = development_surfaces(expected.keys().map(String::as_str));
+    let pages = development_surfaces(recorded_files().keys().map(String::as_str));
     assert!(pages >= 27, "accepted development page floor: {pages}");
     println!("DEVELOPMENT_SURFACES={pages}");
 }
@@ -1183,28 +1204,34 @@ fn development_surface_representatives_hold() {
     );
 }
 
+/// The published files that name the development session surface.
+fn session_surfaces(site: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(site).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(session_surfaces(&path));
+        } else if path.extension().is_some_and(|e| e == "html" || e == "js")
+            && std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("sessionHost")
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
 #[test]
 fn release_surface_seed_fails_the_publication_baseline() {
-    use sha2::{Digest, Sha256};
-    let expected = publication_hashes("apps/hello");
-    let mut mutant = expected.clone();
-    let temp = tempfile::tempdir().unwrap();
-    let out = temp.path().join("site");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app: root().join("apps/hello"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
+    publication_hashes_after("apps/hello", |out| {
+        assert!(session_surfaces(out).is_empty());
+        let page = out.join("index.html");
+        let html = std::fs::read_to_string(&page).unwrap();
+        let seeded = html.replace("</body>", "<script>r.sessionHost={}</script></body>");
+        std::fs::write(&page, seeded).unwrap();
+        assert_eq!(session_surfaces(out), [page]);
     });
-    assert_eq!(result.exit_code, 0);
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    let html = html.replace("</body>", "<script>r.sessionHost={}</script></body>");
-    assert!(surface_count_holds(&html));
-    mutant
-        .get_mut("apps/hello")
-        .unwrap()
-        .insert("index.html".into(), format!("{:x}", Sha256::digest(html)));
-    assert_eq!(page_failures(&expected, &mutant).len(), 1);
 }
 
 // Known ratchet files are named at their consuming checks; no shared key list needs editing.

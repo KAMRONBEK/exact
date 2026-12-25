@@ -50,6 +50,7 @@ plan_answers \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
+    --has-share \
     --has-sizing-titles \
     --has-status-bar-style \
     --has-text-box \
@@ -112,6 +113,7 @@ read -r \
     has_scroll_snap \
     has_select \
     has_set_scheme \
+    has_share \
     has_sizing_titles \
     has_status_bar \
     has_text_box \

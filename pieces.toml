@@ -539,6 +539,9 @@ grow = [
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
+  [14, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [16, "A declared source can limit how long its requests take, and the page ends one that reaches its limit."],
+  [2, "Move the scope and the entry points out of the web expressions."],
 ]
 
 [[piece]]
@@ -1802,14 +1805,18 @@ grow = [
   [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [7, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [176, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
+  [15, "Fade a disabled pressable box on iOS."],
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
+  [15, "An iOS box-shadow keeps each corner's radius and tapers small radii by the spread, and an inset shadow lies inside the padding box, as CSS Backgrounds 3 draws them."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
   [39, "Scroll a form so what follows the focused field shows above the UIKit keyboard (LLP 1172.015 E10)."],
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [7, "An iOS app builds with an SDK before 27.1: the reader of the vertical bar has a file of its own that joins only newer builds of apps that use it."],
+  [32, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [20, "An app with a `timeout` on a source links the code that keeps it, and other apps keep their archive."],
 ]
 
 [[piece]]
@@ -2781,6 +2788,7 @@ grow = [
   [37, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
   [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
+  [2, "Tell the Linux and Windows hosts which nodes have an author's disabled look."],
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
@@ -2795,6 +2803,13 @@ grow = [
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
   [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [13, "Move blocks out of three more engine files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [12, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
+  [126, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
+  [37, "Move blocks out of two core plan files at the line limit."],
+  [7, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [128, "A declared source can limit how long its requests take. The engine ends one that reaches its limit, on every native host."],
+  [18, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -3365,6 +3380,9 @@ grow = [
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
     [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
   [15, "A standalone game can ship either the stable or pinned nightly web release with its own byte budget and WebGPU check while preserving the other release’s record."],
+  [6, "Let a Cargo configuration file set a game's debug information. `./game` refuses Cargo settings that change what it builds."],
+  [26, "The game preview keeps a playable save across page reloads and starts incompatible builds with their own seed and arguments, including 64-bit integers."],
+  [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
 ]
 
 [[piece]]
@@ -3925,6 +3943,8 @@ grow = [
   [10, "A button hands the titles it can show to the layout."],
   [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
+  [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -4177,7 +4197,9 @@ grow = [
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
+  [12, "Fade a disabled pressable box on Android."],
   [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
 [[piece]]
@@ -4227,6 +4249,8 @@ grow = [
   [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [7, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [3, "An app with a `timeout` on a source links the code that keeps it."],
 ]
 
 [[piece]]
@@ -4524,7 +4548,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1096
+ceiling = 1105
 
 [[piece]]
 path = "host/windows/app"
@@ -5017,9 +5041,11 @@ grow = [
   [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
   [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [20, "Fade a disabled pressable box on Linux and Windows, and use the disabled color in a contrast theme."],
   [457, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
-  [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [1, "An app with a `timeout` on a source links the code that keeps it."],
 ]
 
 [[piece]]
@@ -5106,7 +5132,8 @@ grow = [
   [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [1, "The host admits the titles a button can show."],
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
-  [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
+  [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
 ]
 
 [[piece]]
@@ -5566,6 +5593,7 @@ grow = [
   [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
+  [1, "Keep the author's disabled look on a disabled button instead of fading it."],
   [11, "A Mac app built or run locally shows the icon of `app.json`."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
@@ -5574,6 +5602,7 @@ grow = [
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
   [36, "Mac games can bind each side of a modifier, distinguish keypad keys and release held modifiers when focus moves into a text field."],
+  [87, "An app can declare one confirmation button that stays prominent on iOS and takes Return on macOS after the current edit updates validation."],
 ]
 
 [[piece]]

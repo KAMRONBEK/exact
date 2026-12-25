@@ -85,7 +85,7 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
-The screens of a stack share the `outlet`. Give the outermost element of each one `position="absolute"` and `inset=0`, as here. On the web, the screen below keeps its place in the layout, so a screen without them starts beneath it, after a blank gap.
+The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
 This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage`, the route's `modal` and the column's `navigationPresentation="modal"`.
 

@@ -131,6 +131,11 @@ const cancel = cancelAnimationFrame;
 globalThis.cancelAnimationFrame = id => id < 0 ? held?.delete(id) : cancel(id);
 `;
 
+function countRows(html) {
+  const row = html.includes('rows.flatMap(v=>{') ? 'rows.flatMap(v=>{' : 'for(let i=0;i<rows.length;i++){';
+  return once(html, row, row + 'readings.rowVisits++;');
+}
+
 function count(html, caseName) {
   if (caseName.startsWith('comparison-')) {
     html = activationSeed(html, 'function platformDeliver(entry,reply){',
@@ -138,7 +143,7 @@ function count(html, caseName) {
     if (caseName.includes('-mixed-')) {
       html = once(html, 'function kept(id,key,inputs,compute,site){',
         "function kept(id,key,inputs,compute,site){const evaluate=compute;compute=(...args)=>{if(String(id).startsWith('binding:'))readings.bindings++;return evaluate(...args);};");
-      html = once(html, 'rows.flatMap(v=>{', 'rows.flatMap(v=>{readings.rowVisits++;');
+      html = countRows(html);
     } else {
       html = once(html, 'const value=compute();bindingCache.set(identity,{inputs,value});',
         "if(String(id).startsWith('binding:'))readings.bindings++;const value=compute();bindingCache.set(identity,{inputs,value});");
@@ -149,7 +154,7 @@ function count(html, caseName) {
   html = once(html, 'function platformDeliver(entry,reply){', 'function platformDeliver(entry,reply){readings.deliveries++;');
   html = once(html, 'function platformRead(row){', 'function platformRead(row){readings.samples++;');
   if (caseName.startsWith('fold-')) {
-    html = once(html, 'rows.flatMap(v=>{', 'rows.flatMap(v=>{readings.rowVisits++;');
+    html = countRows(html);
     html = once(html, 'function kept(id,key,inputs,compute,site){',
       "function kept(id,key,inputs,compute,site){const evaluate=compute;compute=(...args)=>{if(id.startsWith('binding:'))readings.bindings++;return evaluate(...args);};");
   }

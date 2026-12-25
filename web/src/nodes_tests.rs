@@ -176,6 +176,9 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
     use props::Printer::*;
     match printer {
         Presence | InversePresence | Boolean => vec![("true", "true"), ("false", "false")],
+        Number if id.widget_aria().and_then(|attr| attr.min) == Some(1) => {
+            vec![("2", "2"), ("1", "1")]
+        }
         Number if id == P::ColSpan => vec![("2", "2"), ("1000", "1000")],
         Number => vec![("2", "2"), ("0", "0")],
         Reference | References => vec![("\"target\"", "target"), ("\"\"", "")],

@@ -162,6 +162,7 @@ extension ExactMacAppDelegate {
     guard dialogs.openDialogCount == 1, !save.isEnabled else {
       fatalError("Return dismissed the prompt during a pending disable")
     }
+    precondition(host.fieldReturn.pending == nil, "A later edit must not revive Return")
     precondition(host.performAccessiblePress(find("toggle")!))
     until("re-enabled Save") { save.isEnabled }
     deferred.selectAll(nil)

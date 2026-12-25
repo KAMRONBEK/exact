@@ -5,7 +5,7 @@ use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -99,8 +99,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Multiple => Attribute("multiple", Printer::Presence, Target::Input),
         P::TabIndex => Attribute("tabindex", Printer::Number, Target::Any),
         P::AccessibilityHeadingLevel => Attribute("aria-level", Printer::Number, Target::Any),
-        P::AccessibilityPosInSet => Attribute("aria-posinset", Printer::Number, Target::Any),
-        P::AccessibilitySetSize => Attribute("aria-setsize", Printer::Number, Target::Any),
+        P::AccessibilityMultiSelectable | P::AccessibilityReadOnly =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Boolean, Target::Any),
+        P::AccessibilityRoleDescription => Attribute(id.widget_aria().unwrap().name, Printer::String, Target::Any),
+        P::AccessibilityPosInSet | P::AccessibilitySetSize | P::AccessibilityRowCount |
+        P::AccessibilityColCount | P::AccessibilityRowIndex | P::AccessibilityColIndex =>
+            Attribute(id.widget_aria().unwrap().name, Printer::Number, Target::Any),
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
@@ -371,13 +375,14 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
-    use exact_kernel_style::NodeType;
     paint_parts::is_material(binding)
         || binding.kind == exact_plan::BindingKind::Prop
-            && matches!(
-                NodeType::from_wire(node.node_type),
-                Some(NodeType::SvgFilter | NodeType::SvgFe)
-            )
+            && (PropId::from_wire(binding.id)
+                .is_some_and(|id| id == PropId::AccessibilityRole || id.widget_aria().is_some())
+                || matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::SvgFilter | NodeType::SvgFe)
+                ))
 }
 
 /// The document's markup already holds everything this binding can show.
@@ -396,7 +401,7 @@ pub(crate) fn fixed_markup(
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == exact_kernel_style::NodeType::Image as u8
+            node.node_type == NodeType::Image as u8
                 && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
                     .any(|code| crate::active::depends(plan, code))
                 || crate::plan::bindings(plan, &node).any(|b| {
@@ -614,6 +619,17 @@ fn expression(
             "false" => no.into(),
             _ => format!("({value}?{yes}:{no})"),
         }
+    } else if let Some(attr) = id.widget_aria() {
+        match (super::nodes::widget_literal(plan, code), attr.min) {
+            (false, Some(min)) => format!(
+                "(v=>Number.isInteger(v)&&v>={min}&&v<={}?v:null)({value})",
+                i32::MAX
+            ),
+            (false, None) if printer == Printer::String => {
+                format!("(v=>v?.trim()?v:null)({value})")
+            }
+            _ => value.into(),
+        }
     } else {
         printer.live_text(plan, value, namespace)?
     };
@@ -793,8 +809,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::Type
         && plan.router.is_some()
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::TextInput as u8
+        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::TextInput as u8
         && literal(plan, site, id).is_none()
     {
         let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
@@ -884,8 +899,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::AccessibilityLabel
         && tag == "svg"
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::Image as u8
+        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::Image as u8
         && artwork::hide_when_empty(plan, site)
     {
         match serde_json::from_str::<String>(value) {
@@ -1073,32 +1087,6 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
         }
     }
     Ok(content)
-}
-
-impl MountedIds {
-    // A reference can precede its target, including in another root.
-    pub(super) fn check(
-        &self,
-        runner: &exact_core_engine::DevStyleSnapshot,
-        census: &mut crate::census::Census,
-    ) {
-        for (name, &(count, site, id)) in &self.names {
-            if count > 1 {
-                census.refuse(
-                    super::property_owner(runner, site, id),
-                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
-                );
-            }
-        }
-        for (name, site, id) in &self.references {
-            if !self.names.contains_key(name) {
-                census.refuse(
-                    super::property_owner(runner, *site, *id),
-                    idref::nonconstant(),
-                );
-            }
-        }
-    }
 }
 
 pub(crate) fn attribute_at(

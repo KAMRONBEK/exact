@@ -895,29 +895,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 "#);
     hooks! { swift, selected.prompt_fields && selected.alert_default;
         @MainActor "macPromptReturn(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
-  guard let host, let node = host.snapshot?.node(id), node.flags & SceneFlag.fieldSubmit == 0,
-    let dialogs = host.dialogHostStorage as? MacDialogHost,
+  guard let host, let dialogs = host.dialogHostStorage as? MacDialogHost,
     let sheet = editor.window, sheet.firstResponder === editor,
     let prompt = dialogs.openAlerts.values.first(where: { $0.window === sheet }),
     prompt.actions.contains(where: \.preferred)
   else { return false }
-  guard host.commitActiveFieldDraft(for: id) else { return true }
-  // Any pending turn can disable Save, even if the field itself has settled.
-  let draft = editor.string
-  func pressWhenReady() {
-    guard dialogs.ownsAlert(prompt), sheet.firstResponder === editor,
-      host.snapshot?.node(id)?.generation == node.generation,
-      !editor.hasMarkedText(), macSameUTF8(editor.string, draft)
-    else { return }
-    if !macEditsSettled(host, includingModules: false) {
-      guard !host.retired, host.sessionError().isEmpty else { return }
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { pressWhenReady() }
-    } else if let button = sheet.defaultButtonCell?.controlView as? NSButton, button.isEnabled {
-      button.performClick(nil)
-    }
-  }
-  pressWhenReady()
-  return true
+  return pressFieldDefault(host, id, editor, sheet) { _ in dialogs.ownsAlert(prompt) }
 }"#], "false";
     }
     hooks! { swift, selected.dialogs && selected.native_hints;
@@ -1104,6 +1087,11 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return control
 }
 "#] else "@inline(__always) func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? { nil }\n");
+    swift_sources! { swift;
+        selected.archive_plan.header_default && selected.nav_chrome => [include_str!("../swift/HeaderDefault.swift")]
+            else "@inline(__always) var macHeaderDefaultFlag: UInt32 { 0 }\n\
+                  @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
+    }
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
@@ -1199,7 +1187,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      searchFlags: row.flags & (2048 | 512 | 1024), scopeContents: scopes ? title : nil)
+      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
@@ -1231,6 +1219,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil ? nil : th.toolbar
     th.sync(items: items, showBack: showBack, search: search)
+    defer { installHeaderDefault(win, toolbar, snapshot) }
     let attached = win.toolbar === th.toolbar
     guard attached != (toolbar != nil) else { return }
     if toolbar == nil, win.reservesWindowButtons { return }

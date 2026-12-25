@@ -176,7 +176,8 @@ pub struct Session {
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
-    pub(crate) sent_nodes: HashMap<u32, u32>,
+    /// The generation sent for each node, and whether it was disabled.
+    pub(crate) sent_nodes: HashMap<u32, (u32, bool)>,
     pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
     pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,

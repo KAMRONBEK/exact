@@ -35,6 +35,56 @@ fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
     None
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_disabled_box_fades_whole_unless_its_author_drew_that_state() {
+    let plan = contract::compile(
+        r##"component App:
+  state off = false
+  action turn:
+    off = !off
+  view:
+    column:
+      button aria-label="Box" press=turn background-color="#00f" width=40 height=40
+      button aria-label="Box" press=turn disabled=off background-color="#00f" width=40 height=40
+      button aria-label="Box" press=turn disabled=off background-color=(off ? "#ccc" : "#00f") width=40 height=40
+      button aria-label="Box" press=turn disabled=off opacity=0.7 background-color="#00f" width=40 height=40
+"##,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    fn first_enabled(scene: &Snapshot, id: u32) -> Option<(u32, u32)> {
+        let item = scene.item(id)?;
+        match item.node.flags & (flag::PRESSABLE | flag::DISABLED) {
+            flag::PRESSABLE => Some((id, item.node.generation)),
+            _ => item.children.iter().find_map(|&c| first_enabled(scene, c)),
+        }
+    }
+    // How many nodes a delta gives each opacity, before the first box is pressed.
+    let mut sent = |now| {
+        let bytes = session.take_and_acknowledge_delta().unwrap().to_vec();
+        let scene = session.snapshot();
+        let revision = scene.header.revision;
+        let mut roots = session.roots().iter();
+        let turn = roots.find_map(|&root| first_enabled(scene, root)).unwrap();
+        assert!(session.press(revision, turn.0, turn.1, now));
+        [0.45f32, 0.7].map(|opacity| {
+            let word = opacity.to_le_bytes();
+            bytes.windows(4).filter(|w| *w == word).count()
+        })
+    };
+    assert_eq!(sent(10), [0, 1]);
+    assert_eq!(sent(20)[0], 1, "disabled");
+    assert_eq!(sent(30)[0], 0, "enabled again");
+}
+
 #[test]
 fn short_java_strings_borrow_only_the_encoded_prefix() {
     let mut scratch = [0xffff; 64];

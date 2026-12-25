@@ -51,12 +51,9 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let inline = product::inline_sides();
-            println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
-            if inline {
-                println!("cargo:rustc-cfg=exact_inline_sides");
-            }
+            let (inline, grid_rows) = product::style_readers();
             StyleId::ALL.into_iter()
+                .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -122,8 +119,10 @@ macro_rules! admission {
             let geometry = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
             let localized = localized();
+            let grid_rows = styles.contains(&StyleId::GridTemplateRows);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+                && (grid_rows || $key != "style.grid_template_rows")
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform") {
                 emit($key, stringify!($lower));
@@ -366,6 +365,9 @@ fn main() {
     }
     if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
+    }
+    if !selected.timeouts {
+        tables.retain(|t| t["timeout_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);

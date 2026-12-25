@@ -66,9 +66,14 @@ function ensureSymlink(linkPath, target) {
   fs.symlinkSync(target, linkPath);
 }
 
+// A 64-bit argument must reach the delivery encoder as a BigInt. '$' cannot occur in a Rust field name.
+export function previewJSON(value) {
+  return JSON.stringify(value, (_, v) => typeof v === 'bigint' ? { $bigint: String(v) } : v);
+}
+
 function digestOf(files, modes, settings) {
   const hash = createHash('sha256');
-  if (settings) hash.update(JSON.stringify(settings));
+  if (settings) hash.update(previewJSON(settings));
   for (const [path, bytes] of files) {
     hash.update(JSON.stringify([path, modes?.get(path), bytes.length])).update(bytes);
   }

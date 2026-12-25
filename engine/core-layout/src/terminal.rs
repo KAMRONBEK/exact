@@ -135,15 +135,17 @@ pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDr
     Ok(driver)
 }
 
-/// Install grid column templates on a terminal layout driver while preserving cell quantization.
+/// Install grid track templates on a terminal layout driver while preserving cell quantization.
 pub fn install_grid_templates(
     driver: Box<dyn LayoutDriver>,
-    rows: BTreeMap<u32, Vec<Track>>,
+    templates: BTreeMap<u32, Vec<Track>>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
     let driver = (driver as Box<dyn core::any::Any>)
         .downcast::<TerminalLayoutDriver>()
         .map_err(|_| String::from("terminal grid templates require the terminal layout driver"))?;
-    Ok(Box::new(TerminalLayoutDriver(driver.0.with_columns(rows))))
+    Ok(Box::new(TerminalLayoutDriver(
+        driver.0.with_tracks(templates),
+    )))
 }
 
 impl LayoutDriver for TerminalLayoutDriver {

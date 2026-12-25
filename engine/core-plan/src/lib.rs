@@ -111,7 +111,8 @@ mod queries;
 const AUDIO_REPORTS: bool = cfg!(any(not(exact_core_product), exact_audio_reports));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
-/// The hybrid builder selects the same bridge for the emitter and the Android library.
+/// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
+/// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
@@ -119,7 +120,7 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
     has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    surface_resource_reads, uses_range_frame,
+    share_required, surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -291,6 +292,8 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_live_reads)]
             lives: false,
+            #[cfg(exact_timeouts)]
+            timeouts: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
             #[cfg(exact_functions)]
@@ -339,6 +342,16 @@ impl Decoder {
         #[cfg(exact_live_reads)]
         {
             self.tables.lives = true;
+            self.validate = self.tables.validator();
+        }
+        self
+    }
+
+    #[cfg_attr(not(exact_timeouts), allow(unused_mut))]
+    pub const fn with_timeouts(mut self) -> Self {
+        #[cfg(exact_timeouts)]
+        {
+            self.tables.timeouts = true;
             self.validate = self.tables.validator();
         }
         self
@@ -675,6 +688,10 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_timeouts)]
+            if self.decoder.tables.timeouts && key == "table.timeouts" {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
                 return metadata(
@@ -709,7 +726,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => uikit && AUDIO_REPORTS,
-                    "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
+                    "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.openURL" => url_opener(host, apple, preview),
@@ -850,8 +867,8 @@ use support::Lower;
 pub use exact_core::vm::{Admission, Counts};
 
 pub use style_selection::{
-    binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
-    grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
+    binds_focus_or_link, grid_binding, grid_guard_in_scope, grid_style_links, grid_template_id,
+    grid_templates, grid_track_count, measures_typography, needs_offset_bases, needs_paint_order,
     paragraph_context_menu, paragraph_menu_veto, position_choices, reads_runs, selectable_group,
     selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
     unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,

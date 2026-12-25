@@ -24,6 +24,11 @@ for value in ["2024-03-10", "2024-11-03", "2018-11-04", "1969-12-31", "2019-12-3
   precondition(day.valid && local.format(day.chosen) == value)
   precondition(PickerValue.display(day.chosen, isTime: false) == value)
 }
+// In São Paulo the last allowed day started at 01:00.
+let limit = ExactSceneFormControl(flags: 16, min: 0, max: 17839)
+let bounded = PickerValue(isTime: false, text: "2018-11-04", bounds: limit)
+precondition(bounded.selectedDay(.init(year: 2018, month: 11, day: 4)) == "2018-11-04")
+precondition(bounded.selectedDay(.init(year: 2018, month: 11, day: 5)) == nil)
 for bad in ["2023-02-29", "2024-1-2", "0000-01-01", "2024-03-10T00:00:00Z", ""] {
   let before = Date()
   let day = PickerValue(isTime: false, text: bad, bounds: nil)

@@ -856,16 +856,22 @@ impl Parser<'_> {
                     }
                 } else {
                     let line = SourceLine { key, words, span: kspan };
-                    if line.key == SourceForm::Refusal.word() {
+                    let refusal = line.key == SourceForm::Refusal.word();
+                    if refusal || line.key == SourceForm::Timeout.word() {
                         let invalid = |message: &str| SyntaxError {
                             id: "syntax-source-line",
                             message: message.into(),
                             span: kspan,
                         };
                         if shared_lines.iter().any(|l| l.key == line.key) {
-                            return Err(invalid("Keep only one `refusal` default on an `api`."));
+                            let twice = format!("Keep only one `{}` default on an `api`.", line.key);
+                            return Err(invalid(&twice));
                         }
-                        line.refusal_field(true).map_err(invalid)?;
+                        if refusal {
+                            line.refusal_field(true).map_err(invalid)?;
+                        } else {
+                            line.timeout_ms(true).map_err(invalid)?;
+                        }
                     }
                     if line.key == SourceForm::Live.word() {
                         return Err(SyntaxError {

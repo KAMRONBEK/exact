@@ -2,7 +2,8 @@
 //! `rem` or `em`, or one named length (a text style, `-exact-hairline`);
 //! `calc()`, `min()`, `max()` and `clamp()` over px and numbers fold to px,
 //! and over base names the design leaves unset to a [`Residual`] (D11,
-//! stage 12 B2). A number is a number, or such a function over numbers.
+//! stage 12 B2). A number is a number, such a function over numbers, or the
+//! ratio of two px lengths.
 
 use crate::css::Item;
 use crate::fold::{fail, FoldError, Folded, Named, Names};
@@ -541,7 +542,8 @@ fn finite(q: Quantity, text: &str) -> Result<Quantity, FoldError> {
     }
 }
 
-/// `a * b / c …`: at most one side of each a length.
+/// `a * b / c …`: at most one side of each a length, except that a px length
+/// over another is their ratio, a number.
 fn product(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity, FoldError> {
     let mut out: Option<Quantity> = None;
     // The operator before the next operand; none before the first, and one
@@ -578,6 +580,7 @@ fn product(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity
                 (Quantity::Px(a), Quantity::Number(b), '*')
                 | (Quantity::Number(b), Quantity::Px(a), '*') => Quantity::Px(a * b),
                 (Quantity::Px(a), Quantity::Number(b), _) => Quantity::Px(a / b),
+                (Quantity::Px(a), Quantity::Px(b), '/') => Quantity::Number(a / b),
                 (Quantity::Base(r), Quantity::Number(b), '*')
                 | (Quantity::Number(b), Quantity::Base(r), '*') => based(r.times(b)),
                 (Quantity::Base(r), Quantity::Number(b), _) => based(r.over(b)),
@@ -587,8 +590,8 @@ fn product(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity
                         format!("`{text}`: a number over a length is no length"),
                     )
                 }
-                // A base name is a length: one times or over a length, a
-                // base name's or px, is no length.
+                // A length times a length is an area. A base name is a length the
+                // host resolves, so its ratio to another is not known here.
                 _ => {
                     return fail(
                         "forma-kind",

@@ -812,7 +812,7 @@ test('a fragment removes the loading placeholder and keeps the newest sheet', as
         await page.route(`**/initial-sheet-${dev}/`, async route => {
           const response = await route.fetch();
           const html = await response.text();
-          const anchor = "Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'))";
+          const anchor = "[...r.children].findLast(n=>'exactSheet'in n.dataset)";
           expect(html.split(anchor)).toHaveLength(2);
           await route.fulfill({ response, body: html.replace(anchor, 'r.firstElementChild') });
         }, { times: 1 });

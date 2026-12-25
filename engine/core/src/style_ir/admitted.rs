@@ -23,8 +23,8 @@ fn candidates() -> Vec<StyleValue> {
         V::CappedFont(0, 12f32.to_bits()),
         V::Em(0.875f32.to_bits()),
         V::Points(12.123f32.to_bits()),
-        // A declared column template, which the driver resolves by its ID, and a count.
-        V::GridColumns(1),
+        // A declared track template, which the driver resolves by its ID, and a count.
+        V::GridTracks(1),
         V::Integer(2),
     ];
     out.extend(wire::DISPLAYS.map(V::Display));

@@ -275,6 +275,7 @@ admission! {
         ("style.hit_slop_bottom", Metadata),
         ("style.hit_slop_left", Metadata),
         ("style.grid_template_columns", Style(P::GRID_COLUMNS)),
+        ("style.grid_template_rows", Style(P::GRID_ROWS)),
         ("style.grid_column", Style(P::GRID_COLUMN)),
         ("style.grid_row", Style(P::GRID_ROW)),
         ("style.flex_direction", Style(P::FLEX_DIRECTION)),

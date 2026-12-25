@@ -394,6 +394,24 @@ test "Another person's message appears":
 - Each ask counts in `expect fetch … times` and in the batch that `expect request` reads.
 - One step can fire at most 4,096 times, which is about an hour of one live read. Split a longer wait into several steps.
 
+## Test a request that takes too long
+
+A [`timeout`](contract.md#limit-how-long-a-request-may-take) counts virtual time. Hold the reply back and move the clock:
+
+```contract-test
+test "A save that gets no answer":
+  defer send saved
+  tap "save"
+  clock +19999
+  expect text "note" == "Saving…"
+  clock +1
+  expect text "note" == "We could not confirm that this was saved."
+  release send saved
+  expect text "note" == "We could not confirm that this was saved."
+```
+
+`release` delivers the reply too late, so nothing changes.
+
 ## Run the tests
 
 From the app's directory, run `exact test`. It runs `app.test.contract`, or the file you name.

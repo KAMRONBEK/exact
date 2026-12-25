@@ -91,7 +91,7 @@ struct PickerValue: Equatable {
   var availableDays: DateInterval? {
     guard !emptyRange,
       let first = lower ?? calendar.date(from: DateComponents(year: 1, month: 1, day: 1)),
-      let after = upper.flatMap({ calendar.date(byAdding: .day, value: 1, to: $0) })
+      let after = upper.flatMap({ calendar.dateInterval(of: .day, for: $0)?.end })
         ?? calendar.date(from: DateComponents(year: 10000, month: 1, day: 1)), first < after
     else { return nil }
     return DateInterval(start: first, end: after.addingTimeInterval(-1))

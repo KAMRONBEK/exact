@@ -34,6 +34,12 @@ pub(super) fn modal_target(
         .then_some(inv.target)
 }
 
+fn is_return_default(props: &Properties) -> bool {
+    props.carried().is_some_and(
+        |c| matches!(c.get(PropId::ReturnPresses as u16), Some(Value::Str(s)) if *s == "default"),
+    )
+}
+
 pub(super) fn search_control(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> bool {
     columns.is_some_and(
         |c| matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if *s == "search"),
@@ -459,9 +465,17 @@ impl Navigation {
                     }
                     for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
                         for (ordinal, &id) in ids.iter().enumerate() {
-                            if let Some((item, spec)) =
+                            if let Some((mut item, spec)) =
                                 self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
+                                if cfg!(any(not(exact_core_product), exact_header_default))
+                                    && numbers
+                                        .resolve(reader, id)
+                                        .and_then(|slot| reader.get(slot))
+                                        .is_some_and(|row| is_return_default(&row.properties))
+                                {
+                                    item.flags |= 1 << 12;
+                                }
                                 insert(sides, item, spec);
                             }
                         }
@@ -1116,10 +1130,8 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    let preferred = root.kind == 0 && authored.is_some_and(|(props, _)| {
-                        matches!(props.carried().as_ref().and_then(|c| c.get(PropId::ReturnPresses as u16)),
-                            Some(Value::Str(word)) if *word == "default")
-                    });
+                    let preferred = root.kind == 0
+                        && authored.is_some_and(|(props, _)| is_return_default(props));
                     side(
                         &mut tables.sides,
                         DialogPart::new(child, node, 4, style, preferred.into()),

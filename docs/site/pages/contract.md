@@ -719,7 +719,7 @@ component Recipe(name: string):
 ```
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. On the web, the hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -855,27 +855,37 @@ Add `when cond` (for example `resource detail = store.item(id) when id != ""`) t
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
-Exact sets no time limit on a request on the web. If the server accepts it and never answers, `pending(items)` stays true and `Failed` never comes. Where that would stop the app, ask again after a delay. `refresh` cancels the request in flight, and the changing `key` starts the timer again for the new one:
+### Limit how long a request may take
+
+A server can accept a request and never answer. Without a limit, a web page then waits forever: `pending(names)` stays true and `Failed` never comes. Native hosts give up after limits of their own. Add `timeout` to the source to choose the limit, in milliseconds:
 
 ```contract
 source items() -> string[]:
   url "https://api.example.com/items"
+  timeout 20000
 
 component App:
-  state tries = 0
   resource names = items()
   action again:
-    tries = tries + 1
     refresh names
-  task watch when pending(names) && tries < 5 key=tries:
-    after(8000, again)
   view:
     column:
       for name in names.slice(0, 100) key=name:
         text(name)
       if pending(names):
-        text(tries < 5 ? "Loading…" : "The server is not answering.")
+        text("Loading…")
+      elif failed(names):
+        text("Could not load the items.")
+        button("Try again", press=again)
 ```
+
+- The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
+- At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
+- Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
+- On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
+- An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
+- On native hosts, the host's own limit still ends a request that reaches it first, so a longer `timeout` does not extend it yet.
+- The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Keep a resource up to date
 
@@ -1033,13 +1043,23 @@ To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtu
 
 `mutation name as shape Type` holds the reply of a write (the `as shape Type` clause is required on mutations even though top-level record types use `type` instead of `shape`). An action sends it with `send name = source(args)`.
 
-- `refreshes items` asks the named resources again after a reply.
-- `then act` calls an action when the write succeeds.
+- `refreshes items` asks the named resources again after a reply or a failure.
+- `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there.
+- `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run.
+- The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
 - The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
-- On the web, a write that never gets an answer stays pending, and neither `then` nor `on failed` runs. Watch it with a timer, as for [a resource](#read-a-resource). A second `send` replaces it, but the server may already have made the first write, so send an id with it that lets the server ignore a repeat.
+- Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
+
+After a `timeout` or a lost connection, you don't know whether the server made the write. It may have, or may still be working on it.
+
+- Say "We could not confirm that this was saved", not that it failed.
+- `refreshes` asks at once, so its answer can show the state from before the write landed. It is not proof either way.
+- Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
+- A late reply never reaches a newer send.
+- In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 ### Data from a file at build time
 

@@ -1,7 +1,8 @@
 //! @ref LLP 1115.000 D6: Contract marks a node that styles its own disabled state
 //! (`disabledStyled`), and the hosts that dim a disabled custom pressable leave it as its
 //! author drew it. The rule (`contract/lower/src/disabled_look.rs`): `disabled`, and an
-//! `opacity` written, or a paint style that reads a name `disabled` reads.
+//! `opacity` written, or a paint style that reads a name `disabled` reads, through a derive
+//! or not.
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
@@ -21,6 +22,10 @@ component App:
   state busy = false
   state dirty = false
   state blue = "#06f"
+  state email = ""
+  derive typed = email.trim() != ""
+  derive ready = typed && !busy
+  derive chosen = email == "a"
   action go:
     busy = true
   view:
@@ -49,6 +54,23 @@ component App:
         text "a"
       button press=go disabled=busy color=["red"].map(busy => busy).join("") testId="shadowed":
         text "a"
+      button press=go disabled=(!ready) background-color=(email == "" ? "#eee" : "#06f") testId="derived":
+        text "a"
+      button press=go disabled=(email == "") background-color=(ready ? "#06f" : "#eee") testId="derived-paint":
+        text "a"
+      button press=go disabled=(!ready) background-color=(dirty ? "#eee" : "#06f") testId="derived-other":
+        text "a"
+      button press=go disabled=(!ready) background-color=(chosen ? "#eee" : "#06f") testId="derived-apart":
+        text "a"
+      for typed in ["red"] key=typed:
+        button press=go disabled=(email == "") background-color=typed testId="hidden-derive":
+          text "a"
+      Send(email=email, go=go)
+component Send(email: string, go: action):
+  derive ready = email != ""
+  view:
+    button press=go disabled=(!ready) background-color=(email == "" ? "#eee" : "#06f") testId="component":
+      text "a"
 "##;
 
 #[test]
@@ -78,6 +100,9 @@ fn a_node_that_styles_its_own_disabled_state_is_marked_and_no_other() {
         "class",
         "literal-opacity",
         "border",
+        "derived",
+        "derived-paint",
+        "component",
     ] {
         assert!(marked(id), "{id}: marked");
     }
@@ -89,6 +114,11 @@ fn a_node_that_styles_its_own_disabled_state_is_marked_and_no_other() {
         "no-paint",
         // A callback's parameter spelled like the state reads nothing of it.
         "shadowed",
+        "derived-other",
+        // Two derives of one state.
+        "derived-apart",
+        // The loop's name hides the derive that reads the same state.
+        "hidden-derive",
     ] {
         assert!(!marked(id), "{id}: not marked");
     }

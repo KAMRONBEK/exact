@@ -28,15 +28,20 @@ class ProjectedBarButton: UIBarButtonItem {
 
   #if BUTTON
     private var foreground: UInt64?
-    func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+  #endif
+
+  final func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+    if !applyBarConfirmation(self, scene, id) {
       applyBarProminence(self, scene, id)
+    }
+    #if BUTTON
       let ink: ExactSceneTextColour? = scene.row(id, .textcolour)
       let next = ink.map { UInt64($0.light) << 32 | UInt64($0.dark) }
       guard next != foreground else { return }
       foreground = next
       tintColor = ink.map { host.packedControlColour($0.light, $0.dark) }
-    }
-  #endif
+    #endif
+  }
 }
 
 private final class ProjectedBarSpace: ProjectedBarButton {}
@@ -639,9 +644,7 @@ extension SessionView {
           if image != nil || title.isEmpty { barButton.title = a11yLabel }
           barButton.accessibilityLabel = a11yLabel
         }
-        #if BUTTON
-          barButton.applyFace(id, in: s, host: self)
-        #endif
+        barButton.applyFace(id, in: s, host: self)
         projectChromeBadge(self, id, barButton)
       }
       // Identifiers can arrive after projection. Only Back changes its button when one arrives.

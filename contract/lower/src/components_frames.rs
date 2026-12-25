@@ -67,7 +67,8 @@ fn framed_placed(a: &Attr) -> bool {
 }
 
 pub(crate) fn native_look(a: &Attr) -> bool {
-    a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
+    a.name == "-exact-return-presses"
+        || a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
 }
 
 /// Refuse an element whose lowering reads what surrounds the component. `classes` names the
@@ -78,7 +79,7 @@ fn framed_element(
     attrs: &[Attr],
     (in_svg, classes, keyed): (bool, Option<&BTreeSet<&str>>, bool),
 ) -> Result<(), &'static str> {
-    // Native buttons require the caller's popover or dialog context.
+    // Native buttons need the caller's header, popover or dialog context.
     let native = |a: &Attr| {
         native_look(a)
             || a.name == "class"

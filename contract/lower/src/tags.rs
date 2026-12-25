@@ -897,7 +897,12 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "y1" => Prop(Y1),
         "x2" => Prop(X2),
         "y2" => Prop(Y2),
-        _ => return None,
+        _ => Prop(
+            PropId::WIDGET_ARIA
+                .iter()
+                .find(|row| row.name == name)?
+                .prop,
+        ),
     })
 }
 

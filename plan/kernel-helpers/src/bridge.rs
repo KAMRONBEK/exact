@@ -211,12 +211,23 @@ pub fn icon_source(plan: &exact_plan::Plan, prop: PropId, value: PropValue) -> P
 /// A prop value by the prop's declared kind.
 pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeError> {
     let prop = PropId::from_wire(id).ok_or(BridgeError::UnknownProp(id))?;
-    if prop == PropId::Popover {
+    let widget = prop.widget_aria();
+    if prop == PropId::Popover || widget.is_some() {
         match value {
             Value::Option(None) => return Err(BridgeError::Unset(prop)),
             Value::Option(Some(inner)) => return prop_value(id, inner),
             _ => {}
         }
+    }
+    if let (Some(attr), Value::Number(n)) = (widget, value) {
+        if !attr.accepts_number(*n) {
+            return Err(BridgeError::Unset(prop));
+        }
+    }
+    if prop == PropId::AccessibilityRoleDescription
+        && value.as_str().is_some_and(|s| s.trim().is_empty())
+    {
+        return Err(BridgeError::Unset(prop));
     }
     let mismatch = || BridgeError::PropKind {
         prop,

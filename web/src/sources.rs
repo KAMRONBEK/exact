@@ -987,6 +987,12 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
 }
 pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
 
+/// The member of a request that `route_requests` reads for its timer.
+pub(crate) fn limit(plan: &Plan, f: &exact_plan::FetchesRow) -> String {
+    let limit = plan.request_timeout(f.source);
+    limit.map_or_else(String::new, |ms| format!("timeout:{ms},"))
+}
+
 pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String> {
     carrier(Carrier::Method)?;
     carrier(Carrier::Pointer)?;
@@ -1050,7 +1056,8 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
     }
     Ok(format!(
-        "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        "args=>({{{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        limit(plan, f),
         quote(plan.str(f.method)),
     ))
 }

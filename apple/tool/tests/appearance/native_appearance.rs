@@ -81,7 +81,7 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
         &search_bin,
     );
 
-    // Each edit breaks one side of the focus rule.
+    // Each edit breaks one side of the focus rule or of a disabled box's fade.
     let rule = "return cssCanTraverse(view) && !(view is UITextInput)";
     let refusals = [
         (
@@ -113,6 +113,16 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
             ", host.views[id] === view else",
             ", id > 0, host.window != nil else",
             "a disabled native container accepted focus",
+        ),
+        (
+            "&& effect?.disabled_styled != 1 ? 0.45 : opacity",
+            "&& effect?.disabled_styled != 1 ? 1 : opacity",
+            "a disabled pressable box looked enabled",
+        ),
+        (
+            "&& effect?.disabled_styled != 1 ?",
+            "?",
+            "the author's disabled look faded",
         ),
     ]
     .map(|(from, to, failure)| {

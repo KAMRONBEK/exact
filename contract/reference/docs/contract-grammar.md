@@ -214,7 +214,7 @@ Without a domain code, `failure(x).code` uses one of the six
 | Code | When |
 | --- | --- |
 | `offline` | A request the source made reached no server (no connection, DNS, TLS, a reset, the driver's `fail fetch`) and the source let the rejection through |
-| `timeout` | A request's deadline (`exactTimeout`) passed, let through |
+| `timeout` | A request reached its source's `timeout`, its deadline in `app.ts` (`exactTimeout`, let through) or the host's own limit |
 | `refused` | The host refused a request outside the app's grants or limits (admission, or a response over its size limit), let through |
 | `shape` | The answer is outside the resource's declared shape |
 | `storage` | A storage call failed (a coded storage refusal: `denied`, `full`, `EBUSY`, a filesystem error, storage unavailable here), let through |
@@ -384,6 +384,23 @@ plan; a host carries none.
 | Write status | `pending(result)` lasts until settlement. `failed(result)` tests whether the latest attempt was refused, and `failure(result)` supplies its reason. Use `current` on the collection itself. |
 | Write continuation | Use a named result and its status reads to show the outcome of a collection write. |
 
+## ARIA attributes for composite widgets
+
+The [WAI-ARIA attributes](https://www.w3.org/TR/wai-aria-1.2/) below accept the listed value or an option of it. `none` omits the attribute. The web prints both `true` and `false`.
+
+| Attribute | Value | Role or element |
+| --- | --- | --- |
+| `aria-multiselectable` | `bool` | `listbox`, `tree`, `grid`, `treegrid`, `tablist` |
+| `aria-readonly` | `bool` | A `select` element or the role `checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox` or `treegrid`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`. |
+| `aria-posinset`, `aria-setsize` | Position, size | `article`, `comment`, `listitem`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `radio`, `row`, `tab`, `treeitem` |
+| `aria-rowcount`, `aria-colcount` | Size | `table`, `grid`, `treegrid` |
+| `aria-rowindex`, `aria-colindex` | Position | `row`, `cell`, `gridcell`, `columnheader`, `rowheader` |
+| `aria-roledescription` | Nonempty `string` | Any element with an explicit or native role |
+
+Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers from 0 to the same limit, or `-1` for an unknown size. Contract refuses an invalid literal. The web omits a computed value while it is out of range.
+
+A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
+
 ## Authored tests
 
 `app.test.contract` holds the tests and [properties](#properties) of the app beside it.
@@ -478,7 +495,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
-| `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
+| `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |

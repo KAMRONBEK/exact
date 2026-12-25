@@ -494,6 +494,9 @@ extension ExactMacAppDelegate {
         precondition(face(send).cell.isBordered && face(send).cell.isEnabled)
         precondition(!swatch.subviews.contains { $0 is MacButtonFace })
         precondition(swatch.isDisabled && swatch.alphaValue == 0.45)
+        let painted = control("painted")
+        precondition(
+          painted.isDisabled && painted.alphaValue == 1, "the author's disabled colour was faded")
         let borderless = NSButton()
         borderless.cell = face(edit).cell.copy() as! NSButtonCell
         precondition(!borderless.isBordered && borderless.bezelColor == nil)

@@ -16,7 +16,7 @@ import UIKit
   let effect: ExactSceneEffect? = host.snapshot?.row(node.node, .effect)
   // An inset content clip would cut off the border.
   let inside =
-    (effect?.opacity ?? 1) < 1 && host.snapshot?.firstChild(node.node) != nil
+    drawnAlpha(node, effect) < 1 && host.snapshot?.firstChild(node.node) != nil
     && (face.mask == nil
       || (paint.top == 0 && paint.right == 0 && paint.bottom == 0 && paint.left == 0))
   if inside != nested {

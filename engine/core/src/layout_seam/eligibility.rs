@@ -421,7 +421,8 @@ pub fn solver_gaps(
     }
     if has_grid {
         for (node, _) in boxes.iter().enumerate().filter(|(_, b)| grid(b)) {
-            // The admitted grid subset auto-flows in rows and can declare columns.
+            // Each explicit template already fits the limit. Only columns determine
+            // when row auto-placement wraps and needs another implicit row.
             if grid_track_limit(
                 in_flow[node] as usize,
                 [grid_columns(node).unwrap_or(0), 0],

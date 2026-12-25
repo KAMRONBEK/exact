@@ -62,6 +62,7 @@ paths = [
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/src/selection.rs",
     "apple/tool/src/selection/appkit.rs",
+    "apple/tool/src/selection/bars.rs",
     "apple/tool/src/selection/fields.rs",
     "apple/kinds.rs",
     "engine/core-link/src/reader.rs",

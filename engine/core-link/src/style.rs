@@ -359,11 +359,11 @@ fn set(
         }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
-    if id == K::GridTemplateColumns {
+    if exact_core_plan::grid_binding(binding) {
         let word = value.as_str()?;
         let offset = super::grid_template_id::<true>(plan, binding, word)?;
         super::grid::tracks(word)?;
-        return Some(Declaration::Set(StyleValue::GridColumns(offset)));
+        return Some(Declaration::Set(StyleValue::GridTracks(offset)));
     }
     if id == K::SymbolPalette {
         let mut patch = StyleProps::default();

@@ -298,6 +298,7 @@ pub(crate) fn attrs_ref() -> &'static [(&'static str, AttrTarget)] {
         let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
             .iter()
             .map(|(n, ..)| *n)
+            .chain(PropId::WIDGET_ARIA.iter().map(|row| row.name))
             .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
             .collect();
         sorted(&[ATTR_CANDIDATES, &styles].concat())

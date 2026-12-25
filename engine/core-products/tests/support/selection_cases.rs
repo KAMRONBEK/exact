@@ -943,6 +943,8 @@ component Panel:
     column font-size=10:
       view display="grid" width=200 grid-template-columns="min(5rem, 50%)":
         view height=20 testId="card"
+      view display="grid" height=200 grid-template-rows="min(5rem, 50%)":
+        view testId="row"
 "#,
         "5rem",
         "85px",

@@ -481,20 +481,27 @@ ceiling increase buys the refusal preflight and transaction boundaries above.
 
 ## Publication checks
 
-Published artifact hashes live in `web/tests/events-baseline/`, one file per app
-with paths sorted inside each record. After merging page changes, regenerate
-them on the merged tree with:
+`web/tests/events-baseline/` lists the files each app publishes, one record per
+app. A module's name is a digest of its bytes, so the list holds it as
+`regions/*.js`. When a change adds or drops a published file on purpose, record
+the new list on the merged tree:
 
 ```sh
 EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts
 ```
 
-The owning test builds every listed app and records the complete publication,
-including non-HTML artifacts. Without `EXACT_BLESS=1`, added, removed and changed
-artifacts fail with their page path and that command. The clock, node, route and
-source hash copies are redundant and removed. `notes-bytes/`,
-`routes-bytes/` and `sources-spent/` remain independent size ceilings;
-blessing hashes never raises them.
+The test builds every listed app and names each app whose list differs. The list
+holds no bytes: `notes-bytes/`, `routes-bytes/` and `sources-spent/` limit sizes.
+
+No record holds the bytes of whole pages, since any change of the shared runtime
+changes them all. To show that one change keeps every byte of every app, export
+the digests from the tree before it and compare on the tree with it. A failure
+names each file that differs and its two sizes:
+
+```sh
+EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
+EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
+```
 
 The mechanism records in `tests/mechanisms/` declare each selected web
 mechanism, its selection site and its smallest app. It generates every single
@@ -598,7 +605,6 @@ Mechanism files retain their order field so emitted fixture identities stay stab
 Independent Rust mechanism rows use these data files in the existing matrix test.
 The gate selects directories with the same input scope as the corresponding records.
 Changing record storage preserves every value and every published app and fixture byte.
-After merging, run `EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts`; it writes only the keys your change touches.
 
 ## Box shadows
 

@@ -131,8 +131,8 @@ impl StyleSite {
                         let edge = P(i as u16 + 1).physical(direction);
                         let target = usize::from(edge.0 - 1);
                         // Lowering refuses both kinds of side on one element, so an explicit
-                        // left or right is the place the engine gives a native pane.
-                        if matches!(edge, P::LEFT | P::RIGHT)
+                        // left, right or left margin is the place the engine gives a native pane.
+                        if matches!(edge, P::LEFT | P::RIGHT | P::MARGIN_LEFT)
                             && matches!(winners[target], Some(StyleOperand::Value(_)))
                         {
                             continue;
@@ -277,7 +277,7 @@ impl StyleSite {
             if insets_read != 0 {
                 style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
             }
-            if style.grid_columns().is_some() {
+            if style.grid_columns().is_some() || style.grid_rows().is_some() {
                 style.named |= column.tracks_body();
                 style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
             }
@@ -366,8 +366,21 @@ impl ComputedStyle {
     }
 
     pub fn grid_columns(&self) -> Option<u32> {
-        match self.extension(StylePropId::GRID_COLUMNS) {
-            Some(StyleValue::GridColumns(id)) => Some(id),
+        self.grid_tracks(StylePropId::GRID_COLUMNS)
+    }
+
+    #[inline]
+    pub fn grid_rows(&self) -> Option<u32> {
+        if cfg!(exact_grid_rows) {
+            self.grid_tracks(StylePropId::GRID_ROWS)
+        } else {
+            None
+        }
+    }
+
+    fn grid_tracks(&self, axis: StylePropId) -> Option<u32> {
+        match self.extension(axis) {
+            Some(StyleValue::GridTracks(id)) => Some(id),
             _ => None,
         }
     }

@@ -43,18 +43,20 @@ impl AndroidApp {
 /// the engine's refusal detail repeats the URL, so a refusal reports its
 /// reason and fix instead. The web host's `openURL` names it alike.
 pub(crate) fn url_named(url: &str) -> String {
-    let url = url.trim_start_matches(|c: char| c <= ' ');
-    let end = url
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-        .unwrap_or(url.len());
-    let scheme = &url[..end];
-    if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) || !url[end..].starts_with(':') {
-        "a URL with no scheme".to_owned()
-    } else if scheme.len() > 64 {
-        "a URL whose scheme is longer than 64 characters".to_owned()
-    } else {
-        format!("{}:", scheme.to_ascii_lowercase())
+    match url_scheme(url) {
+        None => "a URL with no scheme".to_owned(),
+        Some(scheme) if scheme.len() > 64 => {
+            "a URL whose scheme is longer than 64 characters".to_owned()
+        }
+        Some(scheme) => format!("{}:", scheme.to_ascii_lowercase()),
     }
+}
+
+pub(crate) fn url_scheme(url: &str) -> Option<&str> {
+    let url = url.trim_start_matches(|c: char| c <= ' ');
+    let end = url.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))?;
+    let named = url.starts_with(|c: char| c.is_ascii_alphabetic()) && url[end..].starts_with(':');
+    named.then_some(&url[..end])
 }
 
 #[cfg(test)]

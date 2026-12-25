@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --lib -- build::account_origin::tests::associated_domains build::catalogue::tests:: build::swift_link::tests::macos_release_passes"
+check = "cargo test -p exact-apple-tool --lib -- build::account_origin::tests::associated_domains build::catalogue::tests:: build::swift_link::tests::macos_release_passes live_video_reads_fragmented_jpegs"
 measured_ms = 2195
 budget_ms = 4400
 readings_ms = [1540, 1587, 2063, 2175, 2195]
@@ -26,6 +26,7 @@ paths = [
     "apple/tool/Cargo.toml",
     "apple/tool/src",
     "apple/tool/tests",
+    "apps/live-video/modules/live-video/macos/Frames.swift",
     "cli/tests/build_ios/development.py",
     "delivery/tests/common",
     "engine/core-link",
@@ -34,4 +35,4 @@ paths = [
     "toolchain/mobile_release.py",
 ]
 
-reason = "Catalogue stamps, store admission and recovery, the signed entitlements and the release compiler flags run hostless. They depend on no app and on no generated style table, so a change of an app or of the kernel schema runs only apple-tool-selection. The complete default tool suite runs hourly."
+reason = "Catalogue stamps, store admission and recovery, the signed entitlements, the release compiler flags and the live video JPEG reader run hostless. They depend on no app and on no generated style table, so a change of an app or of the kernel schema runs only apple-tool-selection. The complete default tool suite, including video playback, runs hourly."

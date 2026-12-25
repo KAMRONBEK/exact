@@ -1060,9 +1060,9 @@ fn only_a_design_with_an_accent_writes_one() {
     request.fragment = Some("host".into());
     let html = page(&request);
     for part in [
-        "<style data-exact-mode-sheet>",
+        "<style data-exact-sheet>@scope (#host)",
         ":scope{accent-color:var(--exact-accent)}",
-        "if(node!==modeSheet)",
+        "if(node!==sheet)",
     ] {
         assert!(html.contains(part), "{part}\n{html}");
     }

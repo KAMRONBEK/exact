@@ -1,7 +1,7 @@
 check = '''
 set -e
 unset CARGO_ENCODED_RUSTFLAGS
-export RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics'
+export RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share'
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact custom_tab_selection_and_cancellation
 cargo test -p exact-core-engine --test all multi_window_1212::
 cargo build -p exact-android --lib --target-dir target
@@ -13,7 +13,7 @@ cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --ex
 '''
 hourly_seconds = 148.0
 
-builds = "Build the host JNI library with the same URL and haptic bridges as the test harness."
+builds = "Build the host JNI library with the same URL, share and haptic bridges as the test harness."
 exclusive = ["build-directory"]
 unavailable_exit = 77
 
@@ -24,4 +24,4 @@ package = "exact-android"
 
 paths = ["modules/packages/in-app-browser/android", "modules/packages/in-app-browser/tests/android", "android/hybrid", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt", "modules/schema/src/local/install/audio/Audio.kt", "modules/schema/src/local/install/midi/Midi.kt", "modules/schema/src/local/install/speech-synthesis/Speech.kt", "engine/core-engine/tests/multi_window_1212.rs"]
 
-reason = "Check guarded resets with the URL bridge linked, exercise URL and haptic delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Check speech ranges, scheduled audio and MIDI notes with a controlled voice, track and devices. Run each JVM probe alone so missing tools report exit 77."
+reason = "Check guarded resets with the URL and share bridges linked, exercise URL, share and haptic delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Check speech ranges, scheduled audio and MIDI notes with a controlled voice, track and devices. Run each JVM probe alone so missing tools report exit 77."

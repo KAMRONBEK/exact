@@ -81,6 +81,28 @@ fn seeded_high_contrast_replaces_every_colour_and_ends() {
 }
 
 #[test]
+fn seeded_a_disabled_box_fades_or_takes_the_disabled_colour() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      button disabled=true background-color="#0000ff" color="#ffffff" padding=10 testId="off":
+        text "Off"
+      button background-color="#0000ff" color="#ffffff" padding=10 testId="on":
+        text "On"
+"##,
+    );
+    assert!(count(&display, "on", 0x0000ff) > 100);
+    assert_eq!(count(&display, "off", 0x0000ff), 0);
+    assert!(count(&display, "off", 0x8c8cff) > 100);
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    assert!(count(&display, "off", SYSTEM.disabled >> 8) > 10);
+    assert_eq!(count(&display, "off", SYSTEM.text >> 8), 0);
+    assert!(count(&display, "on", SYSTEM.text >> 8) > 10);
+}
+
+#[test]
 fn seeded_a_button_takes_the_dark_theme() {
     let mut display = open(PAGE);
     assert!(count(&display, "button", 0xfdfdfd) > 100);

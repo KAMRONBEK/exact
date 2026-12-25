@@ -63,6 +63,38 @@ fn painted(source: &str, size: (u32, u32)) -> Frame {
 }
 
 #[test]
+fn seeded_a_disabled_box_fades_unless_its_author_drew_that_state() {
+    let plan = contract::compile(
+        r##"component App:
+  state off = true
+  action turn:
+    off = !off
+  view:
+    column align-items="start" background-color="#ffffff":
+      button aria-label="Box" press=turn background-color="#0000ff" width=40 height=20 testId="turn"
+      button aria-label="Box" press=turn disabled=off background-color="#0000ff" width=40 height=20 testId="plain"
+      button aria-label="Box" press=turn disabled=off background-color=(off ? "#00ff00" : "#0000ff") width=40 height=20 testId="styled"
+      button aria-label="Box" press=turn disabled=off opacity=1 background-color="#0000ff" width=40 height=20 testId="full"
+      fieldset disabled=off:
+        button aria-label="Box" press=turn background-color="#0000ff" width=40 height=20 testId="grouped"
+"##,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (100, 120)).unwrap();
+    let mut shown = || {
+        let frame = host.frame().unwrap().clone();
+        let rows = [10, 30, 50, 70, 90].map(|y| frame.pixel(20, y).unwrap() & 0xffffff);
+        host.press(host.find("turn").unwrap()).unwrap();
+        rows
+    };
+    // 45% of the box over the white ground.
+    let (faded, blue) = (0x8c8cff, 0x0000ff);
+    assert_eq!(shown(), [blue, faded, 0x00ff00, blue, faded]);
+    assert_eq!(shown(), [blue; 5]);
+    assert_eq!(shown(), [blue, faded, 0x00ff00, blue, faded]);
+}
+
+#[test]
 fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
     let width = exact_linux::font::width("wwwww");
     let render = |text, space, policy| {

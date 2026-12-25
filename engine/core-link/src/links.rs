@@ -31,6 +31,7 @@ pub const DYNAMIC: Links = Links {
     )
     .with_refusals()
     .with_live_reads()
+    .with_timeouts()
     .with_field_defaults()
     .with_functions(),
     product: None,

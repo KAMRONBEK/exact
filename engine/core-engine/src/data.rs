@@ -55,6 +55,9 @@ pub trait DataPath {
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn released_calls(&mut self) -> Vec<Call<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
+    /// Settle request `ticket` as a failed reply, unless `running` moved its deadline.
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>);
 }
 
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
@@ -95,6 +98,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         Vec::new()
+    }
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, _: u64, _: bool) -> (Verdict, Vec<Write>) {
+        (Verdict::UnknownCapability, Vec::new())
     }
 }
 
@@ -219,6 +226,20 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
             }
         }
         cancelled
+    }
+    #[cfg(exact_timeouts)]
+    fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>) {
+        let session = self.session.as_mut().expect("open session");
+        let now = session.now();
+        let Some(cap) = session.time_out(ticket, running) else {
+            return (Verdict::Accepted, Vec::new());
+        };
+        let reply = Reply::Failed {
+            kind: FailureKind::Timeout,
+            message: "the request took too long".into(),
+        };
+        let cap = self.capability(cap);
+        self.land_reply(&cap, Some(reply), Some(now), true)
     }
 }
 
@@ -574,6 +595,10 @@ where
         cutoff: f64,
         windows: &mut WindowCommit,
     ) -> (Verdict, Vec<Write>) {
+        #[cfg(exact_timeouts)]
+        if let Due::Timeout(ticket) = due {
+            return self.time_out(ticket, live);
+        }
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");

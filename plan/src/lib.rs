@@ -40,6 +40,7 @@ mod functions;
 mod lives;
 mod mutation_failures;
 mod sheets;
+mod timeouts;
 mod timers;
 
 pub mod asm;

@@ -222,6 +222,7 @@ selection_flags! {
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
+        header_default: true [hint] from selection::header_default(plan),
         shortcut_rows: false,
         button_hints: false,
         invokers: true,

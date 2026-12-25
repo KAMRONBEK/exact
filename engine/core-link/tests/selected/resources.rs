@@ -272,6 +272,34 @@ component App:
 }
 
 #[test]
+fn a_timeout_requires_its_own_decoder_and_a_clock() {
+    let app = r#"source get() -> string:
+  url "https://example.com/item"
+  timeout 500
+component App:
+  resource item = get()
+  view:
+    text item
+"#;
+    let mut plan = contract::compile(app).unwrap();
+    let plain = contract::compile(&app.replace("  timeout 500\n", "")).unwrap();
+    for (p, limit) in [(&plain, None), (&plan, Some(500))] {
+        let links = exact_core_link::emit(p).unwrap();
+        assert_eq!(links.contains(".with_timeouts()"), limit.is_some());
+        // The limit is the app's only timing need.
+        assert_eq!(exact_core_plan::never_wakes(p), limit.is_none());
+        let bytes = p.encode();
+        let base = exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&bytes);
+        assert_eq!(base.is_err(), limit.is_some());
+        let decoded = exact_plan::Plan::decode(&bytes).unwrap();
+        assert_eq!(decoded.request_timeout(p.fetches[0].source), limit);
+        assert_eq!(decoded.encode(), bytes);
+    }
+    plan.timeouts.push(plan.timeouts[0].clone());
+    assert!(plan.validate().is_err());
+}
+
+#[test]
 fn only_app_members_select_the_array_writer() {
     let family = "  resource files = path(id) for id in ids key=id as shape string";
     let http = "  resource answers = read(id) for id in ids key=id as shape number";

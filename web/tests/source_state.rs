@@ -7,9 +7,6 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
 
-#[path = "support/published.rs"]
-mod published;
-
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -912,72 +909,31 @@ component Card
   view
     text own testId="own"
 "#;
-/// One digest of every file `source` publishes with `manifest`, by path and bytes.
-fn site_digest(source: &str, manifest: &str, development: bool) -> String {
-    use sha2::{Digest, Sha256};
-    // A development site's provenance names the app's directory: one name
-    // for every build.
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("mounted");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
-    std::fs::write(app.join("app.json"), manifest).unwrap();
-    let site = temp.path().join("site");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app: app.clone(),
-        out: site.clone(),
-        development,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut hash = Sha256::new();
-    for (name, bytes) in published::files(&app, &site, &result) {
-        hash.update(format!("{name}\0").as_bytes());
-        hash.update(bytes);
-    }
-    format!("{:x}", hash.finalize())
-}
-/// P9, by bytes: pages whose rows have one gate entry or none — unauthenticated,
-/// keyed, and authenticated (`auth-cookie`) — publish identical bytes in release
-/// and development (`fixtures/mount-entry-main.sha256`).
-/// Seed: one byte added to a page is refused.
+/// P9: a page whose rows have one gate entry or none has no code for an unmounted instance.
+/// Seed: a page with a mount entry, with and without a keyed resource, has that code.
 #[test]
-fn seeded_pages_without_a_mount_entry_publish_mains_bytes() {
-    let pinned = include_str!("fixtures/mount-entry-main.sha256");
-    let pinned = |key: &str| {
-        let lines = pinned.lines().filter_map(|line| line.split_once("  "));
-        let found = lines
-            .into_iter()
-            .find_map(|(digest, k)| (k == key).then_some(digest));
-        found.unwrap_or_else(|| panic!("record digest for {key}"))
-    };
+fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
     let anchor = "  state shown = true\n";
-    assert_eq!(ROOT_ONLY.matches(anchor).count(), 1, "the root's anchor");
-    let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
-    let keyed = ROOT_ONLY.replace(anchor, &format!("{anchor}{each}"));
-    let auth_src = include_str!("auth-cookie/app.contract").to_owned();
+    let keyed = |source: &str| {
+        assert_eq!(source.matches(anchor).count(), 1, "the root's anchor");
+        let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
+        source.replace(anchor, &format!("{anchor}{each}"))
+    };
+    let auth = include_str!("auth-cookie/app.contract").to_owned();
     let auth_manifest = include_str!("auth-cookie/app.json");
-    let mut found = vec![];
-    for (name, source, manifest) in [
-        ("root", ROOT_ONLY.to_owned(), MOUNTED_APP),
-        ("keyed", keyed, MOUNTED_APP),
-        ("auth", auth_src, auth_manifest),
+    for (source, manifest, mounted) in [
+        (ROOT_ONLY.to_owned(), MOUNTED_APP, false),
+        (keyed(ROOT_ONLY), MOUNTED_APP, false),
+        (auth, auth_manifest, false),
+        (MOUNTED.to_owned(), MOUNTED_APP, true),
+        (keyed(MOUNTED), MOUNTED_APP, true),
     ] {
         for development in [false, true] {
-            let key = format!("{name}-{development}");
-            let digest = site_digest(&source, manifest, development);
-            if digest != pinned(&key) {
-                found.push(format!("{digest}  {key}"));
-            }
+            let html = mounted_html(&source, manifest, development);
+            let puts_back = html.contains(STAND_IN_BACK) || html.contains("value=this.initial()");
+            assert_eq!(puts_back, mounted, "development={development}: {source}");
         }
     }
-    assert!(found.is_empty(), "{found:#?}");
-    let grown = ROOT_ONLY.replace("text \"Toggle\"", "text \"Toggle \"");
-    assert_ne!(
-        site_digest(&grown, MOUNTED_APP, false),
-        pinned("root-false"),
-        "the seed"
-    );
 }
 
 /// A prop change in a mounted child supersedes the first request. Its

@@ -1066,7 +1066,8 @@ extension SessionView {
       box.listensContextMenu = appContextTarget(snapshot, node)
       let button = node.kind == SceneKind.button.rawValue
       let dim = disabled && opacity == 1
-      var dimBox = dim && (pressable || button)
+      // The author's own disabled look replaces the fade.
+      var dimBox = dim && (pressable || button) && effect?.disabled_styled != 1
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }

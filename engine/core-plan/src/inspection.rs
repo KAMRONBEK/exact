@@ -3,6 +3,7 @@ use super::*;
 use crate::sites::{node_bindings, BindingKey};
 
 mod events;
+mod literals;
 mod resources;
 mod selected;
 
@@ -193,48 +194,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 record("mutations.assigned", count);
             }
             if i.op == Opcode::Send {
-                let (true, Some(sources)) = (DATA, sources.as_ref()) else {
-                    record("resources.unlinked", count);
-                    return;
-                };
-                let name = StrId(i.args[1] as u32);
-                if i.args[0] >= 1 << 24 || name.0 >= 1 << 24 {
-                    record("send.operand-range", count);
-                }
-                let kind = sources.kind(p.str(name));
-                let mutation = p.mutations.get(i.args[0] as usize);
-                if matches!(kind, "sources" | "fetches") {
-                    let signature = p.sources.iter().find(|s| s.name == name);
-                    if signature.is_none_or(|s| {
-                        u64::from(s.params.len) != i.args[2]
-                            || mutation.is_none_or(|m| m.ty != s.ty)
-                    }) {
-                        record("send.signature", count);
-                    }
-                }
-                let scheduled = p.failure_action(i.args[0] as usize).is_some()
-                    || mutation.is_some_and(|m| {
-                        m.then.is_some() || m.mode == exact_plan::MutationMode::Queue
-                    });
-                record("send.scheduled", if scheduled { count } else { 0 });
-                if links.data.is_none_or(|d| !d.sends) {
-                    record("send.unlinked", count);
-                } else if kind == "sources" && links.data.is_some_and(|d| !d.calls) {
-                    record("send.call-unlinked", count);
-                } else if scheduled
-                    && (SELECT & SCHEDULED == 0 || links.data.is_some_and(|d| !d.schedule))
-                {
-                    record("send.schedule-unlinked", count);
-                }
-                for prefix in ["send", "completion"] {
-                    let key = format!("{prefix}.{kind}");
-                    if matches!(kind, "modules" | "modules.live") {
-                        for _ in 0..count {
-                            site(AdmissionSite::Send(name), &key);
-                        }
-                    }
-                    record(&key, count);
-                }
+                let sources = sources.as_ref();
+                resources::send::<DATA, SELECT>(
+                    p,
+                    links,
+                    sources,
+                    &i,
+                    count,
+                    &mut site,
+                    &mut record,
+                );
             }
         });
     }
@@ -343,7 +312,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let block_guard = bound_styles.and_then(|u| u.block);
     let (mut has_block, mut has_computed) = (false, false);
     let (mut missing_typography, mut missing_stacking) = (false, false);
-    let named = styles.and_then(|s| s.named);
     let display_scope = styles.and_then(|unit| unit.display_scope);
     let mut scope = DisplayScope::new(p, &order);
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
@@ -475,7 +443,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
         let filter = matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16);
         let controls_need_style =
-            controls() && (filter || matches!(style, Some(P::GRID_COLUMNS | P::DISPLAY)));
+            controls() && (filter || selected::single_writer(style).is_some());
         let unlinked = if filter && (styled || controls()) && filters.is_none() {
             Some("paint.unlinked")
         } else if !styled && (lowered || style.is_some()) {
@@ -510,68 +478,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         } else if let Some(rule) = rule {
             match scan.literal(&code_at(b.expr)) {
                 Ok(value) => {
-                    // Admission needs only the presence of text. Mount reads its string from the plan.
-                    c.literal = match translate::binding::<SELECT>(p, &b, rule, value, links) {
-                        Some(translate::Binding::Text(_)) => Some(translate::Binding::NoLayout),
-                        literal => literal,
-                    };
-                    let word = match value {
-                        code::Value::Str(id) => Some(p.str(id)),
-                        _ => None,
-                    };
-                    use {translate::Binding::Linked, StyleValue::LengthRamp};
-                    let missing_name = match c.literal {
-                        Some(Linked(_, LengthRamp(id))) => named.is_none_or(|s| !s.has_length(id)),
-                        Some(Linked(_, v)) => named.is_none() && v.named_font().is_some(),
-                        // A named font size or its alias starts with '-'.
-                        None if named.is_none() && matches!(rule, Lower::Style(P::FONT_SIZE)) => {
-                            word.is_some_and(|s| s.trim_start().starts_with('-'))
-                        }
-                        _ => false,
-                    };
-                    if matches!(rule, Lower::Style(P::COLOR | P::FONT_FAMILY))
-                        && links.theme.is_none()
-                        && word.is_some_and(|s| theme::entry(p, s).is_some())
-                    {
-                        // The token takes its colour or family from the missing theme.
-                    } else if missing_name {
-                        emit("style.named-unlinked");
-                    } else if styled
-                        && links.product.is_some()
-                        && !b.written
-                        && c.literal.is_none()
-                        && matches!(rule, Lower::Style(_))
-                        && word.is_some_and(|name| name.starts_with("-exact-"))
-                    {
-                        emit("style.metric-unlinked");
-                    } else if matches!(rule, Lower::Style(_))
-                        && !matches!(c.literal, Some(translate::Binding::Style(..)))
-                        && !matches!(c.literal, Some(translate::Binding::Clear(_))
-                            if styled && baked::scalar_clear(p, word))
-                        && (SELECT & MOUNTED_STYLE == 0
-                            || (c.literal.is_some() || links.product.is_some())
-                                && styles.and_then(|s| s.baked).is_none())
-                    {
-                        emit("style-literal.unlinked");
-                    } else if (matches!(rule, Lower::Paint(_))
-                        && !matches!(c.literal, Some(translate::Binding::NoLayout))
-                        || matches!(rule, Lower::PlaceholderColour))
-                        && (SELECT & MOUNTED_STYLE == 0 || styles.and_then(|s| s.paint).is_none())
-                    {
-                        emit("paint.unlinked");
-                    } else if c.literal.is_none() {
-                        if theme::contextual(links)
-                            && matches!(rule, Lower::Paint(_))
-                            && word.is_some_and(|s| s.trim_start().starts_with("color("))
-                        {
-                            // Deferred to scene projection when mounted.
-                        } else if styled && links.product.is_some() && b.kind == BindingKind::Style
-                        {
-                            emit("style.value-unlinked");
-                        } else {
-                            emit(&format!("value.{key}"));
-                        }
-                    }
+                    literals::inspect::<SELECT>(p, links, b, key, rule, value, &mut c, &mut emit)
                 }
                 Err(code::ExpressionError::Shape) => emit("expression.literal-shape"),
                 Err(code::ExpressionError::Opcode(op)) => {
@@ -605,12 +512,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let mut environment_gap = None;
                     // Explicit lines and spans can leave holes in an automatic row.
                     let grid_missing = SELECT & BOUND_STYLE != 0
-                        && style == Some(P::GRID_COLUMNS)
+                        && style.is_some_and(P::grid_template)
                         && (grid_guard.is_none()
                             || *placed_grid
-                            || styles
-                                .and_then(|unit| (unit.grid?.columns)(p, &b))
-                                .is_none());
+                            || styles.and_then(|unit| (unit.grid?.tracks)(p, &b)).is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
                     closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
@@ -1068,7 +973,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let direct_child =
             !kind.image || layout_parent.is_none_or(|id| parent(&p.node(id)).is_none());
         let (mut fixed_border, mut any_node_check, mut has_percent) = (0u8, false, false);
-        let (mut display_count, mut grid_count) = (0u8, 0u8);
+        let mut writers = [0u8; 3];
         sig.clear();
         for id in n.bindings.iter() {
             let s = slot(id);
@@ -1114,8 +1019,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     refused_layout += 1;
                 }
             }
-            display_count = display_count.saturating_add(u8::from(style == Some(P::DISPLAY)));
-            grid_count = grid_count.saturating_add(u8::from(style == Some(P::GRID_COLUMNS)));
+            if let Some(i) = selected::single_writer(style) {
+                writers[i] = writers[i].saturating_add(1);
+            }
         }
         // A percentage offset needs the basis proved for this node's own parent.
         let summary = box_cache.inspect_or_cached(
@@ -1321,7 +1227,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 mark(location, &format!("value.{bname}"), true);
             }
             if SELECT & BOUND_STYLE != 0 && checked.computed && b.kind == BindingKind::Style {
-                let grid = b.id == StyleId::GridTemplateColumns as u16;
+                let grid = style_selection::grid_binding(&b);
                 let display = b.id == StyleId::Display as u16;
                 let filter = SELECT & GUARD_CALLS != 0 && b.id == StyleId::Filter as u16;
                 // The block reader checks its own narrower set of root guards and theme names.
@@ -1341,7 +1247,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     mark(location, "style-binding.computed", false);
                     refused_layout += 1;
                 }
-                if (grid && grid_count > 1) || (display && display_count > 1) {
+                if selected::single_writer(rule.and_then(Lower::style))
+                    .is_some_and(|i| writers[i] > 1)
+                {
                     mark(location, "style-binding.duplicate-computed", false);
                     duplicate_layout = true;
                 }

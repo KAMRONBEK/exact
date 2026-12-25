@@ -1690,6 +1690,49 @@ when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
+### Show a live picture on macOS
+
+The [viewer](../apps/live-video/app.contract) uses an app-owned Swift
+provider. Run `exact build macos` in `apps/live-video`. For a local test,
+start a generated picture before opening the viewer.
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=960x540:rate=60 -an -c:v mjpeg -f mpjpeg -listen 1 http://127.0.0.1:8090/frames
+```
+
+To use it in another app, copy [the module](../apps/live-video/modules/live-video/)
+to `modules/live-video/`, add `"local/live-video"` to `packages` in `app.json`
+and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
+after changing the provider. Other hosts refuse this import.
+
+Point `source` at a trusted HTTPS endpoint. The view makes a GET
+request without shared credentials or cookies. The server must return
+`200 OK` without a redirect. For local testing, plain HTTP works with
+`127.0.0.1` and `[::1]`.
+
+Choose the response body with `format`.
+
+- `mjpeg` accepts a sequence of JPEGs, including a multipart response.
+- `avcc` accepts a sequence of records. Begin each with a four-byte
+  big-endian length covering the one-byte tag and the payload. Send an
+  AVC decoder configuration record (tag 1), then an H.264 keyframe (2)
+  and dependent frames (3) in decode order without B-frames. Each frame
+  contains length-prefixed NAL units. Repeat the configuration and keyframe
+  after a size change. Send periodic keyframes so the view can recover from
+  a dropped reference. Tag 4 carries an independent JPEG preview.
+
+Keep each JPEG or record within 8 MiB and the configuration within 65,535
+bytes. Each side can be at most 8,192 pixels and the image at most 16,777,216
+pixels. Set `description` to the accessible name. Set `rotation` to 0, 90,
+180 or 270 clockwise degrees. The picture fits inside the view.
+
+`playing` gives the encoded width and height on the first picture of each
+connection and whenever the dimensions change. `stalled` reports interruption
+or three seconds without a picture. The view retries after half a second.
+Set `paused=true` to close the connection while keeping the view mounted.
+Set `paused=false` to reconnect and wait for `playing` before showing the
+stream as live. Hiding or removing the view also stops decoding.
+
 ### Recognize selected strokes on iPad
 
 Start with the [transparent canvas](https://github.com/expo/exact/blob/main/apple/tool/tests/appearance/ink/app.contract).

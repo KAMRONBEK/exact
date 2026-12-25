@@ -117,8 +117,8 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
             *pc = u64::from(id.0) << 32 | u64::from(*pc as u32);
             true
         });
-        if let Some(commands) = &mut sites.commands {
-            *commands = std::mem::take(commands)
+        for calls in sites.commands.iter_mut().chain([&mut sites.share_files]) {
+            *calls = std::mem::take(calls)
                 .into_iter()
                 .filter_map(|((id, pc), span)| Some(((ids[id.0 as usize]?, pc), span)))
                 .collect();

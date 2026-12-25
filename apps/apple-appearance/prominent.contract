@@ -18,3 +18,4 @@ component ReviewPrompt:
         button "Edit" buttonStyle=(paused ? "plain" : "filled") press=review testId="edit"
         button aria-label="Red" disabled=paused press=review testId="swatch":
           box width=24 height=24 background-color="red"
+        button "Paint" disabled=paused press=review background-color=(paused ? "silver" : "red") testId="painted"

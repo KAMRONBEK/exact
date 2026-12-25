@@ -43,6 +43,9 @@ impl StylePropId {
     pub const BOX_SIZING: Self = Self(12);
     pub const SHRINK: Self = Self(13);
     pub const POSITION: Self = Self(14);
+    /// The `POSITION` keyword of a page that another covers. Its low byte is `fixed`, for the
+    /// solver. In paint order the page is no positioned box and stays below the page on top.
+    pub const ASIDE: u16 = 0x104;
     pub const TEXT_ALIGN: Self = Self(15);
     pub const WEIGHT: Self = Self(16);
     pub const APPEARANCE: Self = Self(17);
@@ -120,9 +123,12 @@ impl StylePropId {
     pub const MARGIN_INLINE_END: Self = Self(97);
     pub const INSET_INLINE_START: Self = Self(98);
     pub const INSET_INLINE_END: Self = Self(99);
+    pub const GRID_ROWS: Self = Self(100);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
-    const LAST: Self = if cfg!(exact_inline_sides) {
+    const LAST: Self = if cfg!(exact_grid_rows) {
+        Self::GRID_ROWS
+    } else if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
     } else {
         Self::WRITING_MODE
@@ -152,6 +158,10 @@ impl StylePropId {
         } else {
             right
         }
+    }
+
+    pub fn grid_template(self) -> bool {
+        self == Self::GRID_COLUMNS || (cfg!(exact_grid_rows) && self == Self::GRID_ROWS)
     }
 
     pub fn font_math(self) -> bool {
@@ -260,7 +270,7 @@ impl StylePropId {
         match self.physical(crate::style_ir::Direction::Ltr) {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
             Self::FONT_FAMILY => matches!(v, Keyword(_) | Auto),
-            Self::GRID_COLUMNS => matches!(v, GridColumns(1..)),
+            p if p.grid_template() => matches!(v, GridTracks(1..)),
             Self::GRID_COLUMN | Self::GRID_ROW => match v {
                 GridPlacement([start, end]) => {
                     let valid = |code: u32| -> bool {
@@ -371,7 +381,7 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=4)),
+            Self::POSITION => matches!(v, Keyword(0..=4 | Self::ASIDE)),
             Self::FIXED_CONTAINER => matches!(v, Keyword(1)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
@@ -889,6 +899,7 @@ impl ComputedStyle {
                         == other.extension(StylePropId::FIXED_CONTAINER)
                     && self.content_sized_field() == other.content_sized_field()
                     && self.grid_columns() == other.grid_columns()
+                    && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()
                     && self.grid_column() == other.grid_column()
                     && self.grid_row() == other.grid_row()
@@ -1064,7 +1075,7 @@ impl ComputedStyle {
             (P::BOX_SIZING, StyleValue::Keyword(k)) => self.border_box = k == 1,
             (P::POSITION, StyleValue::Keyword(k)) => {
                 self.position = k as u8;
-                self.relative = k != 0;
+                self.relative = matches!(k, 1..=4);
             }
             (P::SHRINK, StyleValue::Factor(bits)) => self.shrink_bits = bits,
             (P::FLEX_GROW, StyleValue::Factor(bits)) => self.grow_bits = bits,
@@ -1162,6 +1173,8 @@ impl ComputedStyle {
                 self.set_extension(p, v)?
             }
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
+            #[cfg(exact_grid_rows)]
+            (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {
                 self.set_extension(p, StyleValue::Factor(bits))?;

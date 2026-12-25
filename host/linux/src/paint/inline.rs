@@ -84,7 +84,7 @@ impl Paragraph {
             let palette = from.palette.enter(view.companion, id);
             let ink = palette.text_ink(view.snapshot, id).or(from.ink);
             let meta = view.companion.node(id);
-            let alpha = opacity(from.alpha, meta);
+            let alpha = palette.opacity(from.alpha, &node, meta);
             let depth = self.backgrounds.len();
             let decoration = self.decoration;
             self.decoration |= meta.map_or(0, |m| m.text_decoration_line);

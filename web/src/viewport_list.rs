@@ -384,7 +384,18 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                 ),
             )?;
             runtime.extend(EDGES.lines().map(str::trim_start));
-            let fill = hook(FILL, "/*press*/", PRESS)?;
+            let mut fill = hook(FILL, "/*press*/", PRESS)?;
+            if plan.view_bindings().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && exact_kernel_style::PropId::from_wire(b.id)
+                        .is_some_and(|id| id.widget_aria().is_some())
+                    && !crate::projection::nodes::widget_literal(plan, b.expr)
+            }) {
+                fill.before(
+                    "node.setAttribute(name,attrs[name]);",
+                    "if(attrs[name]===null)node.removeAttribute(name);else ",
+                )?;
+            }
             runtime.extend(fill.lines().map(str::trim_start));
         }
         runtime.extend(compared.lines().map(str::trim_start));

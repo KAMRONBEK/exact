@@ -556,6 +556,17 @@ fn compile_loaded_lowered_with_holes(
                 };
                 return Err(vec![sources.resolve(error.into())]);
             }
+            let timeout = contract_syntax::SourceForm::Timeout.word();
+            if let Some(line) = (source.lines.iter())
+                .find(|l| l.key == timeout && matches!(l.timeout_ms(false), Ok(Some(_))))
+            {
+                let error = contract_lower::LowerError {
+                    id: "source-line",
+                    message: format!("Event stream `{}` stays open, so a limit on the whole request would end it. Remove `timeout` or clear the API default with `timeout none` on `{}`, and set `idle_ms` in `event_streams` to end a silent stream.", resource.name, source.name),
+                    span: line.span,
+                };
+                return Err(vec![sources.resolve(error.into())]);
+            }
             if let Some(line) = source.lines.iter().find(|l| {
                 l.key == contract_syntax::SourceForm::Refusal.word()
                     && matches!(l.refusal_field(false), Ok(Some(_)))

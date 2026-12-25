@@ -135,6 +135,20 @@ fn filled_button_without_effects_omits_visual_style_and_disabled_styled_selects_
 }
 
 #[test]
+fn a_pressable_box_that_can_be_disabled_selects_its_fade() {
+    for (button, fades) in [
+        (r##"background-color="#06f" disabled=true"##, true),
+        (r##"background-color="#06f""##, false),
+        ("disabled=true", false),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    button {button}:\n      text \"Save\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(swift_hooks::fades_disabled(&plan), fades, "{button}");
+    }
+}
+
+#[test]
 fn invoker_code_is_selected_independently_of_dialogs() {
     for (button, target, selected) in [
         ("", "dialog", false),
@@ -166,5 +180,23 @@ fn invoker_code_is_selected_independently_of_dialogs() {
             selected,
             "{button}"
         );
+    }
+}
+
+#[test]
+fn a_header_default_needs_no_button_face() {
+    let editor = include_str!("../../tests/navigation_forms/back_guards.contract");
+    for enabled in [false, true] {
+        let plain = editor.replace(r#" -exact-return-presses="default""#, "");
+        let plan = contract::compile(if enabled { editor } else { &plain }).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks {
+            button: true,
+            ..Default::default()
+        };
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("item.style = .prominent"), enabled);
+        assert!(!links.contains("ButtonFaceOverride.borderedProminent"));
     }
 }

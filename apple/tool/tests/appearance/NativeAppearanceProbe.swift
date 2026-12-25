@@ -11,7 +11,9 @@ struct ExactSceneEffect {
   var interactive: UInt32 = 1
   var disabled_styled: UInt32 = 0
 }
+enum SceneKind: UInt32 { case box, button, pressable }
 struct ExactSceneNode {
+  var kind: UInt32 = SceneKind.box.rawValue
   var flags: UInt32 = 0
   var generation: UInt32 = 1
 }
@@ -197,6 +199,26 @@ struct NativeAppearanceMain {
     }
     s.effects[8] = ExactSceneEffect(interactive: 0)
     check(!focuses(), "an editor that takes no input accepted focus")
+
+    // A disabled box with its own paint has no UIKit look.
+    let button = UIView()
+    host.views[9] = button
+    func faded(
+      _ expected: CGFloat, _ message: String, kind: SceneKind = .pressable,
+      flags: UInt32 = SceneFlag.disabled, effect: ExactSceneEffect? = nil
+    ) {
+      s.nodes[9] = ExactSceneNode(kind: kind.rawValue, flags: flags)
+      s.effects[9] = effect
+      host.applyNativeAppearances([], [9])
+      check(abs(button.alpha - expected) < 0.001, "\(message): \(button.alpha)")
+    }
+    faded(0.45, "a disabled pressable box looked enabled")
+    faded(1, "an enabled pressable box stayed faded", flags: 0)
+    faded(1, "UIKit's own disabled button faded twice", kind: .button)
+    faded(1, "the author's disabled look faded", effect: ExactSceneEffect(disabled_styled: 1))
+    faded(
+      0.6, "the author's opacity was replaced",
+      effect: ExactSceneEffect(opacity: 0.6, disabled_styled: 1))
 
     print("NATIVE_APPEARANCE_SAFE_NODE_PASSED")
     exit(0)

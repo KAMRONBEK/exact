@@ -6,6 +6,10 @@
 const WARM_BUDGET_MS = 10_000;
 const HOLD_BUDGET_MS = 2_000;
 
+export function parsePreview(text) {
+  return JSON.parse(text, (_, value) => value?.$bigint === undefined ? value : BigInt(value.$bigint));
+}
+
 /** Thin RPC client over one `web-worker.mjs` instance with timeout enforcement. */
 export function createWorkerClient(workerUrl) {
   const worker = new Worker(workerUrl, { type: 'module' });
@@ -105,9 +109,12 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   if (options.keyTarget === window) options = { ...options, keyTarget: document };
   const ready = Promise.withResolvers();
   // Keep percentages and parent selectors on the original canvas. Only the
-  // presentation surface is out of flow.
+  // presentation surface is out of flow. Without CSS anchors, syncPicture
+  // reads the original in each animation frame.
   const anchor = CSS.supports('width: anchor-size(width)') && `--game-${crypto.randomUUID()}`;
   const previousAnchor = authorCanvas.style.anchorName;
+  const background = [];
+  let frame;
   if (anchor) {
     const names = getComputedStyle(authorCanvas).anchorName;
     authorCanvas.style.anchorName = names === 'none' ? anchor : `${names}, ${anchor}`;
@@ -128,7 +135,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   };
 
   let active = null;
-  const documentPage = document.querySelector('meta[name="exact-page"]')?.content;
+  let documentPage = [...document.querySelectorAll('meta[name="exact-page"]')].at(-1)?.content;
   let kept = null; // { genInfo, carried }
   let hold;
   let closed = false;
@@ -180,17 +187,33 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     close: () => shell.close(),
   };
   const scale = () => Math.min(devicePixelRatio || 1, options.maxPixelRatio ?? Infinity) * (options.renderScale ?? 1);
+  // Read the whole box before writing. Local offsets and dimensions let the
+  // browser apply the canvas and ancestor transforms exactly once.
+  function syncPicture() {
+    frame = requestAnimationFrame(syncPicture);
+    const view = active;
+    const source = getComputedStyle(authorCanvas);
+    const next = {
+      display: source.display === 'none' ? 'none' : 'block',
+      left: authorCanvas.offsetLeft + 'px',
+      top: authorCanvas.offsetTop + 'px',
+    };
+    for (const key of [
+      'boxSizing', 'width', 'height', 'borderWidth', 'borderRadius', 'padding',
+      'transformOrigin', 'transform', 'translate', 'rotate', 'scale',
+      'visibility', 'zIndex', 'opacity', 'filter', 'clipPath', 'imageRendering',
+    ]) next[key] = source[key];
+    for (const key in next) {
+      if (next[key] !== view.style?.[key]) view.canvas.style[key] = next[key];
+    }
+    view.style = next;
+    resized();
+  }
   // Sample again on completion so a slow surface skips intermediate sizes.
   function resized() {
     const view = active;
     if (!view || hold || view.resizing) return;
     const { width, height } = authorCanvas.getBoundingClientRect();
-    if (!anchor) {
-      Object.assign(view.canvas.style, {
-        left: `${authorCanvas.offsetLeft}px`, top: `${authorCanvas.offsetTop}px`,
-        width: `${width}px`, height: `${height}px`,
-      });
-    }
     const size = { width, height, scale: scale() };
     if (!width || !height || JSON.stringify(size) === JSON.stringify(view.size)) return;
     view.size = size;
@@ -237,7 +260,6 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       resized();
     }
     ratioChanged();
-    if (!anchor) listen(window, 'resize', resized);
     bind({
       canvas: authorCanvas, options, keys: keyMap, BRIDGE: bridge,
       held: heldCodes, contacts, buttons, listen, request, failure,
@@ -279,20 +301,31 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     if (warmed.shapes) read();
     canvas.style.visibility = 'visible';
     if (old) {
+      cancelAnimationFrame(frame);
       old.canvas.remove();
       old.client.call('end').catch(() => {}).finally(() => old.client.terminate());
     } else {
+      // The copied opacity must composite only the picture over the page.
+      const style = authorCanvas.style;
+      for (const [key, value] of anchor ? [] : [['background-color', 'transparent'], ['background-image', 'none']]) {
+        background.push([key, style.getPropertyValue(key), style.getPropertyPriority(key)]);
+        style.setProperty(key, value, 'important');
+      }
       // Startup may span a failed build. Only live holds cross the first draw.
       for (const { action } of stillHeldActions()) send({ name: 'Pressed', 0: action }).catch(failure);
       for (const pointer of contacts.values()) {
         send({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Down' } } }).catch(failure);
       }
     }
+    if (!anchor) syncPicture();
     ready.resolve(handle);
     resumeInput(true);
   }
 
-  authorCanvas.tabIndex = authorCanvas.tabIndex < 0 ? 0 : authorCanvas.tabIndex;
+  // close() spells its temporary -1 as -01 to tell it from an authored value.
+  let previousTabIndex = authorCanvas.getAttribute('tabindex');
+  if (previousTabIndex === '-01') previousTabIndex = null;
+  if (authorCanvas.tabIndex < 0) authorCanvas.tabIndex = 0;
 
   async function warmCandidate(genInfo) {
     const { gen, wasmUrl, schemaUrl } = genInfo;
@@ -300,21 +333,22 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     canvas.dataset.exactReloadGen = String(gen);
     Object.assign(canvas.style, {
       all: 'initial', position: 'absolute', pointerEvents: 'none', visibility: 'hidden',
-      zIndex: getComputedStyle(authorCanvas).zIndex,
     });
+    const { zIndex, imageRendering } = getComputedStyle(authorCanvas);
+    Object.assign(canvas.style, { zIndex, imageRendering });
     if (anchor) {
       canvas.style.positionAnchor = anchor;
       canvas.style.inset = 'anchor(top) auto auto anchor(left)';
       canvas.style.width = 'anchor-size(width)';
       canvas.style.height = 'anchor-size(height)';
-    }
+    } else canvas.style.border = '0 solid transparent';
     authorCanvas.after(canvas);
     const offscreen = canvas.transferControlToOffscreen();
     const client = createWorkerClient('/dev/web-worker.mjs');
     const rect = authorCanvas.getBoundingClientRect();
     const config = {
       gen, wasmUrl, schemaUrl, canvas: offscreen, observe: !!options.onPublish,
-      defaultArgs: genInfo.defaultArgs ?? defaultArgs,
+      defaultArgs: Object.hasOwn(genInfo, 'defaultArgs') ? genInfo.defaultArgs : defaultArgs,
       width: rect.width || authorCanvas.width || 640,
       height: rect.height || authorCanvas.height || 360,
       scale: scale(),
@@ -329,14 +363,17 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     }
   }
 
-  function takeHandoff() {
-    if (!history.state?.__exactPageReload) return;
-    const { __exactPageReload: handoff, ...fields } = history.state;
+  function finishHandoff(previous, keep = false) {
+    const handoff = previous?.__exactPageReload;
+    if (!handoff) return;
+    if (!keep && history.state != null && history.state.constructor !== Object) return;
+    // Interception can clear history.state even though the document stayed open.
+    const { __exactPageReload, ...fields } = history.state ?? previous;
+    if (keep) fields.__exactPageReload = handoff;
     const incoming = window.navigation?.currentEntry.getState();
     const entry = incoming === undefined ? handoff.entry : incoming;
     history.replaceState(Object.keys(fields).length ? fields : handoff.state, '');
     if (entry !== undefined) navigation.updateCurrentEntry({ state: entry });
-    return handoff;
   }
 
   // Generation changes, rollback and restart share one hold and one handoff.
@@ -348,9 +385,10 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       return record({ ok: false, outcome: 'refused', error });
     }
     const old = active;
-    // An empty marker is a preview awaiting its first snapshot. A custom host can omit the marker.
-    const page = documentPage || old?.genInfo.pageDigest;
-    const refresh = (old || documentPage !== undefined) && genInfo.pageDigest !== page;
+    // Only a custom host omits the marker. Its first generation identifies the document.
+    const page = genInfo.pageDigest ?? '';
+    documentPage ??= page;
+    const refresh = command === 'reload' && page !== documentPage;
     if (refresh && !fromServer) {
       return record({ ok: false, outcome: 'refused', error: 'different page files' });
     }
@@ -358,7 +396,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     // working page alone and reports only in the editor.
     const report = old ? setStatus : failure;
     const { gen } = genInfo;
-    if (command === 'reload' && genInfo.digest && old?.genInfo.digest === genInfo.digest) {
+    if (command === 'reload' && !refresh && genInfo.digest && old?.genInfo.digest === genInfo.digest) {
       setStatus(`gen ${old.gen} kept (inputs unchanged)`);
       return { ok: true, gen: old.gen, outcome: 'unchanged' };
     }
@@ -377,24 +415,24 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     try {
       if (closed) throw new Error('shell closed');
       let carried;
+      const incoming = !old && !refresh && genInfo.pageDigest && history.state?.__exactPageReload;
       if (old) {
         hold = { events: [], contact: contacts.size !== 0 };
         if (!rewind) await old.client.call('hold', {}, budget);
         carried = rewind ? kept.carried : await old.client.call('carry', {}, budget);
-      } else if (genInfo.pageDigest && !refresh) {
-        // The page can change again during navigation. Only the worker judges save compatibility.
-        const handoff = takeHandoff();
-        if (handoff && handoff.session === genInfo.session) kept = handoff.kept;
-        carried = kept?.carried;
+      } else if (incoming && incoming.session === genInfo.session &&
+                 (incoming.target === undefined || incoming.target === gen)) {
+        carried = incoming.kept.carried;
       }
       let result;
       if (!carried || command === 'restart') {
         const initial = await client.call('start', {}, budget);
         result = { ...initial, outcome: old ? 'restarted' : 'started' };
       } else {
-        const { save, argsBytes, seed } = carried;
+        // Only Back returns to the program that encoded the carried start.
         const adopted = await client.call('adopt', {
-          save, argsBytes, seed,
+          save: carried.save,
+          ...(rewind && { argsBytes: carried.argsBytes, seed: carried.seed }),
           allowRestart: !rewind && genInfo.allowRestart !== false,
           stillHeld: levels,
         }, budget);
@@ -413,19 +451,31 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
         canvas.remove();
         if (old) {
           const fields = history.state?.constructor === Object ? history.state : {};
-          const state = fields === history.state ? {} : history.state;
+          const { state = fields === history.state ? {} : history.state } = fields.__exactPageReload ?? {};
           const entry = window.navigation?.currentEntry.getState();
           const next = { session: genInfo.session, kept: { genInfo: old.genInfo, carried }, state, entry };
+          // A legacy reload cannot report cancellation. An unrelated edit must not adopt its save.
+          if (!window.navigation) next.target = gen;
           history.replaceState({ ...fields, __exactPageReload: next }, '');
         }
         // Keep later builds queued during navigation. The new document receives the latest.
-        if (window.navigation) await navigation.reload().finished.catch(takeHandoff);
-        else location.reload();
+        if (window.navigation) {
+          const previous = history.state;
+          const { committed, finished } = navigation.reload();
+          await Promise.allSettled([committed, finished]);
+          // Only a live worker can resume without the incoming save.
+          finishHandoff(previous, !old);
+        } else location.reload();
         if (old) {
           old.client.call('resume', {}, budget).catch(failure);
           resumeInput(false);
         }
-        return record({ ok: true, gen, outcome: 'refreshing' });
+        // A settled reload in this document did not install the new page. Allow the same event again.
+        return record({ ok: false, gen, outcome: window.navigation ? 'cancelled' : 'refreshing' });
+      }
+      if (incoming) {
+        finishHandoff(history.state);
+        if (carried) kept = incoming.kept;
       }
       show(genInfo, cand);
       if (old && !rewind) kept = { genInfo: old.genInfo, carried };
@@ -449,7 +499,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   }
 
   const sse = new EventSource('/dev/reload/stream');
-  const onGeneration = ev => enqueue(() => applyGenerationNow(JSON.parse(ev.data), 'reload', true), ev.lastEventId);
+  const onGeneration = ev => enqueue(() => applyGenerationNow(parsePreview(ev.data), 'reload', true), ev.lastEventId);
   const onDiagnostic = ev => enqueue(() => {
     if (!closed) statusBar.textContent = JSON.parse(ev.data).message ?? lastStatus;
   });
@@ -473,6 +523,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       buttons.clear();
       contacts.clear();
       resize.disconnect();
+      cancelAnimationFrame(frame);
       listeners.abort();
       ready.reject(new Error('session closed; fix: open a new game'));
       sse.removeEventListener('generation', onGeneration);
@@ -483,6 +534,16 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       active = null;
       statusBar.remove();
       if (anchor) authorCanvas.style.anchorName = previousAnchor;
+      for (const saved of background) authorCanvas.style.setProperty(...saved);
+      if (authorCanvas.getAttribute('tabindex') !== '0' || previousTabIndex === '0') return;
+      if (previousTabIndex === null && document.activeElement === authorCanvas) {
+        // Removing the temporary tab stop immediately would also drop focus.
+        authorCanvas.setAttribute('tabindex', '-01');
+        authorCanvas.addEventListener('blur', () => {
+          if (authorCanvas.getAttribute('tabindex') === '-01') authorCanvas.removeAttribute('tabindex');
+        }, { once: true });
+      } else if (previousTabIndex === null) authorCanvas.removeAttribute('tabindex');
+      else authorCanvas.setAttribute('tabindex', previousTabIndex);
     },
   };
   return shell;

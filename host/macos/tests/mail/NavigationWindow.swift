@@ -610,6 +610,8 @@ extension ExactMacAppDelegate {
     guard let field = (mounted("sheet-draft") as? SceneTextAreaScroll)?.textArea,
       paneWindow.makeFirstResponder(field)
     else { fatalError("cannot focus message") }
+    let firstSave = button(paneWindow, "Save")
+    precondition(!firstSave.isEnabled && paneWindow.defaultButtonCell === firstSave.cell)
     let draft = field.string
     field.setSelectedRange(NSRange(location: (draft as NSString).length, length: 0))
     precondition(paneWindow.makeFirstResponder(nil))
@@ -634,16 +636,19 @@ extension ExactMacAppDelegate {
     sendKey("/", code: 44, to: paneWindow)
     sendKey("j", code: 38, to: paneWindow)
     sendKey("k", code: 40, to: paneWindow)
-    until("focus the sheet editor") { paneWindow.firstResponder === field }
+    until("enable the sheet default") {
+      paneWindow.firstResponder === field && paneWindow.defaultButtonCell?.isEnabled == true
+    }
+    sendKey("\r", code: 36, to: paneWindow)
     until("type into the sheet editor") {
       let keys = find("sheet-keys").flatMap { host.snapshot?.text($0) } ?? ""
       if !keys.isEmpty { fatalError("typing reached the sheet command handler: \(keys)") }
-      return field.string == draft + "jk"
+      return field.string == draft + "jk\n"
     }
     sendKey("\u{1B}", code: 53, to: paneWindow)
     sendKey("j", code: 38, to: paneWindow)
     checkKeys("Ej")
-    precondition(paneWindow.firstResponder !== field && field.string == draft + "jk")
+    precondition(paneWindow.firstResponder !== field && field.string == draft + "jk\n")
     checkProjection("save")
     precondition(labels().contains("Save"), "missing sheet action \(labels())")
     func button(_ owner: NSWindow, _ label: String) -> NSButton {
@@ -667,7 +672,7 @@ extension ExactMacAppDelegate {
       }
       precondition(host.performAccessiblePress(find("keep-editing")!))
       until("keep the draft") { appOpenDialogsCount(host) == 0 }
-      precondition(field.string == draft + "jk")
+      precondition(field.string == draft + "jk\n")
     }
     mouse(.leftMouseDown)
     expectMore("D")
@@ -912,6 +917,7 @@ extension ExactMacAppDelegate {
     guard editor.isHidden, !labels().contains("Save"), labels().contains("Accept") else {
       fatalError("covered modal page hidden=\(editor.isHidden), toolbar \(labels())")
     }
+    precondition(paneWindow.defaultButtonCell == nil, "Address inherited Save")
     let address = mounted("address")!
     let addressKey = ExactContentOwnerId(
       node: find("address")!, generation: host.snapshot!.node(find("address")!)!.generation)
@@ -1177,6 +1183,7 @@ extension ExactMacAppDelegate {
       precondition(host.keyLoopRebuildCount == rebuilds + 1)
     }
     checkSheetOrder(false)
+    precondition(paneWindow.defaultButtonCell === button(paneWindow, "Sort").cell)
     let beforeRank = host.keyLoopRebuildCount
     precondition(host.performAccessiblePress(find("recent-order")!))
     until("changed sheet ranks") {
@@ -1221,7 +1228,25 @@ extension ExactMacAppDelegate {
     paneWindow.sendEvent(down)
     paneWindow.sendEvent(padEvent(.leftMouseUp))
     checkPointer(afterMotion + "LD14/9/\(y)EU")
-    button(paneWindow, "All").performClick(nil)
+    precondition(
+      button(paneWindow, "Sort").bezelStyle == .texturedRounded, "Sort kept the default style")
+    let all = button(paneWindow, "All")
+    precondition(all.image != nil && all.accessibilityLabel() == "All")
+    precondition(paneWindow.defaultButtonCell === all.cell)
+    precondition(all.toolTip == "Show all addresses", "Missing default symbol tooltip")
+    precondition(paneWindow.makeFirstResponder(nil))
+    if expectsWorker {
+      precondition(paneWindow.performKeyEquivalent(with: stroke("\r", 36, paneWindow)))
+    } else {
+      let item = paneWindow.toolbar!.items.first { $0.view === all }!
+      paneWindow.contentMinSize = NSSize(width: 10, height: 10)
+      paneWindow.setContentSize(NSSize(width: 100, height: resized.height))
+      until("symbol in toolbar overflow") { !item.isVisible }
+      guard let entry = item.menuFormRepresentation, let action = entry.action, entry.isEnabled
+      else { fatalError("Missing symbol action in overflow") }
+      precondition(entry.title == "All" && NSApp.sendAction(action, to: entry.target, from: entry))
+      paneWindow.setContentSize(resized)
+    }
     until("return to all addresses") {
       mounted("address")?.bounds.size == resized && find("recent") == nil
     }
@@ -1232,6 +1257,7 @@ extension ExactMacAppDelegate {
       mounted("address")?.window === paneWindow, recent.window == nil
     else { fatalError("returning to all addresses lost the sheet") }
     precondition(paneWindow.title == "Address" && labels().contains("Accept"))
+    precondition(paneWindow.defaultButtonCell == nil, "Address inherited All")
     paneWindow.setContentSize(allocation.size)
     paneWindow.layoutIfNeeded()
     until("restore allocation for all addresses") {
@@ -1244,7 +1270,9 @@ extension ExactMacAppDelegate {
     checkEdges(pane.safeAreaInsets.top, allocation.size)
     let currentSave = button(paneWindow, "Save")
     precondition(currentSave.isEnabled, "Covered header disabled its own Save action")
-    currentSave.performClick(nil)
+    precondition(paneWindow.defaultButtonCell === currentSave.cell)
+    precondition(paneWindow.makeFirstResponder(nil))
+    precondition(paneWindow.performKeyEquivalent(with: stroke("\r", 36, paneWindow)))
     until("close sheet") {
       find("editor") == nil && !list.isHiddenOrHasHiddenAncestor && paneWindow.sheetParent == nil
         && macInputWindow(host) === window
@@ -1262,6 +1290,32 @@ extension ExactMacAppDelegate {
     button(clean, "Cancel").performClick(nil)
     until("clean Cancel") { clean.sheetParent == nil && macInputWindow(host) === window }
     precondition(appOpenDialogsCount(host) == 0 && host.performAccessiblePress(find("compose")!))
+    until("edit a subject") { mounted("editor")?.window?.sheetParent === window }
+    let compose = mounted("editor")!.window!
+    guard let subject = mounted("subject") as? NSTextField, compose.makeFirstResponder(subject)
+    else { fatalError("cannot focus subject") }
+    sendKey("\r", code: 36, to: compose)
+    precondition(compose.defaultButtonCell?.isEnabled == false)
+    sendKey("a", code: 0, to: compose)
+    until("valid subject") { compose.defaultButtonCell?.isEnabled == true && macEditsSettled(host) }
+    guard let recipient = mounted("recipient") as? NSTextField,
+      compose.makeFirstResponder(recipient)
+    else { fatalError("cannot focus recipient") }
+    sendKey("\r", code: 36, to: compose)
+    expectMore("T")
+    precondition(compose.makeFirstResponder(subject))
+    let input = subject.currentEditor() as! NSTextView
+    input.selectAll(nil)
+    input.deleteBackward(nil)
+    sendKey("\r", code: 36, to: compose)
+    until("empty subject disables Save") { compose.defaultButtonCell?.isEnabled == false }
+    precondition(host.fieldReturn.pending == nil, "Pending Return survived disable")
+    sendKey("a", code: 0, to: compose)
+    sendKey("\r", code: 36, to: compose)
+    until("confirm the latest subject") {
+      compose.sheetParent == nil && macInputWindow(host) === window
+    }
+    precondition(host.performAccessiblePress(find("compose")!))
     until("compose again") { mounted("editor")?.window?.sheetParent === window }
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
