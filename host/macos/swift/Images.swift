@@ -90,6 +90,7 @@ private func fittedSize(_ natural: CGSize, in box: CGSize, fit: UInt32) -> CGSiz
 }
 
 final class MacLoadedImage {
+  var original = MacImageOriginal()
   let cgImage: CGImage
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
@@ -662,8 +663,9 @@ final class MacImageLoader {
       guard let self else { return }
       let result = Result {
         let source: CGImageSource?
+        var original = MacImageOriginal()
         if appFile {
-          source = try self.appFiles.source(relPath)
+          source = try original.source(self.appFiles, relPath)
         } else {
           guard let dir = Bundle.main.resourceURL else { throw CocoaError(.fileNoSuchFile) }
           let svg = relPath.suffix(4).lowercased() == ".svg"
@@ -680,7 +682,9 @@ final class MacImageLoader {
             ?? ImagePixels.source(
               Data(contentsOf: dir.appendingPathComponent(relPath), options: .mappedIfSafe))
         }
-        return try Self.decodeCGImage(source, pixels: pixels, fit: fit)
+        let loaded = try Self.decodeCGImage(source, pixels: pixels, fit: fit)
+        loaded.original = original
+        return loaded
       }
       DispatchQueue.main.async {
         let waiters = self.assetWaiters.removeValue(forKey: key) ?? []
@@ -793,7 +797,15 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     layer?.addSublayer(imageLayer)
   }
 
+  private var original = MacImageOriginal()
+
+  func originalImageData() -> Data? {
+    guard kind == 1, currentImage != nil, rasterTarget != nil else { return nil }
+    return original.read(source)
+  }
+
   private func clearImage() {
+    original = MacImageOriginal()
     incarnation &+= 1
     if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
@@ -908,6 +920,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       switch result {
       case .success(let loaded):
         self.vectorFit = loaded.vector ? target.fit : nil
+        self.original = loaded.original
         self.currentImage = loaded.cgImage
         self.displayImage(loaded.natural)
         // Collapse intervening resizes into at most one follow-up request.

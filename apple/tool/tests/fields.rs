@@ -464,3 +464,11 @@ fn atoms_draw_speak_and_copy_as_one_item() -> Result<()> {
     let card = include_bytes!("list/row_recycle/assets/card.png");
     run_checks("inline-atoms", "atoms", source, &[("card.png", card)]).map(drop)
 }
+
+#[test]
+#[ignore = "edits the inline atoms of a Markdown field on the iOS simulator"]
+fn a_field_edits_each_atom_as_one_character() -> Result<()> {
+    let source = include_str!("fields/field-atoms.contract");
+    let card = include_bytes!("list/row_recycle/assets/card.png");
+    run_checks("field-atoms", "field-atoms", source, &[("card.png", card)]).map(drop)
+}

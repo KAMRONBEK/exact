@@ -77,11 +77,13 @@ struct MacKeptWindow { var active: Bool { false } }
 
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  let restored: NSRect? = nil
 }
 
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
+@MainActor func installMacDocuments() {}
 @MainActor func installMacDocumentCommands() { print("menu") }
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
@@ -140,6 +142,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? {
 }
 
 final class SessionView: NSView {
+  let firstFrameTime: Double? = nil
   let viewport = AppViewport()
   let pageZoom = MacPageZoom()
   func updateWindowTextScale() {}

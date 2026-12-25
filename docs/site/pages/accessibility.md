@@ -137,7 +137,7 @@ Contract has no announce command. A screen reader speaks when the text of a live
 | `aria-live="polite"` alone | Browser decides | Silent | Speaks | Speaks | Speaks |
 | Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
 
-When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once. On Android, that is a text that ends with `.`, `!`, `?` or a line break; iOS knows the marks of every script.
+When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once: a text that ends with the sentence mark of any script, such as `.`, `。` or `؟`, or with a line break.
 
 Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
@@ -164,7 +164,7 @@ component App:
 
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
 - **Put `role="status"` on the `text`,** not on a `column` around it. iOS reads only the element's own text. A `role="alert"` can hold several texts.
-- **End each message with a full stop.** iOS holds back quick changes until a sentence ends or the text rests for about a third of a second.
+- **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
 - **On Android, a region inside another region** is spoken by itself and left out of the outer one.
@@ -181,6 +181,8 @@ The hosts move the screen reader themselves when a screen changes:
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. `inert` hides a part of the page from input and from the screen reader on every host but Linux, which refuses both attributes.
+
+On macOS, buttons and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. An explicit `tabindex=-1` still skips a control.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
@@ -247,7 +249,7 @@ component App:
 
 **Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
 
-**Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. Nothing warns about a small target or low contrast between text and its background.
+**Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. An `input` refuses it too. Put the `input` and its title in a [`label`](controls.md#accessible-names-and-roles), which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only. On iOS a switch also takes the taps just above and below it, in an area 44 points high. A button or another control beside the switch keeps its own taps, but a row that holds the switch gives way. On Android a switch or a checkbox takes the taps in the 48 dp square around its middle. Nothing warns about a small target or low contrast between text and its background.
 
 ## Windows and the terminal
 

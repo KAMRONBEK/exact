@@ -909,6 +909,14 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+/// A shared host has no sound player (LLP 1096 D8).
+pub fn unlinked_sounds(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::sounds_required(plan).then_some((
+        "table.sounds",
+        "Omit the sounds or build a standalone UIKit app, which links a sound player.",
+    ))
+}
+
 pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::field_decorations(plan).then_some((
         "prop.decorations",
@@ -920,7 +928,7 @@ pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static
 pub fn unlinked_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::atom_faces(plan).then_some((
         "prop.atomFaces",
-        "Omit `atomFaces` to show each link's text, or build a standalone UIKit app.",
+        "Omit `atoms` and `atomFaces` to show each link's text, or build a standalone app.",
     ))
 }
 
@@ -1022,6 +1030,7 @@ fn classify_plan(
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("sounds_unlinked", unlinked_sounds(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);

@@ -82,6 +82,7 @@ fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
         "profile.release.strip=false",
         "profile.release.debug=\"line-tables-only\"",
         "build.rustflags=['-Cmetadata=exact-mac-store']",
+        catalogue::OWN_STD[0],
     ] {
         assert!(rel.iter().any(|arg| arg == expected), "{expected}: {rel:?}");
     }
@@ -107,6 +108,7 @@ fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
             "profile.release.codegen-units",
             "profile.release.debug",
             "exact-mac-store",
+            "build-std",
         ] {
             assert!(
                 !args.iter().any(|arg| arg.contains(omitted)),

@@ -117,10 +117,13 @@ pub(crate) fn check_call(
     };
     let base = &strings.base;
     let Some(text) = strings.base_table().get(key) else {
-        let hint =
+        let guess = (!scope.probing).then(|| {
             contract_syntax::suggestion(key, strings.base_table().keys().map(String::as_str))
-                .map(|guess| format!("; did you mean \"{guess}\"?"))
-                .unwrap_or_default();
+        });
+        let hint = guess
+            .flatten()
+            .map(|guess| format!("; did you mean \"{guess}\"?"))
+            .unwrap_or_default();
         return err(
             "type-strings-unknown-key",
             format!("strings/{base}.json has no key \"{key}\"{hint}"),

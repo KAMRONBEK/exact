@@ -294,6 +294,15 @@ def android_debug_files(root, libraries, files):
     return result
 
 
+def archive_libraries(base, names):
+    """The digest of each approved native library that comes from an Android archive."""
+    if "assets/ExactKeep.json" not in names:
+        return {}
+    with ZipFile(base) as z:
+        receipt = json.loads(z.read("assets/ExactKeep.json"))
+    return {"lib/arm64-v8a/" + name: sha for name, sha in dict(*receipt[3:]).items()}
+
+
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
@@ -313,7 +322,8 @@ def android_input(root, world):
         required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
-    for name in names - required:
+    archives = archive_libraries(base, names)
+    for name in names - required - archives.keys():
         if name.startswith("assets/"):
             check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
@@ -324,6 +334,8 @@ def android_input(root, world):
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
     with ZipFile(base) as z:
         check(all(z.getinfo(n).file_size for n in required), "empty base module entry")
+        for name, sha in archives.items():
+            check(name in names and digest(z.read(name)) == sha, f"{name} is not the approved native library")
         if world:
             check(z.read("assets/world.name") == world.encode(), "wrong Android world name")
         result = {"plan": digest(z.read("assets/app.plan"))}
@@ -460,9 +472,10 @@ def android_signer():
 def android_payload(base, signed):
     members(signed)
     with ZipFile(base) as before, ZipFile(signed) as after:
-        check({"base/" + n for n in before.namelist() if n.startswith(SERVICES)} ==
-              {n for n in after.namelist() if n.startswith("base/" + SERVICES)},
-              "bundle service descriptors changed")
+        for kind in (SERVICES, "lib/"):
+            check({"base/" + n for n in before.namelist() if n.startswith(kind)} ==
+                  {n for n in after.namelist() if n.startswith("base/" + kind)},
+                  f"the bundle's files in {kind} changed")
         for name in before.namelist():
             if name.startswith(("assets/", "lib/", "dex/", SERVICES)):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")

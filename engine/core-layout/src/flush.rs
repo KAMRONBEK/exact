@@ -339,6 +339,10 @@ impl CoreLayoutDriver {
             };
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
+                let first_line = meta.first_baseline;
+                #[cfg(exact_text_fit)]
+                let [shrunk, first_line] =
+                    crate::leaf::fit::settled(self, meta).unwrap_or([0, first_line]);
                 PublishedDelta {
                     rect: Rect {
                         x: offset.x.raw(),
@@ -347,7 +351,9 @@ impl CoreLayoutDriver {
                         height: meta.size.height.raw(),
                     },
                     baseline: meta.baseline.raw().clamp(0, meta.size.height.raw()),
-                    first_line: meta.first_baseline,
+                    first_line,
+                    #[cfg(exact_text_fit)]
+                    shrunk,
                     participates: true,
                     interior: meta.interior.clone(),
                 }

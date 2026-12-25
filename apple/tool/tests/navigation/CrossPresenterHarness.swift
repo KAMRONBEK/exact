@@ -60,7 +60,7 @@ func publishDialogStack(
 ) {}
 
 @MainActor @inline(__always)
-func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {
+func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
   if let c = content as? SceneContent { view.sceneContentDidLayout(c) }
 }
 @MainActor @inline(__always)

@@ -8,6 +8,7 @@ use exact_game_asset::{Arrival, Missed, Refused};
 use exact_game_clips::FrameClips;
 use exact_game_clips_indexed::{sample_nodes, InPlay};
 use exact_game_core::components;
+use exact_game_core::data::OrderedMap;
 use exact_game_core::math::Pose;
 use exact_game_core::{Owner, Tick, ViewId};
 use exact_game_render_core::{
@@ -111,7 +112,7 @@ struct Palettes {
     keys: Vec<((Option<ViewId>, Owner), usize)>,
     free: Vec<usize>,
     playback: Vec<((Option<ViewId>, Owner), ClockPair)>,
-    refused: std::collections::BTreeMap<(Option<ViewId>, Owner), (crate::ModelLook, PayloadId)>,
+    refused: OrderedMap<(Option<ViewId>, Owner), (crate::ModelLook, PayloadId)>,
     playing: Vec<usize>,
     deadlines: Vec<(Option<ViewId>, usize)>,
     views: Vec<View>,
@@ -573,7 +574,9 @@ impl crate::producer::models::Motion for Palettes {
     }
     fn retry(&mut self) -> Option<Waiting> {
         self.free.last()?;
-        self.refused.pop_first()
+        let key = self.refused.first_key_value()?.0.clone();
+        let waiting = self.refused.remove(&key)?;
+        Some((key, waiting))
     }
     fn row(&mut self, scope: Option<ViewId>, owner: &Owner, model: Option<u64>) -> Option<u32> {
         let key = (scope, owner.clone());

@@ -1,0 +1,32 @@
+use Reading, handwriting-pad from "local/handwriting"
+
+component App:
+  state open = true
+  state request = 1
+  state count = 0
+  state answer = ""
+  state answers = 0
+  action show:
+    request = request + 1
+    count = 0
+    answers = 0
+  action toggle:
+    open = !open
+  action ink(value: number):
+    count = value
+  action recognize(result: Reading):
+    if result.request == request:
+      answer = result.text
+      answers = answers + 1
+  view:
+    column:
+      button "A" press=show testId="a"
+      button "B" press=show testId="b"
+      button "Pad" press=toggle testId="toggle"
+      if open:
+        handwriting-pad(
+          request=request, strokes=ink, recognized=recognize, width=300, height=200, testId="pad"
+        )
+      text count testId="count"
+      if answers > 0:
+        text answer testId="answer"

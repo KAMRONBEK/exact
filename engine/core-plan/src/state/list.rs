@@ -327,7 +327,7 @@ struct PreparedList {
 
 impl PreparedList {
     fn place(
-        self,
+        mut self,
         realized: Realized,
         old: &List,
         program: &rows::Program<'_>,
@@ -339,6 +339,13 @@ impl PreparedList {
             count.keys_compared += self.work.0;
             count.rows_visited += self.work.1;
         });
+        // A returning key can bring a measurement from a different wrapper.
+        if !self.next.remeasure {
+            let index = self.next.index.borrow();
+            self.next.remeasure = realized.children.iter().any(|(child, prior, _)| {
+                matches!(child, Child::Row(i) if prior.is_none() && index.stale_height(*i).is_some())
+            });
+        }
         let mut patch = self
             .next
             .place(old, program, turn, parent, previous, realized)?;

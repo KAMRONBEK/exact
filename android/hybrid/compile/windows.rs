@@ -71,7 +71,8 @@ impl Features {
         let keyboard = crate::uses_ime(plan);
         let scheme = link::plan_uses_color_scheme(plan);
         let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
-        let admission = caret || scheme || link::plan_uses_accent_color(plan);
+        let admission =
+            caret || scheme || link::plan_uses_accent_color(plan) || link::plan_uses_head(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend(
             plan.reads_mouse_record()

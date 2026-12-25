@@ -1,4 +1,4 @@
-use super::tests::extract_scripts;
+use super::tests::{component_page, extract_scripts};
 use crate::build_unmeasured;
 use std::path::Path;
 
@@ -672,6 +672,173 @@ const counts = () => buttons(root).map(b => walk(b).join(''));
 assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 0', 'B 0']);
 buttons(root)[3].onclick(ev());
 assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 1', 'B 0']);
+"#,
+    );
+}
+
+/// `Dot` twice under a button of `App`. `dot` is the rest of `Dot` after its prop `name`.
+fn two_dots(first: &str, dot: &str) -> String {
+    format!(
+        r#"component App:
+  state hue = "red"
+  action change:
+    hue = "green"
+  view:
+    column:
+      button "App" press=change
+      Dot(name={first})
+      Dot(name="blue")
+
+component Dot(name: string):
+{dot}"#
+    )
+}
+
+/// A state that nothing changes is a constant of its occurrence. Both occurrences show their own
+/// value, the page has no script, and a live page accepts the same component.
+#[test]
+fn a_state_that_nothing_changes_needs_no_script_in_a_shared_component() {
+    let manifest = r#"{"name":"Dots","app":{"id":"com.example.dots","name":"Dots"}}"#;
+    for (dot, first, second) in [
+        (
+            r#"  state ink = "red"
+  view:
+    column width=9 background-color=ink
+"#,
+            "background-color:#ff0000",
+            "background-color:#ff0000",
+        ),
+        (
+            r#"  state ink = name
+  view:
+    column width=9 background-color=ink
+"#,
+            "background-color:#ff0000",
+            "background-color:#0000ff",
+        ),
+        (
+            r#"  state ink = name
+  derive back = ink == "red" ? "blue" : "red"
+  view:
+    column width=9 background-color=back
+"#,
+            "background-color:#0000ff",
+            "background-color:#ff0000",
+        ),
+        (
+            r#"  state size = 40
+  view:
+    column width=size
+"#,
+            "width:40px",
+            "width:40px",
+        ),
+        (
+            r#"  state ink = name
+  view:
+    column:
+      if ink == "red":
+        text "warm"
+      else:
+        text "cold"
+"#,
+            ">warm<",
+            ">cold<",
+        ),
+        (
+            r#"  state inks = [name, "white"]
+  view:
+    column:
+      for ink in inks key=ink:
+        text ink
+"#,
+            ">red</div><div>white<",
+            ">blue</div><div>white<",
+        ),
+        (
+            r#"  state ink = name
+  view:
+    text ink aria-label=`a ${ink} dot`
+"#,
+            r#"aria-label="a red dot">red<"#,
+            r#"aria-label="a blue dot">blue<"#,
+        ),
+    ] {
+        let source = two_dots("\"red\"", dot).replace("      button \"App\" press=change\n", "");
+        let page = component_page(manifest, &source);
+        assert!(!page.contains("<script"), "{dot}{page}");
+        let (_, rest) = page.split_once(first).expect(&page);
+        assert!(rest.contains(second), "{dot}{page}");
+        let (_dir, live) = crate::tests::build_app(manifest, &source, true);
+        assert_eq!(live.exit_code, 0, "{dot}{live:?}");
+    }
+}
+
+/// What a press or the caller can still change keeps its binding beside a state that stays.
+#[test]
+fn a_shared_component_keeps_the_bindings_that_can_change() {
+    let source = two_dots(
+        r#"hue == "red" ? "red" : "green""#,
+        r#"  state start = name
+  state own = 0
+  action add:
+    own = own + 1
+  view:
+    column:
+      button `${start} ${name} ${own}` press=add
+      if name == start:
+        text "same"
+      else:
+        text "changed"
+"#,
+    );
+    super::component_dom::run(
+        &extract_scripts(&crate::expr_tests::build(&source).unwrap()),
+        r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['App', 'red red 0', 'same', 'blue blue 0', 'same']);
+buttons(root)[2].onclick(ev());
+assert.deepEqual(walk(root), ['App', 'red red 0', 'same', 'blue blue 1', 'same']);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root), ['App', 'red green 0', 'changed', 'blue blue 1', 'same']);
+"#,
+    );
+}
+
+/// A state that nothing writes still starts from the prop of the moment when its component mounts.
+#[test]
+fn a_shared_component_that_mounts_later_starts_from_the_prop_of_that_time() {
+    let source = r#"component App:
+  state hue = "red"
+  state shown = 0
+  action change:
+    hue = "green"
+  action show:
+    shown = shown + 1
+  view:
+    column:
+      button "Change" press=change
+      button "Show" press=show
+      Dot(name=hue)
+      if shown > 0:
+        Dot(name=hue)
+      for n in range(shown) key=n:
+        Dot(name=hue)
+
+component Dot(name: string):
+  state ink = name
+  view:
+    text ink aria-label=ink
+"#;
+    super::component_dom::run(
+        &extract_scripts(&crate::expr_tests::build(source).unwrap()),
+        r#"
+const assert = require('node:assert/strict');
+const inks = () => walk(root).slice(2);
+assert.deepEqual(inks(), ['red']);
+buttons(root)[0].onclick(ev());
+buttons(root)[1].onclick(ev());
+assert.deepEqual(inks(), ['red', 'green', 'green']);
 "#,
     );
 }

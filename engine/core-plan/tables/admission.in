@@ -270,6 +270,7 @@ admission! {
         ("style.letter_spacing", Style(P::LETTER_SPACING)),
         ("style.line_clamp", Style(P::LINE_CLAMP)),
         ("style.white_space", Style(P::WHITE_SPACE)),
+        ("style.fit", Style(P::TEXT_FIT)),
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),

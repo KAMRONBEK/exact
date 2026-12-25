@@ -1,0 +1,10 @@
+{
+  "app": { "id": "test.lesson", "name": "Lesson" },
+  "packages": ["local/lesson"],
+  "launch": ["check"],
+  "host": {
+    "macos": {
+      "document": { "name": "Lesson", "type": "test.lesson.document", "extension": "lesson" }
+    }
+  }
+}

@@ -6,7 +6,7 @@ use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
-pub(crate) use constants::{evaluate, initial, settled, ConstantScope};
+pub(crate) use constants::{evaluate, initial, keeps, settled, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
 #[path = "binding-stops.rs"]
@@ -99,9 +99,12 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     })
 }
 
+/// Whether one value stands for a slot on the whole page. Each use of a component starts its own
+/// state, so there the start value has to be a literal.
 pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
     let slot = &plan.slots[id as usize];
-    slot.owner.is_none() && !slot.persist && !changing_slots(plan).contains(&id)
+    let shared = || crate::plan::scalar_literal(plan, slot.init).is_some();
+    (slot.owner.is_none() || shared()) && !slot.persist && !changing_slots(plan).contains(&id)
 }
 
 /// The value of a condition that never changes. It may read a derived value, which the plan makes of
@@ -180,8 +183,9 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let mut constants = Plan::new(plan);
-            // Script selection reads these arms. A guard's constant value is independent of it.
+            // Script selection reads these arms. A guard's constant value is independent of both.
             constants.facts.scalar_fallback = false.into();
+            constants.facts.dead_length_arms = std::rc::Rc::new(BTreeSet::new().into());
             let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (

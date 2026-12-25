@@ -564,6 +564,8 @@ impl Fixed {
                     },
                     baseline: height,
                     first_line: 0,
+                    #[cfg(exact_text_fit)]
+                    shrunk: 0,
                     participates: true,
                     interior: None,
                 })?;

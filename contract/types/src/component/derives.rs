@@ -29,7 +29,7 @@ impl Dependencies {
             return;
         }
         let first_derive = c.props.len() + c.injects.len() + c.states.len();
-        let mut scope = types.component_scope(c, ct);
+        let mut scope = types.component_scope(c, ct).for_probe();
         for _round in 0..(c.derives.len() + 2) {
             let mut changed = false;
             for &i in &self.order {

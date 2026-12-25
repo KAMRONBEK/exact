@@ -129,6 +129,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         MotionWindow(Window::Script),
         Facts,
         TimedFacts,
+        TimedCommands,
         Queries,
         Activities,
         ActivityQueries,

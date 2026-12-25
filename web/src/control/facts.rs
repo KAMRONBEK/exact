@@ -34,9 +34,12 @@ pub(super) fn tested(tests: &[(bool, &str)], joiner: &str, then: &str) -> String
 }
 
 impl ColdControls {
-    /// Keeps what a document outside admission needs. It has no log.
-    pub(crate) fn leave(&mut self) {
+    /// Keeps what a document outside admission needs. Only a large one keeps a log, of its presses.
+    pub(crate) fn leave(&mut self, large: bool) {
         *self = Self {
+            pressed: self.pressed,
+            queued: large && self.pressed,
+            press_point: large && self.press_point,
             routed: self.routed,
             discrete: self.discrete,
             login: self.login,

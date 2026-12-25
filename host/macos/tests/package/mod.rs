@@ -1309,6 +1309,58 @@ collection notes: Note key id origin:
     )
 }
 
+#[test]
+#[ignore = "builds and launches a collection app"]
+fn a_collection_app_keeps_its_saved_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state n = 0 persist
+  action more:
+    n = n + 1
+  view:
+    column:
+      text `Count ${n}`
+      button "More" press=more testId="more"
+      list virtualized=true height=240 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    for (settings, script, count) in [
+        ("A", "press:more", "Count 1"),
+        ("A", "", "Count 1"),
+        ("B", "", "Count 0"),
+        ("A", "press:more", "Count 2"),
+    ] {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args(["--exact-background", "--exact-exit-after-probe"])
+            .args(["--exact-script", script, "--exact-probe"])
+            .arg(&report)
+            .arg("--exact-origin-dir")
+            .arg(dir.path().join("data"))
+            .arg("--exact-settings-dir")
+            .arg(dir.path().join(settings));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        assert_eq!(texts[0], count, "{settings} {script}: {texts:?}");
+    }
+}
+
 fn localized_window(declarations: &str, list: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");

@@ -6,6 +6,7 @@ pub mod android_sdk;
 pub mod cohort;
 pub mod macho;
 pub mod release_matrix;
+pub mod rust_src;
 pub use cohort::{
     plan_exact_update, plan_per_cohort_ota, CodemodEdit, CohortBuildPlan, CohortReceipt,
     CohortRefusal, ManualStep, UpdatePlan,

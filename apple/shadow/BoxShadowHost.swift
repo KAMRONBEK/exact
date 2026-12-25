@@ -2,6 +2,7 @@ import ObjectiveC
 import UIKit
 
 private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
+private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () -> Void) { change() }
 
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
 @MainActor final class BoxShadowHost {
@@ -38,7 +39,9 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       alpha.paint(apply)
     }
 
-    @MainActor mutating func shape(_ size: CGSize, _ p: ExactScenePaint, _ wireChanged: Bool) {
+    @MainActor mutating func shape(
+      _ session: SessionView, _ size: CGSize, _ p: ExactScenePaint, _ wireChanged: Bool
+    ) {
       let edges = SIMD4(p.top, p.right, p.bottom, p.left)
       let corners = SIMD8(
         p.top_left_x, p.top_left_y, p.top_right_x, p.top_right_y,
@@ -49,7 +52,10 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       let (w, h) = (size.width, size.height)
       let radii = paintRadii(p)
       for (layer, spec) in zip(outer, outerSpecs.reversed()) {
-        layer.shadowPath = BoxShadowHost.path(size, radii, CGFloat(spec.spread))
+        let path = BoxShadowHost.path(size, radii, CGFloat(spec.spread))
+        if layer.shadowPath != path {
+          joinLayout(session, layer, ["shadowPath"]) { layer.shadowPath = path }
+        }
       }
 
       guard !inset.isEmpty else { return }
@@ -60,7 +66,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       let inner = insetRadii(radii, p, radiusScale(radii, w, h))
       let clip = roundedBoxPath(0, 0, local.width, local.height, inner)
       for (layer, spec) in zip(inset, insetSpecs) {
-        layer.frame = padding
+        session.frameLayer(layer, padding)
         guard !padding.isEmpty else { continue }
         layer.mask?.frame = local
         (layer.mask as? CAShapeLayer)?.path = clip
@@ -72,7 +78,10 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
         let path = UIBezierPath(rect: outerRect)
         let hole = BoxShadowHost.path(local.size, inner, s, inset: true)
         if !hole.isEmpty { path.append(UIBezierPath(cgPath: hole).reversing()) }
-        layer.shadowPath = path.cgPath
+        let cgPath = path.cgPath
+        if layer.shadowPath != cgPath {
+          joinLayout(session, layer, ["shadowPath"]) { layer.shadowPath = cgPath }
+        }
       }
     }
   }
@@ -146,7 +155,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       entry.owner = observed
       entry.unregister = observed.map { observeAppearance(of: $0, id: id) }
     }
-    entry.shape(frame.size, snapshot.row(id, .paint) ?? ExactScenePaint(), wireChanged)
+    entry.shape(session, frame.size, snapshot.row(id, .paint) ?? ExactScenePaint(), wireChanged)
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
     let anchor = paintLayer?.superlayer == nil ? targetView?.layer : paintLayer
 

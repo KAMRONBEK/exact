@@ -155,6 +155,8 @@ pub(crate) struct LowerCx {
     /// Icons named by literal sources, and whether any `symbol:` source was computed.
     pub icons_used: Vec<String>,
     pub icons_computed: bool,
+    /// Whether a lowering has read the design's icons, so a name not among them is unknown.
+    pub icons_read: bool,
     /// Icons declared in the design that were refused.
     pub icons_refused: Vec<String>,
     /// Package views declared for this build, by tag.

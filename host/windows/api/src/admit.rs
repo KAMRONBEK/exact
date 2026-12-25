@@ -268,6 +268,8 @@ const PROPS: &[PropId] = {
         // These describe a phone's surroundings and have no effect in a window.
         ViewportFit,
         KeyboardDismissMode,
+        // The web gives this scroller the page. A window scrolls the box.
+        ScrollDocument,
     ]
 };
 

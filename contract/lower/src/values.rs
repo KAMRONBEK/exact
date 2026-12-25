@@ -970,9 +970,9 @@ fn computed_string_arm<'a>(
             none,
             ..
         } => {
-            let ty = match contract_types::infer(subject, scope, shapes) {
+            let ty = match scope.probe(subject, shapes) {
                 Ok(Ty::Option(inner)) => *inner,
-                Err(e) if e.id == "type-branches" => return Some(e.span),
+                Err(("type-branches", span)) => return Some(span),
                 _ => Ty::Unknown,
             };
             let mut inner = scope.clone();
@@ -990,7 +990,7 @@ fn computed_string_arm<'a>(
         Expr::Let {
             name, value, body, ..
         } => {
-            let ty = contract_types::infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+            let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
             let mut inner = scope.clone();
             inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
             let mut bound_body = bound.to_vec();
@@ -1015,11 +1015,7 @@ fn computed_string_arm<'a>(
                     return result;
                 }
             }
-            matches!(
-                contract_types::infer(e, scope, shapes),
-                Ok(Ty::String | Ty::Enum(_))
-            )
-            .then_some(e.span())
+            matches!(scope.probe(e, shapes), Ok(Ty::String | Ty::Enum(_))).then_some(e.span())
         }
         Expr::Typed(inner, _, _) => computed_string_arm(inner, scope, shapes, rows, bound),
         Expr::Str(s, _)
@@ -1029,9 +1025,9 @@ fn computed_string_arm<'a>(
         {
             None
         }
-        _ => match contract_types::infer(e, scope, shapes) {
+        _ => match scope.probe(e, shapes) {
             Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),
-            Err(error) if error.id == "type-branches" => Some(error.span),
+            Err(("type-branches", span)) => Some(span),
             _ => None,
         },
     }

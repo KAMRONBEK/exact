@@ -1050,6 +1050,35 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
 }
 
 #[test]
+fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
+    use exact_plan::code_links::TEXT_FIT;
+    for (style, measures, shrinks) in [
+        ("", false, false),
+        (r#"white-space="nowrap""#, true, false),
+        (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_FIT), shrinks);
+            assert_eq!(
+                links.contains("exact_core_layout::with_text_fit"),
+                shrinks,
+                "{links}"
+            );
+            // An update can bring a text that shrinks. A product that measures no typography
+            // refuses `white-space`, which such a text needs.
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_FIT).count(), 1);
+            assert_eq!(links.contains("exact_core_layout::with_text_fit"), measures);
+        }
+    }
+}
+
+#[test]
 fn only_http_reads_with_context_link_follow_up_reads() {
     for (call, expected) in [("load() with seq", true), ("load(seq)", false)] {
         let source = format!(

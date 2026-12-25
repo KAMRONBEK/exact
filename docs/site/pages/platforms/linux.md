@@ -36,6 +36,12 @@ The `linux` profile makes the presenters smaller, and an app with a smaller pres
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
+An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
+
+```sh
+cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
+```
+
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
 ## Run and build the app

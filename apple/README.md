@@ -38,10 +38,14 @@ apply the measured layout to that frame. The destination can show new data
 and run field commands while its bar moves.
 For a noninteractive sheet presentation UIKit targets the navigation
 controller. Apply its top page’s measured layout on the same path. The
-presenting bar can move with that sheet during the update.
+presenting bar can move with that sheet during the update. A layout that
+changes the size, safe area or margins of the window, a page or a pane
+acknowledges the waiting revision and takes the next one inside that layout.
 
 The observer acknowledges Back once the outgoing bar items disappear, which
-can happen after UIKit calls `didShow`. Other visible bars must also settle.
+can happen after UIKit calls `didShow`. Other bars in a transition must also
+settle. Outside a transition, only a fade or a transform delays it. A bar
+that moves because the window resized does not delay it.
 `barsMoving()` skips refresh controls and live session views hosted in the bar,
 even during finite fades. For other layers, an animation that repeats forever
 exempts only that layer. The observer still checks its children.

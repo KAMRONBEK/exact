@@ -110,8 +110,6 @@ enum FoldHost {
 final class SceneContent: UIView {}
 
 final class SessionView: UIView {
-  struct Sheets { var resizingSheet = false }
-  var modals = Sheets()
   func scheduleOwnerReport(_ view: SceneContent) { preconditionFailure("unexpected route") }
   var editable = true
   var fieldValues = [UInt32: String]()
@@ -146,11 +144,27 @@ final class SessionView: UIView {
   func splitColumnNavs() -> [UINavigationController] { secondary.map { [$0] } ?? [] }
   func splitColumnNav(_ id: UInt32, _ col: UInt32) -> UINavigationController? { secondary }
   func take() {}
+  var installing = false
+  var publishLayouts = 0
+  var events = [String]()
+  var keyboardDepth: CGFloat = 0
   var reports = [UInt32]()
   var withdrawals = [UInt32]()
+  func ownerKeyboardDepth(_ view: UIView) -> CGFloat { keyboardDepth }
+  func publishLayout() {
+    publishLayouts += 1
+    _ = measureContentPanes(self)
+  }
+  func publishPendingViewport() { events.append("viewport") }
   func reportContentOwner(
-    _ view: UIView, rect: CGRect, node: UInt32, generation: UInt32, session: UnsafeMutableRawPointer
-  ) { reports.append(node) }
+    _ view: UIView, rect: CGRect, insets: UIEdgeInsets? = nil, node: UInt32, generation: UInt32,
+    session: UnsafeMutableRawPointer, withParent: Bool = false,
+    publish: @MainActor (SessionView) -> Void = { $0.take() }
+  ) {
+    events.append("owner:\(node)")
+    reports.append(node)
+    publish(self)
+  }
   func sessionError() -> String { "search report" }
   func refuse(_ reason: String) { preconditionFailure(reason) }
   func layoutEntries() { layoutSearchPanes(self) }
@@ -482,6 +496,7 @@ func checkSearchClear() {
 
 // A detached search bar can retain its last presentation until the sidebar returns.
 private final class FadingLayer: CALayer {
+  override func animationKeys() -> [String]? { ["opacity"] }
   override func presentation() -> Self? {
     let copy = Self.init()
     copy.opacity = 0
@@ -511,15 +526,11 @@ private final class ResizingLayer: CALayer {
     let fade = FadingLayer()
     nav.navigationBar.layer.addSublayer(fade)
     precondition(host.barsMoving(), "visible bar released publication")
-    host.modals.resizingSheet = true
-    precondition(host.barsMoving(ignoringPushes: true), "sheet resize released an outgoing item")
+    precondition(host.barsMoving(ignoringPushes: true), "a resize released an outgoing item")
     fade.removeFromSuperlayer()
     nav.navigationBar.layer.addSublayer(ResizingLayer())
-    precondition(!host.barsMoving(ignoringPushes: true), "bar geometry blocked a resizing sheet")
-    precondition(host.barsMoving(), "sheet resize hid bar movement from the idle check")
-    host.modals.resizingSheet = false
-    precondition(
-      host.barsMoving(ignoringPushes: true), "ordinary layout ignored moving bar geometry")
+    precondition(!host.barsMoving(ignoringPushes: true), "a resized bar held the next scene")
+    precondition(host.barsMoving(), "a resize hid bar movement from the idle check")
     nav.navigationBar.layer.addSublayer(fade)
     nav.view.removeFromSuperview()
     precondition(!host.barsMoving(), "detached bar held publication")
@@ -577,6 +588,7 @@ private final class EdgeChange {
   }
   drain()
   host.reports.removeAll()
+  host.events.removeAll()
   for view in [results, pane.view!] {
     guard let edge = objc_getAssociatedObject(view, EdgeChange.key) as? EdgeChange else {
       preconditionFailure(
@@ -588,6 +600,7 @@ private final class EdgeChange {
   precondition(host.reports.isEmpty, "pane reentered layout from a trait callback")
   drain()
   precondition(host.reports.sorted() == [20, 30], "missed or repeated pane bar edge")
+  precondition(host.events.first == "viewport", "queued pane ran ahead of window")
   host.reports.removeAll()
   reportTabOwners(host, tabs)
   reportTabOwners(host, tabs)
@@ -630,6 +643,81 @@ private final class EdgeChange {
     controller.viewRespectsSystemMinimumLayoutMargins, "withdrawal left results opted out")
   setMinimum(2)
   precondition(!controller.viewRespectsSystemMinimumLayoutMargins, "search lost its margin edit")
+
+  // Layout changes on an arranged or search pane publish synchronously in UIKit's layout pass.
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  pane.view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+  pane.view.layoutIfNeeded()
+  precondition(
+    host.publishLayouts == 1 && host.reports == [30], "pane resize missed layout publication")
+  // Non-layout reports and layout during installation stay queued for the next turn.
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  pane.view.bounds.size.width = 300
+  reportArrangedOwners(host)
+  precondition(host.publishLayouts == 0, "non-layout report published synchronously")
+  drain()
+  precondition(host.reports.contains(30), "non-layout report did not drain")
+  pane.view.layoutIfNeeded()
+  drain()
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  host.installing = true
+  pane.view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+  pane.view.layoutIfNeeded()
+  host.installing = false
+  precondition(host.publishLayouts == 0, "installing layout published synchronously")
+  drain()
+  precondition(host.reports == [30], "installing layout did not drain")
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  pane.view.layoutIfNeeded()
+  precondition(!pane.view.layer.needsLayout(), "pane stayed dirty after layout")
+  pane.viewSafeAreaInsetsDidChange()
+  precondition(pane.view.layer.needsLayout(), "pane safe area change missed layout request")
+  pane.view.layoutIfNeeded()
+  pane.viewLayoutMarginsDidChange()
+  precondition(pane.view.layer.needsLayout(), "pane margins change missed layout request")
+  pane.view.layoutIfNeeded()
+  drain()
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  pane.view.directionalLayoutMargins = NSDirectionalEdgeInsets(
+    top: 0, leading: 37, bottom: 0, trailing: 53)
+  pane.viewLayoutMarginsDidChange()
+  pane.view.layoutIfNeeded()
+  precondition(
+    host.publishLayouts == 1 && host.reports == [30],
+    "pane margins change missed layout publication")
+  drain()
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  pane.additionalSafeAreaInsets = UIEdgeInsets(top: 12, left: 0, bottom: 0, right: 0)
+  pane.view.layoutIfNeeded()
+  precondition(
+    host.publishLayouts == 1 && host.reports == [30],
+    "pane safe area change missed layout publication")
+  drain()
+  host.reports.removeAll()
+  precondition(!measureContentPanes(host), "unchanged pane reported again")
+  host.keyboardDepth = 260
+  precondition(
+    measureContentPanes(host) && Set(host.reports) == [20, 30],
+    "pane keyboard change missed measure")
+  host.reports.removeAll()
+  host.keyboardDepth = 0
+  precondition(
+    measureContentPanes(host) && Set(host.reports) == [20, 30],
+    "pane keyboard dismiss missed measure")
+  host.reports.removeAll()
+  host.publishLayouts = 0
+  results.frame = CGRect(x: 0, y: 0, width: 360, height: 480)
+  results.layoutIfNeeded()
+  precondition(
+    host.publishLayouts == 1 && host.reports == [20], "search resize missed layout publication")
+  host.reports.removeAll()
+  precondition(!measureContentPanes(host), "unchanged search pane reported again")
 
   // Keep the old controller in the window while another view takes its slot.
   host.reports.removeAll()

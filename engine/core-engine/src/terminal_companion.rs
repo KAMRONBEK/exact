@@ -806,8 +806,8 @@ where
                         ("setWindowOpacity", alloc::vec![value])
                     }
                     Focus(id) => ("focus", text(&id)),
-                    ReplaceText(..) => {
-                        unreachable!("range replacement is only drained on Apple hosts")
+                    ReplaceText(..) | Format(..) => {
+                        unreachable!("text edits are only drained on Apple hosts")
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
@@ -1076,7 +1076,7 @@ where
             return Ok(());
         };
         let route = self
-            .focus_route(id, entered)
+            .focus_route(id, entered, None)
             .map_err(|e| format!("invalid focus target: {e:?}"))?;
         for (slot, event, payload) in route {
             if self.focus_listener_live(slot) {

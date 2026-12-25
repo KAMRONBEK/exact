@@ -127,14 +127,16 @@ pub(crate) fn guard_gates(plan: &Plan, mut runtime: String, keyed: bool) -> Chec
     Ok(runtime)
 }
 
-/// A resource row's `gate` property, called as its method. A component-owned
-/// resource's second gate entry says whether its instance is mounted (LLP
-/// 1191 S4b): while it is false the row shows `stand_in` again, as the
-/// runner's does, so an instance mounted again shows none of the old one's
-/// answer. Closing the gate already lets the request go. A row with one
-/// entry, or none, keeps its arrow and its bytes.
+/// A resource row's `gate` property, called as its method. While a second gate
+/// entry is false the row shows `stand_in` again, as the runner's does: the gate
+/// itself for an app's own source (LLP 1161.002 D2), else whether the owning
+/// component is mounted (LLP 1191 S4b). Closing the gate already lets the request
+/// go. A row with one entry, or none, keeps its arrow and its bytes.
 pub(crate) fn resource_gate(gates: &[String], stand_in: &str) -> String {
     match gates {
+        [gate, shown] if gate == shown => {
+            format!("function(){{return({gate})||(this.value={stand_in},false)}}")
+        }
         [gate, mounted] => {
             format!("function(){{if(!({mounted}))this.value={stand_in};return {gate}}}")
         }

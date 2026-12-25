@@ -68,9 +68,10 @@ fn compile_with_bridge(dir: &Path, sdk: &str, files: &[&Path], out_bin: &Path) {
     );
 }
 
-fn run_on_sim(sim: &SimulatorLease, bin: &Path) -> std::process::Output {
+fn run_on_sim(sim: &SimulatorLease, bin: &Path, case: Option<&str>) -> std::process::Output {
     Command::new("xcrun")
         .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
+        .args(case)
         .output()
         .expect("simctl spawn")
 }
@@ -224,12 +225,12 @@ final class SessionView: UIView {
   }
   let identity: UInt64 = 1
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
-  var viewport = CGSize.zero
+  var viewport = CGSize.zero, placedViewport = CGSize.zero
   var font: Float = 16
-  var rotatingFrom: CGSize?
-  var applyingFieldRevision = false
+  var applyingRevision = false, joinsLayout = false
+  var publication: (sequence: UInt64, unapplied: Bool, failure: String?) = (0, false, nil)
   var viewportInsets = UIEdgeInsets.zero
-  var resizingWindow = false
+  var publishingLayout = false
   var viewportUpdatePending = false
   var acknowledgement: CFRunLoopObserver?
   var acknowledgeViewport: SceneAckHandler?
@@ -258,6 +259,8 @@ final class SessionView: UIView {
   var nextTake: (() -> Void)?
   func take() {
     takes += 1
+    guard acknowledgement == nil else { return }
+    placedViewport = viewport
     let callback = nextTake
     nextTake = nil
     callback?()
@@ -296,6 +299,7 @@ struct FoldHostProbeMain {
   }
 
   static func main() {
+    runSelectedProbe()
     let os = UIDevice.current.systemVersion
     print("SIM_OS=\(os)")
 
@@ -498,23 +502,27 @@ struct FoldHostProbeMain {
     check(frames[0] == CGRect(x: 0, y: 0, width: 456, height: 669), "col 0 frame mismatch: \(frames[0])")
     check(frames[1] == CGRect(x: 496, y: 0, width: 455, height: 669), "col 1 frame mismatch: \(frames[1])")
 
-    // A keyboard fit publishes this height inside the animation. A new width waits for layout.
+    // A layout publishes its size at once. During an edit the size stays queued.
     let original = view.frame
     view.frame.size.height = 441
     view.scheduleViewportUpdate()
-    view.applyingFieldRevision = true
-    view.publishKeyboardResize()
+    view.applyingRevision = true
+    view.publishLayout()
     check(view.viewportUpdatePending, "resize lost during an edit")
-    view.applyingFieldRevision = false
-    view.publishKeyboardResize()
-    check(probe_last_sample().height == 441 && !view.viewportUpdatePending, "delayed keyboard viewport")
-    view.frame.size = CGSize(width: 950, height: 486)
+    view.applyingRevision = false
+    view.publishLayout()
+    check(probe_last_sample().height == 441 && !view.viewportUpdatePending, "delayed window size")
+    view.publication.unapplied = true
+    view.frame.size.height = 510
     view.scheduleViewportUpdate()
-    view.publishKeyboardResize()
-    check(probe_last_sample().width == 951 && view.viewportUpdatePending, "published a transient width")
+    view.publishLayout()
+    check(view.viewportUpdatePending, "resize ran while an unapplied frame was held")
+    view.publication.unapplied = false
+    view.publishLayout()
+    check(probe_last_sample().height == 510 && !view.viewportUpdatePending, "delayed window size")
     view.frame = original
-    view.publishPendingViewport()
-    check(probe_last_sample().height == 669, "lost the queued viewport")
+    view.publishLayout()
+    check(probe_last_sample().height == 669, "the window kept its old size")
 
     // 9. Sample the open keyboard and any gap left by the host.
     let kbHost = FakeFoldHostView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -575,6 +583,7 @@ struct FoldHostProbeMain {
       content.safeAreaInsetsDidChange()
       view.scheduleOwnerReport(content)
     }
+    content.layoutIfNeeded()
     // One final sample after acknowledgement, including changes after the last callback.
     view.top = 68
     view.observed = content.convert(CGRect(x:0, y:824, width:390, height:328), to:hostWindow)
@@ -619,6 +628,8 @@ struct FoldHostProbeMain {
     other.layoutSubviews()
     content.safeAreaInsetsDidChange()
     other.safeAreaInsetsDidChange()
+    content.layoutIfNeeded()
+    other.layoutIfNeeded()
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
     check(probe_owner_calls() == paired + 1 && probe_second_calls() == secondaryBefore + 1,
       "one pane displaced another pane's report")
@@ -856,8 +867,8 @@ struct FoldHostProbeMain {
       let beforeRefresh = view.refreshes
       view.queries.removeAll()
       view.terms.overlap.top = top
-      content.layoutSubviews()
       content.safeAreaInsetsDidChange()
+      content.layoutIfNeeded()
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
       check(view.refreshes == beforeRefresh + 1, "idle owner repeated the scroll pass")
       print("scroll queries per local callback: \(view.queries.sorted())")
@@ -1107,11 +1118,13 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let fold_path = tmp.path().join("FoldHost.swift");
     let vp_path = tmp.path().join("Viewport.swift");
     let owner_path = tmp.path().join("ContentOwners.swift");
+    let pane_path = tmp.path().join("ContentPane.swift");
     let owners = concat!(
         include_str!("../../swift/ControllerSample.swift"),
         include_str!("../../swift/ContentOwners.swift")
     );
     fs::write(&owner_path, owners).unwrap();
+    fs::write(&pane_path, include_str!("../../panes/ContentPane.swift")).unwrap();
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("s1_fold_host_bin");
 
@@ -1144,6 +1157,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 fold,
                 &vp_path,
                 &owner_path,
+                &pane_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
                 &root.join("apple/panes/AdjacentBar.swift"),
@@ -1183,56 +1197,85 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         path
     };
     // Credited content can have zero insets underneath an obstructing keyboard.
-    let paid_bin = viewport_seed(
-        "credited_accessibility",
-        "owner.scrollInsets.applied[id]?.indicators",
-        "owner.scrollInsets.applied[id]?.content",
-    );
-    let clipped_bin = viewport_seed(
-        "clipped_strip",
-        "let sides = stripSides(port, lists, page)",
-        "let sides = UIEdgeInsets.zero",
-    );
-    let late_bin = viewport_seed("late_strip", "rememberStripReader(.init(self))", "");
-    let lost_bin = viewport_seed("clamped_strip", "port.stripPosition(sides, &returning)", "");
-    let compact_bin = viewport_seed(
-        "compact_strip",
-        "guard moved || previous != nil else { return }",
-        "_ = moved\n          return",
-    );
-    let replay_bin = viewport_seed(
-        "replayed_strip",
-        "abs(contentOffset.x + inset.left - saved.expected) <= halfPixel",
-        "true",
-    );
-    let cards = viewport_seed("cards", "position.right = false", "position.right = true");
-    let follow_bin = viewport_seed(
-        "follow_rows",
-        "if position.bottom && scroll.contentSize.height > height",
-        "if false && scroll.contentSize.height > height",
-    );
-    let stale_bin = viewport_seed(
-        "stale_origin",
-        "shift.y += position.leading.y - before.top",
-        "",
-    );
-    let doubled_bin = viewport_seed(
-        "double_bar",
-        "if followTop {",
-        "if followTop && shift.y == 0 {",
-    );
+    let mut inline_seeds: Vec<_> = [
+        (
+            "stale_origin",
+            "shift.y += position.leading.y - before.top",
+            "",
+            "trailing clearance undid the native adjustment",
+        ),
+        (
+            "double_bar",
+            "if followTop {",
+            "if followTop && shift.y == 0 {",
+            "top padding counted the bar twice",
+        ),
+        (
+            "lost_end",
+            "prior.bottom ? !live.bottom",
+            "prior.bottom ? false",
+            "the returning bar lost the end",
+        ),
+        (
+            "follow_rows",
+            "if position.bottom && scroll.contentSize.height > height",
+            "if false && scroll.contentSize.height > height",
+            "clearance followed appended rows",
+        ),
+        (
+            "interim_band",
+            "prior == next || (paid == 0 && prior >= 0 && next >= 0)",
+            "prior == next",
+            "an interim owner band undid UIKit's move",
+        ),
+        (
+            "credited_accessibility",
+            "owner.scrollInsets.applied[id]?.indicators",
+            "owner.scrollInsets.applied[id]?.content",
+            "accessibility entered covered space",
+        ),
+        (
+            "clipped_strip",
+            "let sides = stripSides(port, lists, page)",
+            "let sides = UIEdgeInsets.zero",
+            "the safe-width strip clipped the next card",
+        ),
+        (
+            "clamped_strip",
+            "port.stripPosition(sides, &returning)",
+            "",
+            "the interim strip width became the reading position",
+        ),
+        (
+            "late_strip",
+            "rememberStripReader(.init(self))",
+            "",
+            "a simultaneous width change lost the reader",
+        ),
+        (
+            "replayed_strip",
+            "abs(contentOffset.x + inset.left - saved.expected) <= halfPixel",
+            "true",
+            "a new scroll lost to an earlier position",
+        ),
+        (
+            "compact_strip",
+            "guard moved || previous != nil else { return }",
+            "_ = moved\n          return",
+            "compact strip lost the reader",
+        ),
+        (
+            "cards",
+            "position.right = false",
+            "position.right = true",
+            "clearance followed appended cards",
+        ),
+    ]
+    .into_iter()
+    .map(|(n, o, r, e)| (viewport_seed(n, o, r), e, false, None))
+    .collect();
     let viewport_seeds = fold_seeds::viewport_seeds(&viewport_seed);
     let animated = fold_seeds::animated_scroll_seeds(&viewport_seed);
-    let end_bin = viewport_seed(
-        "lost_end",
-        "prior.bottom ? !live.bottom",
-        "prior.bottom ? false",
-    );
-    let band_bin = viewport_seed(
-        "interim_band",
-        "prior == next || (paid == 0 && prior >= 0 && next >= 0)",
-        "prior == next",
-    );
     fs::write(&vp_path, &vp_src).unwrap();
 
     let mut seeds = fold_seeds::compile_seeds(
@@ -1243,32 +1286,25 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         &owner_path,
         &compile,
     );
-    seeds.extend(viewport_seeds);
-    let extra_seeds = [
-        (stale_bin, "trailing clearance undid the native adjustment"),
-        (doubled_bin, "top padding counted the bar twice"),
-        (end_bin, "the returning bar lost the end"),
-        (follow_bin, "clearance followed appended rows"),
-        (band_bin, "an interim owner band undid UIKit's move"),
-        (paid_bin, "accessibility entered covered space"),
-        (clipped_bin, "the safe-width strip clipped the next card"),
-        (
-            lost_bin,
-            "the interim strip width became the reading position",
-        ),
-        (late_bin, "a simultaneous width change lost the reader"),
-        (replay_bin, "a new scroll lost to an earlier position"),
-        (compact_bin, "compact strip lost the reader"),
-        (backing_bin, "the wider backing hid horizontal travel"),
-        (remount_bin, "pending adjustment masked the new mount"),
-        (cards, "clearance followed appended cards"),
-    ];
-    seeds.extend(extra_seeds.into_iter().map(|(b, e)| (b, e, false)));
+    seeds.extend(viewport_seeds.into_iter().map(|(b, e, i)| (b, e, i, None)));
+    inline_seeds.push((
+        backing_bin,
+        "the wider backing hid horizontal travel",
+        false,
+        None,
+    ));
+    inline_seeds.push((
+        remount_bin,
+        "pending adjustment masked the new mount",
+        false,
+        None,
+    ));
+    seeds.extend(inline_seeds);
 
     let triple = sim_target();
     let (applier_bin, applier_seeds) =
         fold_seeds::compile_applier_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
-    seeds.extend(applier_seeds);
+    seeds.extend(applier_seeds.into_iter().map(|(b, e, i)| (b, e, i, None)));
 
     let Some(sim) = acquire_duo_or_ios_simulator() else {
         eprintln!("no iOS Simulator runtime available; verified compilation only");
@@ -1276,7 +1312,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     };
 
     let check = |path: &Path, markers: &[&str]| {
-        let result = run_on_sim(&sim, path);
+        let result = run_on_sim(&sim, path, None);
         let stdout = String::from_utf8_lossy(&result.stdout);
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -1290,21 +1326,23 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     eprintln!("s1_fold_host stdout:\n{stdout}");
     let has_ios_27_1 = stdout.contains("IOS_27_1_APIS_EXECUTED=true");
     if stdout.contains("ANIMATED_SCROLL_EXECUTED") {
-        seeds.extend(animated);
+        seeds.extend(animated.into_iter().map(|(b, e, i)| (b, e, i, None)));
     }
     let markers = ["DIRECT_ROWS_PASSED", "FOLD_APPLIER_PASSED"];
     let required = if has_ios_27_1 { 2 } else { 1 };
     check(&applier_bin, &markers[..required]);
     let mut failures = 0;
-    for (seed, expected, ios_27_1_only) in seeds {
+    for (seed, expected, ios_27_1_only, case) in seeds {
         if ios_27_1_only && !has_ios_27_1 {
             continue;
         }
-        let result = run_on_sim(&sim, &seed);
+        let result = run_on_sim(&sim, &seed, case);
         let stderr = String::from_utf8_lossy(&result.stderr);
-        let status = result.status;
-        if status.success() || !stderr.contains(expected) {
-            eprintln!("{seed:?} expected {expected:?}, got {status}: {stderr}");
+        if result.status.success() || !stderr.contains(expected) {
+            eprintln!(
+                "{seed:?} expected {expected:?}, got {}: {stderr}",
+                result.status
+            );
             failures += 1;
         }
     }
@@ -1326,7 +1364,7 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
         eprintln!("no iOS Simulator runtime available; verified compilation only");
         return;
     };
-    let result = run_on_sim(&sim, &probe_bin);
+    let result = run_on_sim(&sim, &probe_bin, None);
     let stdout = String::from_utf8_lossy(&result.stdout);
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(
@@ -1339,7 +1377,7 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
         if ios_27_1_only && !has_ios_27_1 {
             continue;
         }
-        let res = run_on_sim(&sim, &seed);
+        let res = run_on_sim(&sim, &seed, None);
         let err = String::from_utf8_lossy(&res.stderr);
         assert!(
             !res.status.success() && err.contains(expected),

@@ -1,9 +1,29 @@
 use super::WorkerCore;
-#[cfg(any(feature = "clipboard-writer", exact_delivery_check))]
+#[cfg(any(
+    feature = "clipboard-writer",
+    exact_delivery_check,
+    exact_sounds,
+    not(exact_core_product)
+))]
 use super::WorkerSession;
 
-#[cfg(any(feature = "clipboard-writer", exact_delivery_check, exact_wakelock))]
+#[cfg(any(
+    feature = "clipboard-writer",
+    exact_delivery_check,
+    exact_wakelock,
+    exact_sounds,
+    not(exact_core_product)
+))]
 use std::ffi::c_void;
+
+/// The session's voices, and the operations the player has not taken.
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[derive(Default)]
+pub(super) struct Sounds {
+    voices: exact_apple_session::sounds::Voices,
+    ops: Vec<exact_apple_session::sounds::Op>,
+    origin: f64,
+}
 
 impl WorkerCore {
     pub(super) fn publish_host_commands(&mut self) -> bool {
@@ -20,6 +40,17 @@ impl WorkerCore {
             let mut meta = self.meta.0.lock().unwrap();
             if !meta.closed && meta.wakelock != Some(record) {
                 meta.wakelock = Some(record);
+                wake = true;
+            }
+        }
+        #[cfg(any(exact_sounds, not(exact_core_product)))]
+        {
+            let origin = self.clock.lock().unwrap().host_origin.unwrap_or(0.);
+            let mut meta = self.meta.0.lock().unwrap();
+            let mut ops = self.loaded.engine.take_sounds(&mut meta.sounds.voices);
+            if !ops.is_empty() && !meta.closed {
+                meta.sounds.origin = origin;
+                meta.sounds.ops.append(&mut ops);
                 wake = true;
             }
         }
@@ -74,6 +105,29 @@ pub unsafe extern "C" fn exact_worker_take_clipboard(
         let writes = std::mem::take(&mut s.meta.0.lock().unwrap().clipboard);
         for text in writes {
             emit(context, text.as_ptr(), text.len());
+        }
+    }
+}
+
+/// # Safety
+/// The session is live. The receiver may write to its context and must not reenter the session.
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_take_sounds(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: exact_apple_session::sounds::SoundEmit,
+) {
+    if let (Some(s), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) {
+        let (ops, origin) = {
+            let sounds = &mut s.meta.0.lock().unwrap().sounds;
+            (std::mem::take(&mut sounds.ops), sounds.origin)
+        };
+        for op in ops {
+            emit(
+                context,
+                &exact_apple_session::sounds::SoundRecord::new(&op, origin),
+            );
         }
     }
 }

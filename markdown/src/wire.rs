@@ -7,6 +7,38 @@ pub fn style(source: &str, reveal: Option<Range>) -> String {
     styled(&crate::style(source, reveal))
 }
 
+/// Serialize a field's atoms in the order of its source. Each is its range, the index of what
+/// draws it, its label and its accessible name. The index counts the kinds, then the faces in
+/// the order of their sources. A `plain` field has no other syntax.
+pub fn atoms(source: &str, kinds: &str, faces: &str, plain: bool) -> String {
+    let atoms = crate::Atoms::parse(kinds, faces);
+    let found = if plain {
+        atoms.in_plain_text(source)
+    } else {
+        crate::style_with(source, None, &atoms).atoms
+    };
+    let mut json = String::from("[");
+    for (n, atom) in found.iter().enumerate() {
+        let face = atoms.faces.keys().position(|key| *key == atom.source);
+        let look = face.map_or(atom.kind, |at| atoms.kinds.len() + at);
+        push_range_open(&mut json, n, atom.range);
+        push_comma_u32(&mut json, look as u32);
+        let label = crate::pieces::one_line(&atom.label);
+        let name = atoms
+            .face(&atom.source)
+            .map(|face| face.aria_label.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&label);
+        for text in [label.as_str(), name] {
+            json.push(',');
+            json_string(&mut json, text);
+        }
+        json.push(']');
+    }
+    json.push(']');
+    json
+}
+
 #[inline]
 fn push_u32(out: &mut String, mut n: u32) {
     let mut buf = [0u8; 10];
@@ -192,17 +224,24 @@ pub fn edit(source: &str, selection: Range, name: &str, argument: &str) -> Strin
 /// lists them as `selections`, in source order. Only inline formats accept more than one.
 pub fn edit_ranges(source: &str, selections: &[Range], name: &str, argument: &str) -> String {
     match edited(source, selections, name, argument) {
-        Ok((mut json, after)) => {
-            json.push_str("\"selections\":[");
-            for (n, &range) in after.iter().enumerate() {
-                push_range_open(&mut json, n, range);
-                json.push(']');
-            }
-            json.push_str("]}");
-            json
-        }
+        Ok((json, after)) => close(json, &after),
         Err(refusal) => refusal.into(),
     }
+}
+
+/// The same for an edit already made.
+pub fn changes(edit: &crate::Edit) -> String {
+    close(open(&edit.replacements), &[edit.selection])
+}
+
+fn close(mut json: String, after: &[Range]) -> String {
+    json.push_str("\"selections\":[");
+    for (n, &range) in after.iter().enumerate() {
+        push_range_open(&mut json, n, range);
+        json.push(']');
+    }
+    json.push_str("]}");
+    json
 }
 
 /// An open JSON object with the replacements, and the selections after them.
@@ -233,6 +272,10 @@ fn edited(
     {
         return Err(r#"{"error":"command unavailable in a code block"}"#);
     }
+    Ok((open(&replacements), after))
+}
+
+fn open(replacements: &[(Range, String)]) -> String {
     let cap = 48
         + replacements
             .iter()
@@ -247,7 +290,7 @@ fn edited(
         json.push(']');
     }
     json.push_str("],");
-    Ok((json, after))
+    json
 }
 
 /// Serialize the toolbar facts carried by the `select` event.

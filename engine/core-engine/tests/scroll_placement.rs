@@ -100,7 +100,7 @@ impl Lab {
         lab
     }
 
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", exact_host_appkit))]
     fn commands(&mut self) -> Vec<exact_core_engine::HostCommand> {
         let h = self.snapshot.header;
         let mut commands = self
@@ -370,7 +370,7 @@ fn a_short_drag_without_live_reports_breaks_the_pin() {
     let mut lab = Lab::long("scrollFollowEnd=true");
     lab.drag_to(7800., 7800.);
     lab.notice(1, 7800.);
-    lab.engine.set_scroll_interactive(!cfg!(exact_host_appkit));
+    lab.engine.set_scroll_interactive(true);
     lab.scroll(7780., 7800.);
     lab.engine.set_scroll_interactive(false);
     lab.notice(1, 7780.);
@@ -465,15 +465,15 @@ fn an_element_reveal_supersedes_a_deferred_end_even_when_already_visible() {
         assert_eq!(lab.row(), None);
         // Layout reports the larger range while the finger stays still.
         lab.scroll(600., 640.);
+        assert_eq!(lab.row(), None);
+        lab.press("jump");
         let end = lab.row().unwrap();
         assert_eq!((end.kind, end.input_epoch), (0, 1));
-        lab.press("jump");
         let target = lab.find("item-16");
-        assert!(lab.engine.take_host_commands().iter().any(|command| {
+        assert!(lab.commands().iter().any(|command| {
             matches!(command, HostCommand::Reveal(id, RevealPosition::Align { .. }) if *id == target)
         }));
         // AppKit consumes the superseded row at the clip's actual position.
-        assert_eq!(lab.row(), Some(end));
         lab.respond(end, 0., offset, true);
         lab.notice(1, offset);
         if offset != 600. {
@@ -510,17 +510,8 @@ fn an_append_cannot_follow_the_end_over_a_reveal_before_the_range_report() {
             assert_eq!(lab.row(), None);
         }
         lab.press("jump");
-        let h = lab.snapshot.header;
-        let mut commands = lab
-            .engine
-            .take_acknowledged_host_commands(Acknowledgement::new(
-                h.session,
-                h.revision,
-                h.generation,
-            ));
-        commands.extend(lab.engine.take_host_commands());
         let target = lab.find("item-16");
-        assert!(commands.iter().any(|command| {
+        assert!(lab.commands().iter().any(|command| {
             matches!(command, HostCommand::Reveal(id, RevealPosition::Align { .. }) if *id == target)
         }));
         // The target is visible. AppKit cancels any deferred End without moving the clip.
@@ -559,6 +550,42 @@ fn a_measured_row_above_the_reader_publishes_its_growth() {
     lab.press("add");
     lab.scroll(7300., 7840.);
     assert_eq!(lab.row().map(|r| (r.kind, r.total)), Some((1, 20.)));
+}
+
+/// The vote of an AppKit host sees only the rows that one scene moves. A picture in
+/// the visible row 12 leaves the rows above it in place.
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_picture_that_loads_above_the_reader_moves_the_list_in_the_same_scene() {
+    let source = r#"component App
+  view
+    list virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200
+      for i in range(200) key=i
+        row width="100%" min-height=40
+          if i == 8 || i == 12
+            image "https://door.example/first.png" testId=`picture-${i}`
+"#;
+    for (row, placement) in [(8, Some((1, 60.))), (12, None)] {
+        let mut lab = Lab::from_source(source, Some(0.));
+        lab.drag_to(400., 7800.);
+        let node = lab.find(&format!("picture-{row}"));
+        let size = exact_image_api::ImageSize {
+            session: lab.snapshot.header.session,
+            revision: lab.snapshot.header.revision,
+            node,
+            generation: lab.snapshot.item(node).unwrap().node.generation,
+            source: "https://door.example/first.png".into(),
+            width: 60.,
+            height: 100.,
+        };
+        assert_eq!(lab.engine.image_sizes(&[size]), Verdict::Accepted);
+        lab.take();
+        assert_eq!(lab.row().map(|r| (r.kind, r.total)), placement, "row {row}");
+        if placement.is_none() {
+            lab.scroll(400., 7860.);
+            assert!(lab.row().is_none(), "the report moved the list");
+        }
+    }
 }
 
 #[test]
@@ -623,7 +650,7 @@ fn a_reversal_counts_from_the_edit_even_when_publication_is_late() {
 }
 
 #[test]
-fn only_an_untranslated_host_leaves_the_edit_window_beyond_a_viewport() {
+fn a_displacement_survives_more_than_a_viewport_of_travel() {
     let narrow = source("", 200).replace("height=200 ", "height=100 ");
     for step in [90., 100., 110., -90., -100., -110.] {
         let mut lab = Lab::from_source(&narrow, Some(0.));
@@ -635,37 +662,8 @@ fn only_an_untranslated_host_leaves_the_edit_window_beyond_a_viewport() {
         lab.scroll(300. + step, 7980.);
         lab.engine.set_scroll_interactive(false);
         lab.notice(1, 300. + step);
-        assert_eq!(
-            lab.row(),
-            (!cfg!(exact_host_appkit) || step.abs() <= 100.).then_some(row),
-            "step {step}"
-        );
+        assert_eq!(lab.row(), Some(row), "step {step}");
     }
-}
-
-#[cfg(exact_host_appkit)]
-#[test]
-fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
-    let mut lab = Lab::long("scrollFollowEnd=true");
-    lab.drag_to(7800., 7800.);
-    lab.engine.set_scroll_interactive(true);
-    lab.scroll(7300., 7800.);
-    lab.press("prepend");
-    assert_eq!(lab.row().map(|r| r.total), Some(80.));
-    lab.scroll(450., 7880.);
-    assert_eq!(lab.row(), None, "a live report kept a departed anchor");
-    lab.press("prepend");
-    assert_eq!(lab.row().map(|r| (r.run, r.total)), Some((2, 80.)));
-    let second = lab.row().unwrap();
-    lab.scroll(600., 7960.);
-    assert_eq!(lab.row(), Some(second));
-    lab.engine.set_scroll_interactive(false);
-    lab.scroll(600., 7960.);
-    assert_eq!(lab.row(), Some(second));
-    lab.answer(second, 80., 680.);
-    assert_eq!(lab.row(), None);
-    lab.scroll(680., 7960.);
-    assert_eq!(lab.row(), None);
 }
 
 /// One physical pixel of the end restores the pin at the host's scale: half a
@@ -688,14 +686,13 @@ fn a_rest_notice_before_the_settled_report_still_breaks_the_pin() {
     lab.drag_to(7800., 7800.);
     lab.notice(1, 7800.);
     lab.notice(1, 7800.);
-    lab.engine.set_scroll_interactive(!cfg!(exact_host_appkit));
+    lab.engine.set_scroll_interactive(true);
     lab.scroll(7780., 7800.);
     lab.engine.set_scroll_interactive(false);
     lab.press("add");
     assert_eq!(lab.row(), None, "an append after the drag placed the end");
 }
 
-#[cfg(not(exact_host_appkit))]
 #[test]
 fn the_visible_majority_outvotes_a_single_reordered_row() {
     for (keys, shift) in [
@@ -717,7 +714,6 @@ fn the_visible_majority_outvotes_a_single_reordered_row() {
     }
 }
 
-#[cfg(not(exact_host_appkit))]
 #[test]
 fn a_prepend_remeasuring_position_dependent_rows_uses_the_visible_majority() {
     let app = source("", 200)
@@ -729,7 +725,6 @@ fn a_prepend_remeasuring_position_dependent_rows_uses_the_visible_majority() {
     assert_eq!(lab.row().map(|row| row.total), Some(120.));
 }
 
-#[cfg(not(exact_host_appkit))]
 #[test]
 fn a_drop_with_a_resize_holds_the_offset_through_measurement() {
     let mut lab = Lab::from_source(
@@ -1046,21 +1041,6 @@ fn a_pending_correction_cannot_hide_departure_in_a_quiet_interval() {
     );
 }
 
-#[cfg(exact_host_appkit)]
-#[test]
-fn retiring_a_large_prepend_keeps_the_normal_swipe_reserve() {
-    let mut lab = Lab::long("");
-    lab.engine.set_scroll_interactive(true);
-    lab.scroll(4000., 7800.);
-    lab.press("page");
-    lab.scroll(3799., 10840.);
-    assert_eq!(lab.row(), None);
-    assert!(
-        lab.mounted("item-90"),
-        "dropping a correction is not a multi-screen jump"
-    );
-}
-
 #[test]
 fn a_live_reader_at_the_end_stays_covered_while_waiting_for_a_new_page() {
     let mut lab = Lab::from_source(&page_source("scrollFollowEnd=true", 200, 76, 76), Some(0.));
@@ -1086,25 +1066,6 @@ fn a_live_reader_at_the_end_stays_covered_while_waiting_for_a_new_page() {
     lab.answer(row, 0., 10840.);
     lab.scroll(10840., 10840.);
     assert!(!lab.mounted("item-195"));
-}
-
-#[cfg(exact_host_appkit)]
-#[test]
-fn departure_after_a_quiet_return_keeps_the_reader_in_place() {
-    let mut lab = Lab::long("");
-    lab.engine.set_scroll_interactive(true);
-    lab.scroll(1800., 7800.);
-    lab.press("page");
-    lab.scroll(2000., 10840.);
-    assert_eq!(lab.row().map(|r| r.total), Some(3040.));
-    lab.scroll(2001., 10840.);
-    assert!(lab.row().is_none());
-    lab.scroll(1800., 10840.);
-    lab.engine.set_scroll_interactive(false);
-    lab.scroll(1800., 10840.);
-    assert!(lab.row().is_none());
-    assert!(lab.mounted("item-45"));
-    assert!(!lab.mounted("item-121"));
 }
 
 #[test]
@@ -1161,21 +1122,15 @@ fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
     lab.press("page");
     let row = lab.row().unwrap();
     assert!(lab.mounted("item-10"), "physical clip");
-    if cfg!(exact_host_appkit) {
-        assert_eq!(row.total, 600.);
-        assert!(lab.mounted("item-25"), "preserved reading row");
-        assert!(lab.mounted("item-439"), "bottom of the landing");
-    } else {
-        // Four of the five visible rows follow the insertion. Row 26
-        // stays 40 points below the clip even while some estimates remain.
-        let key = lab.find("item-26");
-        let wrapper = lab.snapshot.parent(key).unwrap();
-        assert_eq!(
-            lab.snapshot.item(wrapper).unwrap().node.y,
-            1040. + row.total
-        );
-        assert!(lab.mounted("item-30"), "bottom of the landing");
-    }
+    // Four of the five visible rows follow the insertion. Row 26
+    // stays 40 points below the clip even while some estimates remain.
+    let key = lab.find("item-26");
+    let wrapper = lab.snapshot.parent(key).unwrap();
+    assert_eq!(
+        lab.snapshot.item(wrapper).unwrap().node.y,
+        1040. + row.total
+    );
+    assert!(lab.mounted("item-30"), "bottom of the landing");
 }
 
 #[test]
@@ -1225,10 +1180,8 @@ fn a_listener_observes_the_native_clip_while_the_landing_uses_the_new_extent() {
     assert_eq!(row.total, 3040.);
     assert!(lab.mounted("item-187"), "live clip");
     assert!(lab.mounted("item-263"), "corrected clip");
-    // AppKit draws the new rows in place. Mobile hosts translate them.
-    let first = if cfg!(exact_host_appkit) { 111 } else { 187 };
-    let seen = format!("seen-7480:{first}");
-    assert!(lab.mounted(&seen), "native scroll listener");
+    // The host keeps the rows under the finger, so the first one is an old one.
+    assert!(lab.mounted("seen-7480:187"), "native scroll listener");
     lab.engine.set_scroll_interactive(false);
     lab.scroll(7480., 10840.);
     lab.answer(row, 3040., 10520.);
@@ -1256,28 +1209,6 @@ fn a_short_step_before_publication_preserves_the_anchor() {
     lab.scroll(3520., 10840.);
     assert_eq!(lab.row(), None);
     assert!(lab.mounted("item-88"));
-}
-
-#[cfg(exact_host_appkit)]
-#[test]
-fn a_departure_before_publication_retires_the_anchor() {
-    let mut lab = Lab::long("");
-    lab.engine.set_scroll_interactive(true);
-    lab.scroll(400., 7800.);
-    lab.run_press("page");
-    lab.scroll(601., 7800.);
-    assert_eq!(
-        lab.row(),
-        None,
-        "the reader left before the host received the edit"
-    );
-    assert!(lab.mounted("item-15"));
-    assert!(!lab.mounted("item-91"));
-    lab.engine.set_scroll_interactive(false);
-    lab.scroll(601., 10840.);
-    assert_eq!(lab.row(), None);
-    lab.press("prepend");
-    assert_eq!(lab.row().unwrap().total, 80.);
 }
 
 #[test]
@@ -1478,7 +1409,7 @@ fn writing_the_current_end_does_not_release_following() {
     }
 }
 
-#[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
+#[cfg(all(target_os = "macos", not(exact_android_canvas)))]
 mod shown;
 
 #[cfg(exact_host_appkit)]

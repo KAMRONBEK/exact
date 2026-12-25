@@ -73,6 +73,7 @@ pub(crate) fn carries(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
         Length | IsEmpty | Depth | Includes | StartsWith | EndsWith | IndexOf => false,
+        ScrollMetrics => false,
         PerformanceNow | FormatShortcut | FormatTime | ToString | Floor | Max | Min | Open
         | Push | Replace | Back | Select | Go | Reset | Stack | Top | Params | SearchParam
         | EncodeURIComponent | EncodeRouteSegment | Trim | First | T | Map | Filter | Join

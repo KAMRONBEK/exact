@@ -514,6 +514,16 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // A Live Activity that the app's own Swift starts: ActivityKit asks the
+    // person nothing here, and refuses an app without the key. Deviation: the
+    // web has no name. iOS alone.
+    Device {
+        name: "live-activities",
+        purpose: false,
+        ios_flags: &["NSSupportsLiveActivities"],
+        tvos: false,
+        ..ROW
+    },
     // App Tracking Transparency (D13): iOS and tvOS alone; Apple lists the
     // key for no Mac.
     Device {

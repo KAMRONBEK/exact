@@ -141,6 +141,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             button_hints: false,
             press_detail: mask & 2048 != 0,
             popover_side: false,
+            background_layers: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
         };

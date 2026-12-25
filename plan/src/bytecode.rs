@@ -373,7 +373,7 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         // A derive exposes the current shared files as a reactive value.
         SharedFiles => !direct,
         PerformanceNow | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
-        | QuerySelectorAll => false,
+        | QuerySelectorAll | ScrollMetrics => false,
         // These callbacks have their own opcodes with inline bodies.
         Map | Filter => false,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
@@ -397,12 +397,12 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         SortBy | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml
         | ToLowerCase | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter
         | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
-        | QuerySelectorAll | Open | Push | Replace | Back | Select | Go | Reset | SharedFiles
-        | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
-        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
-        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
-        | UtcOffsetAt | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp
-        | Log | Pow | FirstGraphemes | Fragment => false,
+        | QuerySelectorAll | ScrollMetrics | Open | Push | Replace | Back | Select | Go | Reset
+        | SharedFiles | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max
+        | Min | Stack | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate
+        | FormatDateRange | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff
+        | CalendarAdd | UtcOffsetAt | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt
+        | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -416,11 +416,11 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | ToUpperCase | T => true,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame | Measure
-        | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace
-        | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
-        | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | First | At | FormatDate | FormatDateRange | StartsWith | EndsWith
-        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
+        | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics | Open | Push
+        | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime
+        | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params
+        | SearchParam | Trim | First | At | FormatDate | FormatDateRange | StartsWith
+        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
         | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
         | FirstGraphemes | Fragment => false,
     }
@@ -430,9 +430,8 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
 pub const fn stdlib_returns_option(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
-        First | At | ParseNumber | CalendarDiff | CalendarAdd | UtcOffsetAt | ElementFromPoint => {
-            true
-        }
+        First | At | ParseNumber | CalendarDiff | CalendarAdd | UtcOffsetAt | ElementFromPoint
+        | ScrollMetrics => true,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame
@@ -720,6 +719,7 @@ mod tests {
             Stdlib::Measure,
             Stdlib::SharedFiles,
             Stdlib::QuerySelectorAll,
+            Stdlib::ScrollMetrics,
         ] {
             let mut body = Asm::new();
             let end = body.label();

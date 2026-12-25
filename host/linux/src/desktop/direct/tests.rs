@@ -270,6 +270,9 @@ fn seeded_dialog_retains_native_presentation() {
     for prefix in ["", routes] {
         let plan = |body: &str| contract::compile(&format!("{prefix}{page}{body}")).unwrap();
         assert!(supports(&plan("")));
+        assert!(supports(&plan(
+            "      scroll document height=90:\n        text \"Long\"\n"
+        )));
         assert!(!supports(&plan(dialog)));
     }
 }

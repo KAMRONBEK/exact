@@ -60,6 +60,10 @@ struct MacPlacementAnswer {
   weak var view: SceneScrollView?
   let node: UInt32
   let reply: AppliedPlacement.Answer
+  /// The movement of the current epoch ended.
+  let rests: Bool
+  /// The reader's last step before this placement, unless a report carried it.
+  var step: (offset: Double, maximum: Double)?
 }
 
 struct MacScrollReport {
@@ -69,6 +73,8 @@ struct MacScrollReport {
   let target: ExactSceneTarget
   let offset: Double, maximum: Double
   let across: Bool, interactive: Bool
+  /// The reader moved the list since the last report.
+  let moved: Bool
   var completed: Bool
 }
 
@@ -173,6 +179,14 @@ extension SessionView {
     refreshPointerTarget()
   }
 
+  /// Whether the reader moved the list since its last report.
+  func owesMovement(_ scroll: SceneScrollView) -> Bool {
+    let held = scrollReports.pending[scroll.nodeId]
+    return scroll.movementNoticed
+      || (scroll.isLiveScrolling && scrollReports.due[scroll.nodeId] == .quiet)
+      || (held?.moved == true && held?.target.generation == scroll.nodeGeneration)
+  }
+
   /// Send placement answers in order with the offset a report of each list carries,
   /// so core recognises its echo (LLP 1172.002.001 D2). A full worker queue keeps the rest.
   func flushMacListPlacements() -> Bool {
@@ -182,14 +196,26 @@ extension SessionView {
     var consumed = 0
     for pending in scrollReports.answers {
       let answer = pending.reply
+      // Core reads the last step before the end of its movement.
+      if pending.rests, scrollReports.pending[pending.node]?.moved == true { break }
       if let view = pending.view, views[pending.node] === view, view.nodeId == pending.node,
         snapshot.node(pending.node)?.generation == answer.generation
       {
         var target = ExactSceneTarget(
           revision: h.revision, node: pending.node, generation: answer.generation)
-        let placed = appListPlaced(
-          session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
-          answer.applied, view.mainAxis().offset, answer.cancelled)
+        var placed = true
+        if let step = pending.step {
+          setAppScrollInteractive(session, true)
+          placed = postAppScrolled(
+            session, h.session, h.generation, &target, step.offset, step.maximum, false)
+          setAppScrollInteractive(session, false)
+          if placed { scrollReports.answers[consumed].step = nil }
+        }
+        placed =
+          placed
+          && appListPlaced(
+            session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
+            answer.applied, view.mainAxis().offset, answer.cancelled)
         // A direct session records its refusal for the next take.
         guard placed || !macCoreOffMain else { break }
         sent = sent || placed

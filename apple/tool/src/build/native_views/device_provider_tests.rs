@@ -410,6 +410,12 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn speech_stop_waits_for_the_last_words() {
+    run_installed("speech", include_str!("../../../tests/SpeechTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn midi_notes_keep_the_time_of_their_virtual_source() {
     run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
 }
@@ -419,12 +425,13 @@ fn run_installed(module: &str, fixture: &str) {
     let source = local::install::files(module)
         .unwrap()
         .into_iter()
-        .find(|(name, _)| name == "ios/Provider.swift")
+        .find(|(name, _)| name.ends_with("/Provider.swift"))
         .unwrap()
         .1;
     let provider = source
         .replace("import ExactAppModules", "")
-        .replace("import ExactModules", "");
+        .replace("import ExactModules", "")
+        .replace(".seconds(5)", "context.limit");
     run_provider(fixture, &provider);
 }
 
@@ -436,6 +443,8 @@ fn run_provider(fixture: &str, provider: &str) {
     let mut compile = std::process::Command::new("xcrun");
     compile
         .args(["swiftc", "-swift-version", "6", "-parse-as-library"])
+        // Apple's frameworks call back on queues of their own. Trap as an installed app does.
+        .arg("-enable-actor-data-race-checks")
         .arg(main)
         .arg("-o")
         .arg(&program);

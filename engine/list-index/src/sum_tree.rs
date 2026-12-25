@@ -1,7 +1,10 @@
+/// The packed epoch of a height kept after its row was invalidated.
+const RETAINED: u32 = 1;
+
 #[derive(Clone, Debug)]
 struct SumTree {
     sums: Entries<f64>,
-    // Epochs relative to epoch_base. Zero means stale and u32::MAX marks unused leaves.
+    // Epochs relative to epoch_base. Zero marks an estimate and u32::MAX an unused leaf.
     measured: Entries<u32>,
     epoch_base: u64,
     base: usize,
@@ -61,8 +64,10 @@ impl SumTree {
             journal.undo.push(Undo::Tree(Box::new(self.clone())));
         }
         self.epoch_base = base;
-        self.measured.fill(u32::MAX);
-        self.measured[self.base + self.head..self.base + self.head + self.len].fill(0);
+        let leaves = self.base + self.head..self.base + self.head + self.len;
+        for epoch in &mut self.measured[leaves] {
+            *epoch = (*epoch).min(RETAINED);
+        }
         for node in (1..self.base).rev() {
             self.measured[node] = self.measured[node * 2].min(self.measured[node * 2 + 1]);
         }

@@ -146,7 +146,7 @@ fn call(
     services.call(&source, &[args], Answer::to(key, mail.clone()));
     move || {
         ready.recv_timeout(LIMIT).unwrap();
-        let [Mail::Called(k, result)]: [Mail; 1] = mail.take().try_into().ok().unwrap() else {
+        let [Mail::Called(k, result)]: [Mail; 1] = mail.take(true).try_into().ok().unwrap() else {
             panic!("expected a module reply")
         };
         assert_eq!(key, k);

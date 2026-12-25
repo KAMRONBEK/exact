@@ -293,6 +293,8 @@ component App:
 
 Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
+On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu.
+
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 
 A styled field with `maxlength` refuses an edit, `format` or `setRangeText` command that leaves the source above the limit, counted in UTF-16 code units, unless the result is shorter. A draft saved above the limit therefore accepts only edits or commands that shorten it, while undo and redo can still restore a saved state above the limit. In a native Markdown textarea, a `format` or `setRangeText` command whose result exceeds `maxlength` leaves the field unchanged, even when the result is shorter than the current draft. A refused `format` or `setRangeText` command does not move focus in either field.

@@ -477,6 +477,10 @@ fn compile_direct_alert_app(
         "-D".into(),
         "DIRECT_APP_MAIN".into(),
         dialogs_swift.display().to_string(),
+        root()
+            .join("apple/swift/AlertUpdate.swift")
+            .display()
+            .to_string(),
         harness_swift.display().to_string(),
         "-o".into(),
         executable.display().to_string(),
@@ -553,6 +557,8 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
                 args.push((*flag).into());
             }
             args.push(dialogs_path.display().to_string());
+            let update = root().join("apple/swift/AlertUpdate.swift");
+            args.push(update.display().to_string());
             args.push(harness.display().to_string());
             run_swift(&args, dir.path())?;
         }

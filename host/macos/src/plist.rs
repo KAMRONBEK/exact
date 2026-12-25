@@ -8,7 +8,7 @@ use std::fmt::Write;
 /// The app's icon under `Resources`.
 pub(crate) const ICON: &str = "ExactAppIcon.icns";
 
-fn string_entry(xml: &mut String, key: &str, value: &str) {
+pub(crate) fn string_entry(xml: &mut String, key: &str, value: &str) {
     let key = xml_escape(key);
     let value = xml_escape(value);
     writeln!(xml, "  <key>{key}</key>\n  <string>{value}</string>").unwrap();
@@ -138,6 +138,9 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
   </array>
 "#,
         );
+    }
+    if let Some(document) = &config.document {
+        document.declare(&mut xml);
     }
     if !config.url_schemes.is_empty() {
         xml.push_str("  <key>CFBundleURLTypes</key>\n  <array>\n    <dict>\n      <key>CFBundleURLName</key>\n      <string>");

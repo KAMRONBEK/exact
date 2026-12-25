@@ -178,6 +178,10 @@ pub(crate) fn sample(plan: &Plan) -> String {
             "epochAtZero" => "wallBase()",
             "utcOffset" => "-new Date().getTimezoneOffset()",
             "locale" => "navigator.language",
+            // Intl canonicalizes aliases. Tests observe the supplied spelling.
+            "timeZone" if plan.facts.test_hooks => {
+                "globalThis.exactClock?.timeZone??format.timeZone"
+            }
             "timeZone" => "format.timeZone",
             "formatLocale" => "format.locale",
             "resolvedLocale" => locale,

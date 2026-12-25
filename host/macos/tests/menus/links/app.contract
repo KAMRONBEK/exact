@@ -21,6 +21,7 @@ component Links:
     main navigationKey=`${top(nav).id}` navigate=follow viewport-fit=(page.name == "cover" && moves == 0 ? "cover" : "auto") width=360 height=280 -exact-menu-remove="minimize back" -exact-menu-keys="close-window=none":
       text `Name ${page.name}.`
       if top(nav).name == "home":
+        link "Guide" href="https://example.org/guide" width=160 height=24 testId="guide"
         link href="/preferences" aria-keyshortcuts="Meta+," width=160 height=40 testId="preferences":
           text "Configure"
         link href="/preferences" target="_blank" width=160 height=40 testId="fresh":
@@ -33,11 +34,15 @@ component Links:
           text "Edit privacy"
         button -exact-menu="dock" aria-label="Pin" press=pin:
           text (pinned ? "Pinned" : "Unpinned")
+        button "About" commandfor="about" command="show-modal" testId="about"
+        dialog id="about" aria-label="About" width=300 height=160:
+          link "Website" href="https://example.org/" width=160 height=24 testId="website"
+          button "Done" commandfor="about" command="close" testId="close"
       else:
         column navigationKey=`${top(nav).id}` width=360 height=150:
           header display="flex":
             text (top(nav).name == "privacy" ? "Privacy" : "General") role="heading" aria-level=1
-            if page.name == "cover" && moves == 0:
+            if page.name == "cover" && moves != 1:
               button "Done" testId="done" press=move
             if page.name == "compose":
               button "Share" aria-label="Share" -exact-menu="file" aria-keyshortcuts="Meta+Shift+S" disabled=(shares > 0) press=share
@@ -46,5 +51,7 @@ component Links:
           if page.name == "compose":
             button "Later" -exact-menu="file" aria-keyshortcuts="Meta+ArrowRight Meta+Shift+ArrowRight Meta+ArrowDown Meta+Shift+ArrowDown" press=move
             text `Moved ${moves}`
+          if page.name == "cover":
+            button "Next" testId="next" press=move
           text "Preferences panel"
           text `Shared ${shares}`

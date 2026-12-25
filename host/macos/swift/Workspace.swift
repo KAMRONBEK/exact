@@ -86,7 +86,9 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
         if let name = host.testIds[id], names.contains(name) { bindings[name] = id }
       }
     }
-    if let indicator = options.unsavedIndicator, let window = host.window {
+    if let indicator = options.unsavedIndicator, let window = host.window,
+      window.windowController == nil
+    {
       let dirty = resolve(indicator, in: host).flatMap { snapshot.node($0) } != nil
       if window.isDocumentEdited != dirty { window.isDocumentEdited = dirty }
     }

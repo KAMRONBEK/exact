@@ -1184,11 +1184,20 @@ impl crate::CoreSession {
     }
 
     /// Compare frames across all edits since the last publication. A new
-    /// node has no original frame, even if it was edited again in that time.
-    pub fn pending_height_change(&self, id: SlotId) -> bool {
+    /// wrapper can have a measurement retained under its application key.
+    pub fn pending_height_change(
+        &self,
+        id: SlotId,
+        retained: impl FnOnce() -> Option<f64>,
+    ) -> bool {
         let edits = &self.scene.pending.edits;
         edits.at(id.slot, |h| {
             let record = edits.read_row(h);
+            if let StoredEdit::Created(new) = &record.edit {
+                let row = new.get();
+                return row.id == id
+                    && retained().is_some_and(|old| old != f64::from(row.frame()[3]));
+            }
             let old = record.original.borrow();
             let (Some(old), StoredEdit::Updated(new)) = (&*old, &record.edit) else {
                 return false;

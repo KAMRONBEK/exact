@@ -8,7 +8,8 @@ use super::*;
 /// first, so the world does not hear it while the button shows; the key
 /// with other modifiers still reaches the world. With a stale or missing
 /// `.shells/keys.json`, a warning saying so. In an app with a Windows host,
-/// the chords that never reach it there (LLP 1115.004 D9.6). Empty for an
+/// the chords that never reach it there (LLP 1115.004 D9.6). For the web, a
+/// shortcut that waits for `web_shortcuts`. Empty for an
 /// app that declares no shortcut.
 pub fn shortcut_findings(path: &Path) -> Result<Vec<CompileError>, Vec<CompileError>> {
     let src = read_source(path).map_err(|e| vec![e])?;
@@ -44,6 +45,18 @@ pub(super) fn shortcut_warnings_with_manifest(
             .collect(),
         false => Vec::new(),
     };
+    // A script in the page's head may read the keys.
+    let own = |m: &Manifest| {
+        m.json.get("web_shortcuts").is_some() || m.json.pointer("/host/web/head").is_some()
+    };
+    if host == Some("web") && !manifest.is_some_and(own) {
+        out.extend(
+            contract_analyze::check_web_shortcuts(file).map(|e| CompileError {
+                pass: "warning",
+                ..e.into()
+            }),
+        );
+    }
     out.extend(game_shortcut_warnings(file, app_root, host));
     out
 }

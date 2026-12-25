@@ -713,6 +713,37 @@ fn android_open_url_and_share_need_the_command_drain() {
 }
 
 #[test]
+fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
+    let missing = |host, line: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let mut links = DYNAMIC;
+        links.property_mask |= HOST_COMMANDS;
+        links.admit_on(host, &plan, |_, _| {}).unwrap().missing
+    };
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Gtk,
+        AdmissionHost::Portable,
+    ] {
+        let page = missing(host, "scrollBy(0, 200)");
+        assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
+        let read = missing(host, "read = scrollMetrics(\"feed\") == none");
+        assert!(
+            read.keys().any(|key| key.contains("scrollMetrics")),
+            "{read:?}"
+        );
+        let boxed = missing(host, "scrollBy(\"feed\", 0, 200)");
+        let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+        assert_eq!(boxed.contains_key("command.scrollBy"), !apple, "{boxed:?}");
+    }
+}
+
+#[test]
 fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     let plan = contract::compile(
         "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",

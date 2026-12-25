@@ -399,6 +399,14 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         .unwrap();
     let ground_helper = style_src[ground_start..].split_once("\n}").unwrap().0;
     let inspector = fs::read_to_string(swift_dir.join("../panes/Inspector.swift")).unwrap();
+    let join_fallback =
+        "private func joinLayout(_: some UIView, _ change: () -> Void) { change() }";
+    assert_eq!(
+        inspector.matches(join_fallback).count(),
+        1,
+        "Inspector.swift joinLayout fallback must appear once"
+    );
+    let inspector = inspector.replacen(join_fallback, "", 1);
     let paint = fs::read_to_string(swift_dir.join("../panes/InspectorPaint.swift")).unwrap();
     let inspector = format!("@MainActor\n{lookup}\n}}\n{ground_helper}\n}}\n{inspector}\n{paint}");
     fs::write(
@@ -446,8 +454,8 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     )?;
     let sidebar_seed = collapse_seed(
         "sidebar-seed",
-        "sidebar = primary\n      detachStack(primary)",
-        "detachStack(primary)\n      sidebar = primary",
+        "sidebar = primary\n        detachStack(primary)",
+        "detachStack(primary)\n        sidebar = primary",
     )?;
     let teardown_seed = collapse_seed(
         "teardown-seed",
@@ -538,15 +546,9 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         ],
     )?;
 
-    // UIKit can deliver the same resize through layout, margins or safe area changes.
-    // Remove all three notifications so a second callback cannot mask the missing report.
-    let layout_hook = "sceneContentDidLayoutHook(host, self, layout: true)";
-    let inset_hook = "sceneContentDidLayoutHook(host, self)";
+    let layout_hook = "sceneContentDidLayoutHook(host, self)";
     assert_eq!(scene_content_src.matches(layout_hook).count(), 1);
-    assert_eq!(scene_content_src.matches(inset_hook).count(), 2);
-    let layout_seed_src = scene_content_src
-        .replace(layout_hook, "()")
-        .replace(inset_hook, "()");
+    let layout_seed_src = scene_content_src.replace(layout_hook, "()");
     let layout_seed_path = tmp.path().join("SceneContentSeed.swift");
     fs::write(&layout_seed_path, &layout_seed_src).unwrap();
     let layout_seed = build_probe_app(
@@ -741,10 +743,7 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     )?;
     let bars_motion_seed = bar_seed(
         "bars-motion-seed",
-        &[
-            "nav.transitionCoordinator != nil",
-            "!keys.isEmpty && !modals.resizingSheet",
-        ],
+        &["!ignoringPushes || nav.transitionCoordinator != nil"],
     )?;
     let bars_push_seed = bar_seed(
         "bars-push-seed",
@@ -1041,7 +1040,10 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
             (&bars_view_seed, spinner),
             (&bars_repeat_seed, spinner),
             (&bars_push_seed, "push held the next scene for the bar"),
-            (&bars_motion_seed, "a moving bar released the next scene"),
+            (
+                &bars_motion_seed,
+                "the visible bar still has the previous frame",
+            ),
         ] {
             let failures = run_probe(&mut device, seed_app, &["--only=bar_refresh"])?;
             assert!(

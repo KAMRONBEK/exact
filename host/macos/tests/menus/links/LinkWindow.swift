@@ -1,3 +1,15 @@
+private final class MiddleClick: NSEvent {
+  weak var receiver: NSWindow?
+  var point = NSPoint.zero
+  var down = true
+  override var buttonNumber: Int { 2 }
+  override var clickCount: Int { 1 }
+  override var window: NSWindow? { receiver }
+  override var windowNumber: Int { receiver?.windowNumber ?? 0 }
+  override var locationInWindow: NSPoint { point }
+  override var type: NSEvent.EventType { down ? .otherMouseDown : .otherMouseUp }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -25,6 +37,146 @@ extension ExactMacAppDelegate {
       hit.mouseUp(with: mouse(.leftMouseUp))
     }
     window.becomeKey()
+    func checkExternalLink() {
+      window.layoutIfNeeded()
+      let guide = host.views[host.testIds.first { $0.value == "guide" }!.key] as! MacLinkControl
+      let center = guide.convert(NSPoint(x: guide.bounds.midX, y: guide.bounds.midY), to: nil)
+      precondition(guide.acceptsPointerPress(at: center))
+      var opened: [String] = []
+      host.externalLinks.open = {
+        opened.append($0.absoluteString)
+        return true
+      }
+      let middle = MiddleClick()
+      middle.receiver = window
+      middle.point = center
+      let press = guide.onPress
+      guide.onPress = { _ in fatalError("an auxiliary click triggered a primary press") }
+      window.sendEvent(middle)
+      precondition(opened.isEmpty)
+      middle.down = false
+      window.sendEvent(middle)
+      precondition(opened == ["https://example.org/guide"], "middle click did not open the guide")
+      middle.down = true
+      guide.otherMouseDown(with: middle)
+      middle.point = NSPoint(x: -100, y: -100)
+      middle.down = false
+      guide.otherMouseUp(with: middle)
+      precondition(opened.count == 1)
+
+      let menu = guide.linkMenu()!
+      precondition(menu.items.map(\.title) == ["Copy Link"])
+      let board = NSPasteboard.withUniqueName()
+      defer { board.releaseGlobally() }
+      guide.copyLink(menu.items[0], to: board)
+      precondition(board.string(forType: .string) == opened[0])
+      let email = URL(string: "mailto:hello%2Bnotes@example.org?subject=Hello")!
+      let address = MacLinkControl.copyAction(email)
+      precondition(MacLinkControl.copyAction(URL(string: "https:missing-host")!) == nil)
+      precondition(address?.title == "Copy Email Address")
+      precondition(address?.text == "hello+notes@example.org")
+      precondition(MacLinkControl.copyAction(URL(string: "mailto:?subject=Hello")!) == nil)
+
+      func left(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: center, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+          pressure: 1)!
+      }
+      guide.mouseDown(with: left(.leftMouseDown))
+      precondition(guide.takeLinkDrag(at: NSPoint(x: center.x + 2, y: center.y)) == nil)
+      let drag = guide.takeLinkDrag(at: NSPoint(x: center.x + 3, y: center.y))!
+      let item = drag.item as! NSPasteboardItem
+      precondition(
+        item.string(forType: .URL) == opened[0] && item.string(forType: .string) == opened[0])
+      guide.mouseUp(with: left(.leftMouseUp))
+      precondition(opened.count == 1)
+      precondition(guide.takeLinkDrag(at: NSPoint(x: center.x + 6, y: center.y)) == nil)
+      let pan = NSPanGestureRecognizer()
+      guide.addGestureRecognizer(pan)
+      guide.mouseDown(with: left(.leftMouseDown))
+      precondition(guide.takeLinkDrag(at: NSPoint(x: center.x + 6, y: center.y)) == nil)
+      guide.removeGestureRecognizer(pan)
+      var clicks = 0
+      guide.onPress = { _ in clicks += 1 }
+      guide.mouseUp(with: left(.leftMouseUp))
+      guide.mouseDown(with: left(.leftMouseDown))
+      precondition(guide.takeLinkDrag(at: NSPoint(x: center.x + 2, y: center.y)) == nil)
+      guide.mouseUp(with: left(.leftMouseUp))
+      precondition(clicks == 2)
+      middle.point = center
+      middle.down = true
+      guide.otherMouseDown(with: middle)
+      guide.isDisabled = true
+      middle.down = false
+      guide.otherMouseUp(with: middle)
+      precondition(opened.count == 1 && guide.linkMenu() == nil)
+      board.clearContents()
+      guide.copyLink(menu.items[0], to: board)
+      precondition(board.string(forType: .string) == nil)
+      guide.isDisabled = false
+      guide.onPress = press
+      host.externalLinks.open = { _ in fatalError("unexpected external destination") }
+    }
+    // AppKit sends mouse events only to a window that is on the screen list.
+    window.orderFrontRegardless()
+    checkExternalLink()
+    func checkLinkMenus() {
+      func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+      func until(_ step: String, _ done: () -> Bool) {
+        let end = Date().addingTimeInterval(20)
+        while !done() {
+          guard Date() < end else { fatalError("no \(step)") }
+          RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+      }
+      var menus: [[String]] = []
+      let token = NotificationCenter.default.addObserver(
+        forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+      ) { note in
+        MainActor.assumeIsolated {
+          let menu = note.object as! NSMenu
+          menus.append(menu.items.map(\.title))
+          CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString)
+          {
+            menu.cancelTracking()
+          }
+        }
+      }
+      defer { NotificationCenter.default.removeObserver(token) }
+      func click(_ name: String) {
+        let link = host.views[id(name)!]!
+        let input = link.window!
+        for (type, flags) in [
+          (NSEvent.EventType.rightMouseDown, NSEvent.ModifierFlags()), (.leftMouseDown, .control),
+        ] {
+          menus.removeAll()
+          input.sendEvent(
+            NSEvent.mouseEvent(
+              with: type, location: link.convert(NSPoint(x: 10, y: 10), to: nil),
+              modifierFlags: flags, timestamp: 0, windowNumber: input.windowNumber, context: nil,
+              eventNumber: 1, clickCount: 1, pressure: 1)!)
+          guard menus == [["Copy Link"]] else {
+            fatalError("\(name) \(type == .leftMouseDown ? "Control" : "right") click: \(menus)")
+          }
+        }
+      }
+      click("guide")
+      // A background run draws a dialog inside the page. Use a real sheet.
+      let dialogs = MacDialogHost(background: false)
+      dialogs.host = host
+      host.dialogHostStorage = dialogs
+      precondition(host.performAccessiblePress(id("about")!))
+      until("sheet") {
+        guard let link = id("website"), let input = host.views[link]?.window else { return false }
+        return input.sheetParent === window && macInputWindow(host) === input
+      }
+      click("website")
+      precondition(host.performAccessiblePress(id("close")!))
+      until("end of the sheet") { macInputWindow(host) === window && window.attachedSheet == nil }
+    }
+    checkLinkMenus()
+    window.orderOut(nil)
     let windows = NSApp.windowsMenu!
     let close = windows.items.first { $0.action == #selector(NSWindow.performClose(_:)) }!
     func checkStandardItems() {
@@ -184,27 +336,31 @@ extension ExactMacAppDelegate {
     }
     compose = reopen("compose", compose)
     precondition(compose.toolbar != nil)
-    // This window hangs over the side of the screen and rests on the Dock until the toolbar attaches.
+    // A window that hangs over the side of the screen comes back there.
     let low = NSRect(origin: NSPoint(x: visible.maxX - 600, y: visible.minY), size: size)
     compose.close()
     UserDefaults.standard.set(NSStringFromRect(low), forKey: "exact:window:compose")
     click("compose")
     id += 1
     compose = registry.findWindow(sessionId: id, targetId: nil)!
-    guard compose.frame.height > low.height, compose.frame.minY >= visible.minY
-    else { fatalError("the toolbar left Compose at \(compose.frame)") }
+    guard compose.frame == low else { fatalError("Compose reopened at \(compose.frame)") }
     checkMinimum(compose)
     click("cover")
     id += 1
     let cover = reopen("cover", registry.findWindow(sessionId: id, targetId: nil)!)
     guard cover.styleMask.contains(.fullSizeContentView), cover.toolbar != nil
     else { fatalError("the page did not cover its toolbar") }
-    // The window rests on the Dock, and it grows when its page uncovers the title bar.
+    // An open window keeps its frame while its page changes the title bar and the toolbar.
     let page = cover.sessionView!
-    guard page.performAccessiblePress(page.testIds.first { $0.value == "done" }!.key),
-      !cover.styleMask.contains(.fullSizeContentView), cover.frame.height > size.height,
-      visible.contains(cover.frame)
-    else { fatalError("the plain title bar left the page at \(cover.frame)") }
+    func next(toolbar: Bool) {
+      let before = cover.frame
+      guard page.performAccessiblePress(page.testIds.first { $0.value == "next" }!.key),
+        !cover.styleMask.contains(.fullSizeContentView), (cover.toolbar != nil) == toolbar,
+        cover.frame == before
+      else { fatalError("toolbar \(toolbar) moved the window from \(before) to \(cover.frame)") }
+    }
+    next(toolbar: false)
+    next(toolbar: true)
     cover.close()
     click("fresh")
     let unnamed = registry.findWindow(sessionId: id + 1, targetId: nil)!
@@ -338,8 +494,7 @@ extension ExactMacAppDelegate {
     compose.setFrame(quit, display: false)
     fromMenu.setFrame(settings, display: false)
     closeAuxiliarySessions(self)
-    guard compose.frame == quit, let frame = stored("compose"), frame.width == quit.width,
-      frame.minX == quit.minX, frame.maxY == quit.maxY, stored("settings") == settings
+    guard compose.frame == quit, stored("compose") == quit, stored("settings") == settings
     else {
       fatalError("quit stored \(stored("compose") ?? .zero), \(stored("settings") ?? .zero)")
     }

@@ -10,6 +10,11 @@ struct MacWheelAxis {
 
   init(_ position: CGFloat) { (origin, target) = (position, position) }
 
+  mutating func move(by points: CGFloat) {
+    origin += points
+    target += points
+  }
+
   mutating func turn(_ points: CGFloat, limit: CGFloat, pixel: CGFloat, now: Double, late: Double) {
     let next = min(limit, max(0, min(limit, target) + points))
     guard next != target else { return }
@@ -70,6 +75,12 @@ struct MacWheelAxis {
     link?.invalidate()
     link = nil
     if view?.lineWheel === self { view?.lineWheel = nil }
+  }
+
+  /// Rows added above the reader move the content under a turn of the wheel.
+  func moveContent(by points: CGFloat) {
+    last.y += points
+    y.move(by: points)
   }
 
   func retarget(_ delta: CGPoint, at now: Double, late: Double) -> Double {

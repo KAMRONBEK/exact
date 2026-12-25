@@ -109,6 +109,7 @@ class SceneIdentifiedView: NSView {
   var acceptsWheel = false
   func padHit(_ point: NSPoint) -> NSView? { nil }
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: NSView {
   init(nodeId: UInt32, frame: NSRect = .zero) { super.init(frame: frame) }
   @available(*, unavailable)
@@ -150,6 +151,7 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
+@MainActor func installMacDocuments() {}
 @MainActor func installMacDocumentCommands() {}
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
@@ -187,6 +189,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
 
 final class ExactWindow: NSWindow {
   weak var sessionView: SessionView?
+  let restored: NSRect? = nil
 
   override func layoutIfNeeded() {
     lifecycleEvents.append("layout")
@@ -205,6 +208,7 @@ final class ExactWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  let firstFrameTime: Double? = nil
   let viewport = AppViewport()
   let pageZoom = MacPageZoom()
   func updateWindowTextScale() {}

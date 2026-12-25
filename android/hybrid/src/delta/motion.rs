@@ -63,12 +63,14 @@ pub(super) fn encode_motion(
         let layout = timed(16).filter(|_| cfg!(exact_layout_motion));
         let opacity = style(2);
         let translate = style(4);
+        let rotate = style(128);
         // Untimed observations keep the starting values for the next timed change.
         let flag = |curve, bit| if curve == u32::MAX { bit << 2 } else { bit };
         let flags = u32::from(scale.is_some())
             | (u32::from(layout.is_some()) << 1)
             | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
-            | translate.map_or(0, |t| flag(t.translate_timing.curve, 8));
+            | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
+            | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64));
         push_u32(buf, flags);
         encode_timing(buf, scale.map(|t| t.scale_timing).unwrap_or_default());
         if let Some(t) = layout {
@@ -82,6 +84,13 @@ pub(super) fn encode_motion(
                 encode_timing(buf, t.translate_timing);
             }
             push_floats(buf, [t.tx_pct, t.ty_pct]);
+        }
+        if let Some(t) = rotate {
+            if flags & 64 != 0 {
+                encode_timing(buf, t.rotate_timing);
+            }
+            // The transform section has the angle within one turn. A transition plays every turn.
+            push_floats(buf, [if t.axis_z < 0. { -t.angle } else { t.angle }]);
         }
     }
 }

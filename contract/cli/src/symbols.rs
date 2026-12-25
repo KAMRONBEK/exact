@@ -809,7 +809,9 @@ impl<'a> Resolver<'a> {
         if !self.typed {
             return Ty::Unknown;
         }
-        contract_types::infer(expr, &self.scope, &self.types.shapes).unwrap_or(Ty::Unknown)
+        self.scope
+            .probe(expr, &self.types.shapes)
+            .unwrap_or(Ty::Unknown)
     }
     fn file(&mut self, expanded_root: Option<&Component>) {
         for style in &self.file.styles {
@@ -864,7 +866,7 @@ impl<'a> Resolver<'a> {
         }
         for (ci, c) in self.file.components.iter().enumerate() {
             self.component = Some(c);
-            self.scope = match self.typed {
+            let scope = match self.typed {
                 true => self.types.component_scope(
                     if ci == 0 {
                         expanded_root.expect("component present")
@@ -875,6 +877,7 @@ impl<'a> Resolver<'a> {
                 ),
                 false => Scope::default(),
             };
+            self.scope = scope.for_probe();
             if self.typed && self.graph.editor {
                 self.member_types(c, ci == 0);
             }

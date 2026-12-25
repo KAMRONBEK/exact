@@ -137,6 +137,9 @@ pub struct Player {
     /// The one-shots this history started or dropped, by key.
     pub ledger: Ledger,
     seed: Option<Fault>,
+    /// Render effects past ±1, for a music bridge that clamps its own sum.
+    #[cfg(feature = "music")]
+    unclamped: bool,
 }
 
 impl Player {
@@ -316,7 +319,7 @@ impl Player {
     /// Hands out the next `frames` frames into `output`, left then right. Paused or
     /// refused, the output falls to silence over a millisecond, and rises again.
     pub fn render(&mut self, frames: usize) {
-        self.mix(frames);
+        self.mix_with(frames, |_, _| ());
         if self.target != 1.0 || self.remaining != 0 {
             for f in 0..frames {
                 let gain = self.gain();
@@ -326,7 +329,9 @@ impl Player {
         }
     }
 
-    fn mix(&mut self, frames: usize) {
+    /// Fills `output` before the listener's volume. `each` takes every frame's level,
+    /// and its effects at that level before they are clamped.
+    fn mix_with(&mut self, frames: usize, mut each: impl FnMut(f32, [f32; 2])) {
         self.output.resize(frames * 2, 0.0);
         self.skip.1 = SKIP;
         let s = stretch(self.rate) as usize;
@@ -342,9 +347,14 @@ impl Player {
                 // Nothing to hand out: paused, refused, or the held clock waits for a tick.
                 (self.output[f], self.output[frames + f]) = (0.0, 0.0);
                 self.add(Count::Idle, 1);
+                each(self.level, [0.0; 2]);
                 continue;
             }
-            let (l, r) = (self.fifo[self.head], self.fifo[self.head + 1]);
+            let (mut l, mut r) = (self.fifo[self.head], self.fifo[self.head + 1]);
+            each(self.level, [l * self.level, r * self.level]);
+            if cfg!(feature = "music") {
+                (l, r) = (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
+            }
             let (l, r) = (l * self.level, r * self.level);
             (self.output[f], self.output[frames + f], self.head) = (l, r, self.head + 2);
             self.digest.u64(l.to_bits() as u64);
@@ -479,7 +489,13 @@ impl Player {
     /// Renders the ticks up to `to`; heard, into the fifo, or not.
     fn tick(&mut self, to: u64, heard: bool) -> bool {
         let mixer = self.mixer.as_mut().expect("a player plays once opened");
-        if let Err(why) = mixer.render(Tick(self.next)..Tick(to), self.hz, &mut self.out) {
+        let render = Mixer::render;
+        #[cfg(feature = "music")]
+        let render = match self.unclamped {
+            true => Mixer::render_unclamped,
+            false => render,
+        };
+        if let Err(why) = render(mixer, Tick(self.next)..Tick(to), self.hz, &mut self.out) {
             return self.refuse(why) == 0;
         }
         self.add(Count::Ticks, to - self.next);

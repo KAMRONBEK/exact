@@ -1,0 +1,23 @@
+use open, edit from "local/lesson"
+
+component App:
+  state body = ""
+  mutation opened as shape string then show
+  mutation edited as shape string
+  task start mount:
+    after(1, load)
+  action load:
+    send opened = open()
+  action show:
+    match opened:
+      some(text):
+        body = text
+      none:
+        body = ""
+  action type(text: string):
+    body = text
+    send edited = edit(text=text)
+  view:
+    column:
+      textarea value=body input=type aria-label="Text" width="20rem" height="8rem"
+      button "Open" -exact-menu="file" testId="open" press=load

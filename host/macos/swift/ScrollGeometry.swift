@@ -63,7 +63,10 @@
           sample.frame = rect(port.bounds, axes: fields >> 3)
         }
         if fields & 4 != 0 {
-          sample.content = rect(port.documentView?.frame ?? .zero, axes: fields >> 5)
+          var content = port.documentView?.frame ?? .zero
+          // During a gesture this is how far a placement has moved the document.
+          if port.isLiveScrolling { content.origin.y = 0 }
+          sample.content = rect(content, axes: fields >> 5)
         }
       }
       let reading = mounted ? Reading(sample) : nil

@@ -748,6 +748,7 @@ fn lint_components(
                                 && !native::leftover(tag, a)
                                 && !native::declared(cx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())
+                                && !crate::var_tokens::reads_property(&a.value)
                         }) {
                             if a.name == crate::media::VIDEO_POLICY {
                                 errors.extend(crate::media::check_video_policy(tag, a).err());

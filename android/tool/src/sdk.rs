@@ -275,30 +275,10 @@ fn rust_channel(workspace: &Path, needs_rust_src: bool) -> Result<String> {
         ));
     }
     if needs_rust_src {
-        check_rust_src(&toolchain.join("lib/rustlib/src/rust/library"), channel)?;
+        let library = toolchain.join("lib/rustlib/src/rust/library");
+        exact_toolchain_api::rust_src::check(&library, channel)?;
     }
     Ok(channel.to_owned())
-}
-
-pub(super) fn check_rust_src(library: &Path, channel: &str) -> Result<()> {
-    check_rust_src_with(library, channel, |file| fs::File::open(file))
-}
-
-pub(super) fn check_rust_src_with(
-    library: &Path,
-    channel: &str,
-    mut open: impl FnMut(&Path) -> std::io::Result<fs::File>,
-) -> Result<()> {
-    let mut readable = |name| {
-        let file = library.join(name);
-        file.is_file() && open(&file).is_ok()
-    };
-    if !readable("Cargo.lock") || !readable("std/Cargo.toml") {
-        return Err(format!(
-            "rust-src is missing for {channel}; run rustup component add rust-src --toolchain {channel}"
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn java_home() -> Result<PathBuf> {

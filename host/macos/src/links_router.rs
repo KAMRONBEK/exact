@@ -114,8 +114,11 @@ extension SessionView {
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift")
     ] else "@inline(__always) func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot: Snapshot?) {}\n");
+    swift_sources!(swift; selected.external_links && hrefs => [include_str!("../swift/ExternalLinks.swift")]
+        else "typealias MacLinkControl = SceneControlView\n\
+              @inline(__always) func showAppLinkMenu(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n");
     swift_sources!(swift; selected.spring_links && hrefs => [include_str!("../swift/SpringLinks.swift")]
-        else "typealias AppSceneControl = SceneControlView\n\
+        else "typealias AppSceneControl = MacLinkControl\n\
              @inline(__always) func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}\n");
     swift_sources!(swift; hrefs || selected.open_url => [&r#"struct AppExternalLinks {
   var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }

@@ -67,13 +67,66 @@ extension MacImageLoader {
     view.configure(
       source: name, kind: 1, fit: 0, tint: nil, label: "", scale: 1, loader: loader
     ) { shown.append($0) }
+    let exported: any ExactImageSource = view
+    precondition(exported.originalImageData() == nil, "an image still loading has no bytes")
     let deadline = Date().addingTimeInterval(10)
     while shown.isEmpty && Date() < deadline {
       _ = RunLoop.main.run(mode: .default, before: deadline)
     }
     precondition(shown == [CGSize(width: 40, height: 20)] && view.currentImage != nil)
+    precondition(exported.originalImageData() == png)
+    try png.write(to: path, options: .atomic)
+    precondition(exported.originalImageData() == nil, "export read a replacement file")
     view.resetForRecycle(newId: 5, bundledSource: name)
     precondition(view.currentImage == nil, "a recycled row kept a file the app can replace")
+    precondition(exported.originalImageData() == nil)
+    // Export the original JPEG even when the view holds only a thumbnail.
+    let photo = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 128, bitsPerSample: 8,
+      samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)!
+    memset(photo.bitmapData!, 128, photo.bytesPerRow * photo.pixelsHigh)
+    let jpeg = photo.representation(using: .jpeg, properties: [:])!
+    let jpg = support.appendingPathComponent("full.jpg")
+    try jpeg.write(to: jpg)
+    func show() {
+      view.configure(
+        source: "app:/data/d/full.jpg", kind: 1, fit: 2, tint: nil, label: "", scale: 1,
+        loader: loader, onNatural: nil)
+      let finish = Date().addingTimeInterval(10)
+      while view.currentImage == nil && Date() < finish {
+        _ = RunLoop.main.run(mode: .default, before: finish)
+      }
+      precondition(view.currentImage?.width == 64 && exported.originalImageData() == jpeg)
+    }
+    show()
+    var checks = 0
+    _ = try loader.appFiles.imageBytes("app:/data/d/full.jpg") { _, _ in checks += 1 }
+    precondition(checks == 2, "a file can change while it is read")
+    view.configure(
+      source: name, kind: 1, fit: 2, tint: nil, label: "", scale: 1, loader: loader, onNatural: nil)
+    precondition(exported.originalImageData() == nil, "export read the picture before this one")
+    show()
+    view.configure(
+      source: "sf/star", kind: 2, fit: 2, tint: nil, label: "", scale: 1, loader: loader,
+      onNatural: nil)
+    precondition(view.currentImage != nil)
+    precondition(exported.originalImageData() == nil, "a symbol exported the last file")
+    let aside = support.appendingPathComponent("aside.jpg")
+    show()
+    try manager.moveItem(at: jpg, to: aside)
+    precondition(exported.originalImageData() == nil, "export read a moved file")
+    try manager.createSymbolicLink(at: jpg, withDestinationURL: aside)
+    precondition(exported.originalImageData() == nil, "export read through a link")
+    try manager.removeItem(at: jpg)
+    try manager.moveItem(at: aside, to: jpg)
+    view.resetForRecycle(newId: 6, bundledSource: name)
+    show()
+    let edit = try FileHandle(forWritingTo: jpg)
+    try edit.write(contentsOf: Data([0]))
+    try edit.close()
+    precondition(exported.originalImageData() == nil, "export read an in-place edit")
+
     let wide = CGContext(
       data: nil, width: 30, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpaceCreateDeviceRGB(),

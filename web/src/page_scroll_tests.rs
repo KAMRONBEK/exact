@@ -262,6 +262,12 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     }
     let error = publish(&page(full, "", "document", "", ""), true).unwrap_err();
     assert!(error.contains("the page that embeds this app"), "{error}");
+    let go = "        button \"Go\" press=hear\n";
+    let by = page(full, "", "id=\"feed\"", go, "").replace("n = n + 1", "scrollBy(0, 200)");
+    let error = publish(&by, true).unwrap_err();
+    assert!(error.contains("name a scroller of the app"), "{error}");
+    let own = by.replace("(0, 200)", "(\"feed\", 0, 200)");
+    publish(&own, true).unwrap_or_else(|e| panic!("{own}: {e}"));
 }
 
 #[test]

@@ -176,7 +176,7 @@ function accountFence(error=''){
   mutations.forEach((m,i)=>{
     const cancelled=/*observers{*/mutationPending(m)/*}else{*/m.waiting?.length||m.active.length/*}observers*/||m.failure?.[0]==='login-changed';
     const failure=cancelled?['login-changed','login changed','']:null;
-    m.value=accountUnsent[i];/*handlers{*/
+    m.value=accountUnsent[/*instances{*/m.base??/*}else{*//*}instances*/i];/*handlers{*/
     if(m.completed)m.completed=[];/*}else{*//*}handlers*/
     Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });

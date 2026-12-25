@@ -625,21 +625,28 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
     publish(&format!("column overflow=\"hidden\" {blur}")).unwrap();
 }
 
+/// A static page holds the state rules of its own controls. Controls whose rules are the same
+/// share them, and the declarations of one state share a block.
 #[test]
 fn static_documents_carry_only_their_rendered_control_paint() {
     let source = include_str!("../tests/routes/static-control-paint.contract");
     let (_temp, mut request) = regressions_tests::fixture(source);
     request.development = false;
     let site = prepare(&request).unwrap();
-    let count = |s: &[u8]| s.windows(7).filter(|w| *w == b":hover{").count();
-    let files = &site.files;
-    assert_eq!(
-        (
-            count(&files["index.html"]),
-            count(&files["links/index.html"])
-        ),
-        (0, 2)
-    );
+    let page = |path: &str| std::str::from_utf8(&site.files[path]).unwrap();
+    assert!(!page("index.html").contains(":hover{"));
+    let links = page("links/index.html");
+    let rules: Vec<_> = links
+        .split(":hover{")
+        .skip(1)
+        .map(|rest| rest.split_once('}').unwrap().0)
+        .collect();
+    assert_eq!(rules.len(), 2, "{links}");
+    let card = rules.iter().find(|css| css.contains("#eeeeee")).unwrap();
+    for side in ["top", "right", "bottom", "left"] {
+        assert!(card.contains(&format!("border-{side}-color:")), "{card}");
+    }
+    assert!(rules.iter().any(|css| css.contains("#ddeeff")), "{links}");
 }
 
 /// A script can show a control that the document does not hold yet, in another arm or on the route
@@ -656,7 +663,10 @@ fn scripted_documents_carry_the_paint_of_controls_shown_later() {
     request.development = false;
     let site = prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    assert_eq!(html.matches(":hover{").count(), 3);
+    assert_eq!(html.matches(":hover{").count(), 2, "{html}");
+    let owners = html.split_once(":is([data-exact-control=").unwrap().1;
+    let owners = owners.split_once(')').unwrap().0;
+    assert_eq!(owners.matches(",[data-exact-control=").count(), 2, "{html}");
 }
 
 #[test]

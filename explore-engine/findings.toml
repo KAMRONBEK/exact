@@ -582,7 +582,7 @@ deliver 1 0 value 1
 [[contract]]
 name = "owner-pause"
 class = "boundary-gap"
-reason = "The session root owns mutations, tasks and resources. The compiler lifts a child's requests into root rows per use. An `if` or view `match` arm gates resources and tasks on its visibility. Other regions refuse child tasks. Only a use outside every region can own mutations. Covering, inactivating, hiding or removing a view cannot by itself pause, retire or cancel that work, because the view owns none of it; a canvas's outstanding draw requests are its node's and retire with it. Root work follows its authored gates and keys. When navigation or a tab closes an authored gate, a gated task is disarmed and a gated resource releases its pending read. Assigning to a single-flight mutation clears its pending request. The door admits a still-live reply on delivery, and the turn it starts commits or is refused on its own content; it answers Cancelled for a released request's late reply. Session suspension holds replies at the root's scope. The model's owner pause needs no authored gate. The reply waits with its carrier on OwnerPaused and the door accepts its original capability after resume."
+reason = "The engine admits a live reply even when another view covers the sender. A gate can disarm a timer or release a pending read, and a keyed component frame can own a timer. Unmounting a child drops its mutation result and handlers. The session keeps accepted writes and their refreshes. The model holds a paused owner’s reply with its carrier and accepts the original capability on resume."
 fixtures = [1, 2, 3, 5]
 test = "owner_pause_holds_child_replies_only_in_the_model"
 compiler_check = "cargo test -p contract --test it a_childs_task"

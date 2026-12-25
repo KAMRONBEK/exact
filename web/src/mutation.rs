@@ -183,7 +183,7 @@ pub(crate) fn script(
         js.push_str(&crate::routes::requests::attach_launch(plan, startup));
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
-    js.push_str(&page.cold.activation());
+    js.push_str(&page.cold.replay(plan));
     let restore_controls = startup && controls.restores_at_startup();
     controls.startup_restore = restore_controls;
     let bootstrap = controls.bootstrap(startup, page.cold.actions() && page.cold.choice_reader)?;
@@ -608,6 +608,7 @@ pub(crate) fn script(
         && !shapes.selected()
         && page.drag_style.is_empty();
     page.boot.early_actions = page.cold.actions();
+    page.boot.queued = page.cold.queued;
     // Deferred activation can open a different history entry before adoption.
     let fast_adopt = cold_rows && viewport_lists && !startup;
     // The projected spans belong to the editor and have no authored child rows.
@@ -909,6 +910,7 @@ pub(crate) fn script(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
+    row_hooks.page_events = crate::page_scroll::events(plan);
     row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.contained_reach =
@@ -1253,6 +1255,7 @@ pub(crate) fn script(
             && !page.adopts
             && !isolated
             && page.cold.actions()
+            && !page.cold.queued
             && !page.deferred_href
             && !crate::projection::nodes::controlled(plan)
             && !focus

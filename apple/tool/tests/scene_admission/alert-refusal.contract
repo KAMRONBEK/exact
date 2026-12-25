@@ -1,5 +1,6 @@
 component App:
   state changed = false
+  state name = "Draft"
   derive title = changed ? "Updated fixture" : "Platform fixture"
   derive landmark = changed ? "Updated departures" : "Departures"
   derive tint = changed ? "#0022aa" : "#aa2211"
@@ -19,5 +20,8 @@ component App:
         text "Open alert"
       dialog id="confirm" role="alertdialog" aria-label="Confirm":
         text "Please confirm."
+        input bind=name aria-label="Name"
         button commandfor="confirm" command="close":
           text (changed ? "Updated action" : "Original action")
+        button press=change commandfor="confirm" command="close":
+          text "Save"

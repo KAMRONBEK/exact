@@ -103,7 +103,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                         );
                     }
                 }
-                let hint = if name.contains('-') {
+                let hint = if scope.probing {
+                    String::new()
+                } else if name.contains('-') {
                     " (a name may contain hyphens, as in CSS, so subtraction between two names needs spaces: `a - b`)".to_owned()
                 } else {
                     scope
@@ -131,12 +133,12 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
             let t = infer(obj, scope, shapes)?;
             if obj.in_optional_chain() {
-                return optional_chain::field(&t, field, *span, shapes);
+                return optional_chain::field(&t, field, *span, scope, shapes);
             }
             match &t {
                 Ty::Record(shape) => match shapes.field(shape, field) {
                     Some((_, ft)) => ft.clone(),
-                    None => return Err(shapes.unknown_field(shape, field, *span)),
+                    None => return Err(shapes.unknown_field(shape, field, *span, scope)),
                 },
                 Ty::Option(inner) => return Err(checks::option_field_error(&t, inner, field, shapes, *span)),
                 other => {

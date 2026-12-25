@@ -1253,18 +1253,20 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     // `LengthValue::Percent` (unit fraction 0..1 from `MathOp::Percent`) on dialog & popover.
     let mut dlg_box = BoxStyle::default();
     dlg_box.box_sizing = BoxSizing::ContentBox;
-    dlg_box.size[1] = LengthValue::Auto;
     dlg_box.padding[0] = LengthValue::Percent(0.25);
     dlg_box.padding[2] = LengthValue::Percent(0.25);
     dlg_box.max_size[1] = LengthValue::Percent(0.5);
-    CoreLayoutDriver::fit_top_layer(&mut dlg_box, LayoutKind::Dialog, space);
+    let solvers = SolverRegistry::new(exact_layout_block::block_factory);
+    let fit = CoreLayoutDriver::new(solvers, None);
+    fit.fit_top_layer(&mut dlg_box, LayoutKind::Dialog, space)
+        .unwrap();
     // padding_v = 0.25*300*2 = 150, limit = 400 - 150 = 250, min(0.5*400=200, 250) = 200.
     assert_eq!(dlg_box.max_size[1], LengthValue::Px(200.0));
 
     let mut pop_box = BoxStyle::default();
-    pop_box.size = [LengthValue::Auto, LengthValue::Auto];
     pop_box.max_size = [LengthValue::Percent(0.4), LengthValue::Percent(0.5)];
-    CoreLayoutDriver::fit_top_layer(&mut pop_box, LayoutKind::Popover, space);
+    fit.fit_top_layer(&mut pop_box, LayoutKind::Popover, space)
+        .unwrap();
     assert_eq!(pop_box.max_size[0], LengthValue::Px(120.0));
     assert_eq!(pop_box.max_size[1], LengthValue::Px(200.0));
 

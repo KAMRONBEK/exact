@@ -1074,7 +1074,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     let target = catalogue::target(true);
     let command = origin_product::command(
         &out.work,
-        target,
+        (target, true),
         ("rust", "shown"),
         (
             false,

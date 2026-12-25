@@ -402,19 +402,20 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
-        if let Some(span) = sites.block_handles {
+        let handles = sites.block_handles;
+        if let Some(span) = handles.filter(|_| !matches!(target, "ios" | "macos")) {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if target == "ios" {
-            errors.extend(sites.unfaced_atoms.map(|span| {
+        if matches!(target, "ios" | "macos") {
+            errors.extend(sites.undrawn_atoms.map(|span| {
                 refusal(
                     "lower-atom-field",
                     span,
-                    "`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.".into(),
+                    format!("`{target}` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source."),
                 )
             }));
         } else if let Some(span) = sites.atoms {
@@ -701,6 +702,7 @@ impl SourceMap {
             ins.op == Opcode::Command
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
+                    "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

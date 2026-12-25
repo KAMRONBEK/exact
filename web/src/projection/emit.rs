@@ -1,6 +1,7 @@
 //! Writes a node and its descendants, and the rows that a baked list window places.
 use super::{open, unsupported, Context, OpenElement, Page};
 use crate::events::Template;
+use crate::list_window::Widget;
 use crate::sanitize::escape;
 use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
 use exact_core_engine::SsrNode;
@@ -15,6 +16,7 @@ pub(super) fn emit(
     context: &mut Context<'_>,
     collect_links: bool,
     interactive: bool,
+    position: Option<(Widget, usize, usize)>,
 ) {
     let start = context.path.len();
     if context.census.development {
@@ -24,7 +26,7 @@ pub(super) fn emit(
         }
         write!(context.path, "{index}").unwrap();
     }
-    if let Err(d) = emit_checked(node, page, context, collect_links, interactive) {
+    if let Err(d) = emit_checked(node, page, context, collect_links, interactive, position) {
         let runner = context.runner;
         if let Some(site) = runner.view_site(node.id) {
             let site = site.0;
@@ -40,7 +42,15 @@ pub(super) fn emit(
             context.census.refuse_unmapped_node(site, *d);
         }
         for (index, child) in node.child_nodes().enumerate() {
-            emit(child, index, page, context, collect_links, interactive);
+            emit(
+                child,
+                index,
+                page,
+                context,
+                collect_links,
+                interactive,
+                None,
+            );
         }
     }
     context.path.truncate(start);
@@ -52,6 +62,7 @@ fn emit_checked(
     context: &mut Context<'_>,
     collect_links: bool,
     interactive: bool,
+    position: Option<(Widget, usize, usize)>,
 ) -> Result<(), Box<Diagnostic>> {
     let Some(OpenElement {
         close,
@@ -62,7 +73,7 @@ fn emit_checked(
         literal_press,
         enabled,
         window,
-    }) = open(node, page, context, collect_links, interactive)?
+    }) = open(node, page, context, collect_links, interactive, position)?
     else {
         return Ok(());
     };
@@ -76,6 +87,10 @@ fn emit_checked(
         && node.props.bool(PropId::Disabled) == Some(true);
     let mut saw_legend = false;
     let items = window.is_some_and(|w| w.section_spacing.is_none());
+    let widget = window.and_then(|w| w.widget);
+    let total = widget
+        .and_then(|_| context.runner.collection(node.id))
+        .map_or(0, |c| c.count);
     for (index, child) in node.child_nodes().enumerate() {
         if label {
             page.html
@@ -88,8 +103,23 @@ fn emit_checked(
             page.disabled_fieldset = outer || !exempt;
         }
         // A complete static list needs item roles, but no rail or script to place its rows.
-        page.html.push_if(items, "<div role=\"listitem\">");
-        emit(child, index, page, context, collect_links, interactive);
+        page.html.push_if(
+            items,
+            if widget.is_some() {
+                r#"<div role="none">"#
+            } else {
+                r#"<div role="listitem">"#
+            },
+        );
+        emit(
+            child,
+            index,
+            page,
+            context,
+            collect_links,
+            interactive,
+            widget.map(|w| (w, index + 1, total)),
+        );
         page.html.push_if(items, "</div>");
     }
     page.disabled_fieldset = outer;
@@ -147,7 +177,9 @@ fn emit_window(
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
         let position = index + 1;
-        let attrs = if window.section_spacing.is_some() {
+        let attrs = if window.widget.is_some() {
+            format!(r#"role="none" data-window-pos="{position}""#)
+        } else if window.section_spacing.is_some() {
             format!(r#"data-section-pos="{position}""#)
         } else {
             format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)
@@ -166,7 +198,15 @@ fn emit_window(
             page.html.push_str(" style=\"display:flow-root\"");
         }
         page.html.push('>');
-        emit(child, index, page, context, collect_links, interactive);
+        emit(
+            child,
+            index,
+            page,
+            context,
+            collect_links,
+            interactive,
+            window.widget.map(|w| (w, position, total)),
+        );
         page.html.push_str("</div>");
     }
     page.html.push_str("</div>");

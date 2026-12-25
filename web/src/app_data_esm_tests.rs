@@ -238,3 +238,32 @@ fn the_turn_releases_its_jobs_beside_an_account_runtime() {
         1
     );
 }
+
+#[test]
+fn a_top_level_const_can_read_the_consts_above_it() {
+    let admit = |source: &str| {
+        let allocator = oxc_allocator::Allocator::default();
+        let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
+        let semantic = oxc_semantic::SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(&parsed.program)
+            .semantic;
+        let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
+        transpile_and_admit(&semantic, GrantedCapabilities::default(), link, None).map(|m| m.0)
+    };
+    let source = "const A = 40;\nexport const B = 7500, C = A * B;\nexport const D = Object.freeze({c: C, d: `${A}`});";
+    assert!(admit(source).unwrap().contains("C = A * B"));
+    for source in [
+        "export const C = A * 2;\nconst A = 40;",
+        "import {A} from './k';\nexport const C = A * 2;",
+        "function A() {}\nexport const C = A;",
+    ] {
+        let refused = admit(source).unwrap_err();
+        assert!(
+            refused.contains("reads `A`, which is not a const declared above it"),
+            "{refused}"
+        );
+    }
+    let refused = admit("export const A = [1];\nexport const C = A;").unwrap_err();
+    assert!(refused.contains("mutable collection"), "{refused}");
+}

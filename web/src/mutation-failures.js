@@ -19,7 +19,7 @@ function runReply(m) {
   return turn(mode => {
     m.failed(error, mode);
     edits = edits.filter(([i, value]) => {
-      if (value !== null || mutations[writes[i]] !== m) return true;
+      if (value !== null || mutations[/*instances{*/i<0?~i:/*}else{*//*}instances*/writes[i]] !== m) return true;
       if (m.failure === error) m.failure = null;
       return false;
     });

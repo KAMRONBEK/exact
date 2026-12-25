@@ -305,12 +305,40 @@ impl Staging<'_> {
         )
     }
 
-    pub fn mutations(
+    pub fn mutations<const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
         mutations: &MutationEffects,
+        observing: &[(usize, alloc::rc::Weak<str>)],
+        context: &Context<Value>,
+        locals: &mut LocalWrites<Value>,
     ) -> Result<(), CoreFault> {
         for (index, pending, failure) in &mutations.flags {
+            if const { SELECT & crate::MUTATION_OWNERS != 0 } {
+                let id = self.state.data.as_ref().unwrap().declaration(*index);
+                if let Some([busy, error]) = self.plan.mutation_status(id) {
+                    let owner = self.state.mutation_context::<SELECT>(*index);
+                    let Some(owner) = owner
+                        .as_ref()
+                        .or_else(|| observing.iter().any(|(i, _)| i == index).then_some(context))
+                    else {
+                        continue;
+                    };
+                    owner.stage(
+                        locals,
+                        busy.0,
+                        Value::Bool(*pending),
+                        exact_core_eval::equivalent,
+                    )?;
+                    owner.stage(
+                        locals,
+                        error.0,
+                        Failure::option(failure.as_ref()),
+                        exact_core_eval::equivalent,
+                    )?;
+                    continue;
+                }
+            }
             for (is_failed, value) in [
                 (false, Value::Bool(*pending)),
                 (true, Failure::option(failure.as_ref())),

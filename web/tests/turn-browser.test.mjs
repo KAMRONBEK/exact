@@ -223,4 +223,5 @@ import './keyed-stack-browser.test.mjs';
 import './row-moves-browser.test.mjs';
 
 import "./turn-push-browser.test.mjs";
+import './large-presses-browser.test.mjs';
 import './turn-reply-browser.test.mjs';

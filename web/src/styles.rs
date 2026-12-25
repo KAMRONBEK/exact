@@ -322,6 +322,41 @@ pub(crate) fn state_paint(
     )
 }
 
+/// Adds a rule of one block, into the last block when that has the same selector.
+fn add_state_rule(rules: &mut String, rule: &str) {
+    let (open, body) = rule.split_at(rule.find('{').expect("a rule has a block") + 1);
+    let last = rules.rfind(open).map(|at| &rules[at + open.len()..]);
+    if last.is_some_and(|last| last.find('}').is_some_and(|at| at + 1 == last.len())) {
+        rules.pop();
+        rules.push(';');
+        rules.push_str(body);
+    } else {
+        rules.push_str(rule);
+    }
+}
+
+/// The rules of `sites`, where controls whose rules differ only in their number share one copy.
+/// An element has one number, so only the order within a control's own rules counts.
+pub(crate) fn shared_control_paint<'a>(
+    sites: impl Iterator<Item = (&'a usize, &'a String)>,
+) -> String {
+    let mut shared = std::collections::BTreeMap::<String, (&str, Vec<String>)>::new();
+    for (site, rules) in sites {
+        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let (_, owners) = shared
+            .entry(rules.replace(&owner, "&"))
+            .or_insert((rules, Vec::new()));
+        owners.push(owner);
+    }
+    let rules = shared
+        .into_values()
+        .map(|(rules, owners)| match &owners[..] {
+            [_] => rules.to_owned(),
+            _ => rules.replace(&owners[0], &format!(":is({})", owners.join(","))),
+        });
+    rules.collect()
+}
+
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
 /// plain box has lost the browser's. An author's own disabled look replaces this one, and an
 /// `opacity` written on the button is inline, so it wins.
@@ -413,7 +448,12 @@ pub(crate) fn control_paint(
             {
                 rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
             }
-            rule.push_str(&state_paint(plan, site, b.id, "", selector, &css.text));
+            if !css.text.is_empty() {
+                add_state_rule(
+                    rule,
+                    &state_paint(plan, site, b.id, "", selector, &css.text),
+                );
+            }
         }
         Ok(None)
     };

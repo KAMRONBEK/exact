@@ -23,6 +23,12 @@ paths = [
     "apple/swift/Reports.swift",
     "apple/swift/ApplierApply.swift",
     "android/hybrid",
+    "host/macos/swift/ListPlacement.swift",
+    "host/macos/swift/Scroll.swift",
+    "host/macos/swift/ScrollReports.swift",
+    "host/macos/tests/ScrollDoubles.swift",
+    "host/macos/tests/ShownRows.swift",
+    "host/macos/tests/scroll",
     "scene",
 ]
-reason = "Replay Core publications through UIKit and the Android canvas across delivery, resize, movement and lift orders. Check the separate AppKit travel rule."
+reason = "Replay Core publications through UIKit, AppKit and the Android canvas across delivery, resize, movement and lift orders."

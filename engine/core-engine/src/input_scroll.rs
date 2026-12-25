@@ -473,9 +473,14 @@ where
                 if let Some(position) = native {
                     at = position.offset;
                 }
-                // AppKit owns the clip while a gesture runs. A settled jump to
-                // the end can instead follow the final measurement, provided
+                // AppKit owns the clip while a gesture runs, so a host that cannot
+                // place its rows keeps the clip through measurement. A settled jump
+                // to the end can instead follow the final measurement, provided
                 // the landing cannot request another page.
+                #[cfg(exact_native)]
+                let places = self.view.places_lists.is_some();
+                #[cfg(not(exact_native))]
+                let places = false;
                 let target = match native_range {
                     Some((limit, completed))
                         if cfg!(exact_host_appkit)
@@ -486,7 +491,7 @@ where
                     {
                         WindowTarget::NativeEnd { completed }
                     }
-                    Some(_) if cfg!(exact_host_appkit) => WindowTarget::NativeClip,
+                    Some(_) if cfg!(exact_host_appkit) && !places => WindowTarget::NativeClip,
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,
                 };
@@ -646,7 +651,7 @@ where
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
-            let shown = if cfg!(all(exact_native, not(exact_host_appkit))) {
+            let shown = if cfg!(exact_native) {
                 (top + drawn).max(0.)
             } else {
                 top

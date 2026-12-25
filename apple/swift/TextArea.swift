@@ -143,6 +143,8 @@ class SceneTextArea: UITextView, TextInputView {
 }
 
 @inline(__always) private func textAreaEdited<T>(_: T) {}
+@inline(__always) private func placeSelection<T>(_: T) -> Bool { false }
+@inline(__always) private func editWhole<T>(_: T, _: NSRange, _: String) -> Bool { false }
 
 extension SessionView: UITextViewDelegate {
   func installTextArea(_ area: SceneTextArea) { area.delegate = self }
@@ -150,7 +152,7 @@ extension SessionView: UITextViewDelegate {
     _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
   ) -> Bool {
     guard let area = textView as? SceneTextArea else { return false }
-    return textInputPermitsEdit(area, replacing: (range, text))
+    return !editWhole(area, range, text) && textInputPermitsEdit(area, replacing: (range, text))
   }
   func textViewDidBeginEditing(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
@@ -165,7 +167,7 @@ extension SessionView: UITextViewDelegate {
     if listensToFieldEdits() { textInputDidEdit(area) }
   }
   func textViewDidChangeSelection(_ textView: UITextView) {
-    guard let area = textView as? SceneTextArea else { return }
+    guard let area = textView as? SceneTextArea, !placeSelection(area) else { return }
     textInputDidChangeSelection(area)
     textAreaSelections.observe(area)
   }

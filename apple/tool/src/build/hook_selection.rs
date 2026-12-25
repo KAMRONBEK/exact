@@ -85,7 +85,7 @@ impl SwiftHooks {
         sources.swift(menus, "swift/ButtonMenu");
         sources.swift(menus && contexts, "swift/LinkMenu");
         swift_sources! { out;
-            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
+            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) {\n  BarPop.settle(host, accepted)\n  refreshBarMenus(host)\n}\n"];
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
             menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
             menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
@@ -114,6 +114,8 @@ impl SwiftHooks {
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        // A reloadable host has no pills, so only the app's own faces link their field.
+        self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);
         self.document_head = shared || selection::native(plan, "Head");
         self.colour_scopes = shared || selection::colour_scopes(plan);
         self.hrefs = shared || selection::hrefs(plan);

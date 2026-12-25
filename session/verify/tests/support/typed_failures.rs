@@ -134,3 +134,77 @@ fn hourly_app_sources_are_validated_and_unmatched_calls_use_the_carrier() {
     assert_eq!(real["result"]["tests"][0]["injected"], json!([]), "{real}");
     println!("{real}");
 }
+
+#[test]
+fn a_coded_call_matches_a_thrown_error_in_test_and_verify() {
+    let app = Copy::of("tests/apps/call-shown", "coded-call");
+    fs::write(
+        app.0.join("app.contract"),
+        r#"component App:
+  mutation payment as shape string
+  action payNow:
+    send payment = pay()
+  view:
+    column:
+      button "Pay" press=payNow testId="pay"
+      match failure(payment):
+        some(f):
+          column:
+            text (f.code == "card_declined" ? "Use another card" : "Try again") testId="advice"
+            text f.code testId="code"
+            text f.reason testId="reason"
+            text f.message testId="message"
+        none:
+          text "Ready"
+"#,
+    )
+    .unwrap();
+    // A throw in a promise callback has no synchronous frames in the message.
+    fs::write(
+        app.0.join("app.ts"),
+        r#"export function pay(): Promise<string> {
+  return Promise.resolve().then(() => {
+    throw Object.assign(new Error("card_declined"), { code: "card_declined" })
+  })
+}
+"#,
+    )
+    .unwrap();
+    let declined = r#"  tap "pay"
+  clock data
+  expect text "advice" == "Use another card"
+  expect text "code" == "card_declined"
+  expect text "reason" == ""
+  expect text "message" == "[js:runtime] pay: Error: card_declined""#;
+    let suite = format!(
+        r#"test "thrown":
+{declined}
+test "injected":
+  fail call "pay" as error "card_declined" times 1
+{declined}
+test "retry":
+  fail call "pay" as error "offline" times 1
+  tap "pay"
+  clock data
+  expect text "advice" == "Try again"
+  expect text "code" == "offline"
+{declined}
+"#
+    );
+    fs::write(app.0.join("app.test.contract"), suite).unwrap();
+    let tested = run(&app.0, &["test"]);
+    let verified = run(&app.0, &["verify", "--depth", "0"]);
+    assert_eq!(tested["exit_code"], 0, "{tested}");
+    let rows = &tested["result"]["tests"];
+    assert_eq!(rows[0]["carrier_asks"], 1);
+    assert_eq!(rows[1]["carrier_asks"], 0);
+    assert_eq!(rows[2]["carrier_asks"], 1);
+    assert_eq!(rows[1]["injected"][0]["reply"]["Called"]["Err"]["source_code"], "card_declined");
+    assert_eq!(rows[0]["inputs"], rows[1]["inputs"]);
+    assert_eq!(rows[0]["checkpoint"], rows[1]["checkpoint"]);
+    for i in 0..3 {
+        let claim = &verified["result"]["properties"][i];
+        assert_eq!(claim["verdict"], "held", "{verified}");
+        assert_eq!(claim["evidence"]["walk"]["fixed"], rows[i]["inputs"]);
+    }
+}

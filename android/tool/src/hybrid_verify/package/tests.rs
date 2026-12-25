@@ -288,6 +288,14 @@ fn seeded_source_selects_visuals_independently() {
     ] {
         check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
     }
+    for image in [
+        "radial-gradient(#fff, #000)",
+        "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+    ] {
+        let body = format!("view background-image=\"{image}\"");
+        let refusal = check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
+        assert!(refusal.contains("one linear gradient"), "{refusal}");
+    }
 }
 
 #[test]
@@ -953,6 +961,15 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
         let flags = Features::for_plan(&plan).link_flags;
         assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
+fn a_document_head_selects_the_scene_that_admits_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, selected) in [(r#"text "Cart""#, false), (r#"head title="Cart""#, true)] {
+        let flags = Features::for_plan(&hello_plan(dir.path(), body)).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_scene_admission"), selected);
     }
 }
 

@@ -232,6 +232,8 @@ impl Server {
             "positionEncoding": if self.utf8 {"utf-8"} else {"utf-16"},
             "textDocumentSync":1,
             "completionProvider":{"triggerCharacters":[".", "=", "\""]},
+            "hoverProvider":true,
+            "signatureHelpProvider":{"triggerCharacters":["(", ",", "="]},
             "definitionProvider":true, "referencesProvider":true, "documentSymbolProvider":true,
             "renameProvider":true, "documentFormattingProvider":true, "codeActionProvider":true
         }})
@@ -271,6 +273,8 @@ impl Server {
             }
             "textDocument/formatting"
             | "textDocument/completion"
+            | "textDocument/hover"
+            | "textDocument/signatureHelp"
             | "textDocument/definition"
             | "textDocument/references"
             | "textDocument/documentSymbol"

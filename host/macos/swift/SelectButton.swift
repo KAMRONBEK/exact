@@ -1,4 +1,6 @@
 final class MacSelectButton: NSPopUpButton {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+
   private func present() -> Bool { (superview as? SceneSelectView)?.present() ?? false }
 
   override func mouseDown(with event: NSEvent) {

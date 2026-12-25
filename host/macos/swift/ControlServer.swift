@@ -171,7 +171,7 @@ final class MacControlServer {
     ]
     guard let clip = (own as? NSScrollView)?.contentView else { return node }
     node["offsetX"] = clip.bounds.minX + clip.contentInsets.left
-    node["offsetY"] = clip.bounds.minY + clip.contentInsets.top
+    node["offsetY"] = clip.bounds.minY + clip.contentInsets.top - clip.documentRect.minY
     node["contentWidth"] = clip.documentRect.width
     node["contentHeight"] = clip.documentRect.height
     node["viewportWidth"] = clip.bounds.width

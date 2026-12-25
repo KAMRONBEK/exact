@@ -11,6 +11,11 @@ private struct FieldReplacement {
   var correcting = false
 }
 
+/// `maxlength` in UTF-16 code units. Only a plan that sets it has the member.
+@MainActor func fieldLimit(_ row: ExactSceneFieldHints?) -> Int? {
+  row.flatMap { $0.max_length_plus_one > 0 ? Int($0.max_length_plus_one) - 1 : nil }
+}
+
 extension SessionView {
   func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {
     let id = UInt32(clamping: input.tag)
@@ -19,8 +24,7 @@ extension SessionView {
     if edit?.correcting == true { return proposal != nil }
     func remember(_ change: FieldReplacement?) { rememberReplacement(input, change) }
     let row: ExactSceneFieldHints? = snapshot?.row(id, .fieldhints)
-    let limit = Int(row?.max_length_plus_one ?? 0) - 1
-    guard limit >= 0 else {
+    guard let limit = fieldLimit(row) else {
       if edit != nil { remember(nil) }
       return true
     }

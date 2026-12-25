@@ -1137,8 +1137,7 @@ fn a_press_changes_opacity_and_scale() {
     )
     .unwrap();
     for css in [
-        ":active{scale:1.5!important}",
-        ":active{opacity:0.8!important}",
+        ":active{scale:1.5!important;opacity:0.8!important}",
         ":active{scale:0.5!important}",
         ":active{scale:0.9!important}",
         "]){transition:scale .12s ease-out,opacity .12s ease-out}}",

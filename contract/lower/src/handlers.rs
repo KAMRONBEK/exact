@@ -83,7 +83,7 @@ impl Lowerer<'_> {
             };
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
-                .map(|a| contract_types::infer(a, scope, &self.types.shapes).ok())
+                .map(|a| scope.probe(a, &self.types.shapes).ok())
                 .collect();
             return err(
                 "lower-handler-arity",

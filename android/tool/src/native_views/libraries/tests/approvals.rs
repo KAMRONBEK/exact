@@ -149,6 +149,27 @@ fn seeded_a_component_keeps_what_published_libraries_write() {
 }
 
 #[test]
+fn seeded_only_a_service_of_a_module_changes_the_release_class() {
+    use crate::native_views::libraries::release_source;
+    use exact_module_schema::BundleContribution::AndroidComponent;
+    let selected = |name: &str| {
+        let component = exact_module_schema::android::Component {
+            element: "service".into(),
+            name: name.into(),
+            attributes: Default::default(),
+            metadata: Default::default(),
+            filters: Vec::new(),
+        };
+        release_source("Marker", &[AndroidComponent(component)])
+    };
+    let plain = "package exact.android.app\n\ninternal class Marker\n";
+    assert_eq!(selected("sdk.Messages"), plain);
+    // Quoted, since a slug can be a word of Kotlin.
+    assert!(selected("exact.local.when.Track$Service")
+        .contains("(`exact`.`local`.`when`.`Track`.`Service`())"));
+}
+
+#[test]
 fn seeded_one_approval_admits_a_permission_that_only_the_app_can_hold() {
     // Permissions stand beside the application element that `approved` writes.
     let root = |xml: &str| format!("</application>{xml}<application>");

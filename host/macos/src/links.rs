@@ -125,7 +125,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 "#);
     }
     crate::launch::emit(&selected.launch, &mut swift);
-    let settings = selected.archive_plan.root_settings && !selected.origin;
+    let settings = selected.archive_plan.root_settings && selected.account.is_none();
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
     swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
@@ -164,11 +164,20 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.block_moves => [
+            include_str!("../../../apple/selection/BlockMove.swift"),
+            include_str!("../swift/BlockMoves.swift")
+        ]);
+        swift_sources!(swift; selected.field_atoms => [
+            include_str!("../../../apple/fonts/FieldAtoms.swift"),
+            include_str!("../swift/AtomTextArea.swift")
+        ]);
     } else {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
              @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
-             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
+             @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
         );
     }
     if !selected.field || !selected.archive_plan.composition {
@@ -413,7 +422,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 "#);
         if captured.shown && selected.native_hints {
             let key = optional(
-                selected.editor_keys && !selected.worker_engine,
+                (selected.editor_keys || selected.keyboard_navigation) && !selected.worker_engine,
                 " || kind == 6",
             );
             let accept = optional(
@@ -661,6 +670,8 @@ extension MacTextBox {
     }
   }
 "#]);
+    // AppKit titles a document's window with the name of its file.
+    swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
     swift_sources!(swift; selected.scene_admission => ["  return stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n}\n"]
         else "  return \"\"\n}\n");
     hooks! { swift, selected.test_identifiers;
@@ -995,12 +1006,15 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 "#,
         if selected.markdown_editor {
             r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
+    let markdown = row?.markdown ?? 0
     MacMarkdownEditor.configure(
-      area, font, color, enabled: (row?.markdown ?? 0) != 0, paragraphs: row?.markdown == 2)
-"#
+      area, font, color, enabled: markdown != 0, paragraphs: markdown & 3 == 2"#
         } else {
-            "    area.applyPlainStyle(font, color)\n"
+            "    area.applyPlainStyle(font, color"
         },
+        optional(selected.markdown_editor && selected.block_moves, ", moves: markdown & 4 != 0"),
+        ")\n",
+        optional(selected.field_atoms, "    area.applyAtoms(snapshot)\n"),
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)

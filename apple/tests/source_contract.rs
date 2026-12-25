@@ -367,7 +367,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 244;
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 249;
 
     fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
         let retired: Vec<String> = table["retired_seeds"]
@@ -494,6 +494,7 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "LinkOffer.swift",
         "TextMeasureTypography.swift",
         "MarkdownMenu.swift",
+        "BlockMoves.swift",
         "SessionChain.swift",
         "NativeChain.swift",
         "ViewGeometry.swift",

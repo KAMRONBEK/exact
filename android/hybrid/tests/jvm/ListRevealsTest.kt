@@ -418,6 +418,25 @@ private fun testSheetRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) 
     run(root = 7)
     run(root = 7, smooth = 1)
     requireHybridEquals(2, moves.size, "a reveal from another canvas leaves the sheet alone")
+    // A text size chosen in a sheet can turn the pages of the book under it.
+    checkNotNull(scene.nodes[1]).children = intArrayOf(7)
+    scene.nodes[7] = SceneNode(7).apply {
+        parentId = 1
+        y = 900f
+        width = 300f
+        height = 100f
+    }
+    moves.clear()
+    val both = commands(arrayOf(intArrayOf(7, 1, 0, 3, 0, 0), intArrayOf(6, 1, 2, 3, 0, 0)))
+    both.revealOn(0, sheet.id) { root ->
+        scene.revealRows(both, false, 0, {}, 0, {}, root = root) { owner, _, y, _ ->
+            moves.add(Triple(owner.id, y, false))
+            owner.scrollY = y
+        }
+    }
+    requireHybridEquals(
+        listOf(Triple(1, 900f, false), Triple(sheet.id, 600.5f, false)), moves, "the page and the sheet each move",
+    )
 }
 
 internal class ScrollFrames {

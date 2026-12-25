@@ -27,6 +27,7 @@ pub struct Web {
     output: BufReader<ChildStdout>,
     pipe_failed: bool,
     test: Option<Arc<AtomicBool>>,
+    settings: Option<exact_static_web::TestSettings>,
     dir: PathBuf,
     design: exact_static_web::Design,
     sources: Sources,
@@ -187,7 +188,7 @@ impl Web {
         })?;
         let publication = dir.join("publication");
         exact_session_host::stage::advance(&dir, "compile")?;
-        let built = design.publish(&publication);
+        let (built, settings) = design.publish_session(&publication, test.is_some());
         if built.exit_code != 0 {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(format!("Development publication: {:?}", built.findings));
@@ -231,6 +232,7 @@ impl Web {
             output,
             pipe_failed: false,
             test,
+            settings,
             dir,
             design,
             launched_sources: sources.clone(),
@@ -1363,6 +1365,9 @@ impl Drop for Web {
     }
 }
 
+#[cfg(test)]
+#[path = "../tests/support/authored.rs"]
+mod authored_tests;
 #[cfg(test)]
 #[path = "../tests/support/carrier.rs"]
 mod tests;

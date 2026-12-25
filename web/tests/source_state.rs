@@ -872,20 +872,18 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
-/// P9: a plan with no component-owned resource under a region arm has no
-/// mount entry, so its resource rows keep their arrow gates and its pages
-/// their bytes.
+/// P9: a plan whose resources are all asked at once has no second gate entry, so its rows keep
+/// their arrow gates and its pages their bytes.
 #[test]
 fn apps_without_a_mount_entry_emit_no_stand_in_reset() {
-    for app in ["hello", "notes", "shop"] {
+    for app in ["hello", "shop"] {
         let plan = contract::compile_path(&root().join(format!("apps/{app}/app.contract")))
             .unwrap_or_else(|e| panic!("{app}: {e}"));
         let mounts = plan.resources.iter().filter(|r| r.gate.len == 2).count();
         assert_eq!(mounts, 0, "{app}");
     }
 }
-/// Resources with one gate entry or none: a root resource behind `when`,
-/// one without, and a component's own outside every arm.
+/// A root resource behind `when`, one without, and a component's own outside every arm.
 const ROOT_ONLY: &str = r#"source receive(id: string) as shape string
   url "https://cards.example/{id}"
 
@@ -909,8 +907,8 @@ component Card
   view
     text own testId="own"
 "#;
-/// P9: a page whose rows have one gate entry or none has no code for an unmounted instance.
-/// Seed: a page with a mount entry, with and without a keyed resource, has that code.
+/// P9: a page whose resources have no `when` and sit under no arm has no code to drop an answer.
+/// Seed: a page with either, with and without a keyed resource, has that code.
 #[test]
 fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
     let anchor = "  state shown = true\n";
@@ -919,12 +917,15 @@ fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
         let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
         source.replace(anchor, &format!("{anchor}{each}"))
     };
+    let ungated = ROOT_ONLY.replace(" when shown", "");
     let auth = include_str!("auth-cookie/app.contract").to_owned();
     let auth_manifest = include_str!("auth-cookie/app.json");
     for (source, manifest, mounted) in [
-        (ROOT_ONLY.to_owned(), MOUNTED_APP, false),
-        (keyed(ROOT_ONLY), MOUNTED_APP, false),
-        (auth, auth_manifest, false),
+        (ungated.clone(), MOUNTED_APP, false),
+        (keyed(&ungated), MOUNTED_APP, false),
+        (ROOT_ONLY.to_owned(), MOUNTED_APP, true),
+        (keyed(ROOT_ONLY), MOUNTED_APP, true),
+        (auth, auth_manifest, true),
         (MOUNTED.to_owned(), MOUNTED_APP, true),
         (keyed(MOUNTED), MOUNTED_APP, true),
     ] {

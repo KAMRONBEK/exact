@@ -4,7 +4,7 @@ use super::*;
 fn all_retired_seeds_apply_cleanly_to_production_swift() {
     let reg = registry();
     assert_eq!(reg.schema_version, 1);
-    assert_eq!(reg.retired_seeds.len(), 244);
+    assert_eq!(reg.retired_seeds.len(), 249);
 
     let swift_dir = crate::root().join("apple/swift");
     let mut covered = BTreeSet::new();

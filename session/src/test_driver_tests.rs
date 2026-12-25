@@ -34,6 +34,8 @@ mod defer_fetch_tests;
 mod date_input_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
+#[path = "test_driver_tests/emit_tests.rs"]
+mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
 #[path = "test_driver_tests/focus_tests.rs"]
@@ -135,6 +137,14 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, check).unwrap(),
         Answer::TestMatches(Err(_))
     ));
+    let mount = Op::TestViewMount {
+        node: find(&client, "add").unwrap().unwrap(),
+        event: "press".into(),
+    };
+    let Answer::TestViewMount(Err(why)) = call(&client, mount).unwrap() else {
+        panic!("a replay must refuse a view's mount");
+    };
+    assert!(why.contains("requires an authored test session"), "{why}");
     let wait = Step::Clock {
         arg: "until state draft == null within 1".into(),
         span: Default::default(),

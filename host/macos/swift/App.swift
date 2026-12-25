@@ -112,10 +112,15 @@ extension NSWindow {
     macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
   }
 
-  /// Puts the top edge back after the title bar changed around the same content, unless that moves
-  /// the bottom edge of a window behind the Dock.
-  func keepTop(of before: NSRect) {
-    let settled = frame.offsetBy(dx: 0, dy: before.maxY - frame.maxY)
+  /// Keeps the height of an open or restored window after its title bar changed. An opening window
+  /// keeps its content size and its top edge, unless that moves its bottom edge behind the Dock.
+  func keepTop(of current: NSRect) {
+    let window = self as? ExactWindow
+    let kept = window?.sessionView?.firstFrameTime == nil ? window?.restored : current
+    let before = kept ?? current
+    var settled = frame
+    if let kept { settled.size.height = max(kept.height, minSize.height) }
+    settled.origin.y = before.maxY - settled.height
     guard settled != frame, let visible = (screen ?? .main)?.visibleFrame,
       settled.minY >= visible.minY || before.minY < visible.minY
     else { return }
@@ -142,6 +147,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
+    installMacDocuments()
     app.setActivationPolicy(ExactWindow.headless || macAccessory ? .accessory : .regular)
     withExtendedLifetime(delegate) {
       if ExactWindow.headless {

@@ -1109,6 +1109,7 @@ struct TextAreaProbeMain {
     }
 
     s.hints[4]!.markdown = 1
+    checkMarkdownCommands(host, s, sourceEditor)
     sourceEditor.text = "A **🌊** B"
     sourceEditor.selectedRange = NSRange(4..<6)
     sourceEditor.undoManager?.removeAllActions()

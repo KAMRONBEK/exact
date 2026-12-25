@@ -79,8 +79,14 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         .canonicalize()
         .unwrap();
     let mut helper = include_str!("../../../session/web/helper.mjs")
-        .replace("'../../tools/browser/launch.mjs'", &json!(transport).to_string())
-        .replace("emit({port:resources()", "resources();writeFileSync('started',readFileSync(join(dir,'resources.json')));emit({port:resources()");
+        .replace(
+            "'../../tools/browser/launch.mjs'",
+            &json!(transport).to_string(),
+        )
+        .replace(
+            "writeFileSync(join(dir,'resources.json'),",
+            "for(const file of ['started',join(dir,'resources.json')])writeFileSync(file,",
+        );
     if seed == "paint" {
         helper = helper.replace(
             "'--headless=new'",
@@ -197,6 +203,10 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         "timeout" => (
             "if(op==='open'){",
             "if(op==='open'){await new Promise(()=>{});",
+        ),
+        "hang" => (
+            "case 'back': {",
+            "case 'back': {await new Promise(()=>{});",
         ),
         "interrupt" => (
             "if(op==='open'){",
@@ -608,7 +618,43 @@ fn seeded_web_timeout_reaps_the_browser() {
 #[test]
 #[ignore = "suspended helper and browser double"]
 fn seeded_web_timeout_before_browser_receipt() {
-    check_timeout("suspended", "launch");
+    check_timeout("suspended", "setup");
+}
+
+#[test]
+#[ignore = "real Chrome and a helper that hangs in one case"]
+fn seeded_web_hung_case_costs_only_itself() {
+    let out = run_files(
+        "hang",
+        "app.test.contract",
+        &[
+            ("app.json", include_str!("../../../apps/hello/app.json")),
+            (
+                "app.contract",
+                "component App:\n  view:\n    text \"Hello\" testId=\"now\"\n",
+            ),
+            (
+                "app.test.contract",
+                r#"test "first":
+  expect text "now" == "Hello"
+test "hangs":
+  back
+test "third":
+  expect text "now" == "Bye"
+"#,
+            ),
+        ],
+    );
+    let tests = &out["result"]["tests"];
+    assert_eq!(tests[0]["failures"], json!([]), "{out}");
+    assert!(tests[0]["unknown"].is_null(), "{out}");
+    let why = tests[1]["unknown"].as_str().unwrap();
+    assert!(
+        why.contains(":4:3: Browser back") && why.contains("timed out"),
+        "{why}"
+    );
+    let third = tests[2]["failures"][0].as_str().unwrap();
+    assert!(third.contains("got \"Hello\""), "{out}");
 }
 
 fn check_timeout(seed: &str, stage: &str) {

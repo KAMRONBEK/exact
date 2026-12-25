@@ -16,6 +16,12 @@ fn selection_commands_on_appkit() {
         );
         super::exercise_list_fixture(
             worker,
+            "Blocks",
+            include_str!("blocks.contract"),
+            include_str!("BlocksWindow.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
             "Selection",
             include_str!("selection.contract"),
             include_str!("SelectionWindow.swift"),
@@ -122,6 +128,30 @@ fn character_ranges_on_appkit() {
         );
         super::exercise_list_fixture(worker, case, contract, &window);
     }
+}
+
+#[test]
+#[ignore = "measures, draws and copies inline atoms on both session owners"]
+fn inline_atoms_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Atoms",
+            include_str!("atoms.contract"),
+            include_str!("AtomsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "edits the inline atoms of an AppKit Markdown field"]
+fn field_atoms_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "FieldAtoms",
+        include_str!("field-atoms.contract"),
+        include_str!("FieldAtomsWindow.swift"),
+    );
 }
 
 #[test]

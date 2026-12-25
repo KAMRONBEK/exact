@@ -17,8 +17,8 @@ extension SessionView {
     let m = clip.scrollMetrics()
     let i = clip.contentInsets
     let port = CGRect(
-      x: m.position.x, y: m.position.y, width: m.port.width - i.left - i.right,
-      height: m.port.height - i.top - i.bottom)
+      x: clip.bounds.minX + i.left, y: clip.bounds.minY + i.top,
+      width: m.port.width - i.left - i.right, height: m.port.height - i.top - i.bottom)
     guard port.size.width > 0, port.size.height > 0 else { return false }
     let rect = clip.convert(clip.visibleRect.intersection(port), to: pointerRoot)
     let geometry: [Double] = [

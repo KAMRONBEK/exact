@@ -376,7 +376,16 @@ impl Design {
     }
     /// Publish the development page from the files this session opened.
     pub fn publish(&mut self, out: &Path) -> exact_op::Envelope {
+        self.publish_session(out, false).0
+    }
+
+    pub fn publish_session(
+        &mut self,
+        out: &Path,
+        test_hooks: bool,
+    ) -> (exact_op::Envelope, Option<crate::TestSettings>) {
         let mut census = crate::census::Census::design();
+        census.test_hooks = test_hooks;
         census.edit_only = false;
         census.asset_cache.clone_from(&self.assets);
         census.session_selection = self.selection;
@@ -418,7 +427,12 @@ impl Design {
             self.make_current_paint_exclusive();
             self.revision = Arc::new(());
         }
-        result
+        let settings = census.test_plan.map(|plan| crate::TestSettings {
+            plan,
+            app_id: census.app_id.unwrap_or_default(),
+            settings: census.settings,
+        });
+        (result, settings)
     }
     pub fn prepare(&self, name: &str, value: &str) -> Result<(String, serde_json::Value), String> {
         self.check_imports()?;

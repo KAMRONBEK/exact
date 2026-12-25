@@ -3163,25 +3163,26 @@ The preview does not launch an external browser or open additional windows.
 `cargo test -p exact-windows` exercises the display on any build host.
 On Windows it also opens a hidden window to check that the same class
 name works after a failed creation and after a message pump error.
-On an unlocked Windows desktop, also run the following check.
+In a signed-in Windows session, also run the following check.
 
 ```powershell
-cargo test -p exact-windows --test window presented_hello_and_tally -- --ignored
+cargo test -p exact-windows --test window desktop::presented::presented_hello_and_tally -- --ignored --exact
 ```
 
-The check compares visible pixels in Hello, the tally, a solid button and a
-routed app against the CPU reference. It posts messages to the child windows,
-cancels a simulated shutdown and verifies that each process closes cleanly.
-Repeat with `--features warp` and `--features quads` before `--test window`
-to check both DirectComposition builds. Keep the test windows unobscured.
+The check compares the pixels of Hello, the tally, a solid button and a
+routed app with the CPU reference. It posts messages to the windows, cancels
+a simulated shutdown and verifies that each process closes cleanly. The
+windows open on a private desktop, and the check reads their own surface, so
+it takes nothing from the screen and needs no pointer or keyboard. The `warp`
+and `quads` builds draw with DirectComposition, which leaves no surface to
+read, so they do not have this check.
 
-On a dedicated, unlocked desktop, run this test separately. It moves the
-pointer to the tally, clicks through the system input queue, checks capture
-release and sends Tab and Enter while the tally has focus.
-
-```powershell
-cargo test -p exact-windows --test window system_input_and_capture -- --ignored
-```
+A person may be using the computer that runs these tests. A test may read the
+surface of a window that it opened itself on a private desktop that it made
+itself. It never reads the screen's DC, nor the DC or surface of a window on
+the signed-in desktop, and it sends no real pointer or key input. Some older
+tests do not keep to this yet. Their `ignore` reason says so. Do not run them,
+also where a section of this guide gives their command.
 
 ## Check the native editor
 

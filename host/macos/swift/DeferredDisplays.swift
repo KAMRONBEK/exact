@@ -1,6 +1,10 @@
 extension SceneScrollView {
+  /// The clip in the document's coordinates. A list can move its document under the clip.
+  var shownBand: NSRect { contentView.convert(contentView.bounds, to: documentView) }
+
   var displayBand: NSRect {
-    contentView.bounds.insetBy(dx: -120, dy: -max(240, contentView.bounds.height * 0.5))
+    let shown = shownBand
+    return shown.insetBy(dx: -120, dy: -max(240, shown.height * 0.5))
   }
 
   func flushDeferredDisplays() {
@@ -10,7 +14,7 @@ extension SceneScrollView {
     var remaining = live.count
     for view in live
     where view.enclosingScrollView !== self
-      || view.convert(view.bounds, to: contentView).intersects(preparedBand)
+      || view.convert(view.bounds, to: documentView).intersects(preparedBand)
     {
       deferred.remove(view)
       view.needsDisplay = true
@@ -25,7 +29,7 @@ extension SceneScrollView {
     !s.contentView.bounds.isEmpty
   else { return false }
   let band = s.displayBand
-  guard !view.convert(view.bounds, to: s.contentView).intersects(band) else { return false }
+  guard !view.convert(view.bounds, to: s.documentView).intersects(band) else { return false }
   // A small clip move within the prepared area needs no scan of distant labels.
   if s.deferredDisplays == nil {
     s.deferredDisplays = .weakObjects()

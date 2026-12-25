@@ -97,6 +97,21 @@ fn published(out: &Path) -> String {
     text
 }
 
+/// A turn before the opening would start the work of `/`, whatever page the test opens.
+#[test]
+fn a_tested_page_takes_its_language_without_a_turn() {
+    let source = "component App:\n  view:\n    text t(\"hi\")\n";
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    fs::write(strings.join("en.json"), r#"{"hi":"Hello"}"#).unwrap();
+    fs::write(strings.join("fr.json"), r#"{"hi":"Bonjour"}"#).unwrap();
+    let hooked = build_with_test_hooks(&request);
+    assert_eq!(hooked.exit_code, 0, "{:?}", hooked.findings);
+    let page = published(&request.out);
+    assert!(page.contains("if(globalThis.__exactTest?.staging){s0=l;}else turn("));
+}
+
 #[test]
 fn test_hooks_reach_only_the_development_build_that_asks() {
     let temp = tempfile::tempdir().unwrap();

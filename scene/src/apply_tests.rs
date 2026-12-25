@@ -308,9 +308,7 @@ pub(super) fn populate_all_sides_for_node(
             .insert(key, (FieldHints { node, ..FieldHints::default() }, format!("ph-{node}")));
         sides.dialogs.insert(key, (Dialog { node, ..Dialog::default() }, format!("dlg-{node}")));
         sides.dialogparts.insert(key, (DialogPart::new(node, outlet, 1, 0, 0), String::new()));
-        sides
-            .invocations
-            .insert(key, (Invocation { node, target: outlet, command: 1 }, String::new()));
+        sides.invocations.insert(key, (Invocation::new(node, outlet, 1, 0), String::new()));
         sides.effects.insert(
             key,
             (Effect { node, opacity: 1.0, interactive: 1, disabled_styled: 0 }, String::new()),
@@ -382,7 +380,7 @@ pub(super) fn populate_all_sides_for_node(
         sides
             .shortcuts
             .insert(key, (Shortcut { node, ..Shortcut::default() }, format!("Meta+{node}")));
-        sides.context_menus.insert(key, (ContextMenu { node, target: outlet }, String::new()));
+        sides.context_menus.insert(key, (ContextMenu::new(node, outlet, 0), String::new()));
         sides.refreshes.insert(key, (Refresh::new(node, 0b10), String::new()));
         sides.press_feedback.insert(
             key,

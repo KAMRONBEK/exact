@@ -184,6 +184,9 @@ fn shared_inputs<'a>(
         .iter()
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
+    // A colour shows a state's start value, so it reads what that value reads.
+    let mut sources = derives.clone();
+    sources.extend(c.states.iter().map(|s| (s.name.as_str(), &s.expr)));
     let scope = std::cell::OnceCell::new();
 
     for node in Node::walk(&c.view) {
@@ -278,7 +281,9 @@ fn shared_inputs<'a>(
             if (syntax != values::StyleSyntax::Value || !props.is_empty())
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                let read = style_prop_reads(&a.value, &derives);
+                let colour =
+                    matches!(&target, AttrTarget::Styles(rows) if values::scheme_colours(rows));
+                let read = style_prop_reads(&a.value, if colour { &sources } else { &derives });
                 if syntax != values::StyleSyntax::Value
                     && !(syntax == values::StyleSyntax::Sides
                         && read.as_ref().is_some_and(|read| {
@@ -290,7 +295,7 @@ fn shared_inputs<'a>(
                     return None;
                 }
                 let is_number = || {
-                    let scope = scope.get_or_init(|| all.component_scope(c, types));
+                    let scope = scope.get_or_init(|| all.component_scope(c, types).for_probe());
                     contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
                 };
                 let number_props = read.as_ref().is_some_and(|read| {
@@ -390,6 +395,15 @@ fn style_bucket(value: &Expr) -> u64 {
     hash.finish()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StyleCheck<'a> {
+    attr: &'a str,
+    written: bool,
+    rows: &'static [exact_kernel_style::StyleId],
+    shorthand: bool,
+    site: Option<Span>,
+}
+
 fn expanded_style_refusals<'a>(
     file: &'a contract_syntax::File,
     types: &contract_types::Types,
@@ -426,7 +440,9 @@ fn expanded_style_refusals<'a>(
     crate::theme::bind_axes(&mut cx, file);
     let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
     let root = &expanded.root;
-    let scope = types.component_scope(root, &types.components[0]);
+    let scope = types
+        .component_scope(root, &types.components[0])
+        .for_probe();
     // Use one representative name per typed declaration. A view binder or
     // another component's declaration can have the same written name.
     let has_lifted = crate::components_frames::has_lifted(expanded);
@@ -455,8 +471,8 @@ fn expanded_style_refusals<'a>(
         let (first, first_ty) = first_names.entry(span).or_insert((name, ty));
         (*first_ty == ty).then_some(first.as_str())
     };
-    let mut leaves = HashSet::new();
-    let mut expressions: HashMap<(Span, &str, u64), Vec<Expr>> = HashMap::new();
+    let mut leaves = HashMap::new();
+    let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
         {
@@ -480,39 +496,49 @@ fn expanded_style_refusals<'a>(
                 Expr::Ident(id, _) => Some(StyleLeaf::Ident(lifted(id).unwrap_or(id))),
                 _ => None,
             };
-            if let Some(leaf) = leaf {
-                if !leaves.insert((a.span, attr, leaf)) {
-                    continue;
+            let key = StyleCheck {
+                attr,
+                written: a.written,
+                rows,
+                shorthand,
+                site: (!types.shapes.site_independent(&a.value)).then_some(a.span),
+            };
+            let check = || {
+                #[cfg(test)]
+                {
+                    work.style_checks += 1;
                 }
+                if shorthand {
+                    return crate::values::scheme_colour(a, rows).is_err();
+                }
+                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
+                    .unwrap_or(contract_types::Ty::Unknown);
+                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
+                    .is_err()
+            };
+            // An invalid value keeps every component that uses it inline for diagnostics.
+            let fails = if let Some(leaf) = leaf {
+                *leaves.entry((key, leaf)).or_insert_with(check)
             } else {
                 let mut value = a.value.clone();
                 value.visit_spans(&mut |span| *span = Span::default());
                 if has_lifted {
                     normalize_lifted_idents(&mut value, &mut lifted);
                 }
-                let seen = expressions
-                    .entry((a.span, attr, style_bucket(&value)))
-                    .or_default();
+                let seen = expressions.entry((key, style_bucket(&value))).or_default();
                 #[cfg(test)]
                 {
                     work.style_probes += seen.len();
                 }
-                if seen.contains(&value) {
-                    continue;
+                let cached = seen
+                    .iter()
+                    .find(|(other, _)| *other == value)
+                    .map(|(_, fails)| *fails);
+                let fails = cached.unwrap_or_else(check);
+                if cached.is_none() {
+                    seen.push((value, fails));
                 }
-                seen.push(value);
-            }
-            #[cfg(test)]
-            {
-                work.style_checks += 1;
-            }
-            let fails = if shorthand {
-                crate::values::scheme_colour(a, rows).is_err()
-            } else {
-                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
-                    .unwrap_or(contract_types::Ty::Unknown);
-                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
-                    .is_err()
+                fails
             };
             if fails {
                 refused.insert(name);

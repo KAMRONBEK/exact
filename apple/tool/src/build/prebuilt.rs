@@ -192,6 +192,7 @@ impl Recipe {
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.popover_side, "exact_popover_side"),
+            (shared || app.background_layers, "exact_background_layers"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),

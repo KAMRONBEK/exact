@@ -70,7 +70,7 @@ fn engine(ready: SyncSender<Mounted>, release: Receiver<()>, input: Receiver<Edi
 }
 
 #[test]
-#[ignore = "requires exclusive use of an unlocked Windows desktop for SendInput"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn contract_field_echoes_while_the_engine_is_stalled() -> Result<()> {
     let (mount, ready) = sync_channel(1);
     let (resume, release) = sync_channel(0);

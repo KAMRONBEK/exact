@@ -13,9 +13,12 @@ final class CanvasContactTest {
     private final SceneState scene;
     private final SceneNode list;
     private final List<Float> reports;
+    private final List<Integer> commits;
     private long time;
 
-    CanvasContactTest(ExactCanvasView canvas, SceneState scene, SceneNode list, List<Float> reports) {
+    CanvasContactTest(
+            ExactCanvasView canvas, SceneState scene, SceneNode list, List<Float> reports, List<Integer> commits) {
+        this.commits = commits;
         this.reports = reports;
         this.canvas = canvas;
         this.scene = scene;
@@ -426,7 +429,24 @@ final class CanvasContactTest {
         check(list.getScrollY() == 40, "late frame moved a detached list");
     }
 
+    private void endsOnce() {
+        list.scrollFlags = 16;
+        VelocityTracker.yForTest.put(0, -400f);
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260) && send(ACTION_UP, 260), "missing drag");
+        check(canvas.frameForTest != null && commits.isEmpty(), "ended while coasting " + commits);
+        check(send(ACTION_DOWN, 316) && commits.isEmpty(), "ended under a finger " + commits);
+        check(send(ACTION_UP, 316) && commits.equals(List.of(255)), "a stopped fling owes one end " + commits);
+        check(send(ACTION_DOWN, 316) && send(ACTION_UP, 316) && commits.size() == 1, "a tap ended a scroll");
+        VelocityTracker.yForTest.put(0, 0f);
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260), "missing slow drag");
+        check(send(ACTION_UP, 260) && commits.equals(List.of(255, 255)), "a slow drag owes one end " + commits);
+        list.scrollFlags = 0;
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260) && send(ACTION_UP, 260), "missing plain drag");
+        check(commits.size() == 2, "a scroller without a listener woke the engine " + commits);
+    }
+
     static void plain() {
+        CanvasHandoffTest.contact().endsOnce();
         for (int end : new int[]{ACTION_UP, ACTION_CANCEL}) {
             CanvasHandoffTest.contact().sidewaysBeforeReply(false, end);
             CanvasHandoffTest.contact().nextDragBeforeReply(end, false);

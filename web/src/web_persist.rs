@@ -10,6 +10,7 @@ use exact_plan::{TypeKind, TypesId};
 
 #[path = "web_settings.rs"]
 mod settings;
+pub use settings::TestSettings;
 pub(crate) use settings::{runtime, Settings};
 
 /// Root persisted slot `(reached_index, plan_slot_id)` pairs eligible for Web Storage.

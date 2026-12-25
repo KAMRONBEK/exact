@@ -413,6 +413,15 @@ component App:
   view:
     image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
 ---
+== lower-symbol-unknown
+type Action = { label: string, icon: string }
+component App:
+  derive actions = [Action(label="Import", icon="symbol:import")]
+  view:
+    column:
+      for a in actions key=a.label:
+        image a.icon alt=a.label
+---
 == lower-text-px-width
 component App:
   view:

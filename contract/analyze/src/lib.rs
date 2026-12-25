@@ -29,8 +29,8 @@ mod shortcuts;
 mod vnext;
 
 pub use shortcuts::{
-    check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
-    shortcut_modifier, split_chord,
+    check_shortcut_keys, check_web_shortcuts, check_windows_shortcuts, chord_codes,
+    declares_shortcuts, shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{
@@ -483,7 +483,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
                 body,
                 ..
             } => {
-                let t = contract_types::infer(list, scope, view.shapes).ok();
+                let t = scope.probe(list, view.shapes).ok();
                 let item = match t {
                     Some(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
                     _ => Ty::Unknown,
@@ -521,7 +521,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = contract_types::infer(value, scope, view.shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, view.shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 errors.extend(check_view(body, &inner, view));
@@ -603,7 +603,7 @@ fn check_handler(
                 .unwrap_or_default();
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
-                .map(|a| contract_types::infer(a, scope, view.shapes).ok())
+                .map(|a| scope.probe(a, view.shapes).ok())
                 .collect();
             return err(
                 "analyze-handler-arity",

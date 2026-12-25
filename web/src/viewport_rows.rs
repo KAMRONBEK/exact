@@ -520,6 +520,12 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
             "if(published&&published.tab!==nav.tab){routeSplitStart();for(const i of platformRows)if(resources[i].platform.split)platformGate(resources[i],true);}",
         )?;
     }
+    if plan.facts.test_hooks {
+        runtime.after(
+            "platformAttempted.set(i,resources[i].platform.key(value));}",
+            "if(globalThis.__exactTest?.staging)return 'Accepted';",
+        )?;
+    }
     runtime.push_str("function platformFirst(){platformSample(true);}\n");
     let wall = crate::wall_time::reads(plan);
     let page = plan.resources.iter().any(|row| {

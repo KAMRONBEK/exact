@@ -1013,13 +1013,13 @@ function bindReorder(w, root) {
       if (!n.getClientRects().length) continue;
       const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
       const top = box.y + n.clientTop;
-      w.m_order_list(intern(n), group ? 1 : 0, rail ? rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
+      w.m_order_list(intern(n), group ? 1 : 0, rail ? /*widgets{*/rail._windowSize ?? /*}else{*//*}widgets*/rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
         /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
       for (const [index, row] of rows.entries()) {
         const item = key(row);
         if (item === undefined) return false;
         const rect = row.getBoundingClientRect();
-        w.m_order_row(intern(row), rail ? row.getAttribute('aria-posinset')-1 : index, intern(item),
+        w.m_order_row(intern(row), rail ? /*widgets{*/(row.dataset.windowPos ?? /*}else{*//*}widgets*/row.getAttribute('aria-posinset')/*widgets{*/)/*}else{*//*}widgets*/-1 : index, intern(item),
           rect.top-top+n.scrollTop, rect.height, row===origin);
       }
     }

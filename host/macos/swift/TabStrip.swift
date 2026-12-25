@@ -15,6 +15,8 @@ final class MacTabStrip: NSSegmentedControl {
   private var selection = -1
   private var segments: [(tab: Bool, id: String)] = []
 
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+
   var selectedNode: UInt32? {
     buttons.indices.contains(selection) ? buttons[selection].nodeId : nil
   }

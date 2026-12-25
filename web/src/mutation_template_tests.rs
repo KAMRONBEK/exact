@@ -479,4 +479,41 @@ component App:
             );
         }
     }
+
+    #[test]
+    fn a_mutation_can_be_sent_in_one_branch_and_assigned_in_another() {
+        let source = r#"source save(id: string) -> string:
+  url "https://requests.example/save/{id}"
+  method "POST"
+component App:
+  state more = true
+  mutation saved as shape string
+  action next:
+    if more:
+      send saved = save("a")
+    else:
+      clear()
+  action clear:
+    saved = none
+  view:
+    button "Next" press=next
+"#;
+        for development in [false, true] {
+            let (_app, mut request) = fixture(source);
+            request.development = development;
+            let result = crate::build(&request);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            for (from, to) in [
+                ("      clear()\n", "      clear()\n    clear()\n"),
+                ("    if more:", "    clear()\n    if more:"),
+            ] {
+                let (_app, mut request) = fixture(&source.replace(from, to));
+                request.development = development;
+                refused(
+                    &request,
+                    "cannot send and assign the same mutation (`saved`) in one run",
+                );
+            }
+        }
+    }
 }

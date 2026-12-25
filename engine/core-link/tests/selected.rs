@@ -1205,6 +1205,7 @@ fn only_measurement_typography_selects_the_layout_payload() {
         (" text-decoration-line=\"underline\"", false),
         (r#" text-transform="uppercase""#, false),
         (" letter-spacing=2", true),
+        (r#" white-space="nowrap""#, true),
         (" letter-spacing=\"0.125rem\"", true),
     ] {
         let plan = contract::compile(&format!(

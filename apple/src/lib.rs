@@ -53,6 +53,9 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
+#[doc(hidden)]
+pub use settings::store as root_settings;
 mod snapshot;
 #[cfg(all(
     target_vendor = "apple",
@@ -132,6 +135,8 @@ pub struct SessionState<E: Engine> {
     #[cfg(not(exact_core_no_std))]
     clock_origin: Option<std::time::Instant>,
     uptime_at_zero: Option<f64>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: sounds::Voices,
     output: String,
     settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
@@ -196,6 +201,8 @@ impl<E: Engine> SessionState<E> {
             #[cfg(not(exact_core_no_std))]
             clock_origin,
             uptime_at_zero: None,
+            #[cfg(any(exact_sounds, not(exact_core_product)))]
+            sounds: Default::default(),
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -792,6 +799,12 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     *out = state;
     true
 }
+
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[path = "sounds.rs"]
+pub mod sounds;
+#[cfg(all(any(exact_sounds, not(exact_core_product)), not(exact_apple_canvas)))]
+pub use sounds::exact_session_take_sounds;
 
 /// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
 pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;

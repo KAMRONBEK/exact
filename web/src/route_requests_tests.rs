@@ -164,6 +164,61 @@ component App:
     }
 }
 
+/// A window is named by the page's address with its identity queries. The launch script holds the
+/// URL reader, so it hands the page the decoder that the name needs.
+#[test]
+fn an_early_request_hands_over_the_decoder_of_a_window_key() {
+    let source = r#"routes nav
+  notes "/" NotesList
+  note "/notes/:id: uint" ?rev: string = "" identity NoteDetail window=reuse
+  notfound NotFound
+type Item = { title: string }
+source items() -> Item[]:
+  url "https://requests.example/items"
+component App
+  resource rows = items() when top(nav).name == "notes" as shape Item[] else empty()
+  view
+    main
+      text `${rows.length}`
+      outlet
+component NotesList
+  action second
+    openWindow("/notes/7?rev=b")
+  view
+    button press=second
+      text "Second"
+component NoteDetail
+  props
+    id: number
+    rev: string
+  view
+    text `Note ${id} ${rev}`
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    for (source, decodes) in [
+        (source.to_owned(), true),
+        (source.replace(" identity NoteDetail", " NoteDetail"), false),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        for development in [false, true] {
+            request.development = development;
+            request.out = request.out.with_file_name(format!("site-{development}"));
+            let result = crate::build(&request);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            assert!(html.contains("<script data-exact-route-requests>"));
+            let has = |text| html.contains(text);
+            assert_eq!(has(".exactLaunch={urlDecode,"), decodes);
+            assert_eq!(has("const {urlDecode,routeRows,"), decodes);
+            assert_eq!(has("map.set(urlDecode("), decodes);
+        }
+    }
+}
+
 /// `route.params.id == route.params.slug` at `/items/:id`, where `slug` is unbound and so "":
 /// the route's own `id` is never empty, so the comparison is false there.
 #[test]

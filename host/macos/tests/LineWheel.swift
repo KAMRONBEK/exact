@@ -1,18 +1,21 @@
+/// Turn a wheel that has no phases by a number of lines.
+@MainActor func wheelLine(_ view: SceneScrollView, _ y: Double, x: Double = 0) {
+  let raw = CGEvent(
+    scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+    wheel1: Int32(y), wheel2: Int32(x), wheel3: 0)!
+  raw.flags = []
+  raw.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: y)
+  raw.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: x)
+  let event = NSEvent(cgEvent: raw)!
+  precondition(!event.hasPreciseScrollingDeltas && event.scrollingDeltaY == y)
+  view.scrollWheel(with: event)
+}
+
 @MainActor func checkLineWheel() {
   checkWheelCurve()
   let view = SceneScrollView(nodeId: 33, frame: NSMakeRect(0, 0, 200, 100))
   view.updateExtent(CGSize(width: 600, height: 600))
-  func turn(_ y: Double, x: Double = 0) {
-    let raw = CGEvent(
-      scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
-      wheel1: Int32(y), wheel2: Int32(x), wheel3: 0)!
-    raw.flags = []
-    raw.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: y)
-    raw.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: x)
-    let event = NSEvent(cgEvent: raw)!
-    precondition(!event.hasPreciseScrollingDeltas && event.scrollingDeltaY == y)
-    view.scrollWheel(with: event)
-  }
+  func turn(_ y: Double, x: Double = 0) { wheelLine(view, y, x: x) }
   turn(-5)
   precondition(view.contentView.scrollPosition.y == 200, "five lines should move 200 points")
   turn(0.5, x: -2)

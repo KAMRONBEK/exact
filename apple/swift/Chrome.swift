@@ -358,7 +358,7 @@ func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
   return (readField(), readField(), readField())
 }
 
-private func resizingColumns(_: some UIView) -> Bool { false }
+private func publishesLayout(_: some UIView) -> Bool { false }
 @MainActor func hidesNavigationBar(_ host: SessionView, _ entries: [ExactSceneEntry]) -> Bool {
   host.barHidden(entries.last, depth: entries.count)
 }
@@ -408,7 +408,7 @@ extension SessionView {
     else { return nil }
     let content = chromeRect(e)
     var whole = c.view.bounds
-    if e.column != 0, resizingColumns(self) {
+    if e.column != 0, publishesLayout(self) {
       // UIKit can clip the old detail to a shrinking window. Only the part
       // of each inset inside the session can reduce the new viewport.
       let window = c.view.convert(bounds, from: self)

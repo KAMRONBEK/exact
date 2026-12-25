@@ -724,6 +724,7 @@ name = "exact-game-audio-player"
 version = "0.1.0"
 dependencies = [
  "exact-game-audio",
+ "exact-game-audio-player",
  "exact-game-core",
  "exact-game-host",
  "exact-game-hosted",

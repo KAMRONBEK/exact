@@ -413,6 +413,9 @@ pub struct LayoutDelta {
     /// A measured leaf's first baseline from its content top, as the host measured
     /// it; zero for any other box. The box's `baseline` is held inside its height.
     pub first_line: i32,
+    /// The size a text shrank to in its box (`text-fit`), in 1/64 px; zero at its own size.
+    #[cfg(exact_text_fit)]
+    pub shrunk: i32,
     pub participates: bool,
     pub interior: Option<LayoutInterior>,
 }

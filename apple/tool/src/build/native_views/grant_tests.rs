@@ -1,6 +1,64 @@
 use super::*;
 
 #[test]
+fn a_provider_that_starts_live_activities_needs_the_grant_and_gets_the_key() {
+    use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/reading");
+    fs::create_dir_all(dir.join("ios")).unwrap();
+    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use start from "local/reading"
+component App:
+  mutation answer as shape string
+  action read:
+    send answer = start()
+  view:
+    button "Read" press=read
+"#,
+    )
+    .unwrap();
+    let grant = "device.live-activities";
+    for (requires, grants, key) in [
+        ("", vec![], Some(false)),
+        ("  requires device.live-activities\n", vec![], None),
+        (
+            "  requires device.live-activities\n",
+            vec![grant],
+            Some(true),
+        ),
+    ] {
+        fs::write(
+            dir.join("module.contract"),
+            format!("module:\n{requires}  async start() -> string\n"),
+        )
+        .unwrap();
+        let manifest = serde_json::json!({
+            "app": {"name": "Reading", "id": "test.reading"},
+            "packages": ["local/reading"],
+            "grants": grants,
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let built = resolve(&plan, root, Target::Ios);
+        let Some(key) = key else {
+            assert!(built.err().unwrap().contains(grant));
+            continue;
+        };
+        let mut opts = PlistOptions::minimal("test.reading", "Reading");
+        built.unwrap().apply_plist(&mut opts);
+        let xml = render_info_plist(&opts);
+        assert_eq!(
+            xml.contains("<key>NSSupportsLiveActivities</key><true/>"),
+            key
+        );
+    }
+}
+
+#[test]
 fn permission_requires_an_app_declared_purpose_for_the_selected_grant() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

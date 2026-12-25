@@ -29,6 +29,7 @@ pub(super) struct SessionArchive {
     pub button_hints: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub background_layers: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub markdown_runs: bool,
@@ -85,6 +86,7 @@ impl SessionArchive {
             button_hints: crate::selection::control_hints(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
+            background_layers: crate::selection::background_layers(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: plan.locale.is_some(),
@@ -165,6 +167,11 @@ impl SessionArchive {
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
+            (
+                self.background_layers,
+                "-background-layers",
+                "exact_background_layers",
+            ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.app_http, "-http", "exact_app_http"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
@@ -194,6 +201,7 @@ impl SessionArchive {
             args.extend(["--features".into(), features.join(",")]);
         }
         push_rustflags(&mut args, &flags);
+        super::push_own_std(&mut args, target, self.development);
         args.push("--message-format=json-render-diagnostics".into());
         (package, format!("exact_apple_{piece}"), args)
     }

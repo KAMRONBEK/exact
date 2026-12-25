@@ -124,6 +124,7 @@ impl StylePropId {
     /// The box's place among its flex or grid siblings, a signed integer's bits.
     pub const ORDER: Self = Self(101);
     pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(102);
+    pub const TEXT_FIT: Self = Self(103);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -136,17 +137,22 @@ impl StylePropId {
         Self::WRITING_MODE
     };
 
-    const LAST: Self = if cfg!(any(not(exact_core_product), exact_host_appkit)) {
+    const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
+    const LAST: Self = if cfg!(exact_text_fit) {
+        Self::TEXT_FIT
+    } else if Self::OVERSCROLLS {
         Self::OVERSCROLL_BEHAVIOR_Y
     } else {
         Self::LAST_SHARED
     };
 
-    // A larger cascade table for AppKit does not enable an unlinked order reader.
+    // A larger cascade table does not enable an id below its end that no reader links.
     fn available(self) -> bool {
-        self.0 >= 0x8000
-            || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0)
-            || self == Self::LAST
+        match self {
+            Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
+            Self::TEXT_FIT => cfg!(exact_text_fit),
+            _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
+        }
     }
 
     /// The two sides share a value grammar. Only the cascade needs the actual direction.
@@ -350,6 +356,10 @@ impl StylePropId {
                 }
                 _ => false,
             },
+            #[cfg(exact_text_fit)]
+            Self::TEXT_FIT => {
+                matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
+            }
             Self::OPACITY => matches!(
                 v,
                 Factor(bits) if f32::from_bits(bits).is_finite()
@@ -937,7 +947,7 @@ impl ComputedStyle {
                     && self.grid_rem().to_bits() == other.grid_rem().to_bits()
                     && self.extension(StylePropId::ASPECT_RATIO)
                         == other.extension(StylePropId::ASPECT_RATIO)
-                    && self.measurement_typography() == other.measurement_typography()))
+                    && self.measures_text_as(other)))
     }
     #[inline]
     pub(crate) fn has_custom_tokens(&self) -> bool {
@@ -1205,6 +1215,8 @@ impl ComputedStyle {
                 self.set_extension(p, v)?
             }
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
+            #[cfg(exact_text_fit)]
+            (P::TEXT_FIT, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]

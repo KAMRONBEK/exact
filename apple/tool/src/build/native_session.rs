@@ -10,7 +10,7 @@
 //! did not declare. It neither binds nor refuses a presenter that [Host] has no method
 //! for, such as a select, slider, switch, picker, video or motion. Your host admits only
 //! plans without them, observes wall-clock changes if a plan reads the time, and checks
-//! the final link.
+//! the final link. It refuses `format`, since it does not bind the Markdown editor.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
 //! [Bindings::required_flags].
@@ -169,6 +169,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if exact_core_plan::any_command(plan, |name, _| name == "format") {
+            return Err(Failure::check(
+                "command.format requires the product builder, which links the Markdown editor",
+            ));
+        }
         let mut owner = swift_hooks::owner_policy(plan);
         need.fold_env = owner.select_geometry(plan, false, false, false);
         let dialogs = DialogEntries::for_plan(plan, false, false, false);
@@ -347,6 +352,7 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(hooks.alerts, "swift/AlertUpdate");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }

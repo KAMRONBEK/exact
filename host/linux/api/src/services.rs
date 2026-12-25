@@ -60,7 +60,7 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
     } else {
         provider
     };
-    if select(plan) != Some(provider) {
+    if select(plan) != Some(provider.base()) {
         return Err("Linux presenter does not match the plan's services".into());
     }
     Ok(needs_clock(plan))

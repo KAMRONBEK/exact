@@ -206,36 +206,6 @@ fn android_fingerprint_tracks_the_remapping_wrapper() {
     );
 }
 
-#[test]
-fn rust_src_requires_both_inputs_to_open_for_reading() {
-    use std::{fs, io};
-
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path();
-    fs::create_dir(library.join("std")).unwrap();
-    let files = [library.join("Cargo.lock"), library.join("std/Cargo.toml")];
-    for file in &files {
-        fs::write(file, "").unwrap();
-    }
-    sdk::check_rust_src(library, "pinned").unwrap();
-    for denied in files {
-        let mut denied_opens = 0;
-        let error = sdk::check_rust_src_with(library, "pinned", |file| {
-            if file == denied {
-                denied_opens += 1;
-                Err(io::ErrorKind::PermissionDenied.into())
-            } else {
-                fs::File::open(file)
-            }
-        });
-        assert_eq!(denied_opens, 1, "{}", denied.display());
-        assert_eq!(
-            error.unwrap_err(),
-            "rust-src is missing for pinned; run rustup component add rust-src --toolchain pinned"
-        );
-    }
-}
-
 fn write_device_recipe(workspace: &Path) {
     let device = workspace.join("toolchain/device");
     std::fs::create_dir_all(&device).unwrap();

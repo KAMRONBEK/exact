@@ -218,12 +218,12 @@ function placeNow(apply){
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
 /*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]');
-if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
+if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
   let part=location.hash.slice(1);
   try{part=decodeURIComponent(part);}catch{}
   const node=document.getElementById(part);
   if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
-}/*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
+}/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
 /*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
@@ -332,6 +332,14 @@ pub(crate) fn mounted_path_keys(
 }
 
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
+/// Whether a link can name a part of the view: an element has an `id`, or markup or a hatch can write one.
+fn names_parts(plan: &Plan) -> bool {
+    use exact_kernel_style::PropId::{Hatch, Id, Markup};
+    let names = [Id, Markup, Hatch];
+    let has = |site, id| crate::projection::props::has_prop(plan, site, id);
+    (0..plan.nodes.len()).any(|site| names.iter().any(|&id| has(site, id)))
+}
+
 /// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
     use crate::mode::{ancestry, parent};
@@ -491,6 +499,7 @@ pub(crate) fn scroll_session(
     let carry = split && task && carry;
     let offsets = !kinds.is_empty() && crate::projection::props::offsets(plan);
     let runtime = select_template(&runtime, "bound-offsets", offsets);
+    let runtime = select_template(&runtime, "no-parts", !names_parts(plan));
     let runtime = crate::page_scroll::session(plan, &runtime);
     let runtime = select_template(&runtime, "split-placement", carry);
     let runtime = select_template(&runtime, "scroll-task", task);

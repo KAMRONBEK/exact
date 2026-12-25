@@ -102,7 +102,7 @@ done
     for key in 1..=4 {
         worker.call("test", &[], Answer::to(key, mailbox.clone()));
         hear.recv_timeout(Duration::from_secs(3)).expect("answer");
-        let mail = mailbox.take();
+        let mail = mailbox.take(true);
         let [Mail::Called(returned, reply)] = mail.as_slice() else {
             panic!("expected a single reply");
         };
@@ -115,5 +115,5 @@ done
     }
     drop(worker);
     supervisor.join().unwrap();
-    assert!(mailbox.take().is_empty());
+    assert!(mailbox.take(true).is_empty());
 }

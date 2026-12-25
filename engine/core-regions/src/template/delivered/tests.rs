@@ -83,7 +83,7 @@ fn a_call_that_answers_from_more_than_its_arguments_is_not_its_items_own() {
         .collect();
     assert_eq!(refused, CALLS);
 }
-const CALLS: [&str; 24] = [
+const CALLS: [&str; 25] = [
     "performanceNow",
     "open",
     "push",
@@ -108,4 +108,5 @@ const CALLS: [&str; 24] = [
     "rangeFrame",
     "sharedFiles",
     "fragment",
+    "scrollMetrics",
 ];

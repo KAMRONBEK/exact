@@ -37,6 +37,7 @@ pub(crate) fn reads_host(f: Stdlib) -> bool {
             | Stdlib::ElementFromPoint
             | Stdlib::ElementsFromPoint
             | Stdlib::QuerySelectorAll
+            | Stdlib::ScrollMetrics
     )
 }
 

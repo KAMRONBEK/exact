@@ -1,0 +1,39 @@
+component App:
+  state wifi = false
+  state above = false
+  state below = false
+  state near = false
+  state inner = false
+  state under = false
+  state cover = false
+  state presses = 0
+  action pressed:
+    presses = presses + 1
+  view:
+    column padding=50:
+      text `Count ${presses}, row ${inner ? "on" : "off"}, cover ${cover ? "on" : "off"}`
+      box height=640 overflow-y="auto":
+        column align-items="flex-start":
+          box height=40
+          input type="checkbox" switch bind=wifi press=pressed aria-label="Wi-Fi"
+          box height=30
+          input type="checkbox" switch bind=above aria-label="Above"
+          box height=8
+          input type="checkbox" switch bind=below aria-label="Below"
+          box height=30
+          button "Near" press=pressed width="4rem" height="1.75rem"
+          input type="checkbox" switch bind=near aria-label="Close"
+          box height=30
+          box press=pressed role="button" aria-label="Row" padding="16px 0" width=63:
+            input type="checkbox" switch bind=inner aria-label="Inner"
+          box press=pressed role="button" aria-label="Locked row" padding="16px 0" width=63:
+            input type="checkbox" switch checked=false disabled=true aria-label="Locked"
+          box height=30
+          input type="checkbox" switch checked=false pointer-events="none" aria-label="Passive"
+          box height=30
+          box position="relative" width=63 height=70:
+            input type="checkbox" switch bind=under aria-label="Under"
+            box press=pressed role="button" aria-label="Cover" position="absolute" top=0 left=0 width=63 height=70 padding-top=36 background-color="white":
+              input type="checkbox" switch bind=cover aria-label="Covering"
+          box height=600
+      text "End of the list"

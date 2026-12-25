@@ -667,6 +667,28 @@ pub fn android_permissions(
     Ok(names)
 }
 
+/// The archive entries that the app approves in `android.contributions`: each with the Maven
+/// coordinate of its library, or the library's path in its module.
+pub fn android_contributions(app: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let file = child(app, "app.json")?;
+    let manifest: Value = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("app.json: {e}"))?;
+    let entries = &manifest["android"]["contributions"];
+    if entries.is_null() {
+        return Ok(BTreeSet::new());
+    }
+    let entries: BTreeMap<String, Vec<String>> =
+        serde_json::from_value(entries.clone()).map_err(|e| {
+            format!(
+                "app.json android.contributions: {e}. List the approved entries of each library."
+            )
+        })?;
+    Ok(entries
+        .into_iter()
+        .flat_map(|(owner, names)| names.into_iter().map(move |name| (owner.clone(), name)))
+        .collect())
+}
+
 pub fn approved_android_permissions(
     app: &Path,
     owner: &str,

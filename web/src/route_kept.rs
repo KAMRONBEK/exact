@@ -108,10 +108,21 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
     let reached = crate::resource::slots(plan);
     let mut owners = BTreeMap::new();
     let callers = std::cell::LazyCell::new(|| callers(plan));
+    // A visit may restore a draft from history. Its mutation observer lives
+    // only in the current document and retires when the visit leaves.
+    let transient: BTreeSet<_> = plan
+        .conditional_mutations()
+        .iter()
+        .filter_map(|(&slot, &i)| plan.mutation_status(i).map(|[a, b]| [slot, a.0, b.0]))
+        .flatten()
+        .collect();
     let slots: Vec<_> = reached
         .iter()
         .enumerate()
         .filter_map(|(i, &id)| {
+            if transient.contains(&id) {
+                return None;
+            }
             let owner = plan.slot(SlotsId(id)).owner?;
             let (depth, routes) = owners
                 .entry(owner)

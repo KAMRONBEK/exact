@@ -371,6 +371,7 @@ impl Time for Simulated {
 pub struct Board {
     /// When supported, deliver these pass times with the next capture.
     pub pass_times: Option<Vec<Reply>>,
+    pub pools: VecDeque<exact_gpu_device::TimestampPool>,
     pub readbacks: usize,
     pub after_read: Vec<Reply>,
     /// What each present becomes, in turn, even to a texture held, which a real
@@ -574,6 +575,9 @@ impl<S> Device for Panel<S> {
 
 impl<S: Send + 'static> Screen for Panel<S> {
     type Surface = S;
+    fn timestamp_pool(&self) -> Option<exact_gpu_device::TimestampPool> {
+        self.board.lock().unwrap().pools.pop_front()
+    }
     fn pending_after_read(&self) -> bool {
         !self.board.lock().unwrap().after_read.is_empty()
     }

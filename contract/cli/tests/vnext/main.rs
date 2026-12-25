@@ -11,6 +11,7 @@ mod llp1223_001;
 mod llp1223_002;
 mod llp1223_003;
 mod match_outcomes;
+mod media_rows;
 mod preview_design;
 mod prop_defaults;
 mod sizing;

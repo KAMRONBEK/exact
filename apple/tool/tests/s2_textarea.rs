@@ -65,8 +65,8 @@ fn seeded_sources(
     seed(
         "split-menu",
         "MarkdownMenu.swift",
-        "ranges.contains(where:",
-        "!$active || ranges.count == 1, ranges.contains(where:",
+        "ranges.contains { $0.length > 0 }",
+        "(!$active || ranges.count == 1) && ranges.contains { $0.length > 0 }",
         "a split selection lost Bold",
     );
     seed(
@@ -653,6 +653,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "TextAreaDismissal.swift",
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
+        "BlockMoves.swift",
         "InsetTextField.swift",
         "FieldSpacing.swift",
         "GrowingTextArea.swift",
@@ -664,9 +665,11 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
+    sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
+    sources.push(manifest.join("../selection/BlockMove.swift"));
     sources.push(dir.join("Scene.swift"));
     sources.push(links);
     sources.push(material_source(dir));

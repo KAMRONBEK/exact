@@ -221,6 +221,9 @@ fn admission_indexes_distinct_style_values() {
     let work = admission_work(1, 64, 1);
     assert_eq!(work.style_checks, 128);
     assert!(work.style_probes <= 64, "{work:?}");
+    let repeated = admission_work(16, 64, 1);
+    assert_eq!(repeated.style_checks, work.style_checks);
+    assert!(repeated.style_probes <= 16 * 64, "{repeated:?}");
 }
 
 #[test]
@@ -1312,5 +1315,58 @@ component Frame:
         );
         let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
         assert_eq!(plan.component_uses.len(), shared, "{word}");
+    }
+}
+
+#[test]
+fn repeated_styles_share_the_verdict_across_components() {
+    for (style, valid) in [("margin-top=(gap + 1)", true), ("widows=gap", false)] {
+        let source = format!(
+            r#"component App
+  view
+    column
+      Tag(gap=0)
+      Tag(gap=0)
+      Badge(gap=0)
+      Badge(gap=0)
+component Tag(gap: number)
+  view
+    text "Tag" {style}
+component Badge(gap: number)
+  view
+    text "Badge" {style}
+"#
+        );
+        let (names, work) = kept(&contract_syntax::parse(&source).unwrap());
+        assert_eq!(names.len(), if valid { 2 } else { 0 }, "{style}");
+        assert_eq!(work.style_checks, 1, "{style}");
+    }
+}
+
+/// A state that a color reads starts from what its component is given, so the props that its start
+/// value reads count as the color's own. A length can stay in a shared body.
+#[test]
+fn a_color_reads_the_props_that_its_state_starts_from() {
+    for (start, style, shared) in [
+        ("name", "background-color", 0),
+        ("(size > 1 ? \"red\" : name)", "background-color", 0),
+        ("\"red\"", "background-color", 2),
+        ("name", "height", 2),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      Dot(name="red", size=1)
+      Dot(name="blue", size=2)
+component Dot(name: string, size: number):
+  state start = {start}
+  state room = size
+  view:
+    column width=room {style}=start
+"#
+        );
+        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), shared, "{start} {style}");
     }
 }

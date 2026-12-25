@@ -326,17 +326,16 @@ fn shared_declaration_lookup_finds_both_web_instances() {
     let result = &looked_up["result"];
     assert_eq!(result["declaration"]["file"], "badge.contract");
     assert_eq!(result["declaration"]["line"], 5);
-    let sites = result["sites"].as_array().unwrap();
-    assert_eq!(sites.len(), 2);
-    assert_ne!(sites[0], sites[1]);
+    assert_eq!(result["sites"].as_array().unwrap().len(), 1);
     let nodes = result["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 2);
     for (node, id) in nodes.iter().zip(["a", "b"]) {
         assert_eq!(node["test_id"], id);
-        assert!(sites.contains(&node["site"]));
+        assert_eq!(node["site"], result["sites"][0]);
+        assert!(node["use_id"].as_u64().is_some());
         assert!(node["node"].is_null());
     }
-    assert_ne!(nodes[0]["site"], nodes[1]["site"]);
+    assert_ne!(nodes[0]["use_id"], nodes[1]["use_id"]);
 }
 
 #[test]
@@ -607,6 +606,11 @@ fn web_lookup_compile_refusal_uses_the_linked_packages_public_name() {
     // The static publication takes its initial inputs from inside the app.
     let external = scratch.0.join("package");
     std::fs::rename(&package, &external).unwrap();
+    std::fs::write(
+        app.join("package.json"),
+        r#"{"dependencies":{"badges":"link:../package"}}"#,
+    )
+    .unwrap();
     let link = app.join("node_modules/badges");
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&external, &link).unwrap();

@@ -129,7 +129,11 @@ Every host accepts all seven fields of `exactTime()`.
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
-instead of reading it.
+instead of reading it. Standalone iOS, macOS and Android apps without
+collections can also follow the network with `networkChanges()` from
+[`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
+reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
+also omit Canvas drawers and `worlds`.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:

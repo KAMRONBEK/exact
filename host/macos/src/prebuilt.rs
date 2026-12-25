@@ -37,7 +37,8 @@ fn pack_links<'a>(selected: &SelectedPlan, links: &'a str) -> Option<&'a str> {
         && plan.mac_store.is_none()
         && !plan.images
         && !plan.tier2
-        && !plan.wakelock;
+        && !plan.wakelock
+        && !plan.sounds;
     (!dynamic).then_some(links)
 }
 

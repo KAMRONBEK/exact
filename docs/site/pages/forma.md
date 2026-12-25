@@ -63,12 +63,16 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
 | Box shadow | `box-shadow` | All but Linux |
-| Text shadow | `text-shadow` | Refused |
+| Text shadow | `text-shadow` | Web |
 | Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |
 | Family | A font stack, such as `"Georgia", serif` | All |
 
-"Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux, and "Refused" means `contract forma check` parses the token while every host refuses the style today. For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
+"Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux.
+
+iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it names a system colour such as `-exact-secondary-label` or has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
+
+For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
 On iOS and Android, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block.
 
@@ -81,7 +85,7 @@ Two settings can follow a value, after two spaces:
 
 A token named for a colour role replaces the role in the app, as `AccentColor` does above. On the web, it colours checkboxes, switches, sliders, progress bars, links in the default link colour, and text and fills that use `AccentColor`. `AccentColorText` is then black or white, whichever has more contrast with it, unless the design sets that role too.
 
-For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a shadow.
+For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a `box-shadow`.
 
 `exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
 

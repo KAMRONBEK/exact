@@ -1042,7 +1042,8 @@ pub(crate) fn collect(
             .and_then(|assets| assets.get(name))
             .filter(|asset| asset.woff2_digest.is_some() == font);
         if let Some(previous) = prior.filter(|asset| {
-            asset.stamp == stamp && asset.dims.is_some() && (!emit || asset.emitted.is_some())
+            let kept = || asset.emitted.as_ref().is_some_and(|e| e.path.exists());
+            asset.stamp == stamp && asset.dims.is_some() && (!emit || kept())
         }) {
             result.fingerprints.insert(name.into(), previous.clone());
             return Ok(());

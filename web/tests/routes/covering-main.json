@@ -30,10 +30,10 @@
       }
     },
     "script": [
-      56371,
-      15206
+      56963,
+      15669
     ],
-    "reason": "Flat lists omit virtual row styles. Reads call their sources directly without refresh tracking or a mutation queue. This saves 435 raw bytes and 188 Brotli bytes."
+    "reason": "A page of more than 12,500 bytes keeps the presses that a person makes while it loads: 893 raw bytes and 306 Brotli bytes. Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked."
   },
   "stack-2 release /detail/a/more": {
     "style": {
@@ -76,10 +76,10 @@
       }
     },
     "script": [
-      60242,
-      15980
+      60664,
+      16414
     ],
-    "reason": "Flat lists omit virtual row styles. Reads call their sources directly without refresh tracking or a mutation queue. This saves 435 raw bytes and 188 Brotli bytes."
+    "reason": "A page of more than 12,500 bytes keeps the presses that a person makes while it loads: 893 raw bytes and 275 Brotli bytes. Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked."
   },
   "stack-0 development /detail/a/more": {
     "style": {
@@ -112,10 +112,10 @@
       }
     },
     "script": [
-      61098,
-      16378
+      60961,
+      16627
     ],
-    "reason": "Flat lists omit virtual row styles. Reads call their sources directly without refresh tracking or a mutation queue. This saves 606 raw bytes and 241 Brotli bytes. The measurement excludes the development host."
+    "reason": "Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked. The measurement excludes the development host."
   },
   "stack-2 development /detail/a/more": {
     "style": {
@@ -158,10 +158,10 @@
       }
     },
     "script": [
-      64813,
-      17111
+      64506,
+      17337
     ],
-    "reason": "Flat lists omit virtual row styles. Reads call their sources directly without refresh tracking or a mutation queue. This saves 606 raw bytes and 241 Brotli bytes. The measurement excludes the development host."
+    "reason": "Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked. The measurement excludes the development host."
   },
   "awaited release /detail/a/more": {
     "cold": {

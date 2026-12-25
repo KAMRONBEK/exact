@@ -1,7 +1,10 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
-#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+#[cfg(any(
+    exact_text_fit,
+    all(target_vendor = "apple", not(exact_no_system_spacing))
+))]
 use core::cell::Cell;
 
 #[inline]
@@ -156,11 +159,17 @@ impl LayoutRow {
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
         let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
+        let (text, font_size) = (style.text, style.font_size);
+        #[cfg(exact_text_fit)]
+        let (text, font_size) = match self.shrunk {
+            0 => (text, font_size),
+            shrunk => (text.resized(), shrunk),
+        };
         LayoutOutput {
             precise: None,
             #[cfg(exact_typography)]
             content_baseline: self.content_baseline,
-            text: style.text,
+            text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
@@ -172,7 +181,7 @@ impl LayoutRow {
             baseline: self.baseline,
             color: style.color,
             dark: style.dark,
-            font_size: style.font_size,
+            font_size,
             direction: style.direction,
             display: style.display,
         }
@@ -402,6 +411,9 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource {
     host: Option<Rc<HostText>>,
+    /// The size in 1/64 px and the first line of a text that its last measurement shrank.
+    #[cfg(exact_text_fit)]
+    pub shrunk: Cell<Option<[i32; 2]>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
     #[cfg(exact_switch_control)]
@@ -575,6 +587,8 @@ impl SessionInputs {
         };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
+            #[cfg(exact_text_fit)]
+            shrunk: Cell::default(),
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]

@@ -227,6 +227,7 @@ fn hardware_pass_timestamps_report_render_and_compute_nanos_batched_and_split() 
 fn omitted_timestamp_capability_keeps_sync_none_render_and_silent_compute() {
     let mut device =
         pollster::block_on(WgpuDevice::new(Capabilities::default())).expect("default WgpuDevice");
+    assert_eq!(device.timestamp_pool(), None);
     let frame = build_timed_frame(7, 11, false);
     device.submit(SubmissionId(1), &frame);
     let mut times = Vec::new();
@@ -298,6 +299,10 @@ fn timed_bursts_exhaust_eight_slots_then_resume_after_poll() {
     for first in [1, 10] {
         // Hold the host drain across nine draws, independent of GPU speed.
         for id in first..first + 9 {
+            let pool = device.timestamp_pool().unwrap();
+            assert_eq!(pool.busy_slots, (id - first) as usize);
+            assert_eq!(pool.slot_capacity, 8);
+            assert_eq!(pool.completed_submission, (first == 10).then_some(8));
             device.submit(SubmissionId(id), &frame);
             if id == 1 {
                 frame.commands.drain(..start);
@@ -324,6 +329,9 @@ fn timed_bursts_exhaust_eight_slots_then_resume_after_poll() {
             }
             std::thread::yield_now();
         }
+        let pool = device.timestamp_pool().unwrap();
+        assert_eq!(pool.busy_slots, 0);
+        assert_eq!(pool.completed_submission, Some(first + 7));
         assert_eq!(committed, [true; 9]);
         assert_eq!(times, [24; 9]);
         // Individual counter pairs may be invalid, even on a timed draw.

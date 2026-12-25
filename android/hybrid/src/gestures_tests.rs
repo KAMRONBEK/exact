@@ -1,5 +1,5 @@
 use super::*;
-use Property::{Opacity, Scale, Translate};
+use Property::{Opacity, Rotate, Scale, Translate};
 
 const BOX: (f64, f64) = (220., 96.);
 
@@ -189,12 +189,12 @@ fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
 
 #[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
-fn opacity_and_translate_timings_reach_the_canvas() {
+fn opacity_translate_and_rotate_timings_reach_the_canvas() {
     use exact_engine_api::{SafeAreaInsets, Viewport};
     let plan = contract::compile(
         r#"component App:
   view:
-    column opacity=0.5 translate="4px 25%" transition="opacity 300ms linear, translate 600ms ease-out" width=80 height=40
+    column opacity=0.5 translate="4px 25%" rotate="-450deg" transition="opacity 300ms linear, translate 600ms ease-out, rotate 200ms ease" width=80 height=40
 "#,
     )
     .unwrap()
@@ -212,16 +212,51 @@ fn opacity_and_translate_timings_reach_the_canvas() {
     let word =
         |at: usize| u32::from_le_bytes(bytes[start + at..start + at + 4].try_into().unwrap());
     let float = |at| f32::from_bits(word(at));
-    assert_eq!((word(4), word(36)), (1, 4 | 8));
+    assert_eq!((word(4), word(36)), (1, 4 | 8 | 64));
     // The untimed scale keeps its 24-byte slot. Each timing that follows has its own.
     assert_eq!((word(64), float(68)), (0, 0.3));
     assert_eq!((word(88), float(92)), (3, 0.6));
     assert_eq!((float(24), float(112), float(116)), (4., 0., 25.));
+    // More than one turn stays as it is written.
+    assert_eq!((word(120), float(124), float(144)), (1, 0.2, -450.));
+}
+
+#[test]
+fn a_turn_plays_every_degree_and_reverses_from_the_angle_on_screen() {
+    let mut s = HybridGestureSession::new(8.0);
+    let set = |s: &mut HybridGestureSession, angle, now| {
+        assert!(s.set_style(
+            4,
+            Rotate,
+            [angle, 0., 0., 0.],
+            BOX,
+            0,
+            0.2,
+            0.,
+            [0.; 4],
+            now
+        ))
+    };
+    let shows = |s: &mut HybridGestureSession, now, angle: f64| {
+        let shown = s.sample_transform(4, now).0[3];
+        assert!((shown - angle).abs() < 1e-4, "{shown} at {now}");
+    };
+    set(&mut s, 0., 0.);
+    set(&mut s, 360., 0.);
+    for (now, angle) in [(0., 0.), (0.05, 90.), (0.1, 180.), (0.2, 360.)] {
+        shows(&mut s, now, angle);
+    }
+    assert!(!s.sample_transform(4, 0.2).1);
+    set(&mut s, 0., 1.);
+    shows(&mut s, 1.1, 180.);
+    set(&mut s, 360., 1.1);
+    shows(&mut s, 1.1, 180.);
+    shows(&mut s, 1.2, 360.);
 }
 
 #[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
-fn none_disables_all_three_canvas_timings_until_the_next_choice() {
+fn none_disables_every_canvas_timing_until_the_next_choice() {
     use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
     let plan = contract::compile(
         r#"component App:
@@ -233,7 +268,7 @@ fn none_disables_all_three_canvas_timings_until_the_next_choice() {
       button "Toggle" press=toggle
       Badge(label="First")
       Badge(label="Second")
-      column opacity=(still ? 0 : 1) translate=(still ? "40px 25%" : "0px 0px") scale=(still ? 0.5 : 1) transition=(still ? "none" : "opacity 200ms ease, scale 300ms, translate 400ms")
+      column opacity=(still ? 0 : 1) translate=(still ? "40px 25%" : "0px 0px") scale=(still ? 0.5 : 1) rotate=(still ? "90deg" : "0deg") transition=(still ? "none" : "opacity 200ms ease, scale 300ms, translate 400ms, rotate 500ms")
 component Badge(label: string):
   view:
     text label
@@ -254,7 +289,7 @@ component Badge(label: string):
         FixedMeasure,
     )
     .unwrap();
-    let immediate = 16 | 32;
+    let immediate = 16 | 32 | 256;
     let check = |session: &mut Session, flags| {
         let bytes = session.take_and_acknowledge_delta().unwrap();
         let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
@@ -270,9 +305,10 @@ component Badge(label: string):
                 (f32::from_bits(word(64)), f32::from_bits(word(68))),
                 (0., 25.)
             );
+            assert_eq!(f32::from_bits(word(72)), 90.);
         }
     };
-    let timed = 1 | 4 | 8;
+    let timed = 1 | 4 | 8 | 64;
     check(&mut session, timed);
     let snap = session.snapshot();
     let button = snap

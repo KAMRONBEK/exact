@@ -588,16 +588,19 @@ export { probe } from "./keys";"#,
             ("other", "secret.keep"),
         ] {
             let extra = if op == "write" { ", '[]'" } else { "" };
-            let keys = app.write(
-                "keys.ts",
-                &format!(
-                    r#"import {{ {op} as useKey }} from "exact:secrets";
+            let keys = app
+                .write(
+                    "keys.ts",
+                    &format!(
+                        r#"import {{ {op} as useKey }} from "exact:secrets";
 export async function probe() {{
   await useKey("{name}"{extra});
   return "ok";
 }}"#
-                ),
-            );
+                    ),
+                )
+                .canonicalize()
+                .unwrap();
             let errors = session
                 .check_target(&path, None, &mut Default::default())
                 .err()
@@ -618,12 +621,15 @@ fn secrets_are_refused_at_the_import_on_each_shipping_host() {
         "app.ts",
         "export const grants = 'secret.keep totp.entries';\nexport { probe } from './keys';",
     );
-    let keys = app.write(
-        "keys.ts",
-        r#"function local(read: Function) { read("other"); }
+    let keys = app
+        .write(
+            "keys.ts",
+            r#"function local(read: Function) { read("other"); }
 import * as keys from "exact:secrets";
 export async function probe() { return await keys.read("totp.entries") ?? ""; }"#,
-    );
+        )
+        .canonicalize()
+        .unwrap();
     let mut session = contract::CompileSession::default();
     assert!(session
         .check_target(&path, None, &mut Default::default())

@@ -52,22 +52,25 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
       releaseSidebar()
       return false
     }
+    let retained = sidebar === primary
     let resize = view.frame != frame
-    let width = primaryWidth(
-      primary, width: frames[0].width, placing: resize || sidebar !== primary)
-    if sidebar === primary, !resize, preferredPrimaryColumnWidth == width { return true }
-    if resize { view.frame = frame }
-    if preferredPrimaryColumnWidth != width { preferredPrimaryColumnWidth = width }
-    if sidebar !== primary {
-      releaseSidebar()
-      preserveSidebarEdit(primary)
-      // Ending an edit can reenter layout while the primary still has its old parent.
-      sidebar = primary
-      detachStack(primary)
-      allowSidebar(true)
-      setViewController(primary, for: .primary)
+    let width = primaryWidth(primary, width: frames[0].width, placing: resize || !retained)
+    if retained, !resize, preferredPrimaryColumnWidth == width { return true }
+    func apply() {
+      if resize { view.frame = frame }
+      if preferredPrimaryColumnWidth != width { preferredPrimaryColumnWidth = width }
+      if !retained {
+        releaseSidebar()
+        preserveSidebarEdit(primary)
+        // Ending an edit can reenter layout while the primary still has its old parent.
+        sidebar = primary
+        detachStack(primary)
+        allowSidebar(true)
+        setViewController(primary, for: .primary)
+      }
+      view.layoutIfNeeded()
     }
-    view.layoutIfNeeded()
+    if retained { joinLayout(host, apply) } else { apply() }
     return true
   }
 
@@ -308,7 +311,7 @@ private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
   if searching, let split = primary.splitViewController as? DetailSplit,
     frames.isEmpty || (adjacent && (split.isCollapsed || !regular))
   {
-    if split.view.frame != host.bounds { split.view.frame = host.bounds }
+    if split.view.frame != host.bounds { joinLayout(host) { split.view.frame = host.bounds } }
     return []
   }
   return regular && adjacent ? frames : nil
@@ -326,6 +329,7 @@ private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
 }
 
 private func preserveSidebarEdit<T: UIViewController>(_ primary: T) {}
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 
 private func refreshSidebar(
   _: some UIView, _: UINavigationController, _: UINavigationController?, force: Bool

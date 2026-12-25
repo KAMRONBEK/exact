@@ -194,6 +194,25 @@ impl ComputedStyle {
         (rows != TypographyRows::default()).then_some(rows)
     }
 
+    /// The smallest percentage of its font size that this text shrinks to (`text-fit`), where it
+    /// shrinks at all.
+    pub fn text_fit(&self) -> Option<f32> {
+        match self.extension(P::TEXT_FIT) {
+            Some(V::Factor(limit)) if cfg!(exact_text_fit) => {
+                Some(f32::from_bits(limit)).filter(|limit| *limit < 100.)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether both styles measure a text of the same font alike.
+    pub fn measures_text_as(&self, other: &Self) -> bool {
+        self.measurement_typography() == other.measurement_typography()
+            && self.text_fit() == other.text_fit()
+            // Two line heights that agree at the authored size can differ at a smaller one.
+            && (self.text_fit().is_none() || self.text.start == other.text.start)
+    }
+
     fn decoration(&self) -> u8 {
         match self.extension(P::TEXT_DECORATION) {
             Some(V::Keyword(lines)) => lines as u8,

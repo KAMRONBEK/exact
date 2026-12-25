@@ -181,3 +181,31 @@ fn an_image_outlives_a_build_that_changed_nothing() {
     // The first site, for a page that still shows it, and the edited one.
     assert_eq!(fs::read_dir(&server.run_root).unwrap().count(), 2);
 }
+
+#[test]
+fn a_font_outlives_the_removal_of_every_build() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |text: &str| {
+        let source = format!("font \"Inter\" = \"assets/a.ttf\"\ncomponent App:\n  view:\n    text \"{text}\" font-family=\"Inter\"\n");
+        fs::write(app.path().join("app.contract"), source).unwrap();
+    };
+    let font = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../web/tests/fixtures/InterVariable.ttf"
+    );
+    fs::create_dir(app.path().join("assets")).unwrap();
+    fs::copy(font, app.path().join("assets/a.ttf")).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"com.example.font","name":"Font"}}"#,
+    )
+    .unwrap();
+    write("One");
+    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    fs::remove_dir_all(app.path().join(".exact")).unwrap();
+    write("Two");
+    let edited = server.refresh();
+    assert!(edited.passed, "{}", edited.summary);
+}

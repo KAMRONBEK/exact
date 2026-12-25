@@ -116,15 +116,23 @@ fn bitmask_cascade_and_mount_memo_match_fresh_styles_and_invalidate() {
 }
 
 #[test]
-fn order_and_overscroll_keep_separate_wire_slots() {
+fn linked_styles_keep_separate_wire_slots() {
     use StylePropId as P;
-    assert_eq!((P::ORDER.0, P::OVERSCROLL_BEHAVIOR_Y.0), (101, 102));
+    assert_eq!(
+        (P::ORDER.0, P::OVERSCROLL_BEHAVIOR_Y.0, P::TEXT_FIT.0),
+        (101, 102, 103)
+    );
     for (prop, value, enabled) in [
         (P::ORDER, StyleValue::Integer(1), cfg!(exact_item_order)),
         (
             P::OVERSCROLL_BEHAVIOR_Y,
             StyleValue::Keyword(2),
             cfg!(any(not(exact_core_product), exact_host_appkit)),
+        ),
+        (
+            P::TEXT_FIT,
+            StyleValue::Factor(90_f32.to_bits()),
+            cfg!(exact_text_fit),
         ),
     ] {
         let ir = StyleIr::compile(&[rule(prop, value)]);

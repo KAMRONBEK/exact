@@ -16,7 +16,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         .find("    override func viewLayoutMarginsDidChange()")
         .unwrap()..];
     let (margin_method, _) = margin_method
-        .split_once("\n    override func viewWillTransition(")
+        .split_once("\n\n    func fitViewport(")
         .unwrap();
 
     let extents = &applier_src[applier_src.find("    func preGrowScrollExtents").unwrap()..];

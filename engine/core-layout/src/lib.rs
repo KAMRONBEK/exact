@@ -50,9 +50,9 @@ pub use inline::{
     driver_block_with_inline,
 };
 use leaf::auto_ratio;
-pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
+pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
 use state::{FlushMarks, PublishedDelta, Receipts, RootMeta};
@@ -631,7 +631,7 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_top_layer() {
-            Self::fit_top_layer(&mut solved, kind, space);
+            self.fit_top_layer(&mut solved, kind, space)?;
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
@@ -993,7 +993,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {
-                    meta.style.measurement_typography() != style.measurement_typography()
+                    !meta.style.measures_text_as(style)
                 } else {
                     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
                         && meta.style.text_transform() != style.text_transform()

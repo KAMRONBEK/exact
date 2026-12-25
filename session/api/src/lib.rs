@@ -15,11 +15,6 @@ pub use record::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead};
 
-/// Why a test that names a host cannot use `burst`.
-pub fn burst_refusal(host: &str) -> String {
-    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs.")
-}
-
 /// A request on one connection. `seq` is one more than the connection's last; any other is
 /// refused unread, so a carrier that reorders or repeats is caught where it happens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -136,6 +131,11 @@ pub enum Op {
     },
     TestDismissBrowser,
     TestPointerMount(u32),
+    /// The generation of a mounted view that listens for this event.
+    TestViewMount {
+        node: u32,
+        event: String,
+    },
     TestPreference {
         name: String,
         value: String,
@@ -388,6 +388,7 @@ pub enum Answer {
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),

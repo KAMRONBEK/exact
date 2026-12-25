@@ -676,6 +676,59 @@ impl<'a> Reader<'a> {
 }
 
 impl Atoms {
+    /// An atom with its face's label, or its default one.
+    pub(crate) fn named(&self, source: &str, offsets: &crate::offsets::Offsets, a: Found) -> Atom {
+        let text = &source[a.range.clone()];
+        let label = self.face(text).map(|face| face.label.as_str());
+        Atom {
+            range: offsets.range16(&a.range),
+            kind: a.kind,
+            source: text.to_owned(),
+            href: a.href,
+            label: match label.filter(|label| !label.is_empty()) {
+                Some(label) => label.to_owned(),
+                None => a.default,
+            },
+        }
+    }
+
+    /// The atoms of a plain field, whose other characters are all literal.
+    pub fn in_plain_text(&self, source: &str) -> Vec<Atom> {
+        let all = 0..source.len();
+        let offsets = crate::offsets::Offsets::new(source);
+        recognize(source, std::slice::from_ref(&all), &Out::default(), self)
+            .into_iter()
+            .map(|a| self.named(source, &offsets, a))
+            .collect()
+    }
+
+    /// What a plain field draws the token of a face with, and nothing if no kind claims it.
+    pub fn token(&self, source: &str) -> crate::AtomPiece {
+        let found = self.in_plain_text(&format!("{source} "));
+        match found.first() {
+            Some(atom) if atom.source == source => self.piece(atom.kind, source, ""),
+            _ => crate::AtomPiece::default(),
+        }
+    }
+
+    /// What an atom's box carries besides its label.
+    pub(crate) fn piece(&self, kind: usize, source: &str, href: &str) -> crate::AtomPiece {
+        let kind = &self.kinds[kind];
+        let face = self.face(source).cloned().unwrap_or_default();
+        crate::AtomPiece {
+            kind: kind.name.clone(),
+            role: kind.role,
+            icon: face.icon,
+            title: face.title,
+            href: href.to_owned(),
+            source: source.to_owned(),
+            color: face.color,
+            background_color: face.background_color,
+            direction: face.direction,
+            aria_label: face.aria_label,
+        }
+    }
+
     /// Source ranges, kind indices and default labels for a plain field.
     /// The caller looks up each display label by the complete source span.
     #[inline]

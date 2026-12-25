@@ -843,6 +843,78 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
         .contains(&expected));
 }
 
+const RECORDER: &str = r#"<service android:name="exact.local.one.Recorder$Service" android:exported="false" android:foregroundServiceType="location|mediaPlayback" android:stopWithTask="false">"#;
+
+/// Write the manifest of module one and the one of the app.
+fn declare_service(root: &Path, module: &str, app: &str) {
+    for (file, service) in [("modules/one/android", module), ("android", app)] {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>{service}</service></application></manifest>"#
+        );
+        fs::create_dir_all(root.join(file)).unwrap();
+        fs::write(root.join(file).join("AndroidManifest.xml"), xml).unwrap();
+    }
+}
+
+#[test]
+fn seeded_a_module_declares_a_service_that_the_app_approves() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let check = |module: &str, app: &str| {
+        declare_service(&root, module, app);
+        crate::check_manifests(&plan, &root, 29)
+    };
+    check(RECORDER, RECORDER).unwrap();
+    for approved in [
+        RECORDER.replace("location|", ""),
+        RECORDER.replace("Recorder$", "Player$"),
+    ] {
+        let error = check(RECORDER, &approved).unwrap_err();
+        // The refusal prints the element and the manifest that asks for it.
+        assert!(error.contains(RECORDER), "{error}");
+        assert!(
+            error.contains("modules/one/android/AndroidManifest.xml"),
+            "{error}"
+        );
+    }
+    // A module cannot declare a service of another module, or be vague about its own.
+    for (value, changed) in [
+        ("local.one", "local.two"),
+        ("one.Recorder", "onerous.Recorder"),
+        ("location|", "|"),
+        ("location|", "${kind}|"),
+        (r#"exported="false""#, r#"exported="true""#),
+    ] {
+        let service = RECORDER.replace(value, changed);
+        let error = check(&service, &service).unwrap_err();
+        assert!(
+            error.contains("local/one -> AndroidManifest.xml"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn seeded_the_build_creates_the_service_of_a_module() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
+    declare_service(&root, RECORDER, RECORDER);
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let tree = linked_manifest(&out, &package);
+    assert!(
+        tree.contains("foregroundServiceType(0x01010599)=0x0000000a"),
+        "{tree}"
+    );
+    let source = fs::read_to_string(out.join("release.kt")).unwrap();
+    let created = "listOf<android.app.Service>(`exact`.`local`.`one`.`Recorder`.`Service`())";
+    assert!(source.contains(created), "{source}");
+    let keep = fs::read_to_string(out.join("activities.pro")).unwrap();
+    assert!(keep.contains("-keep class exact.local.one.Recorder$Service "));
+}
+
 fn linked_manifest(out: &Path, package: &str) -> String {
     let file = out.join("AndroidManifest.xml");
     let xml = fs::read_to_string(&file).unwrap();

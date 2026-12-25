@@ -188,6 +188,7 @@ pub(crate) fn runtime(
         ("development", plan.facts.development),
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
+        ("instances", plan.repeated_mutations()),
         ("handlers", handlers),
         ("current", !sources::failures(plan).current.is_empty()),
     ] {
@@ -233,10 +234,7 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.before(
-            "for(const [i,v]of edits)applyWrite(i,v);",
-            "if(!accountLeaving(true))",
-        )?;
+        template.before("for(const [i,v]of edits)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
     template.patch(

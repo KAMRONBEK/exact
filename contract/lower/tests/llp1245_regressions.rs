@@ -590,6 +590,61 @@ fn a_keyed_reveal_requires_a_possible_virtualized_target() {
 }
 
 #[test]
+fn scroll_commands_take_a_computed_list_and_the_page() {
+    let source = |line: &str| {
+        format!(
+            r#"component App:
+  state feed = "feed"
+  state n = 1
+  state over = false
+  action go:
+    {line}
+  view:
+    column:
+      button "Go" press=go
+      list id=feed virtualized=true height=100:
+        for i in range(10) key=i:
+          text "Row" height=20
+"#
+        )
+    };
+    for line in [
+        "scrollIntoView(feed, n, block=\"nearest\")",
+        "scrollBy(0, 200)",
+        "scrollBy(feed, 0, 200)",
+        "over = (match scrollMetrics(feed) { case some(m) => m.scrollHeight > m.clientHeight, case none => false })",
+    ] {
+        assert!(lower_all_with_design(&source(line), None).is_ok(), "{line}");
+    }
+    for (line, id) in [
+        ("scrollIntoView(n, n)", "type-scroll-into-view"),
+        ("scrollBy(feed, 200)", "type-scroll-by"),
+        ("scrollBy(200)", "type-scroll-by"),
+    ] {
+        let file = contract_syntax::parse(&source(line)).unwrap();
+        let error = contract_types::check(&file, contract_lower::tags::style).err();
+        assert_eq!(error.map(|e| e.id), Some(id), "{line}");
+    }
+    // An app's own declaration of that name stays, but it is not what the read answers.
+    let check = |before: &str, line| {
+        let file = contract_syntax::parse(&format!("{before}\n\n{}", source(line))).unwrap();
+        let error = contract_types::check(&file, contract_lower::tags::style).err();
+        error.map(|e| e.id)
+    };
+    let read = "over = scrollMetrics(feed) == none";
+    for own in [
+        "type ScrollMetrics = {\n  scrollTop: number,\n}",
+        "enum ScrollMetrics = Ready | Waiting",
+        "data ScrollMetrics: number = 12",
+    ] {
+        assert_eq!(check(own, "scrollBy(0, 200)"), None, "{own}");
+        assert_eq!(check(own, read), Some("type-duplicate-shape"), "{own}");
+    }
+    let field = "type Place = {\n  metrics: ScrollMetrics?,\n}";
+    assert_eq!(check(field, read), None);
+}
+
+#[test]
 fn keyed_reveal_checks_the_same_targets_with_compiled_and_inline_components() {
     use contract_lower::{lower_at_tier, ComponentTier};
     let list = r#"list id="feed" virtualized=true height=100

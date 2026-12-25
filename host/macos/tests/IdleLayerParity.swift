@@ -131,6 +131,7 @@ protocol MacAccessibilityLeaf: AnyObject {
   var axHidden: Bool { get set }
 }
 
+typealias MacLinkControl = SceneControlView
 typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false

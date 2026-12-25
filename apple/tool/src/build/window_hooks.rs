@@ -874,9 +874,9 @@ class RouteStack: UINavigationController {
     let sheets = hooks.window_host && (hooks.modal_sheets || owner);
     emit_sheet_ground(out, hooks, sheets);
     return_if!(!sheets);
-    out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {\n  guard let c = content as? SceneContent else { return }\n");
+    out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {\n  guard let c = content as? SceneContent else { return }\n");
     out.when(hooks.modal_sheets, "  view.sceneContentDidLayout(c)\n");
-    out.when(owner, "  view.scheduleOwnerReport(c, layout: layout)\n");
+    out.when(owner, "  view.scheduleOwnerReport(c, layout: true)\n");
     out.push_str("}\n");
     out.when(hooks.modal_sheets, "@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     if let Some(fitted) = fits_route(hooks, "view") {
@@ -1148,8 +1148,7 @@ public func exactUIKitGroupedInsets(
             );
             out.push_str(
                 "}\n\
-                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n\
-                 @MainActor @inline(__always) func animatingKeyboardResize(_ view: SessionView) -> Bool { KeyboardHost.animatingResize(view) }\n",
+                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n",
             );
         }
     }

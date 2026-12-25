@@ -1,8 +1,9 @@
 import Foundation
 
+typealias MarkdownEdit = (span: NSRange, text: NSAttributedString, selections: [NSRange])
+
 // Rust and NSTextStorage both address UTF-16 offsets.
-func runMarkdown(_ source: String, _ ranges: [NSRange], _ command: String = "") -> [String: Any]? {
-  let bytes = source.utf8.count
+func markdownOffsets(_ ranges: [NSRange]) -> [UInt32]? {
   var offsets: [UInt32] = []
   for range in ranges {
     guard let start = UInt32(exactly: range.location), let length = UInt32(exactly: range.length),
@@ -10,12 +11,20 @@ func runMarkdown(_ source: String, _ ranges: [NSRange], _ command: String = "") 
     else { return nil }
     offsets += [start, start + length]
   }
-  let arg = command == "heading" ? "1" : ""
-  guard
-    let json = source.withCString({
-      exact_mac_markdown($0, bytes, offsets, ranges.count, command, arg)
-    })
-  else { return nil }
+  return offsets
+}
+
+func runMarkdown(
+  _ source: String, _ ranges: [NSRange], _ command: String = "", _ argument: String = ""
+) -> [String: Any]? {
+  guard let offsets = markdownOffsets(ranges) else { return nil }
+  let bytes = source.utf8.count
+  return readMarkdown(
+    source.withCString { exact_mac_markdown($0, bytes, offsets, ranges.count, command, argument) })
+}
+
+func readMarkdown(_ json: UnsafeMutablePointer<CChar>?) -> [String: Any]? {
+  guard let json else { return nil }
   defer { exact_mac_markdown_free(json) }
   let data = Data(bytesNoCopy: json, count: strlen(json), deallocator: .none)
   return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -37,12 +46,23 @@ func markdownFormats(_ source: String, _ ranges: [NSRange]) -> [(String, String,
   }
 }
 
+// A key or menu item has no argument. Only a key leaves a plain newline to the text system.
+func markdownEdit(
+  _ storage: NSAttributedString, _ selected: [NSRange], _ command: String,
+  _ argument: String? = nil
+) -> MarkdownEdit? {
+  let value = argument ?? (command == "heading" ? "1" : "")
+  guard let result = runMarkdown(storage.string, selected, command, value),
+    let edit = markdownEdit(storage, result)
+  else { return nil }
+  let plain = [edit.span] == selected && edit.text.string == "\n"
+  let newline = command == "paragraph" || command == "newline"
+  return plain && newline && argument == nil ? nil : edit
+}
+
 // Keep untouched runs, including AppKit attachments, in a single undoable edit.
-func markdownEdit(_ storage: NSAttributedString, _ selected: [NSRange], _ command: String)
-  -> (span: NSRange, text: NSAttributedString, selections: [NSRange])?
-{
-  guard let result = runMarkdown(storage.string, selected, command),
-    let edits = result["replacements"] as? [[Any]], let start = edits.first?.first as? Int,
+func markdownEdit(_ storage: NSAttributedString, _ result: [String: Any]) -> MarkdownEdit? {
+  guard let edits = result["replacements"] as? [[Any]], let start = edits.first?.first as? Int,
     start >= 0, let after = result["selections"] as? [[Int]], !after.isEmpty
   else { return nil }
   let text = NSMutableAttributedString(string: "")
@@ -56,8 +76,6 @@ func markdownEdit(_ storage: NSAttributedString, _ selected: [NSRange], _ comman
     end = hi
   }
   let span = NSRange(start..<end)
-  let plain = edits.count == 1 && [span] == selected && text.string == "\n"
-  if plain, command == "paragraph" || command == "newline" { return nil }
   let length = storage.length - span.length + text.length
   guard after.allSatisfy({ $0.count == 2 && 0 <= $0[0] && $0[0] <= $0[1] && $0[1] <= length })
   else { return nil }

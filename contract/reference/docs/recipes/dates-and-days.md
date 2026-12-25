@@ -77,6 +77,10 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, offset,
   mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Yesterday`, `Tomorrow` or `Mar 14, 2026`;
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
+- Android, Linux and the web refuse `formatDay` and the `"iso"` style of `formatDate`
+  when a strings table formats differently from `en-US`, as `ja` does. For a translated
+  app on those hosts, [build the day key with `calendarAdd`](../../../../docs/site/pages/contract.md#translated-text)
+  and take the words from the tables.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.
 - For a month menu, map one day key per month with

@@ -73,6 +73,11 @@ impl Case {
   action burst:
     first = -2
     swollen = true
+  state puffed = false
+  action swell:
+    puffed = true
+  action seek:
+    scrollIntoView("inbox", 21, offset=9)
   view:
     column width="100%" height="100%":
       button "page" press=page testId="page"
@@ -87,9 +92,11 @@ impl Case {
       button "fork" press=fork testId="fork"
       button "wedge" press=wedge testId="wedge"
       button "burst" press=burst testId="burst"
-      list virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) scrollFollowEnd={follow}:
+      button "swell" press=swell testId="swell"
+      button "seek" press=seek testId="seek"
+      list id="inbox" virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) scrollFollowEnd={follow}:
         for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= at ? (i + first < at + added ? 1000 + i : i + first - added) : i + first):
-          row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : {height}) testId=`row-${{i + first}}`
+          row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : puffed && (i + first == 20 || i + first == 24) ? 58 : {height}) testId=`row-${{i + first}}`
 "#, page = if height == 80 {20} else {2})).unwrap();
         let mut engine = CoreEngine::new(
             &plan,
@@ -167,6 +174,10 @@ impl Case {
         write!(host.0, "{command}").unwrap();
         if command.starts_with("open ") || command.starts_with("scene ") {
             write!(host.0, " |").unwrap();
+            if cfg!(exact_host_appkit) {
+                let rows = self.engine.list_rows(self.list).unwrap();
+                write!(host.0, " {} {}", rows.count, rows.end_slack).unwrap();
+            }
             for &id in &self.snapshot.item(self.list).unwrap().children {
                 let item = self.snapshot.item(id).unwrap();
                 if !item.children.is_empty() {
@@ -332,7 +343,7 @@ impl Case {
         for word in steps.split_whitespace() {
             match word {
                 "append" | "page" | "resize" | "trim" | "splice" | "replace" | "grow" | "fork"
-                | "wedge" | "crop" | "slip" => {
+                | "wedge" | "crop" | "slip" | "swell" => {
                     let node = self.find(word);
                     self.event(Event::Press { node });
                     self.take();
@@ -386,7 +397,9 @@ fn replaced_end(host: &mut Host) -> Vec<String> {
         ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @80;scene 200 8000 2 1 1 1 80 @160", 80.),
         ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @80;scene 200 8000 2 1 1 1 0 @120", 0.),
         // The request takes no vote. A later drag uses the total it carries.
-        ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @40;lift;begin;scene 200 8000 1 0 1 1 80 @40", 80.),
+        // AppKit has gone to the end by then.
+        ("open 200 8000 0 @0;begin;scene 200 8000 1 0 1 1 80 @40;lift;begin;scene 200 8000 1 0 1 1 80 @40",
+            if cfg!(exact_host_appkit) { 7800. } else { 80. }),
     ] {
         let mut shown = 0.;
         for step in steps.split(';') {
@@ -394,6 +407,9 @@ fn replaced_end(host: &mut Host) -> Vec<String> {
             write!(host.0, "{command}").unwrap();
             if let Ok(moved) = moved.parse::<u32>() {
                 write!(host.0, "|").unwrap();
+                if cfg!(exact_host_appkit) {
+                    write!(host.0, " 200 0").unwrap();
+                }
                 for row in 0..12 {
                     write!(host.0, " {} 1 {} 40", 20 + row * 2, row * 40 + moved).unwrap();
                 }
@@ -477,6 +493,15 @@ pub fn exercise(command: &mut Command) {
             7920.,
         ),
         (0., 200, 40, false, "page =0 lift queue", 0.),
+        // No gesture runs. A row above the reader and one on screen grow.
+        (
+            849.,
+            200,
+            40,
+            false,
+            "swell =18 queue drain begin lift queue",
+            867.,
+        ),
         (
             400.,
             200,
@@ -503,6 +528,14 @@ pub fn exercise(command: &mut Command) {
             40,
             false,
             "append +burst ~0 170 flush ack take =680 lift queue",
+            1550.,
+        ),
+        (
+            700.,
+            200,
+            40,
+            false,
+            "append +burst ~0 range 170 flush ack take =680 lift queue",
             1550.,
         ),
         // Core stays at a reported start. Before that report the rows on
@@ -712,6 +745,26 @@ pub fn exercise(command: &mut Command) {
     drop(host);
     assert!(child.wait().unwrap().success());
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[cfg(exact_host_appkit)]
+#[path = "../../../../host/macos/tests/scroll/sources.rs"]
+mod appkit;
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn shown_rows_on_appkit() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("main.swift");
+    let mut parts = appkit::sources();
+    parts.push(include_str!("../../../../host/macos/swift/Scroll.swift"));
+    parts.push(include_str!("../../../../host/macos/tests/ShownRows.swift"));
+    std::fs::write(&script, parts.join("\n")).unwrap();
+    let program = dir.path().join("replay");
+    let mut compile = Command::new("xcrun");
+    compile.arg("swiftc").arg(&script).arg("-o").arg(&program);
+    assert!(compile.status().unwrap().success());
+    exercise(&mut Command::new(program));
 }
 
 #[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]

@@ -5,7 +5,7 @@ func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot
   (view as? AppSceneControl)?.bind(node, snapshot)
 }
 
-final class AppSceneControl: SceneControlView, NSSpringLoadingDestination {
+final class AppSceneControl: MacLinkControl, NSSpringLoadingDestination {
   private struct Link: Equatable {
     let generation: UInt32
     let destination: String

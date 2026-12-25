@@ -1,0 +1,19 @@
+component App:
+  state wifi = false
+  state titled = false
+  state inner = false
+  state presses = 0
+  action pressed:
+    presses = presses + 1
+  view:
+    column padding=80 align-items="flex-start":
+      text `Count ${presses}, row ${inner ? "on" : "off"}`
+      box height=30
+      input type="checkbox" switch bind=wifi aria-label="Wi-Fi"
+      box height=30
+      label display="flex" align-items="center":
+        text "Titled"
+        input type="checkbox" switch bind=titled
+      box height=30
+      box press=pressed role="button" aria-label="Row":
+        input type="checkbox" switch bind=inner aria-label="Inner"

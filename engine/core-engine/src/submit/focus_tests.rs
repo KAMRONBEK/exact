@@ -149,6 +149,9 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
     let mut expected = String::new();
     for (name, kind, listeners, suffix) in [
         ("first", Focus, mask, "ina-I"),
+        #[cfg(exact_native)]
+        ("first", Blur, mask, "outabO"),
+        #[cfg(not(exact_native))]
         ("first", Blur, mask, "outa-O"),
         ("second", Focus, mask, "Fb-inb-I"),
         ("second", Blur, mask, "Bb-outb-O"),
@@ -189,7 +192,18 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
                 target,
                 kind,
                 request: 0,
-                value: String::new(),
+                value: if name == "first" && kind == Blur {
+                    let next = host.node("second");
+                    format!("{next} {}", host.scene.item(next).unwrap().node.generation)
+                } else if name == "second" && kind == Blur {
+                    let next = host.node("first");
+                    format!(
+                        "{next} {}",
+                        host.scene.item(next).unwrap().node.generation + 1
+                    )
+                } else {
+                    String::new()
+                },
             };
             assert_eq!(
                 host.engine

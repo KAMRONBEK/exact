@@ -94,6 +94,49 @@ impl Sent {
     }
 }
 
+/// Authored browser tests keep the checkpoint digest without retaining a replay log.
+pub(crate) struct TestJournal {
+    count: u64,
+    digest: u64,
+}
+impl TestJournal {
+    pub fn new(settings: &serde_json::Value) -> Self {
+        Self {
+            count: 0,
+            digest: crate::digest_fmt(crate::digest(0, b"web"), format_args!("{settings}")),
+        }
+    }
+    pub fn send(&mut self, browser: &mut dyn exact_session_host::Host, record: Record) -> Answer {
+        if !matches!(
+            record,
+            Record::Open(_)
+                | Record::Press(_)
+                | Record::Type { .. }
+                | Record::Enter(_)
+                | Record::Back
+        ) {
+            return browser.send(record);
+        }
+        let JournalReceipt {
+            answer,
+            disposition,
+        } = browser.send_journaled(record.clone());
+        let sent = match disposition {
+            JournalDisposition::Keep if answer.result.as_ref().is_ok_and(|r| r.admits_event()) => {
+                Sent::Record(record)
+            }
+            JournalDisposition::SecureType => Sent::SecureType,
+            _ => return answer,
+        };
+        self.count += 1;
+        self.digest = sent.digest(self.digest);
+        answer
+    }
+    pub fn checkpoint(&self) -> String {
+        crate::api::checkpoint(self.count, self.digest)
+    }
+}
+
 impl Held {
     pub(super) fn require_replay(&self, verb: &str, code: Code) -> Result<(), Refused> {
         if let Some(name) = &self.live {

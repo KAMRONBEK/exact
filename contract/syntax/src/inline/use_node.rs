@@ -932,7 +932,7 @@ fn prepare_use<'a>(
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
         && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
         && c.supports_frame_tasks(true);
-    if row_task {
+    if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);

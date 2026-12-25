@@ -11,9 +11,6 @@ use exact_scroll_placement::{
 pub const PLACES: bool = !cfg!(target_family = "wasm")
     && (!cfg!(exact_android_canvas) || cfg!(all(exact_native, exact_android_placement)));
 
-// AppKit presents edits in document coordinates until the native clip settles.
-const TRANSLATED: bool = PLACES && cfg!(exact_native) && !cfg!(exact_host_appkit);
-
 /// Points per physical pixel when the host does not say: a 2x display.
 pub const PIXEL: f64 = 0.5;
 
@@ -68,10 +65,8 @@ impl Placement {
             },
             follow_end: options.follow_end,
         };
-        let mut planner = Planner::new(policy, PIXEL);
-        planner.set_translated(TRANSLATED);
         Self {
-            planner,
+            planner: Planner::new(policy, PIXEL),
             ..Self::default()
         }
     }
@@ -114,13 +109,13 @@ impl Placement {
 
 impl List {
     pub(super) fn follow_anchor(&self) -> bool {
-        self.options.follow_end && !self.placement.planner.translating()
+        self.options.follow_end && !self.placement.planner.moving()
     }
 
     /// Only edits need the old tops. Ordinary movement keeps the single
     /// index lookup in capture_anchor.
     pub(super) fn remember_rows(&mut self, index: &SizeIndex, at: f64) {
-        if !TRANSLATED
+        if !PLACES
             || self.placement.shown.is_some()
             || self.placement.revealed
             || self.placement.planner.host_offset().is_none()
@@ -222,7 +217,7 @@ impl List {
         let planner = &self.placement.planner;
         let shift = planner.carried() + self.placement.staged();
         let travel = height.max(planner.published_viewport());
-        let shown = if TRANSLATED && (travel > height || (shift != 0. && planner.from_end())) {
+        let shown = if travel > height || (shift != 0. && planner.from_end()) {
             index.window_band(at + shift - index.leading(), height, [travel; 2])?
         } else {
             0..0
@@ -417,7 +412,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let p = &list.placement;
             p.planner.pending() != p.published
                 || ((p.revealed
-                    || (p.planner.staged() && (!p.planner.from_end() || p.planner.translating()))
+                    || (p.planner.staged() && (!p.planner.from_end() || p.planner.moving()))
                     || (offer_end && p.planner.measured_end_wanted()))
                     && self.placement_height(id).is_some())
         })
@@ -442,7 +437,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let placement = &mut list.placement;
         placement.planner.set_pixel(pixel);
-        let origin = if live || (!TRANSLATED && placement.planner.gesture_epoch().is_some()) {
+        let origin = if live {
             Origin::User
         } else if placement.echo == Some(offset) {
             placement.echo = None;
@@ -496,9 +491,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // Prepare the rows it shows once they leave the quiet travel.
         let shown = ack.offset + placement.unapplied();
         let resume = resume.or_else(|| {
-            let (port, ..) = list
-                .port
-                .filter(|_| TRANSLATED && ack.sequence != 0 && !ack.cancelled)?;
+            let (port, ..) = list.port.filter(|_| ack.sequence != 0 && !ack.cancelled)?;
             let at = (list.offset + list.index.borrow().leading()).max(0.);
             ((shown - at).abs() > port * (1. - crate::lists::QUIET_MARGIN)).then_some(shown)
         });

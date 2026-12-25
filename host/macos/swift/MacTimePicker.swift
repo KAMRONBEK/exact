@@ -8,6 +8,8 @@ final class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate
   private var value: PickerValue?
   private var edit: (panel: NSPopover, field: NSDatePicker, done: NSButton)?
 
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+
   func resetForRecycle(newId: UInt32) {
     close()
     host = nil

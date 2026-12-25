@@ -53,13 +53,15 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
+    /// The class of a pressable row and of a label in an app without appearance styles.
+    pub(super) fn plain_control(&self) -> &'static str {
+        swift(self.switch_control, "SwitchHolder", "SceneControlBase")
+    }
+
     pub(super) fn emit_press_activation(&self, out: &mut String) {
         return_if!(!self.press_detail);
-        let control = swift(
-            self.appearance,
-            "extension SceneControl",
-            "final class PressControl: SceneControlBase",
-        );
+        let press = format!("final class PressControl: {}", self.plain_control());
+        let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
             Some(control),
             self.button.then_some("extension SceneButton"),
@@ -214,6 +216,12 @@ impl SwiftHooks {
             } else {
                 base
             };
+            let base = if self.field_atoms {
+                let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
+                "AtomTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
@@ -269,12 +277,17 @@ pub(crate) fn markdown_source(plan: &exact_plan::Plan, textarea: bool, reloadabl
 
 pub(crate) fn link_markdown(
     markdown: bool,
+    moves: bool,
     sources: &mut Vec<std::path::PathBuf>,
     header: &mut String,
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
+        if moves {
+            sources.push(crate::root().join("apple/selection/BlockMove.swift"));
+            sources.push(crate::root().join("apple/swift/BlockMoves.swift"));
+        }
         header.push_str(include_str!("../../../include/Markdown.h"));
     }
 }

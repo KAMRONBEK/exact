@@ -4,6 +4,10 @@ use exact_macos::{
 };
 use std::{path::Path, sync::LazyLock};
 
+#[cfg(target_os = "macos")]
+#[path = "scroll/sources.rs"]
+mod scroll_sources;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -177,39 +181,17 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         ..links.find("struct ScrollPositionWrites").unwrap()];
     let script = &links[links.find("func scriptAppScroll(").unwrap()
         ..links.find("func scriptAppScrollSettle(").unwrap()];
-    run_appkit(&[
-        script,
-        &format!("enum Plain {{\n{stub}\n}}"),
-        include_str!("../swift/PageZoom.swift"),
-        include_str!("../swift/MacDeferredWrites.swift"),
-        include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
-        "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
-        include_str!("../../../apple/list-placement/SwipeRow.swift"),
-        include_str!("../swift/Swipe.swift"),
-        &scroll,
-        include_str!("../swift/GeometryClip.swift"),
-        include_str!("../swift/InspectorReader.swift"),
-        include_str!("../swift/IdentifiedView.swift"),
-        include_str!("../swift/ScrollReports.swift"),
-        include_str!("../swift/WheelDelta.swift"),
-        include_str!("../swift/LineWheel.swift"),
-        "typealias ListPlacementRow = ExactSceneScrollPlacement",
-        include_str!("../../../apple/list-placement/AppliedPlacement.swift"),
-        include_str!("../swift/StripReader.swift"),
-        include_str!("../swift/DeferredDisplays.swift"),
-        include_str!("../../../apple/list-placement/SectionPinning.swift"),
-        include_str!("../swift/SectionHeaders.swift"),
-        include_str!("../swift/Reveal.swift"),
-        include_str!("../swift/MacRefresh.swift"),
+    let links = [script, &format!("enum Plain {{\n{stub}\n}}"), &scroll];
+    let tests = [
         include_str!("Pull.swift"),
-        include_str!("../swift/Hover.swift"),
         include_str!("ScrollInsets.swift"),
         include_str!("NestedWheels.swift"),
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
         include_str!("ListPlacementRows.swift"),
-    ]);
+    ];
+    run_appkit(&[&links[..], &scroll_sources::sources(), &tests].concat());
 }
 
 #[cfg(target_os = "macos")]
@@ -476,6 +458,8 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../swift/Borders.swift"),
+        include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../swift/ImageOriginal.swift"),
         include_str!("../swift/Images.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
         include_str!("ImageEdges.swift"),

@@ -161,7 +161,7 @@ The column keeps the chart's size even when the list is empty. Give every SVG th
 
 For fixed artwork, save the complete drawing with its filter as `assets/raised.svg` and use `image "assets/raised.svg" width=160 height=80 alt=""` for a decorative image.
 
-The web publisher refuses inline `fe*` primitives. To keep the path editable, replace the filter definition and its reference with two masks. Each mask cuts a shifted, blurred copy out of a white rectangle. The white areas let the highlight or shade show through along the inside edge of the stroke. Use `userSpaceOnUse` because a horizontal path has a bounding box of zero height.
+To keep the path editable, define the `filter` and its `fe*` elements inside the `svg`, as [Contract elements and styles on the web](../../@main/web/ELEMENTS-AND-STYLES.md) describes. You can also get this effect with two masks. Each mask cuts a shifted, blurred copy out of a white rectangle. The white areas let the highlight or shade show through along the inside edge of the stroke. Use `userSpaceOnUse` because a horizontal path has a bounding box of zero height.
 
 ```contract
 component App:

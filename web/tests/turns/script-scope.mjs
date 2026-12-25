@@ -3,12 +3,13 @@ import { parseAst } from 'rolldown/parseAst';
 const globals = new Set(`
   Array Boolean Date Error Infinity JSON Map Math NaN Number Object Promise Proxy RangeError
   RegExp Set String Symbol TypeError URL URLSearchParams WeakMap WeakSet undefined
-  AbortController Blob CSS CustomEvent DOMException Element Event FormData Headers
-  HTMLElement HTMLInputElement IntersectionObserver MutationObserver Node ResizeObserver
-  TextDecoder TextEncoder Uint32Array
+  AbortController AbortSignal BigInt Blob BroadcastChannel CSS CustomEvent DOMException Element Event
+  FormData Headers HTMLElement HTMLInputElement IntersectionObserver Intl MessageChannel
+  MutationObserver Node Request ResizeObserver ShadowRoot TextDecoder TextEncoder Uint32Array
   addEventListener cancelAnimationFrame clearTimeout console crypto document fetch
   getComputedStyle globalThis history innerHeight innerWidth location matchMedia navigation navigator origin
-  performance queueMicrotask removeEventListener requestAnimationFrame scrollTo setTimeout
+  localStorage performance queueMicrotask removeEventListener requestAnimationFrame scheduler
+  scrollTo sessionStorage setTimeout
   structuredClone window self scrollX scrollY eval
   decodeURIComponent encodeURIComponent isFinite parseFloat parseInt
 `.trim().split(/\s+/));
@@ -26,10 +27,14 @@ function scope(parent, variable = false) {
 }
 
 function typedGuard(test, when) {
+  // Both sides hold after a true `&&`, and neither after a false `||`.
+  if (test.type === 'LogicalExpression' && test.operator === (when ? '&&' : '||'))
+    return typedGuard(test.left, when) ?? typedGuard(test.right, when);
   if (test.type !== 'BinaryExpression' || test.left.operator !== 'typeof' ||
-      test.left.argument.type !== 'Identifier') return;
-  if ((test.operator === '===' && (when ? test.right.value === 'function' : test.right.value === 'undefined')) ||
-      (test.operator === '!==' && when && test.right.value === 'undefined')) return test.left.argument.name;
+      test.left.argument.type !== 'Identifier' || typeof test.right.value !== 'string') return;
+  const absent = test.right.value === 'undefined';
+  if ((test.operator === '===' && absent !== when) ||
+      (test.operator === '!==' && when && absent)) return test.left.argument.name;
 }
 
 function cacheTag(test, tag) {
@@ -158,14 +163,14 @@ export function inspect(html, readRegion) {
       case 'ConditionalExpression': {
         visit(node.test, current);
         guarded(node.consequent, current, node.test.name === 'members' && current.variable.regionMembers
-          ? 'scopeCovered:members' : undefined);
+          ? 'scopeCovered:members' : typedGuard(node.test, true));
         // scopeUse records only binding and region entries when the derive cache is absent.
         const other = node.alternate;
         if (cacheTag(node.test, 'b') && other.type === 'ConditionalExpression' && cacheTag(other.test, 'r')) {
           visit(other.test, current);
           visit(other.consequent, current);
           guarded(other.alternate, current, 'deriveCache:scopeUse');
-        } else visit(other, current);
+        } else guarded(other, current, typedGuard(node.test, false));
         return;
       }
       case 'CallExpression':

@@ -108,7 +108,7 @@ fn opening_asks_and_its_answer_is_current() {
 }
 
 #[test]
-fn closing_lets_go_of_the_request_and_keeps_the_value() {
+fn closing_lets_go_of_the_request_and_of_the_answer() {
     let mut r = boot();
     r.act("show", vec![]).unwrap();
     land(&mut r);
@@ -118,15 +118,11 @@ fn closing_lets_go_of_the_request_and_keeps_the_value() {
     r.act("hide", vec![]).unwrap();
     assert!(!flag(&r, "busy"), "nothing in flight while idle");
     assert!(!flag(&r, "shown"), "an idle value is not current");
-    assert_eq!(
-        r.resource("results"),
-        Some(&Value::str("for a")),
-        "the value stays"
-    );
+    assert_eq!(r.resource("results"), Some(&Value::str("")));
     // The reply of the request let go changes nothing.
     assert_eq!(r.fulfill(out[0].ticket, ok()).unwrap(), None);
     assert_eq!(r.data_ref().parsed, 1);
-    assert_eq!(r.resource("results"), Some(&Value::str("for a")));
+    assert_eq!(r.resource("results"), Some(&Value::str("")));
 }
 
 #[test]
@@ -144,7 +140,7 @@ fn waking_asks_again_and_is_not_current_until_it_answers() {
     );
     assert!(
         !flag(&r, "shown"),
-        "the value kept across idleness is not current"
+        "nothing is current before the new answer"
     );
     assert!(flag(&r, "busy"));
     land(&mut r);
@@ -249,7 +245,7 @@ fn a_store_write_settles_while_a_store_reader_sleeps() {
     r.act("hide", vec![]).unwrap();
     r.act("signIn", vec![]).unwrap();
     r.store_changed(peer("pal")).unwrap();
-    assert_eq!(r.resource("me"), Some(&Value::str("guest")));
+    assert_eq!(r.resource("me"), Some(&Value::str("")));
     r.act("show", vec![]).unwrap();
     assert_eq!(r.resource("me"), Some(&Value::str("pal")));
     r.act("hide", vec![]).unwrap();
@@ -265,5 +261,47 @@ fn a_store_write_settles_while_a_store_reader_sleeps() {
         .unwrap();
     assert_eq!(reply.verdict, Verdict::ReplyRefused);
     assert!(reply.writes.is_empty());
-    assert_eq!(r.resource("me"), Some(&Value::str("pal")));
+    assert_eq!(r.resource("me"), Some(&Value::str("")));
+}
+
+/// A person signs out and another signs in on the same page: no read, and no request of a
+/// resource that depends on the answer, gets the first person's.
+#[test]
+fn the_next_person_never_reads_the_last_ones_answer() {
+    let src = "component App
+  state query = \"\"
+  resource opened = search(query) when query != \"\" as shape string else empty()
+  resource place = search(opened) when query != \"\" && opened != \"\" as shape string else empty()
+  action search(q: string)
+    query = q
+  view
+    text `${opened} ${place}`
+";
+    let mut r = Runner::boot(
+        contract::compile(src).unwrap(),
+        Search::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("search", vec![Value::str("ada")]).unwrap();
+    land(&mut r);
+    land(&mut r);
+    assert_eq!(r.resource("place"), Some(&Value::str("for for ada")));
+    r.act("search", vec![Value::str("")]).unwrap();
+    assert_eq!(r.resource("opened"), Some(&Value::str("")));
+    r.act("search", vec![Value::str("bo")]).unwrap();
+    assert_eq!(r.resource("place"), Some(&Value::str("")));
+    // One request is out, for the new person. The place waits for its answer.
+    land(&mut r);
+    land(&mut r);
+    assert_eq!(r.resource("place"), Some(&Value::str("for for bo")));
+}
+
+/// A clock that is switched off keeps the time it showed.
+#[test]
+fn a_built_in_reading_keeps_its_value_behind_a_closed_gate() {
+    let plan = contract::compile("component App\n  state on = true\n  resource time = exactTime() when on\n  action stop\n    on = false\n  view\n    text `${time.utcOffset}`\n").unwrap();
+    assert_eq!(plan.resources[0].gate.len, 1);
 }

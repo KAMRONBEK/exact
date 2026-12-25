@@ -13,7 +13,6 @@ final class KeyboardHost: NSObject {
   private var observedFrame: CGRect?
   private var undockedFrame: CGRect?
   private var laidOutMinY: CGFloat?
-  private var fitting = false
   private weak var resize: UIViewPropertyAnimator?
 
   private static let key = Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque()
@@ -289,12 +288,10 @@ final class KeyboardHost: NSObject {
           ? UIViewPropertyAnimator(duration: duration, dampingRatio: 1)
           : UIViewPropertyAnimator(duration: duration, curve: .init(rawValue: raw) ?? .easeInOut)
         animator.addAnimations {
-          let previous = self.fitting
-          self.fitting = true
-          defer { self.fitting = previous }
           root.layoutIfNeeded()
           #if VIEWPORT
-            for view in controller.sessions { view.publishKeyboardResize() }
+            // A session that keeps its size can still read the keyboard.
+            for view in controller.sessions { view.publishLayout() }
           #endif
           #if FIELD && SCROLL
             if opened { self.showWhatFollows(in: window) }
@@ -463,10 +460,6 @@ final class KeyboardHost: NSObject {
     while let current = at, !(current is ScreenController) { at = current.next }
     guard let screen = at as? ScreenController else { return nil }
     return attached(to: screen)
-  }
-
-  static func animatingResize(_ view: SessionView) -> Bool {
-    UIView.inheritedAnimationDuration > 0 && observer(for: view)?.fitting == true
   }
 
   static func overlapRect(in host: UIView) -> CGRect? {

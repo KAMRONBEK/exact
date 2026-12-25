@@ -98,6 +98,7 @@ others are called as functions.
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
+| `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only: `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` of the scroller with this `id`, as its `scroll` event reports them. A virtualized list answers its whole extent and mounts no row to answer. `none` when no shown element with this `id` scrolls | `scrollMetrics("feed")`, in an action, is `some(m)`; there is more below while `m.scrollTop + m.clientHeight < m.scrollHeight` |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
 | `querySelectorAll(selector)` | `string[]`, actions only; only `[data-word~="value"]` for a declared `data-*` word; own ids of mounted, displayed, non-inert matches in tree order, excluding covered routes and unselected tabs; any other dynamic selector gives `[]` | `querySelectorAll("[data-paint~=\"accent\"]")` lists the accent nodes |
@@ -327,15 +328,16 @@ The Contract compiler accepts every function in the table above, while individua
 Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
-  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles`
-  are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
+  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll`, `scrollMetrics` and
+  `sharedFiles` are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
   `formatTime`, `formatDate`, `formatDateRange`, `formatNumber` and `formatDay`
   use the selected table on iOS, macOS and Windows. Android and Linux accept
   only the default `en-US` format locale. They refuse an app that calls any of
-  the five and has a table that formats differently, such as `de` or `en-GB`.
-  To show month or weekday names in another language there, omit those calls,
-  put the names in the strings tables and read them with `t`.
+  the five, in any style including `"iso"`, and has a table that formats
+  differently, such as `de` or `en-GB`. To show month or weekday names in
+  another language there, omit those calls, put the names in the strings tables
+  and read them with `t`.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
@@ -460,7 +462,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -471,7 +473,7 @@ browser has a page to go back to. The two hostless commands report the first tes
 
 Put launch lines before the first interaction or check. A top-level launch line applies
 to every test unless the test overrides it. For example, a shared `size` also reaches
-tests marked `on web`, where the browser runner refuses it.
+tests marked `on web`. The browser applies both supported preferences at launch only.
 
 Give each launch setting once per test. You can set one `stored` value per state and
 one `prefer` value per preference. Give one reply or failure per source or per URL
@@ -493,6 +495,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. | `answer call "loadMeals" with "Soup"` |
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
+| `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
 
 ### Input, time and device steps
 
@@ -523,7 +526,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
 | `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
-| `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
+| `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
@@ -531,6 +534,9 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
 | `defer fetch "<prefix>" [method METHOD]` | Keeps replies to matching requests pending, including requests already out that have no reply yet. Each reply is the one its request matched when it was made. The longest matching prefix wins. At the same prefix, a deferral for the method wins over one for all methods. Advancing the clock leaves the replies pending until the source's `timeout`. If it holds no reply, the test fails. Requests from `app.ts` and stream events aren't held. | `defer fetch "https://api.example.com/meals" method GET` |
 | `release fetch "<prefix>" [method METHOD] [times N]` | Ends the deferral with the same prefix and method, and delivers live replies in the order they became ready. With `times`, delivers the oldest `N` and keeps the deferral. Fails if there is no such deferral or it holds fewer than `N`. A reload drops both the deferral and its replies. | `release fetch "https://api.example.com/meals" method GET times 1` |
+| `emit "<id>" EVENT [with JSON] [expect refusal]` | The native view sends an event that its module declares, with the payload as JSON. The test does not start if no such view listens for the event or if the payload has the wrong type. A device drops an event from a view that is gone, disabled or inert. So does this step, and it then fails unless it ends with `expect refusal`, which also accepts a refused action. | `emit "pad" strokes with 2` |
+| `defer emit "<id>" EVENT [with JSON] as NAME` | Keeps an event for the view that is mounted now. | `defer emit "pad" recognized with {"request": 1, "text": "A"} as first` |
+| `release emit NAME [expect refusal]` | That view sends the kept event, once. The event is dropped if the view was removed since, even if another with the same `testId` took its place, and after a `reload`. | `release emit first expect refusal` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |
 | `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
@@ -694,8 +700,31 @@ A property states what should hold across runs. Write it at the top level of
 `only writes`, `writes none` or `expect EXPRESSION`. It skips the entire property if
 even one line uses `expect state` or `command`. It also skips `never refuses`.
 
-You can also write a property inside a component. Only `exact verify` considers those
-properties. Neither `exact test` nor `exact test web` checks properties.
+You can also write a property inside a component. Names in its `expect EXPRESSION` lines
+then refer to that component. With these lines, `after "<action>"` follows the
+component's own action, even if another component has an action with the same name:
+
+```contract
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  after "add" "adding counts one more":
+    expect count == old(count) + 1
+  view:
+    button `Add ${count}` press=add
+```
+
+If the app uses the component more than once, or repeats it with `for`, its `always`,
+`after "<action>"` and `after clock` properties can be `unknown`. Use the component once,
+or move the state, actions and property to a component that is used once.
+
+`only writes` and `writes none` check the root component's action, even when you write
+them inside another component. Write these properties in the root component or in
+`app.test.contract`.
+
+Only `exact verify` considers properties inside a component. Neither `exact test` nor
+`exact test web` checks properties.
 
 `exact verify` reports `unknown` when it cannot establish a claim. In either place, a
 comparison with a written enum case, such as `expect mode != Mode.Dark`, can be

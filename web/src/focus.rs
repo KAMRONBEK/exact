@@ -183,6 +183,7 @@ pub(crate) fn runtime(
     select_text: bool,
     reveal: bool,
     geometry: bool,
+    metrics: bool,
     target_action: bool,
     pages: Option<Pages>,
 ) -> Result<String, String> {
@@ -198,11 +199,12 @@ pub(crate) fn runtime(
         "return warnFocus(id,nodes.size?'ambiguous':'inert');",
         "return warnFocus(id,'ambiguous');",
     );
-    let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
-        (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
-        (_, true) => (",apply", "", APPLY),
-        _ => ("", "", ""),
-    };
+    let (args, check_aria, action) =
+        match (geometry || metrics, select_text || reveal || target_action) {
+            (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
+            (_, true) => (",apply", "", APPLY),
+            _ => ("", "", ""),
+        };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
     let mut target =

@@ -15,25 +15,31 @@ use std::sync::Arc;
 mod probe;
 
 pub(super) fn install(engine: &mut crate::CoreEngine) {
+    if let Some(store) = store() {
+        engine.set_root_settings(store);
+    }
+}
+
+/// The app's preferences, or the directory that a macOS probe names. None without a bundle.
+pub fn store() -> Option<Arc<dyn RootSettings>> {
     // SAFETY: Get returns a borrowed reference. Retain it only for conversion.
     let bundle = unsafe {
         let main = CFBundleGetMainBundle();
         if main.is_null() {
-            return;
+            return None;
         }
         let id = CFBundleGetIdentifier(main);
         if id.is_null() {
-            return;
+            return None;
         }
         CFString::wrap_under_get_rule(id).to_string()
     };
     let preferences = Preferences { bundle };
     #[cfg(all(exact_host_appkit, exact_root_settings))]
     if let Some(directory) = probe::directory() {
-        engine.set_root_settings(Arc::new(probe::Probe(preferences, directory)));
-        return;
+        return Some(Arc::new(probe::Probe(preferences, directory)));
     }
-    engine.set_root_settings(Arc::new(preferences));
+    Some(Arc::new(preferences))
 }
 
 struct Preferences {

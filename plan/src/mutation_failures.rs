@@ -1,14 +1,65 @@
 use super::*;
 
+#[cfg(not(exact_core_no_std))]
+impl builder::PlanBuilder {
+    /// Mark a local failure read before it becomes an ordinary slot load.
+    /// A boolean `failed` test alone needs no HTTP body decoder.
+    pub fn read_failure_payload(&mut self, id: MutationsId, slot: SlotsId) {
+        let name = self.plan.str(self.plan.mutation(id).name);
+        let name = self.str(&format!("@failure:{name}"));
+        self.plan.slots[slot.0 as usize].name = name;
+    }
+}
+
 impl Plan {
-    /// Each enclosing condition admits at most one observer. Also reject
+    /// Whether a repeated mutation has a reader of its failure record.
+    pub fn reads_local_failure(&self) -> bool {
+        (0..self.mutations.len()).any(|i| {
+            self.mutation_status(i)
+                .is_some_and(|[_, slot]| self.str(self.slot(slot).name).starts_with("@failure:"))
+        })
+    }
+
+    /// Repeated declarations reserve the next two local slots for their status.
+    pub fn mutation_status(&self, index: usize) -> Option<[SlotsId; 2]> {
+        let id = self.mutations[index].slot.0;
+        let pending = self.slots.get(id as usize + 1)?;
+        self.str(pending.name)
+            .starts_with("@pending:")
+            .then_some([SlotsId(id + 1), SlotsId(id + 2)])
+    }
+
+    /// Check the local status slots before admitting a repeated owner. Reject
     /// cycles in decoded arm chains before following them at run time.
-    pub(crate) fn single_mutation_owner(&self, mut owner: Option<ArmsId>) -> bool {
+    pub(crate) fn valid_mutation_owner(&self, index: usize, mut owner: Option<ArmsId>) -> bool {
+        let status = self.mutation_status(index);
+        if let Some([p, f]) = status {
+            let Some(failure) = self.slots.get(f.0 as usize) else {
+                return false;
+            };
+            let name = self.str(self.mutations[index].name);
+            if self.str(self.slot(p).name).strip_prefix("@pending:") != Some(name)
+                || !matches!(self.str(failure.name).split_once(':'), Some(("@failure" | "@failed", n)) if n == name)
+                || owner.is_none()
+                || self.slot(p).owner != owner
+                || failure.owner != owner
+                || self.type_(self.slot(p).ty).kind != TypeKind::Bool
+                || self.type_(failure.ty).kind != TypeKind::Option
+                || !self
+                    .type_(failure.ty)
+                    .elem
+                    .is_some_and(|ty| self.is_failure_record(ty))
+            {
+                return false;
+            }
+        }
         for _ in 0..=MAX_SITE_DEPTH {
             let Some(id) = owner else { break };
             let parent = self.arm(id).region;
             let region = self.region(parent);
-            if region.kind != RegionKind::When || self.is_component_region(parent) {
+            if (region.kind == RegionKind::Each && status.is_none())
+                || self.is_component_region(parent)
+            {
                 return false;
             }
             owner = region.arm;

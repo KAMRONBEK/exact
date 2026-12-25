@@ -1456,7 +1456,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let update_sheet = real.split_once("private fun updateSheet(").unwrap().1;
     let update_sheet = update_sheet.split_once("private fun ").unwrap().0;
     assert!(!update_sheet.contains(".onSceneUpdated()"));
-    let after_reveal = activity_kt.split_once("canvas?.revealRows(").unwrap().1;
+    let after_reveal = activity_kt.split_once("it.revealRows(").unwrap().1;
     assert!(after_reveal.contains("dialogHost.onSceneUpdated()"));
 
     // 1,500-line source cap invariant across touched files.

@@ -407,7 +407,7 @@ fn keyboard_policy_reads_the_plan_once_including_an_absent_declaration() {
 fn selection_only_accepts_the_current_editor_and_measured_range() {
     use super::*;
     use crate::failure_tests::{Host, Op};
-    use HostCommand::{RemoveAllRanges, ReplaceText, TextRange};
+    use HostCommand::{Format, RemoveAllRanges, ReplaceText, TextRange};
     let plan = contract::compile(
         r#"component App:
   state width = 0
@@ -421,6 +421,9 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     setRangeText("draft", "", -1, 2)
     setSelectionRange("draft", -1, 2)
     setRangeText("draft", "x", 4294967297.9, 4294967299)
+    format("draft", "bold")
+    format("draft", "link", "/plan")
+    format("absent", "bold")
     removeAllRanges()
   view:
     column:
@@ -444,7 +447,7 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     host.apply(&Op::Press("select"));
     let _ = host.apply(&Op::Take);
     let cmds = host.engine.take_host_commands();
-    let [TextRange(n, a), ReplaceText(_, b), TextRange(_, selection), ReplaceText(_, replacement), RemoveAllRanges] =
+    let [TextRange(n, a), ReplaceText(_, b), TextRange(_, selection), ReplaceText(_, replacement), Format(bold, words), Format(_, link), RemoveAllRanges] =
         &cmds[..]
     else {
         panic!("unexpected command order {cmds:?}");
@@ -457,6 +460,11 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     assert_eq!(b.text, "é");
     assert_eq!(selection.offsets, [u32::MAX, 2]);
     assert_eq!(replacement.range, Some([1, 3]));
+    assert_eq!(
+        (*bold, words[0].as_str(), words[1].as_str()),
+        (node, "bold", "")
+    );
+    assert_eq!(link[..], ["link", "/plan"]);
     let change = "change 4 2 12 18 3 20 8 18";
     let send = |host: &mut Host, target, request, sample: &str| {
         let event = Event::Native {

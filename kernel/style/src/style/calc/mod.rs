@@ -780,6 +780,7 @@ mod tests {
 
     #[test]
     fn an_owners_variable_stays_live_for_core_and_is_initial_without_it() {
+        env::link();
         let env = Env::default();
         let variable = "var(--exact-safe-area-inset-start)";
         for text in [

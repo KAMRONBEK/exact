@@ -1,5 +1,35 @@
 pub(super) const RELEASE_CONFIG: &str = "toolchain/device/release.toml";
 pub(super) const REMAP_WRAPPER: &str = "toolchain/device/remap-rustc";
+/// Cargo's options for a standard library built from source, without its default `backtrace`. Its
+/// crates keep the opt-level of the shipped library: at "s" and "z" a reply that changes one row
+/// runs 2 and 4 % more instructions (LLP 1190 C8). The last option keeps the unwind tables of all
+/// Rust code, which a crash reporter walks the stack by. Without it `panic = "abort"` drops them.
+/// They describe a function at its calls. Tables for every instruction (LLP 1190 C8) take more
+/// than the own library saves.
+pub(super) const OWN_STD: [&str; 10] = [
+    "-Zbuild-std=std,panic_abort",
+    "-Zbuild-std-features=",
+    "--config",
+    "profile.release.package.core.opt-level=3",
+    "--config",
+    "profile.release.package.alloc.opt-level=3",
+    "--config",
+    "profile.release.package.std.opt-level=3",
+    "--config",
+    "build.rustflags=['-Cforce-unwind-tables=yes','-Zuse-sync-unwind=yes']",
+];
+
+pub(super) fn builds_std(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == OWN_STD[0])
+}
+
+/// The sources of the standard library that `rustc` of this checkout belongs to.
+pub(super) fn std_sources(sysroot: &Path) -> Result<PathBuf> {
+    let library = sysroot.join("lib/rustlib/src/rust/library");
+    let toolchain = sysroot.file_name().unwrap_or_default().to_string_lossy();
+    exact_toolchain_api::rust_src::check(&library, &toolchain).map_err(Failure::environment)?;
+    Ok(library)
+}
 
 pub(super) fn names(simulator: bool) -> (&'static str, &'static str, &'static str) {
     if simulator {
@@ -25,6 +55,7 @@ pub(super) fn declared_build_environment(name: &str) -> bool {
             | "EXACT_ORIGIN_CODE"
             | "ICU4X_DATA_DIR"
             | "LIBC_BUILD_VERBOSE"
+            | "LIBM_BUILD_VERBOSE"
             | "RUSTC_BOOTSTRAP"
             | "RUST_LIBC_UNSTABLE_FREEBSD_VERSION"
     )

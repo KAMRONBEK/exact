@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_apple_markdown --cfg exact_inline_atoms' cargo test -p exact-core-engine --test all inline_atoms"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_apple_markdown --cfg exact_inline_atoms' cargo test -p exact-core-engine --test all -- inline_atoms texts_are_drawn_with"
 gate = false
 platform = "linux"
 package = "exact-core-engine"
@@ -48,4 +48,4 @@ paths = [
     "text/tables",
     "tools/browser/cargo.rs",
 ]
-reason = "The reader of an app that draws inline atoms measures, paints and names each pill. A unit without this selection compiles the refusal alone."
+reason = "The reader of an app that draws inline atoms measures, paints and names each pill. A unit without this selection compiles the refusal alone. Its typography rows also show whether a text is drawn with the line height, spacing and face it was measured with."

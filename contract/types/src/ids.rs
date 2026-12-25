@@ -173,6 +173,7 @@ pub(crate) fn from_roster_ty(spec: &str) -> Ty {
         "list<number>" => Ty::List(Box::new(Ty::Number)),
         "option<string>" => Ty::Option(Box::new(Ty::String)),
         "option<number>" => Ty::Option(Box::new(Ty::Number)),
+        "option<ScrollMetrics>" => Ty::Option(Box::new(Ty::Record("ScrollMetrics".into()))),
         _ => Ty::Unknown,
     }
 }

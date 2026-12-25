@@ -1,146 +1,3 @@
-let macosHasSnap = true
-
-let macosHasVisualEffects = false
-final class MacRowImages { var active = false }
-final class SceneTextView: NSView {}
-struct MacPointerTarget {
-  let listens = false
-}
-func macClippedRowImage(_ view: NSView) -> Bool { false }
-final class SceneBoxView: NSView {
-  var visits = 0
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    visits += 1
-    return super.hitTest(point)
-  }
-  var headerFace = MacHeaderFace()
-  let isPressable = false, isFocusableNode = false, listensKey = false
-  let pointerTarget = MacPointerTarget()
-  let hitSlop = NSEdgeInsets()
-}
-let macCoreOffMain = true
-typealias ExactSceneNode = (
-  flags: UInt32, generation: UInt32, frame: CGRect, x: CGFloat, y: CGFloat
-)
-struct ExactScenePaint { var background_light: UInt32 = 0, background_dark: UInt32 = 0 }
-struct ExactSceneScrollPlacement {
-  var node, sequence, input_epoch, kind, run: UInt32
-  var total: Float
-}
-func macViewIsDark(_ view: NSView) -> Bool { false }
-struct PixelGrid {
-  func snap(_ v: CGFloat) -> CGFloat { v.rounded() }
-}
-func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] {
-  host.shadows[id] ?? []
-}
-enum SceneFlag {
-  static let stickyTopHeader: UInt32 = 1 << 30
-  static let nativeHover: UInt32 = 1, disabled: UInt32 = 2, scrollCompletion: UInt32 = 4
-}
-final class Snapshot {
-  var entries: [InspectorEntry] = []
-  var header = (revision: UInt64(1), session: UInt64(1), generation: UInt32(1))
-  var generation: UInt32 = 1
-  var frames: [UInt32: CGRect] = [:]
-  var parents: [UInt32: Int] = [:]
-  var childIds: [UInt32: [UInt32]] = [:]
-  func children(_ id: UInt32) -> [UInt32] { childIds[id] ?? [] }
-  func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
-  func parent(_ id: UInt32) -> Int { parents[id] ?? -1 }
-  /// Each row belongs to the node generation that published it: a new mount has its own planner.
-  var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
-  var refresh: ExactSceneRefresh?
-  var groupInert = false
-  var pin = (enabled: true, name: "Pin")
-  func node(_ id: UInt32) -> ExactSceneNode? {
-    let rect = frames[id] ?? .zero
-    if id == 34 { return (SceneFlag.nativeHover, generation, rect, rect.minX, rect.minY) }
-    return (
-      id == 23 ? SceneFlag.stickyTopHeader : (id == 5 || id == 8 ? 0 : SceneFlag.scrollCompletion),
-      generation, rect, rect.minX, rect.minY
-    )
-  }
-  func place(_ id: UInt32) -> Int? { Int(id) }
-}
-func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {
-  snapshot?.row(id, .scrollplacement)
-}
-func appListRows(
-  _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ endSlack: UnsafeMutablePointer<Double>?
-) -> Int {
-  let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
-  endSlack?.pointee = host.endSlack
-  return host.rowCount
-}
-struct AppEditorIdle {
-  var inputs = 0
-  mutating func activity() { inputs += 1 }
-}
-final class SessionView: NSView {
-  var pageZoom = MacPageZoom()
-  override var isFlipped: Bool { true }
-  var scrollActivity: [Bool] = []
-  var reportInteractive = false
-  var reportModes: [Bool] = []
-  let routeOwners = TestRouteOwners()
-  var full = false
-  var rowCount = 0
-  var endSlack = 0.0
-  /// Core's keyed displacement of list 8, published as its placement request. Each node
-  /// generation starts a run from the shift at its first edit.
-  var anchorShift = 0.0 {
-    didSet {
-      if shiftGeneration != snapshot?.generation {
-        (shiftGeneration, shiftBase, run) = (snapshot?.generation, oldValue, run + 1)
-      }
-      publish(8, kind: 1, total: anchorShift - shiftBase)
-    }
-  }
-  var shiftGeneration: UInt32?
-  var shiftBase = 0.0
-  var run: UInt32 = 0
-  var sequence: UInt32 = 0
-  var placed: [MacPlaced] = []
-  /// The worker queue has no slot for a placement answer or notice.
-  var placedFull = false
-  /// Answers and reports in the order the session received them.
-  var wire: [String] = []
-  var editorIdle = AppEditorIdle()
-  var rowRecycleAllowed = false
-  var scrollReportsStorage: AnyObject?
-  var deferredWrites = MacDeferredWrites()
-  var swipePresentation = MacSwipe.Presentation()
-  let scrollGeometry = RecordingScrollGeometry()
-  var hoverPath: [ExactSceneTarget] = []
-  var snapshot: Snapshot? = Snapshot()
-  var testWindow: NSWindow?
-  override var window: NSWindow? { super.window ?? testWindow }
-  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
-  var views: [UInt32: NSView] = [:]
-  var shadows: [UInt32: [NSView]] = [:]
-  func placement(_ id: UInt32, in snapshot: Snapshot) -> (NSView, CGRect, CGPoint, PixelGrid) {
-    (views[id]!, snapshot.frames[id] ?? .zero, .zero, PixelGrid())
-  }
-  var ends: [Double] = []
-  var changes: [Double] = []
-  var lastStrip: (Double, Double)?
-  static func sortMacSubviews(_ parent: NSView, _ desired: [NSView]) {}
-  var workerBusy = false
-  var settleChecks = 0
-  var onTake: (() -> Void)?
-  func take() { onTake?() }
-  func refreshPointerTarget() {}
-}
-
-func macInputWindow(_ host: SessionView) -> NSWindow? { host.window }
-
-func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ point: CGPoint)
-  -> CGPoint
-{
-  CGPoint(x: 0, y: 100)
-}
-
 @MainActor private func checkMovingRowHits() {
   let host = SessionView()
   host.rowRecycleAllowed = true
@@ -397,7 +254,7 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
     height += 20
     host.anchorShift += shift
     padding(gap, height: height)
-    precondition(list.mainAxis().offset == pinned)
+    precondition(list.mainAxis().offset == pinned + (shift > 0 ? 20 : 0))
     NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
     precondition(list.mainAxis().offset == pinned + 20, "release missed the new end after \(shift)")
     list.snapAxis = 0
@@ -535,8 +392,9 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   host.anchorShift = 120
   grow(2600)
   grow(2600)
-  precondition(list.mainAxis().offset == 300, "a keyed edit interrupted a gesture")
-  move(280)
+  precondition(list.mainAxis().offset == 420, "a keyed edit moved the rows during a gesture")
+  precondition(list.contentView.bounds.minY == 300, "a keyed edit interrupted a gesture")
+  move(400)
   host.anchorShift += 40
   grow(2640)
   list.finishScrollSettle()
@@ -559,7 +417,8 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   grow(2800)
   host.snapshot?.generation += 1
   list.finishScrollSettle()
-  precondition(list.mainAxis().offset == 360, "a replacement inherited the old correction")
+  precondition(list.mainAxis().offset == 440, "a replacement repeated the old correction")
+  move(360)
   host.snapshot?.childIds[8] = [111]
   func padding(_ top: CGFloat) {
     host.snapshot?.frames[111] = NSMakeRect(0, top, 320, 40)
@@ -573,7 +432,7 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
   move(354)
   host.anchorShift += 80
   padding(88)
-  precondition(list.mainAxis().offset == 354, "padding interrupted a gesture")
+  precondition(list.mainAxis().offset == 454, "padding interrupted a gesture")
   list.finishScrollSettle()
   precondition(list.mainAxis().offset == 474, "lost padding or keyed movement at release")
   move(12)

@@ -441,3 +441,33 @@ pub fn check_windows_shortcuts(file: &File) -> Vec<AnalyzeError> {
     out.dedup_by(|a, b| a.span == b.span && a.message == b.message);
     out
 }
+
+/// The first button or link whose shortcut a browser never hears, in an app
+/// that did not turn `web_shortcuts` on. A `Meta` chord is a Mac's own and
+/// does not count, and neither does an app that reads keys itself.
+pub fn check_web_shortcuts(file: &File) -> Option<AnalyzeError> {
+    let reads_keys = file.components.iter().any(|c| {
+        Node::walk(&c.view).any(|node| {
+            matches!(node, Node::Element { attrs, .. }
+                if attrs.iter().any(|a| matches!(a.name.as_str(), "keydown" | "keyup" | "keycapture")))
+        })
+    });
+    if reads_keys {
+        return None;
+    }
+    let buttons = button_shortcuts(file);
+    let heard = buttons.iter().filter_map(|button| {
+        button.values.iter().find_map(|&(text, written)| {
+            let chord = text.split_whitespace().find(|c| !c.contains("Meta"))?;
+            Some((button, text, written, chord))
+        })
+    });
+    let (button, text, written, chord) =
+        heard.min_by_key(|(b, ..)| (b.shortcut.span.line, b.shortcut.span.col))?;
+    Some(AnalyzeError {
+        id: "analyze-shortcut-web-off",
+        message: format!("`aria-keyshortcuts` \"{chord}\" does nothing in a browser until app.json turns shortcuts on; add `\"web_shortcuts\": {{}}` to app.json"),
+        span: button.shortcut.span,
+        related: button.related(text, written),
+    })
+}

@@ -832,6 +832,7 @@ where
             Event::Submit { target } => (target.node, EventKind::Submit),
             Event::Reveal { node } => (*node, EventKind::Scroll),
             Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
+            Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -854,12 +855,15 @@ where
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
-        let binding = match event {
-            Event::Press { .. } | Event::Touch(_) => self.view_binding(id, kind),
+        let sent = match event {
+            Event::Press { .. } | Event::Touch(_) => {
+                self.view_binding(id, kind).map(|b| b.event.as_str())
+            }
+            Event::View(sent) => Some(sent.event.as_str()),
             _ => None,
         };
-        let handler = match binding {
-            Some(binding) => self.view_handler(id, &binding.event),
+        let handler = match sent {
+            Some(event) => self.view_handler(id, event),
             None => session.handler(id, kind),
         }
         .map(|action| self.plan.str(self.plan.action(action).name).to_string());

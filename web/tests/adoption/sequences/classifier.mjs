@@ -43,7 +43,7 @@ const leaks=[
   ['outside-page','the admitted writer finishes adoption on a page outside admission','web/src/control.rs',
     [['            return;\n        }\n        if self.activates_early() && !self.presses {','        }\n        if self.activates_early() && !self.presses {']]],
   ['shared-runtime','the script every stateful page carries links the admitted writer\'s drain','web/src/mutation.rs',
-    [['js.push_str(&page.cold.activation());','js.push_str(&crate::control::ColdControls { press: true, ..page.cold }.activation());']]],
+    [['js.push_str(&page.cold.replay(plan));','js.push_str(&crate::control::ColdControls { press: true, ..page.cold }.activation());']]],
   ['adopt-site','a cold row of a page outside admission is handed to the admitted writer','web/src/mutation.rs',
     [['if !controls.ordinary && controls.activates_early() {','if controls.activates_early() {']]],
 ];

@@ -19,6 +19,8 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
         line x1=2 y1=r x2=(r+2) y2=9 stroke="blue" testId="segment"
         circle cx=(r - 7) cy=8 r=r fill="green" testId="moving"
         ellipse cx=4 cy=r rx=2 ry=(6 - r) fill="red" testId="oval"
+        rect width=(r + 96.5) height=20 stroke="red" testId="outline"
+        rect width=(r + 96.1) height=20 stroke="red" testId="fraction"
         rect width=9 height=r testId="height"
         rect x=(r - 8) y=3 rx=r width=(r + 4) height=6 fill="red" testId="box"
         circle cx=20 cy=20 r=r stroke="gray" stroke-width=(r + 2) stroke-opacity=(r == 4 ? 0.4 : 1) testId="point"
@@ -92,6 +94,8 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
         for (name, tag, values) in [
             ("moving", 2, vec![size - 7., 8., size, size]),
             ("oval", 2, vec![4., size, 2., 6. - size]),
+            ("outline", 3, vec![0., 0., size + 96.5, 20., 0., 0.]),
+            ("fraction", 3, vec![0., 0., size + 96.1, 20., 0., 0.]),
             ("height", 3, vec![0., 0., 9., size, 0., 0.]),
             (
                 "box",

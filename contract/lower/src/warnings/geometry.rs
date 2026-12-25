@@ -1,5 +1,5 @@
-//! `lower-geometry-id`: a `frame`, `rangeFrame` or `measure` whose literal id
-//! no element in the view has. The read answers `unavailable` on every host,
+//! `lower-geometry-id`: a `frame`, `rangeFrame`, `measure` or `scrollMetrics` whose
+//! literal id no element in the view has. The read answers `unavailable` or `none`,
 //! which looks the same as a read before the first layout, so the mistake
 //! shows only as a debugging session (`frame("root")` against
 //! `testId="root"`).
@@ -19,7 +19,7 @@ use contract_types::Checked;
 use std::collections::BTreeSet;
 
 /// The geometry reads that take an element's `id` as their first argument.
-const READS: [&str; 3] = ["frame", "rangeFrame", "measure"];
+const READS: [&str; 4] = ["frame", "rangeFrame", "measure", "scrollMetrics"];
 
 /// Each geometry read whose literal id no element of the view has.
 pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
@@ -69,7 +69,8 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         out.push(LowerError {
             id: "lower-geometry-id",
             message: format!(
-                "`{read}(\"{id}\")` names no element: nothing in the view has `id=\"{id}\"`, so the read answers `unavailable` on every host, as it does before the first layout; {repair}"
+                "`{read}(\"{id}\")` names no element: nothing in the view has `id=\"{id}\"`, so the read answers {}, as it does before the first layout; {repair}",
+                if read == "scrollMetrics" { "`none`" } else { "`unavailable` on every host" }
             ),
             span: at,
         });

@@ -67,7 +67,7 @@ fn markdown_menu_links_only_for_source_editors() {
         assert!(markdown_source(&plan, textarea, true));
         assert!(!markdown_source(&plan, false, true));
         let (mut sources, mut header) = (Vec::new(), String::new());
-        link_markdown(selected, &mut sources, &mut header);
+        link_markdown(selected, false, &mut sources, &mut header);
         for (growing, base) in [(false, "SceneTextArea"), (true, "GrowingTextArea")] {
             let hooks = emit(growing, selected);
             assert_eq!(hooks.contains("MarkdownTextArea.self"), expected);
@@ -83,6 +83,47 @@ fn markdown_menu_links_only_for_source_editors() {
             );
         }
         assert_eq!(header.contains("exact_mac_markdown("), expected);
+        assert!(!sources.iter().any(|p| p.ends_with("BlockMove.swift")));
+    }
+}
+
+#[test]
+fn block_moves_link_only_for_an_action_that_names_one() {
+    let source = |command: &str, handles: &str| {
+        let plan = contract::compile(&format!(
+            "component App\n  state body = \"moveBlock\"\n  action apply\n    {command}\n  view\n    column\n      textarea id=\"note\" markup=\"markdown\" bind=body aria-label=\"Body\"{handles}\n      button \"Apply\" press=apply\n"
+        ))
+        .unwrap();
+        let (mut sources, mut header) = (Vec::new(), String::new());
+        let moves = crate::selection::block_moves(&plan);
+        link_markdown(true, moves, &mut sources, &mut header);
+        sources
+    };
+    for (command, expected) in [
+        (r#"format("note", "bold")"#, false),
+        (r#"setRangeText("note", "moveBlockUp")"#, false),
+        (r#"format("note", "moveBlockUp")"#, true),
+        (r#"format("note", "moveBlockDown")"#, true),
+    ] {
+        let sources = source(command, "");
+        let handled = source(command, " -exact-block-handles=true");
+        assert_eq!(source(command, " -exact-block-handles=false"), sources);
+        for file in [
+            "apple/selection/BlockMove.swift",
+            "apple/swift/BlockMoves.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(file)),
+                expected,
+                "{command}"
+            );
+            assert!(handled.iter().any(|p| p.ends_with(file)), "{command}");
+        }
+        // The scene has this member only for a plan that sets `maxlength`.
+        for path in handled {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("max_length_plus_one"), "{path:?}");
+        }
     }
 }
 

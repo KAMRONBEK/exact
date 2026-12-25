@@ -54,6 +54,8 @@ struct PublishedMeta {
     idle_relief: boot::IdleRelief,
     #[cfg(exact_wakelock)]
     wakelock: Option<exact_apple_session::WakeRecord>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: commands::Sounds,
     #[cfg(any(test, feature = "worker-haptics"))]
     haptics: Vec<u8>,
     #[cfg(exact_delivery_check)]

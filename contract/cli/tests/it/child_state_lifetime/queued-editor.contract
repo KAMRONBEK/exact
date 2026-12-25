@@ -1,0 +1,40 @@
+source read(id: string) -> string:
+  url "https://save.example/list/{id}"
+source save(id: string) -> string:
+  url "https://save.example/{id}"
+  method "POST"
+routes nav:
+  home "/" Home
+  edit "/edit/:id" Editor
+component App:
+  state visible = true
+  action toggle:
+    visible = !visible
+  action open:
+    nav = push(nav, path("edit", "visit"))
+  action close:
+    nav = back(nav)
+  view:
+    column:
+      button "Toggle" press=toggle
+      button "Open" press=open
+      button "Close" press=close
+      for id in (visible ? ["row", "other"] : ["other"]) key=id:
+        Editor(id=id)
+      outlet
+component Home:
+  view:
+    text "Home"
+component Editor(id: string):
+  resource latest = read(id) as shape string
+  mutation saved as shape string queue refreshes latest then done
+  state note = ""
+  action done:
+    note = "done"
+  action commit:
+    send saved = save(id)
+    send saved = save("second")
+  view:
+    column:
+      button "Save" testId=id press=commit
+      text `${latest}|${pending(saved)}|${note}` testId=`status-${id}`

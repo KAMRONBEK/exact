@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a navigation bar button, a button beside it or a routed link. A menu holds buttons, separators and role=\"group\" sections of them. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -582,8 +582,32 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && (word(id, AccessibilityRole).as_deref() == Some("separator")
                 || (!has(id, AccessibilityRole) && word(id, SemanticTag).as_deref() == Some("hr")))
     };
+    let section = |id| {
+        let node = plan.node(id);
+        node.node_type == NodeType::View as u8
+            && node.handlers.len == 0
+            && standalone(plan, &node)
+            && !has(id, Popovertarget)
+            && word(id, AccessibilityRole).as_deref() == Some("group")
+    };
+    // The text that names a section is its title and no row.
+    let section_title = |id| {
+        plan.node(id).parent.is_some_and(|parent| {
+            section(parent)
+                && text_label(parent, id)
+                && word(id, Id).is_some_and(|s| word(parent, AccessibilityLabelledBy) == Some(s))
+        })
+    };
+    // A menu's children, with the contents of each section after it.
+    let rows = |menu| {
+        children(menu).flat_map(|id| {
+            let inside = if section(id) { child_ids(id) } else { &[] };
+            core::iter::once(id).chain(inside.iter().copied())
+        })
+    };
+    let heads = |id| section(id) || section_title(id);
     // Check the definition. A conditional list can have no mounted actions later.
-    let has_items = |menu| children(menu).any(|id| !separator(id));
+    let has_items = |menu| rows(menu).any(|id| !separator(id) && !heads(id));
     let choice = |id: NodesId, root| {
         return_if!(separator(id) => true);
         let labels = match child_ids(id) {
@@ -679,7 +703,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                     })
             })
             && has_items(root)
-            && children(root).all(|id| choice(id, root)))
+            && rows(root).all(|id| heads(id) || choice(id, root)))
         .then_some(opener)
     };
     let group_opener = |id| {
@@ -710,8 +734,12 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         let mut opened = false;
         for parent in [root, inner] {
             let mut count = 0;
-            for id in children(parent) {
+            for id in rows(parent) {
                 if id == inner {
+                    continue;
+                }
+                if heads(id) || separator(id) {
+                    items.push(id);
                     continue;
                 }
                 if !button(id)
@@ -805,7 +833,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }
         if let Some(opener) = page_opener(root) {
             accepted.insert(opener);
-            accepted.extend(children(root));
+            accepted.extend(rows(root));
             accepted.insert(root);
             continue;
         }
@@ -954,9 +982,9 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }
         let mut actions = Vec::new();
         let mut groups = BTreeSet::new();
-        if !children(root).all(|id| {
+        if !rows(root).all(|id| {
             actions.push(id);
-            return_if!(choice(id, root) => true);
+            return_if!(heads(id) || choice(id, root) => true);
             return_if!(!group_opener(id) || plan.node(id).arm != node.arm => false);
             let mut targets = children(route).filter(|&n| menu(n) && names(id, n));
             let_or_return!(Some(group) = targets.next() => false);
@@ -965,9 +993,9 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 || !groups.insert(group)
                 || !has_items(group) => false);
             actions.push(group);
-            children(group).all(|child| {
+            rows(group).all(|child| {
                 actions.push(child);
-                choice(child, root)
+                heads(child) || choice(child, root)
             })
         }) {
             continue;

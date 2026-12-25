@@ -37,25 +37,34 @@ fn disabled_button_publications() {
 }
 
 /// One rule dims every button of a page, unless a button that can be disabled has another look.
-/// Then each of the three that dim has a rule of its own.
+/// Then the rule names each of the buttons that dim.
 #[test]
 fn buttons_that_dim_alike_share_one_rule() {
     let rules = |source: &str| {
         let html = publish(source, false);
-        let all = html.matches(":disabled{opacity:.45}").count();
-        (html.matches("button:disabled{").count(), all)
+        let selectors: Vec<_> = html.split(":disabled{opacity:.45}").collect();
+        let (_, dimmed) = selectors.split_last().unwrap();
+        let mut named: Vec<_> = dimmed
+            .iter()
+            .map(|before| {
+                let selector = before.rsplit(['}', '>']).next().unwrap();
+                selector.matches("[data-exact-control=").count()
+            })
+            .collect();
+        named.sort();
+        (html.matches("button:disabled{").count(), named)
     };
-    assert_eq!(rules(ALIKE), (1, 1));
+    assert_eq!(rules(ALIKE), (1, vec![0]));
     let button = "      button \"Other\" press=send disabled=(name == \"\")";
     let hovered = "style Hovered:\n  background-color=\"#1f5fbf\"\n  :hover:\n    opacity=0.9\n\n";
     for (style, look, dimmed) in [
-        ("", "", 3),
+        ("", "", vec![3]),
         (
             "",
             " background-color=(name == \"\" ? \"#ccc\" : \"#1f5fbf\")",
-            3,
+            vec![3],
         ),
-        (hovered, " class=Hovered", 4),
+        (hovered, " class=Hovered", vec![1, 3]),
     ] {
         let source = format!("{style}{ALIKE}{button}{look}\n");
         assert_eq!(rules(&source), (0, dimmed), "{look}");

@@ -832,7 +832,8 @@ extension SessionView {
             let edge =
               index < old.count && type(of: old[index]) == CALayer.self ? old[index] : CALayer()
             suppressLayerActions(edge)
-            (edge.frame, edge.backgroundColor) = (rects[side], ink)
+            frameLayer(edge, rects[side])
+            edge.backgroundColor = ink
             return edge
           })
       }

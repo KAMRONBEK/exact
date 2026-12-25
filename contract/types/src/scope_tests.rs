@@ -977,3 +977,54 @@ fn split_read_respects_function_shadowing() {
     let call = r#"splitCollapsed(nav, "home")"#;
     split_scope(shadow, &format!("state initial = {call}"), call, &[]);
 }
+
+#[test]
+fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
+    use contract_syntax::{BinOp, Expr, Span};
+    let mut scope = Scope::default();
+    scope.push(vec![
+        ("counter".into(), Ref::Slot(0), Ty::Number),
+        ("place".into(), Ref::Slot(1), Ty::Record("Place".into())),
+        ("size".into(), Ref::Slot(2), Ty::Enum(vec!["Small".into()])),
+    ]);
+    let mut shapes = crate::Shapes::default();
+    shapes
+        .map
+        .insert("Place".into(), vec![("city".into(), Ty::String)]);
+    let span = Span::at(5, 6, 11, 1);
+    let name = |id: &str| Expr::Ident(id.into(), span);
+    let probe = scope.clone().for_probe();
+    for expr in [
+        name("countr"),
+        Expr::Member(Box::new(name("place")), "ciy".into(), span),
+        Expr::Binary(
+            BinOp::Eq,
+            Box::new(name("size")),
+            Box::new(Expr::Str("Smll".into(), span)),
+            span,
+        ),
+    ] {
+        let missed = crate::infer(&expr, &probe, &shapes).unwrap_err();
+        let report = crate::infer(&expr, &scope, &shapes).unwrap_err();
+        assert!(report.message.contains("did you mean"), "{report:?}");
+        assert!(!missed.message.contains("did you mean"));
+        assert_eq!((missed.id, missed.span), (report.id, span));
+        assert_eq!(scope.probe(&expr, &shapes), Err((report.id, span)));
+        assert_eq!(crate::infer(&expr, &scope, &shapes).unwrap_err(), report);
+    }
+}
+
+#[test]
+fn a_defaulted_input_keeps_its_site_when_styles_share_checks() {
+    use contract_syntax::{Expr, Span};
+    let mut shapes = crate::Shapes::default();
+    let site = Span::at(2, 4, 10, 1);
+    shapes.defaulted_inputs.insert(site, Ty::Number);
+    let value = Expr::Str(String::new(), site);
+    let literal = Expr::Str(String::new(), Span::at(3, 4, 10, 1));
+    let scope = Scope::default();
+    assert_eq!(scope.probe(&value, &shapes), Ok(Ty::Number));
+    assert_eq!(scope.probe(&literal, &shapes), Ok(Ty::String));
+    assert!(!shapes.site_independent(&value));
+    assert!(shapes.site_independent(&literal));
+}

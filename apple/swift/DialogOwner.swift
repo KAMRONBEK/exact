@@ -23,7 +23,7 @@ import UIKit
       controller.lastLayout = nil
     } else {
       guard controller.presentingViewController != nil, !controller.isBeingDismissed else { return }
-      if resizing && (host.acknowledgement != nil || host.applyingFieldRevision) {
+      if resizing && (host.acknowledgement != nil || host.applyingRevision) {
         return controller.scheduleReport()
       }
       controller.updateFitHeight(node.height)

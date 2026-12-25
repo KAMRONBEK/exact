@@ -12,6 +12,7 @@ pub use crate::style::wide::Lookup;
 use crate::style::{Color, ColorValue};
 use exact_motion::word::{split_top_level, strip_unit};
 use exact_num::{css_f32, css_f64, is_css_number};
+pub use exact_schema::gradient::{Extent, Length, RadialSize};
 use std::fmt::Write as _;
 
 /// Most stops one gradient takes: a bound on what crosses to a native host.
@@ -113,46 +114,6 @@ impl Direction {
                 [if right { 1. } else { -1. }, if bottom { 1. } else { -1. }],
                 true,
             ),
-        }
-    }
-}
-
-/// CSS `<radial-extent>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extent {
-    /// `closest-side`.
-    ClosestSide,
-    /// `closest-corner`.
-    ClosestCorner,
-    /// `farthest-side`.
-    FarthestSide,
-    /// `farthest-corner`, the initial value.
-    FarthestCorner,
-}
-
-/// CSS `<radial-size>` (CSS Images 3 §3.2.1).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RadialSize {
-    /// An extent keyword, measured from the centre to the box.
-    Extent(Extent),
-    /// Horizontal and vertical radii; a circle's are one px length twice.
-    Radii([Length; 2]),
-}
-
-/// A `<length-percentage>` of a position or a radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Length {
-    /// CSS pixels.
-    Px(f32),
-    /// Percent of the box's side, 0–100 (keywords are 0, 50, 100).
-    Percent(f32),
-}
-
-impl Length {
-    fn resolve(self, side: f32) -> f32 {
-        match self {
-            Length::Px(px) => px,
-            Length::Percent(p) => side * p / 100.0,
         }
     }
 }
@@ -674,34 +635,9 @@ impl Gradient {
                 from,
             },
             GradientKind::Radial { circle, size, at } => {
-                let (cx, cy) = (at[0].resolve(w), at[1].resolve(h));
-                let extent = match size {
-                    RadialSize::Extent(extent) => extent,
-                    RadialSize::Radii([x, y]) => {
-                        return Geometry::Radial {
-                            center: (cx, cy),
-                            radii: (x.resolve(w), y.resolve(h)),
-                        }
-                    }
-                };
-                let (dx, dy) = ((cx.abs(), (w - cx).abs()), (cy.abs(), (h - cy).abs()));
-                let near = (dx.0.min(dx.1), dy.0.min(dy.1));
-                let far = (dx.0.max(dx.1), dy.0.max(dy.1));
-                let radii = match (circle, extent) {
-                    (true, Extent::ClosestSide) => square(near.0.min(near.1)),
-                    (true, Extent::FarthestSide) => square(far.0.max(far.1)),
-                    (true, Extent::ClosestCorner) => square(corner(&dx, &dy, f32::min)),
-                    (true, Extent::FarthestCorner) => square(corner(&dx, &dy, f32::max)),
-                    (false, Extent::ClosestSide) => near,
-                    (false, Extent::FarthestSide) => far,
-                    // Through the corner, with the ratio the side form has.
-                    (false, Extent::ClosestCorner) => scaled(near),
-                    (false, Extent::FarthestCorner) => scaled(far),
-                };
-                Geometry::Radial {
-                    center: (cx, cy),
-                    radii,
-                }
+                let shape = exact_schema::gradient::Radial { circle, size, at };
+                let [center, radii] = shape.place([w, h], f32::hypot);
+                Geometry::Radial { center, radii }
             }
         }
     }
@@ -810,24 +746,6 @@ const EXTENTS: [(&str, Extent); 4] = [
     ("farthest-side", Extent::FarthestSide),
     ("farthest-corner", Extent::FarthestCorner),
 ];
-
-fn square(r: f32) -> (f32, f32) {
-    (r, r)
-}
-
-fn scaled((x, y): (f32, f32)) -> (f32, f32) {
-    (x * std::f32::consts::SQRT_2, y * std::f32::consts::SQRT_2)
-}
-
-fn corner(dx: &(f32, f32), dy: &(f32, f32), pick: fn(f32, f32) -> f32) -> f32 {
-    let d = [
-        dx.0.hypot(dy.0),
-        dx.1.hypot(dy.0),
-        dx.0.hypot(dy.1),
-        dx.1.hypot(dy.1),
-    ];
-    d.into_iter().reduce(pick).unwrap_or(0.0)
-}
 
 fn hex(out: &mut String, c: Color) {
     let _ = write!(out, "#{:08x}", c.0);

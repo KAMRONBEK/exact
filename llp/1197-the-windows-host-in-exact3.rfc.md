@@ -7305,17 +7305,16 @@ open until the draft itself passes on an unlocked desktop.
 ## 2. Execution and exit criteria
 
 1. **Prove the CPU preview.** Run `cargo test -p exact-windows` on both MSVC
-   architectures. On an interactive desktop also run
-   `cargo test -p exact-windows --test window presented_hello_and_tally -- --ignored`.
-   Observe Hello, tally pixels 0 → 1 → 0, a solid button changing color,
-   navigation from a deep link and clean exit. Repeat with `--features warp`
-   and `--features quads`. Compare the visible client with the CPU reference.
-   Sample the edges away from the rounded corners of the desktop window.
-   On a dedicated unlocked desktop also run
-   `cargo test -p exact-windows --test window system_input_and_capture -- --ignored`.
-   Check the child owns the hit point and receives focus before sending keys.
-   Posted messages and synthetic scaling cover regressions only. Report
-   cross-compilation, native execution, desktop and hardware separately.
+   architectures. In a signed-in session also run
+   `cargo test -p exact-windows --test window desktop::presented::presented_hello_and_tally -- --ignored --exact`.
+   It opens its windows on a private desktop and compares their own surface
+   with the CPU reference: Hello, tally pixels 0 → 1 → 0, a solid button
+   changing color, navigation from a deep link and clean exit. No test
+   compares the pixels of a `warp` or `quads` window, because DirectComposition
+   leaves no surface to read, and none sends a real click, because a person may
+   be using the desktop. Posted messages and synthetic scaling cover
+   regressions only. Report cross-compilation, native execution, desktop and
+   hardware separately.
 2. **Establish admission and ownership (D1).** Test inactive fields and
    unsupported sources at load. Bind the same capability decision to the
    build before distributing an app. Establish `ExactApp` before adding

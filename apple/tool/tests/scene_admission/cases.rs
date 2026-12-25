@@ -969,14 +969,14 @@ fn open_alert_refusal_keeps_the_held_projections() -> Result<()> {
         let after = after.unwrap();
         let refusal = &after["sessions"][0]["refusal"];
         assert!(
-            refusal
-                .as_str()
-                .is_some_and(|error| error.contains("open alert action list changed")),
+            refusal.as_str().is_some_and(
+                |error| error.contains("an open alert with a text field cannot rename")
+            ),
             "{after}"
         );
         assert_eq!(
             before["alert"],
-            json!({"title":"Confirm","actions":["Original action"]})
+            json!({"title":"Confirm","actions":["Original action","Save"]})
         );
         assert_eq!(before["admission"]["title"], "Platform fixture");
         assert!(

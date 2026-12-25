@@ -1,0 +1,44 @@
+component App:
+  state rows = range(80)
+  state draft = "Draft"
+  state note = "Note"
+  state keys = ""
+  state active = "page"
+  action entered(e: FocusEvent):
+    active = e.target
+  state next = ""
+  action left(e: FocusEvent):
+    next = e.target + ">" + match e.relatedTarget { case some(id) => id, case none => "-" }
+  action hear(k: string):
+    if k == "Tab":
+      if keys == "" || keys == "TT":
+        preventDefault()
+      keys = keys + "T"
+  action clear:
+    keys = ""
+  view:
+    column keydown=hear focusin=entered focusout=left:
+      text ("Focus on " + active) testId="active"
+      button "First" id="first" press=clear testId="first"
+      button "Skip" press=clear tabindex=-1 testId="skip"
+      text "Read this" user-select="text" testId="reader" width=160 height=40
+      textarea id="draft" bind=draft testId="draft" aria-label="Draft" width=160 height=60
+      input type="checkbox" checked=false id="read" aria-label="Read" testId="read" width=22 height=22
+      input type="checkbox" switch checked=false aria-label="Flag" testId="flag" width=50 height=28
+      input type="range" min=0 max=9 value=3 aria-label="Size" testId="size" width=88 height=24
+      select value="in" aria-label="Folder" testId="folder" width=150 height=32:
+        option "Inbox" value="in"
+        option "Sent" value="sent"
+      button "Last" id="last" press=clear testId="last"
+      button "Options" tabindex=-1 commandfor="sheet" command="show-modal" testId="options"
+      dialog id="sheet" aria-label="Options" width=300 height=200 testId="sheet":
+        column flex-direction="column-reverse":
+          textarea bind=note testId="note" aria-label="Note" width=160 height=60
+          input type="checkbox" checked=false aria-label="Always" testId="always" width=22 height=22
+          button "Done" commandfor="sheet" command="close" testId="done"
+      text keys testId="keys"
+      text next testId="next"
+      list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
+        for i in rows key=`m${i}`:
+          row height=40:
+            text `Message ${i}`

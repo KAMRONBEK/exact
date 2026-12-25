@@ -284,7 +284,7 @@ fn interrupt_services(
 }
 
 #[test]
-#[ignore = "requires exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn password_is_private_and_ordinary_input_returns() -> Result<()> {
     if let Ok(target) = std::env::var(CLIENT) {
         return read_from_client(&target);

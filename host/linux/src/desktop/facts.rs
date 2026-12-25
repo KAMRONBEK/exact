@@ -9,6 +9,10 @@ pub fn run_facts(provider: api::Provider) -> Result<(), String> {
         return Err("wrong Linux launch mode".into());
     }
     entry.check(&plan)?;
+    #[cfg(all(feature = "commands", feature = "wall-clock"))]
+    if provider == api::Provider::TimedCommands {
+        return windows::run::<false, _>(app, plan, entry, dev, |_| Ok(()));
+    }
     let catalogue = vector::decode(&app)?;
     resource_window(app, plan, entry, dev, catalogue, ())
 }

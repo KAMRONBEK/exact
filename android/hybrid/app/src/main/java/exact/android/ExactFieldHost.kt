@@ -495,7 +495,7 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun autofocus(id: Int) {
+    internal fun autofocus(id: Int) {
         val command = focusCommand
         val binding = bindings.getValue(id)
         val generation = binding.generation

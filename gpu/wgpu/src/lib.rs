@@ -85,6 +85,8 @@ pub struct WgpuDevice {
     current: SubmissionId,
     uploads: UploadBelt,
     timestamps: Vec<execute::FrameTimestamps>,
+    #[cfg(not(target_arch = "wasm32"))]
+    completed_timestamp: Option<u64>,
     #[cfg(test)]
     defer_scopes: bool,
     #[cfg(test)]
@@ -205,6 +207,8 @@ impl WgpuDevice {
             current: SubmissionId(0),
             uploads: UploadBelt::new(),
             timestamps: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            completed_timestamp: None,
             #[cfg(test)]
             defer_scopes: false,
             #[cfg(test)]
@@ -513,6 +517,10 @@ impl WgpuDevice {
         }
         self.resources = Resources::default();
         self.uploads = UploadBelt::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.completed_timestamp = None;
+        }
         self.loss_signal = Arc::default();
         self.lost = false;
         self.simulated = false;

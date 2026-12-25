@@ -523,7 +523,8 @@ fn set(
         | K::ScrollSnapAlign
         | K::AspectRatio
         | K::LetterSpacing
-        | K::LineClamp => None,
+        | K::LineClamp
+        | K::Fit => None,
         _ if box_property.is_some() => None,
         _ => return None,
     };
@@ -661,6 +662,7 @@ fn set(
             None => StyleValue::Factor(patch.letter_spacing.to_bits()),
         },
         K::LineClamp => StyleValue::Integer(patch.line_clamp),
+        K::Fit => StyleValue::Factor(patch.fit.to_bits()),
         // A relative row holds a provisional length until the host supplies its body size.
         K::LineHeight | K::FontSize => match patch.relative.get(id) {
             Some((Unit::FontMath(expr), _)) => {

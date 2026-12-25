@@ -358,6 +358,34 @@ fn plain_copy_of_a_selection_reads_it_as_the_whole_source_does() {
 }
 
 #[test]
+fn a_field_reads_each_atom_with_the_index_of_its_look() {
+    let faces = r#"[{"source":"[1](t3-citation:1)","label":"Food","ariaLabel":"A \"food\""},{"source":"@x","label":""}]"#;
+    let read = |source: &str| crate::wire::atoms(source, KINDS, faces, false);
+    let kinds = Atoms::parse(KINDS, "").kinds.len();
+    let citation = Atoms::parse(KINDS, "")
+        .kinds
+        .iter()
+        .position(|kind| matches!(kind.form, AtomForm::Scheme(_)))
+        .unwrap();
+    // The faces follow the kinds in the order of their sources: `@x`, then `[1](…)`.
+    assert_eq!(
+        read("é [1](t3-citation:1) [2](t3-citation:2) @x y"),
+        format!(
+            r#"[[2,20,{},"Food","A \"food\""],[21,39,{citation},"2","2"],[40,42,{kinds},"x","x"]]"#,
+            kinds + 1
+        )
+    );
+    assert_eq!(read("`[1](t3-citation:1)`"), "[]");
+    assert_eq!(read(""), "[]");
+    // A plain field has tokens and no links. Marks around them are text.
+    let plain = |source: &str| crate::wire::atoms(source, KINDS, faces, true);
+    assert_eq!(
+        plain("# é ` @x ` [1](t3-citation:1)"),
+        format!(r#"[[6,8,{kinds},"x","x"]]"#)
+    );
+}
+
+#[test]
 fn a_link_label_reads_only_the_markers_inside_it() {
     let atoms = Atoms::parse(r#"[{"name":"cite","link":"cite:"}]"#, "[]");
     // Nested emphasis, no formatting, no space between two links, and a link that never ends.

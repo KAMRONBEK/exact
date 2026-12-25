@@ -617,7 +617,7 @@ final class CanvasHandoffTest {
 
     static CanvasContactTest contact() {
         var f = new CanvasHandoffTest(false);
-        return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports);
+        return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports, f.commits);
     }
 
     private void registerSheet(boolean present) {
@@ -1034,7 +1034,7 @@ final class CanvasHandoffTest {
         list.setFlags(0);
         var fading = ancestor ? box : list;
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0));
+        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0));
         scene.getMotionIds$main().add(fading.getId());
         SceneMetadataKt.rebuildGestureAncestors(scene);
         if (kind == KIND_VIDEO) {
@@ -1114,7 +1114,7 @@ final class CanvasHandoffTest {
             host.bindings.put(4, binding);
 
             var timing = new CanvasTiming(0, 1, 0, 0, 0, 0, 0);
-            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0));
+            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0, null, 0));
             scene.getMotionIds$main().add(1);
             scene.setGesturesVersion(1);
             Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
@@ -1193,17 +1193,17 @@ final class CanvasHandoffTest {
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
         box.setWidth(200);
         box.setHeight(80);
-        // A choice of none must seed both properties for a later timed change.
-        var row = ByteBuffer.allocate(72).putInt(0x4e544f4d).putInt(1).putInt(1);
+        // A choice of none must seed each property for a later timed change.
+        var row = ByteBuffer.allocate(76).putInt(0x4e544f4d).putInt(1).putInt(1);
         row.putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1);
-        row.putInt(16 | 32).put(new byte[24]).putFloat(0).putFloat(0);
+        row.putInt(16 | 32 | 256).put(new byte[24]).putFloat(0).putFloat(0).putFloat(5);
         CanvasMotionKt.readMotion(scene, row.flip());
         scene.setGesturesVersion(1);
         canvas.syncGesturesFromScene$main();
-        expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0")), "missing initial style values");
+        expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0));
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);
@@ -1219,17 +1219,23 @@ final class CanvasHandoffTest {
         Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
         scene.setGesturesVersion(2);
         canvas.syncGesturesFromScene$main();
-        expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0")), "missing timed targets");
+        expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0", "2:0:375.0")), "missing timed targets");
         Native.received.clear();
         var draw = new android.graphics.Canvas();
         canvas.draw(draw);
         expect(!list.getInAlphaLayer$main(), "glass lost blur during the delay");
 
-        Native.style = new double[]{10, 5, 1, 0, 0.5, Double.NaN, 25, 12.5};
+        Native.style = new double[]{10, 5, 1, 90, 0.5, Double.NaN, 25, 12.5};
         android.view.Choreographer.tick();
         var sample = canvas.gestureTransform$main(1);
         expect(sample.getTx() == -60 && sample.getTy() == -15, "translation applied twice");
-        expect(sample.getRotateDeg() == 15 && sample.getOpacityOverride() == 0.5f, "lost fade on rotation");
+        expect(sample.getRotateDeg() == 90 && sample.getOpacityOverride() == 0.5f, "lost the angle or the fade");
+        box.setFlags(FLAG_PRESSABLE);
+        box.setOpacity(1);
+        // The box is 80 wide and 200 high now, with its centre at 160, 55.
+        expect(CanvasPointerKt.hitTest(canvas, 160, 140, 0, false).getPressableId() == 1
+                && CanvasPointerKt.hitTest(canvas, 240, 55, 0, false).getPressableId() == 0, "a press missed the turned box");
+        box.setOpacity(0);
         draw.ops.clear();
         canvas.draw(draw);
         expect(box.getRenderNode() == null && list.getInAlphaLayer$main(), "cached fade or missing glass fallback");
@@ -1237,9 +1243,10 @@ final class CanvasHandoffTest {
         expect(video.equals(List.of(60f)), "video missed the frame " + video);
 
         android.animation.ValueAnimator.enabled = false;
-        Native.style = new double[]{20, 10, 1, 0, 0, Double.NaN, 50, 25};
+        Native.style = new double[]{20, 10, 1, 375, 0, Double.NaN, 50, 25};
         android.view.Choreographer.tick();
-        expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0")), "disabled tracks still running");
+        expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0", "2:-1:375.0")), "disabled tracks still running");
+        expect(canvas.gestureTransform$main(1).getRotateDeg() == 15, "a whole turn stayed at rest");
         expect(video.equals(List.of(60f, 120f)), "video missed the endpoint");
     }
 

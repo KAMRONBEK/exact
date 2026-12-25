@@ -63,7 +63,7 @@ impl ITfEditSession_Impl for Input_Impl {
 }
 
 #[test]
-#[ignore = "needs exclusive use of an unlocked Windows desktop with TSF and SendInput"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_service_write_reaches_contract_without_a_key() {
     unsafe {
         let contact = include_str!("../../contact.contract");

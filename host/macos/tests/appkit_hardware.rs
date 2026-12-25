@@ -523,6 +523,7 @@ fn build_window_fixture(
         (calls, "Calls"),
         (selected.scroll, "Scroll"),
         (selected.scroll, "ScrollReports"),
+        (selected.scroll, "ListPlacement"),
         (selected.scroll, "ListReader"),
         (selected.scroll, "RowRecycle"),
         (menus, "Menus"),
@@ -708,6 +709,7 @@ fn seeded_workspace_table_headers() {
 }
 
 mod cold_boot;
+mod document;
 mod floor;
 mod geometry;
 mod images;

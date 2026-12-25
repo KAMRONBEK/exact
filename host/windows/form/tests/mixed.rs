@@ -309,7 +309,7 @@ unsafe fn private_value(pid: u32, code: HWND) -> Result<()> {
 }
 
 #[test]
-#[ignore = "needs an unlocked dedicated Windows desktop and idle keyboard and mouse"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_ordinary_and_private_fields_share_a_live_form() -> Result<()> {
     unsafe {
         let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

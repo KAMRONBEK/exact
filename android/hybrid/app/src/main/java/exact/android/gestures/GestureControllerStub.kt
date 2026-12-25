@@ -32,7 +32,7 @@ class GestureController(
         for (id in scene.motionIds) {
             val motion = scene.nodes[id]?.motion ?: continue
             if (motion.kind != 0) missing("gesture handles")
-            if (motion.timing != null || motion.opacityTiming != null || motion.translateTiming != null) missing("transitions")
+            if (motion.run { timing ?: opacityTiming ?: translateTiming ?: rotateTiming } != null) missing("transitions")
             if (motion.scale != 1f) missing("scale")
         }
     }

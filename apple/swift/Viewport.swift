@@ -1,10 +1,5 @@
 import UIKit
 
-// Folding can turn the interface while switching to a different display.
-func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTransform) -> Bool {
-  !transform.isIdentity && old.width == size.height && old.height == size.width
-}
-
 #if SCROLL && VIEWPORT
   private func sameLayoutLength(_ value: CGFloat, _ edge: CGFloat) -> Bool {
     (value * 64).rounded() == (edge * 64).rounded()
@@ -1071,20 +1066,50 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
   host.acknowledgeViewport = handler
 }
 
-private func flushResizedPages(_: some UIView) {}
-private func reportKeyboardPages(_: some UIView) -> Bool { false }
-@MainActor func resizingColumns(_ view: SessionView) -> Bool { view.resizingWindow }
+private func measurePages(_: some UIView, resized: Bool) -> Bool { false }
+@MainActor func publishesLayout(_ host: SessionView) -> Bool { host.publishingLayout }
+
+// A retained frame moves with the layout that UIKit animates.
+@MainActor func joinLayout(_ host: SessionView, _ change: () -> Void) {
+  guard host.joinsLayout else { return change() }
+  let enabled = UIView.areAnimationsEnabled
+  UIView.setAnimationsEnabled(true)
+  defer { UIView.setAnimationsEnabled(enabled) }
+  change()
+}
+
+// A layer without a view has no action of its own. Run the one that UIKit gives a view.
+@MainActor func joinLayout(
+  _ host: SessionView, _ layer: CALayer, _ keys: [String], _ change: () -> Void
+) {
+  guard host.joinsLayout, layer.superlayer != nil else { return change() }
+  joinLayout(host) {
+    let actions = keys.map { ($0, host.action(for: layer, forKey: $0)) }
+    change()
+    for (key, action) in actions { action?.run(forKey: key, object: layer, arguments: nil) }
+  }
+}
 
 extension SessionView {
-  func flushWindowResize() {
-    guard viewportUpdatePending, !applyingFieldRevision else { return }
-    // The hinge can still hold a revision. Moving bars and dialogs can defer it.
-    acknowledgeViewport?(acknowledgement, .beforeWaiting)
-    guard acknowledgement == nil, session != nil else { return }
-    resizingWindow = true
-    defer { resizingWindow = false }
+  // UIKit animates a resize by laying out inside its animation; each layout pass joins it.
+  func publishLayout() {
+    // A running pass measures again, a revision being applied takes changes on acknowledgement,
+    // and pending reports drain on the next turn.
+    guard !publishingLayout, !applyingRevision, !publication.unapplied, viewport != .zero else {
+      return
+    }
+    publishingLayout = true
+    defer { publishingLayout = false }
+    // Finish this layout inside UIKit’s animation. The acknowledgement lays out without it.
+    layoutIfNeeded()
+    guard settleWaitingRevision() else { return }
+    if contentRect.size != viewport { viewportUpdatePending = true }
+    let resized = viewportUpdatePending
+    let measured = measurePages(self, resized: resized)
     publishPendingViewport()
-    flushResizedPages(self)
+    if measured, acknowledgement == nil { take() }
+    // The scene can place a column or a root. Measure the page it moved.
+    if measurePages(self, resized: resized), settleWaitingRevision() { take() }
   }
 
   var viewportCover: Bool {
@@ -1122,21 +1147,7 @@ extension SessionView {
     DispatchQueue.main.async { [weak self] in self?.publishPendingViewport() }
   }
 
-  // Layout in the keyboard's animation has sized the view and its pages. Publish them inside it.
-  func publishKeyboardResize() {
-    // Only a height change belongs to the keyboard. Let rotation and new safe areas settle.
-    guard !applyingFieldRevision, contentRect.width == viewport.width, settleWaitingRevision(),
-      reportKeyboardPages(self) || contentRect.height != viewport.height
-    else { return }
-    publishPendingViewport(forKeyboard: true)
-    if acknowledgement == nil { take() }
-    // The window's revision can place a navigation root. Measure its page again.
-    layoutIfNeeded()
-    if reportKeyboardPages(self), settleWaitingRevision() { take() }
-  }
-
-  // The field's focus can have published a revision that still waits for its frame. An invalid
-  // observer means that its acknowledgement is running. Do not enter it again.
+  // An invalid observer means that its acknowledgement is running. Do not enter it again.
   private func settleWaitingRevision() -> Bool {
     if let held = acknowledgement, CFRunLoopObserverIsValid(held) {
       UIView.performWithoutAnimation { acknowledgeViewport?(held, .beforeWaiting) }
@@ -1144,9 +1155,9 @@ extension SessionView {
     return acknowledgement == nil
   }
 
-  func publishPendingViewport(forKeyboard: Bool = false) {
-    guard viewportUpdatePending || forKeyboard else { return }
-    if !forKeyboard {
+  func publishPendingViewport() {
+    guard viewportUpdatePending else { return }
+    if !publishingLayout {
       window?.layoutIfNeeded()
       layoutIfNeeded()
     }
@@ -1183,14 +1194,15 @@ extension SessionView {
     guard let result = response else { return nil }
     guard result >= 0 else { return sessionError() }
     let previous = viewport
-    viewport = size
-    self.font = font
-    viewportInsets = insets
+    (viewport, self.font, viewportInsets) = (size, font, insets)
+    if !publish || (result == 0 && acknowledgement == nil && placedViewport == previous) {
+      placedViewport = size
+    }
     if publish && result > 0 {
       if previous != size { sampleSheetPresenter(self) }
       take()
     }
-    if publish && previous != size && rotatingFrom == nil && acknowledgement == nil {
+    if publish && previous != size && placedViewport == size {
       settleWindowPlacement(self, from: previous)
     }
     if publish { refreshScrollTerms(self) }

@@ -1,0 +1,35 @@
+atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
+atom tall link="tall:" padding-inline="0" background-color="transparent" -exact-icon-size="60px" gap="0"
+atom who link="who:" color="light-dark(#112233, #ddeeff)" background-color="#ffffff" border="1px solid #777777"
+component App:
+  state rank = "1"
+  state lost = "missing"
+  state rows = range(40)
+  derive name = (rank == "1" ? "Rank one" : "Rank twelve")
+  derive faces = [AtomFace(source="[1](rank:key)", label=rank, icon="symbol:sf/square.fill", title="", color="", backgroundColor="", direction="", ariaLabel=name), AtomFace(source="[Sam](who:1)", label="Sam  Lee", icon="assets/sender.png", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="[Ada](who:3)", label="Ada", icon=`assets/${lost}.png`, title="", color="", backgroundColor="", direction="rtl", ariaLabel="")]
+  state picked = ""
+  action pick(e: Selection):
+    picked = `${e.start}:${e.end}:${e.text}`
+  action promote:
+    rank = "12"
+  view:
+    column width="100%" height="100%" align-items="flex-start" gap=4:
+      text "Food [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces testId="food" color="#aa0000"
+      text "By [Sam](who:1), today" markup="markdown" atoms="who" atomFaces=faces testId="by"
+      text "By [Sam](who:1), today" markup="markdown" atoms="who" atomFaces=faces testId="narrow" width=80
+      text "By [Sam](who:1), today and tomorrow" markup="markdown" atoms="who" atomFaces=faces testId="cut" width=130 white-space="nowrap" text-overflow="ellipsis" overflow="hidden"
+      text "By [Kim](who:2)" markup="markdown" atoms="who" atomFaces=[] testId="kim"
+      text "By [Ada](who:3)" markup="markdown" atoms="who" atomFaces=faces testId="lost"
+      text testId="nested":
+        text "With "
+        text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces
+        text " here"
+      text "[Sam](who:1) kept [notes](https://example.org/notes)" markup="markdown" atoms="who" atomFaces=faces testId="copied" user-select="text" data-markdown-links="true" selectionchange=pick
+      text picked testId="picked"
+      text "Up [x](tall:1)" markup="markdown" atoms="tall" atomFaces=[AtomFace(source="[x](tall:1)", label="", icon="symbol:sf/square.fill", title="", color="", backgroundColor="", direction="", ariaLabel="")] testId="tall" color="#aa0000" width=62
+      text "[1](rank:key)[1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces testId="twice" color="#aa0000" user-select="text"
+      button "Promote" press=promote testId="promote"
+      list id="rows" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=24:
+        for i in rows key=i:
+          column align-items="flex-start":
+            text `Row ${i} by [Sam](who:1)` markup="markdown" atoms="who" atomFaces=faces testId=`row${i}`

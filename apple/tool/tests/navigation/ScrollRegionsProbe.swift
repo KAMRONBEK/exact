@@ -106,14 +106,16 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var scrollInsets = ViewportScrollInsets()
   var viewport = CGSize.zero
-  var rotatingFrom: CGSize?
+  var placedViewport = CGSize.zero
   var acknowledgement: CFRunLoopObserver?
   var acknowledgeViewport: SceneAckHandler?
   var font: Float = 16
   var viewportInsets = UIEdgeInsets.zero
-  var resizingWindow = false
+  var publishingLayout = false
   var viewportUpdatePending = false
-  let applyingFieldRevision = false
+  let applyingRevision = false
+  let joinsLayout = false
+  let publication = (sequence: UInt64(0), unapplied: false)
   var contentRect: CGRect { bounds }
   var termsById: [UInt32: ExactScrollTerms] = [:]
   var clearanceById: [UInt32: ExactScrollClearance] = [:]

@@ -105,6 +105,8 @@ pub enum Provider {
     DrawingActivities,
     #[cfg(feature = "wall-clock")]
     TimedFacts,
+    #[cfg(feature = "wall-clock")]
+    TimedCommands,
     #[cfg(feature = "facts")]
     Facts,
     #[cfg(feature = "signed-live")]
@@ -518,6 +520,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             Provider::Commands => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
+            #[cfg(feature = "wall-clock")]
+            _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
@@ -1072,6 +1076,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GroupedRowSeparator
                         | ListStyle
                         | KeyboardDismissMode
+                        | ScrollDocument
                         | EstimatedItemHeight
                         | Virtualized
                         | ListRows

@@ -1,6 +1,7 @@
 import Foundation
 
 // One acknowledged command owns the whole edit. Discard an unfinished batch.
+// Mode 4 carries a Markdown command, a newline and its argument in place of new text.
 struct TextReplacement {
   let node: UInt32
   private var start: Int?
@@ -8,6 +9,7 @@ struct TextReplacement {
   private(set) var text = ""
   private var mode: UInt32 = 0
   private var complete: Bool { start == nil || end != nil }
+  var formats: Bool { mode == 4 }
 
   @discardableResult static func consume(
     _ pending: inout Self?, _ kind: UInt32, _ argument: UInt32,
@@ -26,7 +28,7 @@ struct TextReplacement {
       } else {
         pending = nil
       }
-    case 65 where pending?.complete == true && argument < 4:
+    case 65 where pending?.complete == true && argument < 5:
       pending?.mode = argument
       if let edit = pending { apply(edit) }
       pending = nil

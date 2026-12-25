@@ -7,14 +7,14 @@ function seek([id,item,block,inline,behavior,,offset],key){
     };
     const state=typeof windowLists==='undefined'?null:windowLists.get(node);
     if(!state){
-      const row=[...node.children].find(child=>match(child.dataset.k));
-      if(!row)return;
+      const row=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
+      if(!row)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;
       row.scrollIntoView({block:block??'start',inline:inline??'nearest',behavior:offset?'instant':behavior??'auto'});
       if(offset)node.scrollBy({top:offset,behavior:'instant'});
       return;
     }
     const i=state.next.findIndex(row=>match(row.key));
-    if(i<0)return;
+    if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
     windowBand(node,state);
     const {port,rail,offsetAt}=state;
     function place(){

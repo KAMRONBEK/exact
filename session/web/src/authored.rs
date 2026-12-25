@@ -1,5 +1,6 @@
 //! Interruptible transport for private, non-replayable browser tests.
 use super::*;
+use exact_session::cli::web_test::{Browser, Problem, Unset};
 use rustix::{
     event::{poll, PollFd, PollFlags},
     fs::{fcntl_getfl, fcntl_setfl, OFlags},
@@ -10,6 +11,44 @@ use std::{
     os::fd::AsFd,
     time::{Duration, Instant},
 };
+
+impl Browser for Web {
+    fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem> {
+        let at = format!("stored {name}");
+        let settings = self.settings.as_ref().ok_or_else(|| {
+            Problem::Failed(format!("{at} needs a root state declared with `persist`"))
+        })?;
+        if settings.account() {
+            return Err(Problem::Incomplete(format!(
+                "`{at}` sets a value that this app keeps for the signed-in account, and a browser test opens signed out. Remove the line and reach the state with taps and typing"
+            )));
+        }
+        let text = exact_session::test_driver::stored(&settings.plan, name, value, &at)
+            .map_err(Problem::Failed)?;
+        let (key, window) = settings
+            .destination(name, &text)
+            .map_err(|why| Problem::Failed(format!("{at} {why}")))?;
+        Ok((key, window, text))
+    }
+    fn configure(&mut self, launch: &serde_json::Value) -> Result<(), Unset> {
+        if self.pipe_failed || !matches!(self.child.try_wait(), Ok(None)) {
+            self.restart_test()?;
+        }
+        let mut bytes = serde_json::to_vec(&serde_json::json!({"launch":launch})).unwrap();
+        bytes.push(b'\n');
+        let reply = self.transact(&bytes)?;
+        if reply["configured"] != true {
+            let why = match reply["error"].as_str() {
+                Some(why) => why.trim_start_matches("Error: ").to_owned(),
+                None => format!("Missing launch receipt: {reply}"),
+            };
+            let setting = reply["setting"].as_str().map(str::to_owned);
+            return Err(Unset { setting, why });
+        }
+        self.at = Revisions::default();
+        Ok(())
+    }
+}
 
 impl Web {
     pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
@@ -23,6 +62,31 @@ impl Web {
             &installed_helper()?,
             Some(cancel),
         )
+    }
+
+    /// An earlier case timed out or lost its browser. The publication is still good.
+    fn restart_test(&mut self) -> Result<(), String> {
+        if self
+            .test
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+        {
+            return Err("Test interrupted".into());
+        }
+        stop_group(&mut self.child, false)?;
+        // The directory's lease stays. The port's goes with its listener.
+        self.leases.truncate(1);
+        let session = self.dir.file_name().and_then(|name| name.to_str());
+        (self.child, self.input, self.output) = Self::spawn(
+            &self.helper,
+            &self.dir,
+            session.expect("session name"),
+            self.launched_sources.revision(),
+            "publication",
+            true,
+        )?;
+        self.pipe_failed = false;
+        self.ready_port()
     }
 
     pub(super) fn ready_port(&mut self) -> Result<(), String> {

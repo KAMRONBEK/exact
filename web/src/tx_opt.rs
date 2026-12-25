@@ -101,7 +101,7 @@ pub(crate) fn skip_cold_snapshot(plan: &Plan, js: &str) -> String {
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
 /// resource, as cancelling its pending send does.
-fn cancellation_refreshes(plan: &Plan) -> bool {
+pub(crate) fn cancellation_refreshes(plan: &Plan) -> bool {
     let has = |code: Opcode, row: u32| {
         plan.actions
             .iter()
@@ -933,7 +933,15 @@ fn mutation_handler(
         (_, "") => "p0",
         _ => "p0,mode",
     };
-    format!("({params})=>{{{body}}}")
+    let key = if plan.mutation_status(index).is_some() {
+        format!(
+            "k,[{}],",
+            crate::shapes::environment(plan, &scope).join(",")
+        )
+    } else {
+        String::new()
+    };
+    format!("({key}{params})=>{{{body}}}")
 }
 
 pub(crate) const TX_NAV_HANDLER: &str = concat!(
@@ -1023,6 +1031,14 @@ pub(crate) fn emit_source_tables(
             "then:{}",
             mutation_handler(plan, census, mutation_id, row.then)
         );
+        if let Some([pending, failure]) = plan.mutation_status(mutation_id) {
+            let at = |id| reached.binary_search(&id).map_or(-1, |i| i as i64);
+            handlers.push_str(&format!(
+                ",slots:[{slot},{},{}]",
+                at(pending.0),
+                at(failure.0)
+            ));
+        }
         if let Some(action) = plan.failure_action(mutation_id) {
             let failed = mutation_handler(plan, census, mutation_id, Some(action));
             handlers.push_str(&format!(",completed:[],failed:{failed}"));

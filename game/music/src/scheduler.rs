@@ -63,8 +63,13 @@ impl FixedRamp {
         (s + num / (self.total_frames as i64)).clamp(0, 65_536) as u32
     }
 
-    fn current_f32(&self) -> f32 {
-        (self.current_q16() as f32) * (1.0 / 65_536.0)
+    /// This frame's gain; the next call gives the next frame's.
+    fn next_gain(&mut self) -> f32 {
+        let gain = (self.current_q16() as f32) * (1.0 / 65_536.0);
+        if self.elapsed_frames < self.total_frames {
+            self.elapsed_frames += 1;
+        }
+        gain
     }
 
     fn retarget(&mut self, target: f32, frames: u64) {
@@ -72,15 +77,6 @@ impl FixedRamp {
         self.target_q16 = to_q16(target);
         self.elapsed_frames = 0;
         self.total_frames = frames;
-    }
-
-    fn advance(&mut self, frames: u64) {
-        if self.total_frames > 0 {
-            self.elapsed_frames = self
-                .elapsed_frames
-                .saturating_add(frames)
-                .min(self.total_frames);
-        }
     }
 
     fn finished_at_zero(&self) -> bool {
@@ -120,6 +116,10 @@ pub struct MusicScheduler {
     pending: Option<PendingPlay>,
     total_rendered_frames: u64,
     transitions_fired: u32,
+    /// The tick [`Self::next_frame`] is handing out, how much of it is out, and the next.
+    block: Vec<f32>,
+    head: usize,
+    next_tick: u64,
 }
 
 impl MusicScheduler {
@@ -131,6 +131,9 @@ impl MusicScheduler {
             pending: None,
             total_rendered_frames: 0,
             transitions_fired: 0,
+            block: Vec::new(),
+            head: 0,
+            next_tick: 0,
         }
     }
 
@@ -251,6 +254,20 @@ impl MusicScheduler {
         }
     }
 
+    /// The next stereo frame, for an output whose blocks are not whole ticks. It renders
+    /// the ticks from zero itself: use it or [`Self::render_tick`], not both.
+    pub fn next_frame(&mut self, mut make_queue: impl FnMut(usize) -> StreamQueue) -> [f32; 2] {
+        while self.head == self.block.len() {
+            let mut block = std::mem::take(&mut self.block);
+            block.clear();
+            self.render_tick(Tick(self.next_tick), &mut block, &mut make_queue);
+            (self.block, self.head) = (block, 0);
+            self.next_tick = self.next_tick.saturating_add(1);
+        }
+        self.head += 2;
+        [self.block[self.head - 2], self.block[self.head - 1]]
+    }
+
     /// Renders one exact tick (`tick_frame_count(tick, rate, hz)` stereo frames) into
     /// `out_stereo`, firing any `NextBar`/`LoopEnd` transition at the exact sample boundary.
     pub fn render_tick(
@@ -279,10 +296,8 @@ impl MusicScheduler {
             };
 
             let slice = &mut out_stereo[start_len + done * 2..start_len + (done + chunk) * 2];
-            for layer in &mut self.layers {
-                let g = layer.fade.current_f32();
-                layer.queue.render_add(chunk, g, slice);
-                layer.fade.advance(chunk as u64);
+            for Layer { queue, fade, .. } in &mut self.layers {
+                queue.render_with(chunk, || fade.next_gain(), slice);
             }
             self.layers.retain(|l| !l.fade.finished_at_zero());
             self.total_rendered_frames += chunk as u64;

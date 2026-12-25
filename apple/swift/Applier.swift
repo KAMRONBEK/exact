@@ -290,7 +290,6 @@ final class SessionView: UIView {
   #endif
   #if FIELD
     let textAreaSelections = TextAreaSelections()
-    var applyingFieldRevision = false
     var fieldValues: [UInt32: String] = [:]
     enum FieldUpdate { case input, assignment, composition }
     var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -301,9 +300,8 @@ final class SessionView: UIView {
       var changeDrafts: [UInt32: FieldChangeDraft] = [:]
     #endif
     var composingFields: [UInt32: FieldComposition] = [:], postedRuns = 0
-  #else
-    @inline(__always) var applyingFieldRevision: Bool { false }
   #endif
+  var applyingRevision = false, joinsLayout = false
   #if FIELD_KEYS
     var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
   #endif
@@ -375,8 +373,7 @@ final class SessionView: UIView {
   #endif
   #if VIEWPORT
     var acknowledgeViewport: SceneAckHandler?
-    var resizingWindow = false
-    var rotatingFrom: CGSize?
+    var publishingLayout = false, placedViewport = CGSize.zero
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
 
     func applyViewportFit(cover: Bool, revision: Revision) {
@@ -717,6 +714,7 @@ final class SessionView: UIView {
     #endif
     #if VIEWPORT
       scheduleViewportUpdate()
+      if contentRect.size != viewport || safeAreaInsets != viewportInsets { publishLayout() }
       return changed
     #else
       let font = Float(
@@ -885,6 +883,7 @@ final class SessionView: UIView {
     closeHapticCommands(self)
     closeContextClick(self)
     closeClipboardWriter(self)
+    closeSounds(self)
     closeScreenRequests(self)
     closeFoldHost(self)
     disposeVideoViews(self)
@@ -1200,6 +1199,7 @@ private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
+private func closeSounds(_: some UIView) {}
 private func closeContextClick(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}

@@ -809,3 +809,50 @@ component App
         assert_eq!(width("max"), width("full"));
     }
 }
+
+#[test]
+fn modal_content_fits_after_padding_and_reservations() {
+    // Chromium, with the same 4px reservation inside a 600px border box.
+    let full = [600.; 3];
+    for (padding, max, edges, heights) in [
+        ("calc(8px + 2vw)", "", [18.390625, 24., 30.], full),
+        ("calc(8px + 2%)", "", [18.390625, 24., 30.], full),
+        ("max(12px, 2%)", "", [16., 16., 22.], full),
+        (
+            "max(12px, 2%)",
+            "max-height=\"calc(100% - 200px)\"",
+            [16., 16., 22.],
+            [432., 432., 444.],
+        ),
+    ] {
+        let plan = compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="sheet"
+      dialog id="sheet" aria-label="Details" testId="sheet" box-sizing="content-box" border-width=0 padding="{padding}" {max} -exact-safe-area-padding="4px":
+        scroll flex=1 min-height=0 testId="port":
+          column width=180 height=1200
+"#
+        ));
+        let mut engine = grouped::uikit(&plan, host(sample_at(320., 600.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for ((width, edge), height) in [320., 600., 900.].into_iter().zip(edges).zip(heights) {
+            engine.resize_with_sample(sample_at(width, 600.));
+            sync_snapshot(&mut engine, &mut scene);
+            let sheet = node_frame(&mut engine, &scene, "sheet");
+            let port = node_frame(&mut engine, &scene, "port");
+            assert_eq!(
+                sheet,
+                (0., 0., 180. + 2. * edge, height),
+                "{padding} {max} at {width}"
+            );
+            assert_eq!(
+                port,
+                (edge, edge, 180., height - 2. * edge),
+                "{padding} at {width}"
+            );
+        }
+    }
+}

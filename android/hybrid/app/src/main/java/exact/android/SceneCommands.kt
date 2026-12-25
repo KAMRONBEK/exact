@@ -28,3 +28,12 @@ internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
     }
     return rows
 }
+
+// A reveal can aim at the page under a sheet. Each canvas moves only the rows it presents.
+internal inline fun <T : Any> ByteBuffer.revealOn(page: T, sheet: T?, reveal: (T) -> Unit) {
+    val start = position()
+    for (canvas in listOfNotNull(page, sheet)) {
+        position(start)
+        reveal(canvas)
+    }
+}

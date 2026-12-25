@@ -530,8 +530,17 @@ fn held_gpu_timings_follow_submissions_across_draws_and_captures() {
         submission: SubmissionId(id),
         body: ReplyBody::PassTime { pass, nanos },
     };
-    let run = |timed, replies| {
+    let run = |timed, replies: Option<Vec<Reply>>| {
         let (gpu, board, _notes, _surfaces) = panel((), None);
+        if replies.is_some() {
+            board.lock().unwrap().pools = (0..=8)
+                .map(|busy_slots| exact_gpu_device::TimestampPool {
+                    busy_slots,
+                    slot_capacity: 8,
+                    completed_submission: (busy_slots == 8).then_some(4),
+                })
+                .collect();
+        }
         board.lock().unwrap().pass_times = replies;
         let mut command = common::held(2);
         command.size = Some([1.0, 1.0]);
@@ -566,12 +575,14 @@ fn held_gpu_timings_follow_submissions_across_draws_and_captures() {
     assert!(!held::json(&plain).contains("gpu_timings"));
     let unsupported = run(true, None);
     assert!(held::json(&unsupported).contains(r#""nanos":null,"status":"unsupported""#));
+    assert!(!held::json(&unsupported).contains("busy_slots"));
     let drawn = run(
         true,
         Some(vec![
             sample(1, 128, 0, Some(0)),
             sample(2, 1, 0, Some(999)),
             sample(1, 1, 1, Some(999)),
+            sample(1, 9, 0, None),
             sample(1, 2, 0, None),
             sample(1, 1, 0, Some(42)),
             sample(1, 129, 0, Some(17)),
@@ -582,7 +593,17 @@ fn held_gpu_timings_follow_submissions_across_draws_and_captures() {
     assert_eq!(drawn.picture, plain.picture);
     let json = held::json(&drawn);
     assert!(json.contains(r#""pass":0,"name":"color","nanos":42"#));
-    assert!(json.contains(r#""nanos":null,"status":"unavailable""#));
+    // Both null replies arrived at capture, after the pool changed again.
+    assert!(json.contains(concat!(
+        r#""submission":2,"busy_slots":1,"slot_capacity":8,"completed_submission":null,"#,
+        r#""passes":[{"pass":0,"name":"color","nanos":null,"#,
+        r#""status":"unavailable","reason":"unusable_result""#,
+    )));
+    assert!(json.contains(concat!(
+        r#""submission":9,"busy_slots":8,"slot_capacity":8,"completed_submission":4,"#,
+        r#""passes":[{"pass":0,"name":"color","nanos":null,"#,
+        r#""status":"unavailable","reason":"slots_exhausted""#,
+    )));
     assert!(json.contains(r#""nanos":null,"status":"missing""#));
     #[cfg(debug_assertions)]
     std::fs::remove_file(script.with_extension("json.1")).unwrap();

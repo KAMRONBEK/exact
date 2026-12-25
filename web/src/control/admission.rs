@@ -1,6 +1,6 @@
 //! Admission to ordered early input: a document whose every control and gesture target is
 //! plain (LLP 1172.011.000 §9). The verdict is a function of the authored plan alone.
-use crate::control_emission::{choose, optional};
+use crate::control_emission::choose;
 use crate::{active, plan::Plan, projection::props};
 use exact_core_eval::{lower as lower_eval, run as eval_run, Scope, Step, Trap};
 use exact_kernel_style::{NodeType, PropId};
@@ -33,31 +33,20 @@ pub(crate) struct Decision {
     pub clause: Option<&'static str>,
 }
 
-/// The terminal's lines for the documents outside admission: the awaited row, the clause
-/// that failed and the fix, one line for each clause.
-pub(crate) fn notes<'a>(
-    decisions: impl Iterator<Item = (&'a str, &'a Decision, Option<&'a exact_diag::Range>)>,
-) -> String {
-    let mut rows = BTreeMap::<_, Vec<String>>::new();
-    for (file, decision, source) in decisions {
-        if let (Some(awaited), Some(clause)) = (decision.awaited, decision.clause) {
-            rows.entry((decision.class, clause, awaited))
-                .or_default()
-                .push(source.map_or_else(
-                    || file.to_owned(),
-                    |s| format!("{file} at {}:{}:{}", s.file, s.line, s.column),
-                ));
+/// The terminal's lines from a publisher without the admitted writer, one for each class of the
+/// documents it reports a decision for. Such a publisher says what it is.
+pub(crate) fn notes<'a>(decisions: impl Iterator<Item = (&'a str, &'a Decision)>) -> String {
+    let mut rows = BTreeMap::<_, Vec<_>>::new();
+    for (file, decision) in decisions {
+        if decision.clause == Some(WRITER_ABSENT) {
+            rows.entry(decision.class).or_default().push(file);
         }
     }
     let mut text = String::new();
-    for ((class, clause, awaited), files) in rows {
-        let (row, fix) = awaited.split_once(": ").unwrap_or((awaited, ""));
-        let fix = choose(clause == WRITER_ABSENT, REBUILD, fix);
-        let more = files.len().saturating_sub(3);
-        let named = files[..files.len() - more].join(", ");
-        let rest = optional(more != 0, || format!(" and {more} more"));
+    for (class, files) in rows {
+        let files = super::large_presses::listed(files, 3);
         text.push_str(&format!(
-            "\nnote: {row} in {named}{rest} ({class}: {clause}): published without ordered early input; {fix}"
+            "\nnote: {ROW} in {files} ({class}: {WRITER_ABSENT}): published without ordered early input; {REBUILD}"
         ));
     }
     text
@@ -117,6 +106,16 @@ impl Admission {
     ) -> Option<exact_diag::Range> {
         self.source?.range(plan, map, app)
     }
+}
+
+/// Where the document's source gives a node its press.
+pub(super) fn press_range(
+    plan: &Plan,
+    site: usize,
+    map: &contract::SourceMap,
+    app: &std::path::Path,
+) -> Option<exact_diag::Range> {
+    Source::Handler(site, EventKind::Press).range(plan, map, app)
 }
 
 /// The document's one verdict. Every wrapper over the authored plan computes the same
@@ -689,7 +688,9 @@ fn classify(plan: &Plan) -> Admission {
     }
 }
 
-const AWAITED: &str = "early-control-interference: bind each control's value or checked to its own root state, make its reader only store its argument there, read a text field at input, let nothing else about a control or a button read state a control or a press changes, and read state directly from a button or discrete control.";
+/// The row of a document outside admission.
+const ROW: &str = "early-control-interference";
+const AWAITED: &str = "early-control-interference: the page delivers no ordered early input.";
 
 #[cfg(test)]
 mod tests {
@@ -834,22 +835,18 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_names_the_failed_clause_only_outside_admission() {
+    fn the_terminal_describes_early_presses_only_outside_admission() {
         let shared = terminal("a change=edit");
         let (built, note) = shared.split_once('\n').expect(&shared);
         assert!(built.starts_with("Built "), "{shared}");
-        assert!(
-            note.starts_with("note: early-control-interference in "),
-            "{shared}"
-        );
+        assert!(note.starts_with("note: early presses in "), "{shared}");
         assert!(note.contains("index.html"), "{shared}");
-        assert!(note.contains("(shared-slot: two controls bind one state slot): published without ordered early input; bind each control's value or checked to its own root state"), "{shared}");
         let own = terminal("b change=other");
         assert!(own.starts_with("Built ") && !own.contains('\n'), "{own}");
     }
 
     #[test]
-    fn indirect_model_note_locates_the_first_written_value_in_its_own_file() {
+    fn an_indirect_model_is_located_at_the_first_written_value_in_its_own_file() {
         let fixture = tempfile::tempdir().unwrap();
         let dir = fixture.path();
         std::fs::write(
@@ -895,15 +892,11 @@ mod tests {
                 fragment: None,
             });
             assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-            assert!(
-                built.text.contains(&format!(
-                    "index.html at {file}:8:{expected} (indirect-binding:"
-                )),
-                "{}",
-                built.text
-            );
-            let source = &built.result["control_needs"]["index.html"]["early_input_source"];
+            let needs = &built.result["control_needs"]["index.html"];
+            assert_eq!(needs["early_input"]["class"], "indirect-binding");
+            let source = &needs["early_input_source"];
             assert_eq!(source["file"], file);
+            assert_eq!(source["line"], 8);
             assert_eq!(source["column"], expected);
             assert_eq!(
                 &component[source["start"].as_u64().unwrap() as usize
@@ -928,14 +921,14 @@ mod tests {
         for rule in &rules {
             let decision = decide(rule, Some(WRITER_ABSENT));
             assert_eq!(decision.clause, Some(WRITER_ABSENT), "{}", rule.class);
-            let note = notes([("index.html", &decision, None)].into_iter());
+            let note = notes([("index.html", &decision)].into_iter());
             let expected = format!("\nnote: early-control-interference in index.html ({}: {WRITER_ABSENT}): published without ordered early input; {REBUILD}", rule.class);
             assert_eq!(note, expected);
             let ordinary = decide(rule, None);
             assert_eq!(ordinary.clause, rule.clause, "{}", rule.class);
             assert_eq!(ordinary.awaited.is_some(), rule.awaited, "{}", rule.class);
             if !rule.awaited {
-                assert_eq!(notes([("index.html", &ordinary, None)].into_iter()), "");
+                assert_eq!(notes([("index.html", &ordinary)].into_iter()), "");
                 seeded += 1;
             }
         }

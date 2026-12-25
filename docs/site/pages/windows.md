@@ -88,6 +88,67 @@ On macOS, changing a root `persist` setting updates the other windows. Web tabs 
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
 
+### Let one window do the shared work
+
+A `task` runs in every window. If it acts on a `persist` state, such as text that is still to be sent, each window does the same work, and an older text can reach the server after a newer one. No check reports this. Let the windows agree on one of them, the `keeper`:
+
+```contract
+type Reply = {
+  ok: bool,
+}
+
+source saveNote(text: string) -> Reply:
+  url "https://notes.example/note"
+  method "PATCH"
+  body json
+  timeout 10000
+
+component App:
+  state text = "" persist
+  state unsent = false persist
+  state keeper = 0 persist
+  state keeperUntil = 0 persist
+  state me = 0
+  state sending = ""
+  resource time = exactTime()
+  mutation saved as shape Reply then confirm
+  derive keeps = me != 0 && keeper == me
+  task turn when unsent:
+    every(1000, takeTurn)
+  task outbox when unsent && keeps && !pending(saved):
+    every(1000, post)
+  action edit(value: string):
+    text = value
+    unsent = true
+  action takeTurn:
+    let t = time.epochAtZero + performanceNow()
+    if keeps:
+      keeperUntil = t + 5000
+    elif t > keeperUntil:
+      me = t + time.seed
+      keeper = t + time.seed
+      keeperUntil = t + 5000
+  action post:
+    sending = text
+    send saved = saveNote(text)
+  action confirm:
+    if text == sending:
+      unsent = false
+  view:
+    column gap=8 padding=16:
+      textarea value=text input=edit aria-label="Note"
+      text (unsent ? "Not sent yet" : "Saved")
+```
+
+- While there is something to send, every window runs `takeTurn` each second. The keeper extends its turn by five seconds. If the keeper closes, its turn runs out and another window takes over.
+- A window that has just become the keeper sends a second later. If two windows take the turn at the same moment, both see by then which of them has it.
+- `me` names the window. It needs `time.seed` because two browser tabs can ask at the same instant. The seed is a random number on the web and 0 on the other hosts.
+- `confirm` clears `unsent` only if the text is still the one that was sent.
+
+This works on macOS and in web tabs, where a change reaches the other windows at once. On an iPad and Android, a window that is already open does not see the change. Linux refuses `exactTime()` in an app that sends requests.
+
+A request that was slow or lost can still arrive late, for example when the keeper closes while it sends. If that matters, send a number that grows with each edit and let the server ignore a lower one. [Send text as a person types](data.md#send-text-as-a-person-types) covers several texts, failures and closed screens. To combine the two, add `keeps` to the conditions of its tasks.
+
 ## The Settings window on a Mac
 
 A link with `aria-keyshortcuts="Meta+,"` becomes the **Settings** item in the app's menu. It opens a window that cannot be minimized or zoomed. [Recipe: a Settings window](../../@main/contract/reference/docs/recipes/settings-window.md) adds panes with icons to it.

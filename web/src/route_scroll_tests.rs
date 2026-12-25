@@ -132,3 +132,30 @@ component App:
         "expected inert document-scroller guard before place(window, left, top)"
     );
 }
+
+#[test]
+fn a_session_reveals_a_part_only_when_the_view_can_name_one() {
+    for (attribute, reveals) in [
+        ("", false),
+        (" testId=\"last\"", false),
+        (" id=\"last\"", true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    scroll height=120:
+      text "Feed"
+      text "End"{attribute}
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = plan::Plan::new(&compiled);
+        let kinds = route_scroll::scroll_kinds(&plan);
+        let emitted =
+            route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
+                .unwrap();
+        assert_eq!(emitted.contains("scrollIntoView"), reveals, "{attribute}");
+    }
+}

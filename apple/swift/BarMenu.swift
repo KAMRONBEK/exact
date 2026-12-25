@@ -4,11 +4,35 @@ import UIKit
 // collection does not replace the bar button or interrupt its presentation.
 @MainActor
 func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
-  guard menuTarget(host.snapshot, id) != nil else { return nil }
+  guard let scene = host.snapshot, let target = menuTarget(scene, id) else { return nil }
+  orderBarMenu(scene, id, item)
   let deferred = UIDeferredMenuElement.uncached { [weak host, weak item] complete in
     complete(barMenuElements(host, id, item))
   }
-  return UIMenu(children: [deferred])
+  return UIMenu(title: menuTitle(scene, target), children: [deferred])
+}
+
+@MainActor
+private func orderBarMenu(_ scene: Snapshot, _ id: UInt32, _ item: UIBarButtonItem) {
+  let opener: ExactSceneInvocation? = scene.row(id, .invocation)
+  let order = menuElementOrder(opener?.menu_order)
+  if item.preferredMenuElementOrder != order { item.preferredMenuElementOrder = order }
+}
+
+// A bar item stays while its menu's title or order changes.
+@MainActor
+func refreshBarMenus(_ host: SessionView) {
+  guard let scene = host.snapshot else { return }
+  for (id, item) in host.projectedBarItems {
+    guard let menu = item.menu else { continue }
+    guard let target = menuTarget(scene, id) else {
+      item.preferredMenuElementOrder = .automatic
+      continue
+    }
+    let titled = menu.titled(menuTitle(scene, target))
+    if titled !== menu { item.menu = titled }
+    orderBarMenu(scene, id, item)
+  }
 }
 
 @MainActor

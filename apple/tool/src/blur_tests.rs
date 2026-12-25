@@ -115,7 +115,7 @@ fn a_shared_refusal_survives_an_open_filter_and_a_missing_owner() {
   view:
     column:
       text "Lake" filter=(query.trim())
-      view background-image="radial-gradient(red, green)"
+      view background-image="conic-gradient(red, green)"
       view
 "#,
     )
@@ -287,7 +287,7 @@ fn an_unattached_filter_still_reports_a_plan_error() {
 "#;
     for sibling in [
         "",
-        "      view background-image=\"radial-gradient(red, green)\"\n",
+        "      view background-image=\"conic-gradient(red, green)\"\n",
     ] {
         let (app, mut plan) = compile_ios_plan(&format!("{source}{sibling}"));
         plan.nodes.to_mut()[1].bindings.len = 0;

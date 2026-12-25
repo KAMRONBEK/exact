@@ -66,6 +66,7 @@ impl TextPresentation {
         written: u64,
         kind: crate::layout_seam::LayoutKind,
         appearance: u8,
+        at_body: bool,
         inherits: &mut u16,
     ) {
         use crate::layout_seam::LayoutKind as K;
@@ -87,7 +88,10 @@ impl TextPresentation {
             self.presence &= !(2 | 16 | 32);
             *inherits &= !INHERITS_COLOR;
         }
-        if unauthored(P::FONT_SIZE, true) {
+        // A host draws a text without a size row at its body size. Any other
+        // implied size is sent, or the text would wrap at another size than
+        // the one it is measured at.
+        if stopped(P::FONT_SIZE) || (at_body && implied & bit(P::FONT_SIZE) != 0) {
             self.presence &= !1;
         }
         if unauthored(P::WEIGHT, true) {
@@ -138,6 +142,13 @@ impl TextPresentation {
     }
     pub fn size(self, fixed: i32) -> f32 {
         range::points(fixed, self.precise_size)
+    }
+    /// This text drawn at another size, which the row then states in layout units.
+    #[cfg(exact_text_fit)]
+    pub(crate) fn resized(mut self) -> Self {
+        self.presence |= 1;
+        self.precise_size = 0;
+        self
     }
     pub fn scene_weight(self, heading: bool) -> u16 {
         if heading {

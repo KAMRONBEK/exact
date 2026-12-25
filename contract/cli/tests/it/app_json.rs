@@ -145,7 +145,12 @@ fn device_item(device: &Device) -> String {
     } else {
         format!("`device.{}`", device.name)
     };
-    let ios = quoted(device.ios);
+    // A row that names no purpose has no usage key: it sets a flag.
+    let ios = quoted(if device.purpose {
+        device.ios
+    } else {
+        device.ios_flags
+    });
     let android = quoted(device.android);
     let writes = quoted(device.android_writes);
     let parts: Vec<String> = [

@@ -78,6 +78,38 @@ fn moving_ranges_read_the_indices_once() {
 }
 
 #[test]
+fn aligned_sweeps_reuse_every_block_except_those_written() {
+    const CHUNK: u32 = 12_288;
+    const LEN: u32 = 128 * CHUNK;
+    for index in [100, 70_000] {
+        let mut registered = registered(index + 3, vec![index; LEN as usize]);
+        let sweep = |registered: &Registered, base| {
+            for chunk in 0..128 {
+                let start = chunk * CHUNK;
+                plan(registered, (start, LEN - start), base);
+                plan(registered, (0, LEN - start), base);
+            }
+        };
+        sweep(&registered, 0);
+        assert!(registered.geometry[0].extremes.get().is_none());
+        sweep(&registered, 1);
+        sweep(&registered, 1);
+        let geometry = &mut registered.geometry[0];
+        assert_eq!(read(geometry), u64::from(LEN));
+
+        // Change the minimum and maximum on opposite sides of a chunk boundary.
+        geometry.write_indices(CHUNK - 1, &[index - 1, index + 1]);
+        assert_eq!(geometry.reach(0, CHUNK), (index - 1, index));
+        assert_eq!(geometry.reach(CHUNK, CHUNK), (index, index + 1));
+        sweep(&registered, 1);
+        let geometry = &registered.geometry[0];
+        assert_eq!(read(geometry), u64::from(LEN + 2 * BLOCK));
+        let blocks = &geometry.extremes.get().unwrap().blocks;
+        assert_eq!(blocks.capacity(), (LEN / BLOCK) as usize);
+    }
+}
+
+#[test]
 fn seeded_range_read_whole_is_refused() {
     let error = sweep_law(|registered, range, base| {
         plan(registered, range, base);

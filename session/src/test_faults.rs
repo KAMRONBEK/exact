@@ -1,6 +1,7 @@
 //! Test-only selectors and the typed replies they deliver to the session.
 use contract_syntax::{
-    CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Span, Step,
+    CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
+    FetchFailure as FetchWord, Span, Step,
 };
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
@@ -50,11 +51,11 @@ impl Failure {
             },
             Self::Call(kind) => Step::FailCall {
                 source: name,
-                kind: match kind {
+                kind: CallFault::Kind(match kind {
                     CallFailureKind::UnknownSource => CallWord::UnknownSource,
                     CallFailureKind::BadArguments => CallWord::BadArguments,
                     CallFailureKind::Unavailable => CallWord::Unavailable,
-                },
+                }),
                 times: 1,
                 span,
             },
@@ -444,22 +445,22 @@ impl Table {
         self.errors.push((self.active_step, why));
     }
 
-    fn missing_module(&mut self, source: &str) -> String {
+    fn missing_module(&mut self, source: &str) -> CallFailure {
         let why = format!("No double for {source:?}. Add an answer call or fail call step.");
         self.error(why.clone());
-        why
+        CallFailure::new(CallFailureKind::Unavailable, why)
     }
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, String> {
+    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, CallFailure> {
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
             return Err(self.missing_module(source));
         };
         let Reply::Called(result) = armed.take(name) else {
             unreachable!("a call fixture always returns a call reply")
         };
-        result.map_err(|failure| failure.message)
+        result
     }
 
     /// Reply to a request TypeScript made while it answered a call. The call waits for the
@@ -664,12 +665,21 @@ impl Table {
                 times,
                 ..
             } => {
-                let kind = match kind {
-                    CallWord::UnknownSource => CallFailureKind::UnknownSource,
-                    CallWord::BadArguments => CallFailureKind::BadArguments,
-                    CallWord::Unavailable => CallFailureKind::Unavailable,
+                let reply = match kind {
+                    CallFault::Kind(kind) => Err(Failure::Call(match kind {
+                        CallWord::UnknownSource => CallFailureKind::UnknownSource,
+                        CallWord::BadArguments => CallFailureKind::BadArguments,
+                        CallWord::Unavailable => CallFailureKind::Unavailable,
+                    })),
+                    CallFault::Error(code) => {
+                        let fault = exact_js_api::RuntimeFault::RuntimeError {
+                            detail: format!("Error: {code}"),
+                            source_code: Some(code.clone()),
+                        };
+                        Ok(Reply::Called(Err(fault.to_call_failure(source))))
+                    }
                 };
-                let rule = armed(failure(), Err(Failure::Call(kind)), Some(*times));
+                let rule = armed(failure(), reply, Some(*times));
                 self.calls.insert(source.clone(), rule)
             }
             Step::PassFetch { prefix, .. } => {
@@ -764,8 +774,7 @@ impl Table {
                     }
                 }
                 Ok(None) if self.modules.iter().any(|name| name == source) => {
-                    let why = self.missing_module(source);
-                    let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+                    let failure = self.missing_module(source);
                     let _ = door(Reply::Called(Err(failure)), false);
                 }
                 Ok(None) => return false,

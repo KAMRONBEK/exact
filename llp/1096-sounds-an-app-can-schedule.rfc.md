@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Decided
-**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`
+**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`
 
 ## D1. Short clips
 
@@ -63,6 +63,50 @@ document time and use the [output timestamp](https://developer.mozilla.org/en-US
 to schedule the source against speaker time. Without a timestamp,
 measure the remaining delay against the context clock.
 
+## D8. iOS and macOS output
+
+An app that declares or commands a sound links `apple/sound`. Other
+apps link neither it nor AVFAudio. Apps with worlds, account origins and
+the shared iOS development host have no player, and refuse sounds.
+
+Each session has one player with one
+[AVAudioEngine](https://developer.apple.com/documentation/avfaudio/avaudioengine).
+A voice takes an `AVAudioPlayerNode` and an `AVAudioUnitVarispeed` from
+a pool, which grows to the most voices that have sounded at once. The
+player decodes the declared files and loads the audio units off the main
+thread after the first frame, without opening the output. A hit whose
+file or output is not ready plays as soon as it is, or is dropped once
+it is more than 100 ms late.
+
+A record carries `at` in milliseconds of device uptime. The player reads
+which frame a node renders and when it is heard, and schedules the
+buffer on the frame that is heard at `at`. It passes no host time,
+because one before the node's first frame aborts the app. The varispeed
+unit delays a buffer by its reported latency, and at a rate of 2 or more
+by a further part of a slice, by which the node's render time trails the
+unit's. The player reads both and starts the buffer that much earlier.
+A new rate moves the frame, so it schedules a waiting voice again. A
+glide moves gain, rate and pan in steps of 5 ms.
+
+Starting a node waits for a slice, so a node keeps running between
+voices. A hit whose frame the node has passed starts with the next
+slice.
+
+The engine starts with the first voice, half a second before it is due
+when there is notice, and stops 5 seconds after the last one. An
+interruption, a new or lost output device, a media reset or a changed
+engine configuration ends the voices that sound. So does entering the
+background on iOS, unless `UIBackgroundModes` has `audio`. After a
+change of output a waiting hit starts the engine again. After an
+interruption or in the background it does not, because that could take
+the output back from the app that has it: hits that fall due are
+dropped until the interruption ends, the app returns or it plays a new
+sound.
+
+On iOS the first voice activates the audio session with the category of
+`audio_session` in `app.json`. A category that a player or a recording
+has set stays.
+
 ## D11. Commit
 
 Only committed commands reach the table, in statement order. The
@@ -90,3 +134,10 @@ starts spaced 125 ms apart in Chrome, checks each within 3 ms, measures
 pitch and sample continuity across a rate change, and checks silence
 after stopping. It also delays the device and the file, and answers one
 request with an error status.
+
+`apple/tool/tests/sound_playback.rs` renders the Apple player without a
+device. It finds three starts within 0.5 ms at rates of 1, 2 and 0.5, and
+measures the pitch and pan of a change, silence after a stop, the drop
+of a late hit, a change of output and the idle stop. Its Mac Catalyst
+build runs the iOS half, with the category of the session, an
+interruption and the background.

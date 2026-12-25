@@ -728,3 +728,26 @@ fn action_calls_named_like_test_steps_migrate_their_arguments() {
     assert!(after.contains("open || !busy"));
     assert_eq!(migrate(&after).unwrap(), after);
 }
+
+#[test]
+fn a_reserved_name_in_a_deferred_step_is_refused_as_written() {
+    for (word, step) in [
+        ("and", "emit \"pad\" and"),
+        ("or", "defer emit \"pad\" or as first"),
+        ("not", "defer emit \"pad\" done as not expect"),
+        ("and", "release emit and"),
+        ("or", "defer send or"),
+        ("not", "release send not times"),
+    ] {
+        let source = format!(
+            "component App {{\n  view {{\n    text \"A\"\n  }}\n}}\n\ntest \"t\"\n  {step}\n"
+        );
+        let errors = migrate(&source).unwrap_err();
+        let reserved = format!("`{word}` is reserved");
+        assert!(errors[0].message.contains(&reserved), "{step}: {errors:?}");
+    }
+    // The same words can start an expression's continuation line.
+    let source = "component App {\n  state release = true\n  state ready = true\n  derive both = ready and\n    release and ready\n  view {\n    text \"${both}\"\n  }\n}\n";
+    let migrated = migrate(source).unwrap();
+    assert!(migrated.contains("release && ready"), "{migrated}");
+}

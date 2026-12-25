@@ -104,6 +104,7 @@ fn seeded_editor_commands_need_a_field_even_when_a_button_sends_them() {
     for (command, key) in [
         (r#"selectText("query")"#, "command.selectText"),
         (r#"setRangeText("query", "New")"#, "command.setRangeText"),
+        (r#"format("query", "bold")"#, "command.format"),
         (
             r#"setSelectionRange("query", 1, 2)"#,
             "command.setSelectionRange",
@@ -167,6 +168,27 @@ fn range_text_selects_the_apple_editor_and_ordered_drain_only_on_apple() {
             &["TextReplacement.swift", "ReplaceText.swift"],
         );
     }
+}
+
+#[test]
+fn formatting_takes_the_replacement_door_of_the_captured_session() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      textarea id="note" aria-label="Note" markup="markdown" bind=draft
+      button "Bold" press=bold
+"#,
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "command.format",
+        &["TextReplacement.swift", "ReplaceText.swift"],
+    );
 }
 
 fn selection_source(direction: &str) -> String {

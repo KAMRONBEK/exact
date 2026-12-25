@@ -381,3 +381,73 @@ fn underrun_preserves_future_blocks_loop_start_keeps_queue_and_header_rejects_u3
         Err(BlockError::Truncated)
     );
 }
+
+/// The largest change between two neighbouring frames of either channel.
+fn largest_step(stereo: &[f32]) -> f32 {
+    let steps = stereo.iter().zip(&stereo[2..]).map(|(a, b)| (b - a).abs());
+    steps.fold(0.0, f32::max)
+}
+
+#[test]
+fn fades_change_the_gain_every_frame() {
+    // A stereo and a mono track, each of one level, so that every step in the output is a
+    // step in the gain. A bar of 1000 frames ends inside a tick of 800.
+    let blobs = [(0.5_f32, 2), (0.25, 1)].map(|(level, channels)| {
+        let meta = TrackMeta {
+            channels,
+            sample_rate: 48_000,
+            loop_start_frame: 0,
+            loop_end_frame: 4096,
+            frames_per_bar: 1000,
+        };
+        encode_exm1(&vec![level; 4096 * channels as usize], meta).unwrap()
+    });
+    let queue = |track: usize| {
+        let mut q = StreamQueue::new(parse_exm1_header(&blobs[track]).unwrap(), 8);
+        q.feed_from_blob(&blobs[track]).unwrap();
+        q
+    };
+    let play = |track, transition, fade_ticks| MusicCommand::Play {
+        track,
+        transition,
+        fade_ticks,
+        gain: 1.0,
+    };
+    let render = |sched: &mut MusicScheduler, ticks: std::ops::Range<u64>, pcm: &mut Vec<f32>| {
+        for t in ticks {
+            sched.feed_with(|track| &blobs[track]);
+            sched.render_tick(Tick(t), pcm, queue);
+        }
+    };
+    // What a fade of `level` over `ticks` ticks moves in a frame, and the codec's rounding.
+    let step = |level: f32, ticks: u32| level / (ticks * 800) as f32 + 1e-4;
+
+    for ticks in [1u32, 2, 30] {
+        let (mut sched, mut pcm) = (MusicScheduler::new(48_000, 60), vec![0.0; 2]);
+        sched.schedule(play(0, Transition::Now, ticks), queue);
+        render(&mut sched, 0..u64::from(ticks) + 1, &mut pcm);
+        assert!((pcm[pcm.len() - 1] - 0.5).abs() < 1e-3);
+        sched.schedule(MusicCommand::Stop { fade_ticks: ticks }, queue);
+        let from = u64::from(ticks) + 1;
+        render(&mut sched, from..from * 2, &mut pcm);
+        assert_eq!((sched.active_layers(), pcm[pcm.len() - 1]), (0, 0.0));
+        let largest = largest_step(&pcm);
+        assert!(largest <= step(0.5, ticks), "{ticks} ticks: {largest}");
+    }
+
+    // A crossfade that starts inside tick 1, and is interrupted inside itself.
+    let (mut sched, mut pcm) = (MusicScheduler::new(48_000, 60), Vec::new());
+    sched.schedule(play(0, Transition::Now, 0), queue);
+    render(&mut sched, 0..1, &mut pcm);
+    sched.schedule(play(1, Transition::NextBar, 4), queue);
+    render(&mut sched, 1..3, &mut pcm);
+    assert_eq!((sched.active_layers(), sched.transitions_fired()), (2, 2));
+    assert!((pcm[999 * 2] - 0.5).abs() < 1e-3);
+    let middle = 0.5 - 0.25 * 1399.0 / 3200.0;
+    assert!((pcm[pcm.len() - 1] - middle).abs() < 1e-3);
+    sched.schedule(play(0, Transition::Now, 2), queue);
+    render(&mut sched, 3..6, &mut pcm);
+    assert_eq!(sched.active_layers(), 1);
+    let largest = largest_step(&pcm);
+    assert!(largest <= step(0.5, 2), "interrupted crossfade: {largest}");
+}

@@ -39,7 +39,7 @@ impl Lowerer<'_> {
                     });
                 }
                 let list = self.expr_code(&each.list, scope, 0)?;
-                let item = match contract_types::infer(&each.list, scope, &self.types.shapes) {
+                let item = match scope.probe(&each.list, &self.types.shapes) {
                     Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
                     _ => Ty::Unknown,
                 };
@@ -92,9 +92,17 @@ impl Lowerer<'_> {
             if let Some(gate) = &r.gate {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
+                // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
+                // reads it. A host's own reading, such as the time, stays, and so does each
+                // element's answer of a list. Pages reset by themselves.
+                let stays = r.each.is_some()
+                    || r.pages.is_some()
+                    || exact_plan::runner_owned_source(&r.source)
+                    || exact_plan::host_owned_source(&r.source);
                 // @ref LLP 1191 S4b — and what mounts its owning instance.
                 let shown = owned.iter().find(|o| o.name == r.name);
                 match shown.and_then(|o| o.shown.as_ref()) {
+                    _ if !stays => self.b.set_resource_mount(self.resources[i], code, code),
                     Some(mounts) => {
                         let mounts = self.expr_code(mounts, gate_scope, 0)?;
                         self.b.set_resource_mount(self.resources[i], code, mounts);

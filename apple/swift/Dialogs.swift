@@ -46,10 +46,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     @inline(__always) private func clearIdentifierActions() {}
   #endif
   var actionShapes: [UInt32: [String]] = [:]
+  // An alert that is shown again with other actions stays presented for the app.
+  var replacing: Set<UInt32> = [], waiting: Set<UInt32> = []
+  // An open action sheet that is shown again starts at the same button.
+  private var actionSheetOpeners: [UInt32: SheetOpener] = [:]
   var pending: (UInt64, UInt32)?, request: UInt64 = 0
   private var pendingCascaded: UInt64?, deferredRetirements: [(UInt64, NativeTarget)] = []
-  private typealias Presentation = (seq: UInt64, shown: NativeTarget)
-  private var presented: [UInt32: Presentation] = [:]
+  typealias Presentation = (seq: UInt64, shown: NativeTarget)
+  private(set) var presented: [UInt32: Presentation] = [:]
   private var nextSeq: UInt64 = 0, nextTransition: UInt64 = 0
   private typealias PendingShow = (
     opener: SheetOpener?, generation: UInt32, animated: Bool, seq: UInt64
@@ -66,6 +70,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private func removePendingShow(_ id: UInt32) {
     pendingShowOrder.removeAll { $0 == id }
     pendingShows[id] = nil
+    replacing.remove(id)
   }
   private func actionEnabled(_ node: UInt32, in s: Snapshot, host: SessionView) -> Bool {
     guard let row = s.node(node), row.flags & SceneFlag.disabled == 0 else { return false }
@@ -135,6 +140,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    actionSheetOpeners[id] = nil
     dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
     if retiring { noteRetiredPresentation() }
@@ -147,7 +153,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if let banner = controllers[id]?.viewIfLoaded as? Banner {
         return banner.superview !== host && bannerOwner(banner, starting: false) == nil
       }
-      return !live.contains(id) && pending?.1 != id && controllers[id]?.isBeingPresented != true
+      return !live.contains(id) && pending?.1 != id && !replacing.contains(id)
+        && controllers[id]?.isBeingPresented != true
     }
     guard !detached.isEmpty else { return }
     for id in detached.keys {
@@ -359,8 +366,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func dialogOrigin(_ id: UInt32, _ frame: CGRect) -> CGPoint {
     guard let panel = controllers[id] as? ContentController else { return .zero }
-    return panel.lastLayout != nil || panel.modalPresentationStyle == .overFullScreen
-      ? frame.origin : .zero
+    let covers = panel.modalPresentationStyle == .overFullScreen
+    guard covers, let host, panel.view is SceneContent else {
+      return covers || panel.lastLayout != nil ? frame.origin : .zero
+    }
+    // The modal fills the window, and the document it is laid out in starts inside the safe area.
+    var safe = host.safeAreaInsets
+    #if VIEWPORT
+      if host.viewportCover { safe = .zero }
+    #endif
+    return host.convert(frame.offsetBy(dx: safe.left, dy: safe.top).origin, to: nil)
   }
 
   class ContentController: UIViewController, UIGestureRecognizerDelegate {
@@ -522,6 +537,44 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
   }
 
+  func add(_ part: ExactSceneDialogPart, to alert: UIAlertController, in s: Snapshot) -> Bool {
+    guard let host else { return false }
+    let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default
+    guard let captured = s.nativeTarget(part.node) else {
+      host.refuse("alert action disappeared; publish a whole revision")
+      return false
+    }
+    let target = captured.target
+    let handler: (AlertDelivery) -> Void = { [weak self, weak alert] deliver in
+      guard let self, let host = self.host else { return }
+      let current = host.snapshot
+      let valid =
+        alert != nil && self.controllers[part.owner] === alert
+        && current?.node(target.node).map {
+          $0.generation == target.generation && $0.flags & SceneFlag.disabled == 0
+        } == true && current?.inert(target.node) == false
+      guard valid || self.allowsRetiredAlertHandler(),
+        let action = dialogTarget(captured, in: host)
+      else { return }
+      #if DEVELOPMENT || ACCEPTANCE
+        self.handlerPresentations.append(alert?.presentingViewController != nil)
+      #endif
+      let close = { [weak self, weak alert] (timing: AlertClose) in
+        guard let self, let alert, self.controllers[part.owner] === alert else { return }
+        self.close(part.owner, timing: timing)
+      }
+      _ = deliver(action, close)
+    }
+    handlers[part.node] = handler
+    let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
+      handler { target, close in self?.deliverAlert(target, then: close) == true }
+    }
+    action.isEnabled = actionEnabled(part.node, in: s, host: host)
+    identifierAction(part.node, action)
+    alert.addAction(action)
+    installDefault(part, action, on: alert)
+    return true
+  }
   func make(_ id: UInt32) -> UIViewController? {
     guard let host = host, let s = host.snapshot, let r = row(id) else { return nil }
     if r.kind == 0 || r.kind == 2 {
@@ -538,42 +591,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           alert.addTextField { host.adoptPromptField(fieldID, $0) }
         }
       #endif
-      for part in parts(id) where part.part == 4 {
-        let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default
-        guard let captured = s.nativeTarget(part.node) else {
-          host.refuse("alert action disappeared; publish a whole revision")
-          return nil
-        }
-        let target = captured.target
-        let handler: (AlertDelivery) -> Void = { [weak self, weak alert] deliver in
-          guard let self, let host = self.host else { return }
-          let current = host.snapshot
-          let valid =
-            alert != nil && self.controllers[part.owner] === alert
-            && current?.node(target.node).map {
-              $0.generation == target.generation && $0.flags & SceneFlag.disabled == 0
-            } == true && current?.inert(target.node) == false
-          guard valid || self.allowsRetiredAlertHandler(),
-            let action = dialogTarget(captured, in: host)
-          else { return }
-          #if DEVELOPMENT || ACCEPTANCE
-            self.handlerPresentations.append(alert?.presentingViewController != nil)
-          #endif
-          let close = { [weak self, weak alert] (timing: AlertClose) in
-            guard let self, let alert, self.controllers[part.owner] === alert else { return }
-            self.close(part.owner, timing: timing)
-          }
-          _ = deliver(action, close)
-        }
-        handlers[part.node] = handler
-        let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
-          handler { target, close in self?.deliverAlert(target, then: close) == true }
-        }
-        action.isEnabled = actionEnabled(part.node, in: s, host: host)
-        identifierAction(part.node, action)
-        alert.addAction(action)
-        installDefault(part, action, on: alert)
-      }
+      for part in alertActions(id) where !add(part, to: alert, in: s) { return nil }
       if r.kind == 2 {
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
@@ -795,18 +813,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     flushRetirements()
     for id in ids {
       let isAlert = row(id)?.kind == 0 || row(id)?.kind == 2
-      let actionParts = isAlert ? parts(id).filter { $0.part == 4 } : []
-      let shape = actionParts.map {
-        let structuralFlags = (s.node($0.node)?.flags ?? 0) & ~SceneFlag.disabled
-        return
-          "\($0.node):\(s.node($0.node)?.generation ?? 0):\(structuralFlags):\($0.style):\(s.name($0.node))"
-      }
+      let actionParts = isAlert ? alertActions(id) : []
+      let shape = alertShape(actionParts, in: s)
       if let old = actionShapes[id], old != shape {
-        if controllers[id]?.presentingViewController != nil {
-          host.refuse("open alert action list changed; close the alert before changing its actions")
-          return
+        if let alert = controllers[id] as? UIAlertController, alert.presentingViewController != nil
+        {
+          guard updateActions(id, alert, from: old, to: shape, in: s) else { return }
+        } else {
+          removeController(id)
         }
-        removeController(id)
       }
       let fresh = controllers[id] == nil
       if fresh {
@@ -882,9 +897,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       removePendingShow(id)
       return publishRetiredStack()
     }
-    guard let owner = owner() else { return publishRetiredStack() }
+    guard let owner = owner() else {
+      if replacing.contains(id) { removePendingShow(id) }
+      return publishRetiredStack()
+    }
     let opener: SheetOpener? = {
       if fromQueue { return pendingShows[id]?.opener }
+      if replacing.contains(id) { return actionSheetOpeners[id] }
       guard let invoker, let target = host.snapshot?.nativeTarget(invoker)?.target,
         invokerGen == nil || invokerGen == target.generation
       else { return nil }
@@ -913,8 +932,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if ready { retryPendingShows() }
       return
     }
-    if controller is UIAlertController, let replacement = make(id) {
+    if controller is UIAlertController, let s = host.snapshot, let replacement = make(id) {
       setController(id, replacement)
+      actionShapes[id] = alertShape(alertActions(id), in: s)
       controller = replacement
     }
     waitingForRow = nil
@@ -979,6 +999,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      if dialog?.kind == 2 { actionSheetOpeners[id] = opener }
       // This presentation can close again before the previous Close reaches the main queue.
       for seq in pendingPostedCloses.keys {
         pendingPostedCloses[seq]?.removeAll(where: reopened)
@@ -1284,7 +1305,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   func resetRequests() {
     waitingForRow = nil
     (pending, pendingCascaded) = (nil, nil)
-    (pendingShows, pendingShowOrder, deferredRetirements) = ([:], [], [])
+    (pendingShows, pendingShowOrder, replacing, deferredRetirements) = ([:], [], [], [])
     deferredCloseTargets.removeAll()
     pendingPostedCloses.removeAll()
     #if DIALOG_COMMANDS
@@ -1293,7 +1314,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func dispose() {
     resetRequests()
-    (handlers, actionShapes, presented) = ([:], [:], [:])
+    (handlers, actionShapes, presented, actionSheetOpeners) = ([:], [:], [:], [:])
     clearIdentifierActions()
     let active = Array(controllers.values) + dismissEpochs.values.compactMap { $0.controller() }
     (controllers, controllerIDs, dismissEpochs) = ([:], [:], [:])

@@ -55,3 +55,22 @@ fn formatting_menu_and_edit_share_utf16_ranges() {
     let spaces = run_ranges(words, &[6, 7, 10, 11], "selection");
     assert_eq!(spaces["unavailable"], facts["unavailable"]);
 }
+
+#[test]
+fn a_block_move_carries_its_announcement_with_and_without_an_edit() {
+    let run = |target| -> serde_json::Value {
+        let text = "🌊\n\ntwo";
+        unsafe {
+            let json = exact_mac_block_move(text.as_ptr().cast(), text.len(), 5, 5, target);
+            serde_json::from_slice(CString::from_raw(json).as_bytes()).unwrap()
+        }
+    };
+    let moved = json!({
+        "announcement": "Moved above 🌊",
+        "replacements": [[0, 7, "two\n\n🌊"]],
+        "selections": [[1, 1]],
+    });
+    assert_eq!(run(0), moved);
+    assert_eq!(run(2), moved);
+    assert_eq!(run(1), json!({"announcement": "Block is already last"}));
+}

@@ -29,23 +29,24 @@ pub struct AtomPaint {
     pub underline: bool,
 }
 
-/// The declarations of a product's plan, compiled when the product is built.
+/// The declarations of a product's plan, compiled when the product is built. A macOS
+/// development host opens any plan, so it reads the plan it is given.
 #[derive(Clone, Copy)]
 pub struct AtomLink {
     /// What a kind measures, by the text's `atoms` table and the kind's name in it.
     pub room: fn(&str, &str) -> Option<AtomRoom>,
     /// What a kind paints, by the text's `atomStyles` table and the kind's name in it.
-    pub paint: fn(&str, &str) -> Option<AtomPaint>,
+    pub paint: fn(&exact_plan::Plan, &str, &str) -> Option<AtomPaint>,
     /// A face's colour: a theme entry by its name, or a CSS colour.
-    pub colour: fn(&str) -> Option<[u32; 2]>,
+    pub colour: fn(&exact_plan::Plan, &str) -> Option<[u32; 2]>,
 }
 
 impl AtomLink {
     /// A product with no declaration of its own.
     pub const NONE: AtomLink = AtomLink {
         room: |_, _| None,
-        paint: |_, _| None,
-        colour: crate::computed::colour_text,
+        paint: |_, _, _| None,
+        colour: |_, text| crate::computed::colour_text(text),
     };
 }
 

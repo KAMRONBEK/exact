@@ -505,7 +505,7 @@ mod immediate {
     use crate::carrier::{one_shot, refused_reply};
     use exact_engine_api::Kind;
 
-    type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, String> + Send;
+    type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure> + Send;
 
     /// What a hostless worker answers itself, before the call returns.
     pub struct HostlessReplies {
@@ -522,7 +522,7 @@ mod immediate {
     struct Immediate {
         host: Rc<RefCell<Host>>,
         answer: Rc<Answer>,
-        ready: std::collections::VecDeque<(u64, Result<Vec<u8>, String>)>,
+        ready: std::collections::VecDeque<(u64, Result<Vec<u8>, CallFailure>)>,
     }
 
     impl TurnHost for Immediate {
@@ -530,7 +530,7 @@ mod immediate {
             let mut host = self.host.borrow_mut();
             if op == "poll" {
                 if let Some((id, answer)) = self.ready.pop_front() {
-                    host.complete(id, answer.map_err(Host::unavailable))?;
+                    host.complete(id, answer)?;
                 }
             }
             let reply = host.request(op, text)?;
@@ -763,7 +763,7 @@ mod tests {
             super::HostlessReplies {
                 http: std::sync::Arc::new(NoHttp),
                 issued: Box::new(|| ("reply".into(), exact_engine_api::Kind::OneShot)),
-                local: Some(Box::new(|_| Err("no local operation is called".into()))),
+                local: Some(Box::new(|_| unreachable!("no local operation is called"))),
             },
         )
         .unwrap();

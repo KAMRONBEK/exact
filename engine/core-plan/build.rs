@@ -33,6 +33,18 @@ fn opens_any_plan() -> bool {
     )
 }
 
+// A tool checks and links plans for every host. A device archive reads radial and
+// layered backgrounds only when its app paints one (LLP 1066).
+fn gradient_layers() -> bool {
+    let set = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    let device = matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("ios" | "android")
+    ) || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        || (set("HOST_APPKIT") && set("CORE_PRODUCT"));
+    set("BACKGROUND_LAYERS") || !device
+}
+
 macro_rules! admission {
     (
         lowered { $($prop:ident => $rule:expr,)* }
@@ -55,10 +67,11 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let [inline, grid_rows, order] = product::style_readers();
+            let [inline, grid_rows, order, text_fit] = product::style_readers();
             StyleId::ALL.into_iter()
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
+                .filter(|id| text_fit || *id != StyleId::Fit)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -134,11 +147,13 @@ macro_rules! admission {
             let localized = localized();
             let grid_rows = styles.contains(&StyleId::GridTemplateRows);
             let order = styles.contains(&StyleId::Order);
+            let text_fit = styles.contains(&StyleId::Fit);
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
                 && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (grid_rows || $key != "style.grid_template_rows")
                 && (order || $key != "style.order")
+                && (text_fit || $key != "style.fit")
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
@@ -288,6 +303,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
+    println!("cargo:rustc-check-cfg=cfg(gradient_layers)");
+    if gradient_layers() {
+        println!("cargo:rustc-cfg=gradient_layers");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");

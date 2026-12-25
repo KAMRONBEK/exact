@@ -55,6 +55,7 @@ where
         for (name, args) in session.commands() {
             match name.as_str() {
                 "focus" if args.is_empty() => return Some("focus()"),
+                "format" => return Some("format"),
                 method if exact_core_plan::text_method(method).is_some() => return Some(method),
                 _ => {}
             }

@@ -116,13 +116,12 @@ impl Lowerer<'_> {
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
-        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
-            // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, the width of a range or a determinate
-            // `progress`, then a link's colour.
+        // A class choice's side or a media query that sets no row leaves it as the node has
+        // it unwritten: its tag's fixed rows, the width of a range or a determinate
+        // `progress`, then a link's colour.
+        let unwritten = || -> Vec<(exact_kernel_style::StyleId, Expr)> {
             let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
-            let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
-                .fixed_styles
+            t.fixed_styles
                 .iter()
                 .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
@@ -130,7 +129,10 @@ impl Lowerer<'_> {
                     self.link_colour(tag, parent_tag, attrs, children)
                         .map(|e| (exact_kernel_style::StyleId::TextColor, e)),
                 )
-                .collect();
+                .collect()
+        };
+        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
+            let unwritten = unwritten();
             crate::class::rows_mapped(
                 attrs,
                 &styles,
@@ -142,6 +144,8 @@ impl Lowerer<'_> {
         } else {
             (None, None)
         };
+        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten);
+        let attrs = filled.as_ref().unwrap_or(attrs);
         if primary && cover {
             sheet.extend(crate::class::scroll_sheet(
                 attrs,
@@ -274,8 +278,8 @@ impl Lowerer<'_> {
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
-                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
-                    sites.unfaced_atoms.get_or_insert(atoms);
+                if !expanded.iter().any(|a| a.name == "atomFaces") {
+                    sites.undrawn_atoms.get_or_insert(atoms);
                 }
             }
         }
@@ -956,11 +960,13 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|a| a.name.starts_with("-exact-hit-slop"))
             {
-                return err(
-                    "lower-hit-slop",
-                    format!("`{}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`", a.name),
-                    a.span,
-                );
+                let name = &a.name;
+                let message = if matches!(tag.as_str(), "input" | "textarea" | "select") {
+                    format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
+                } else {
+                    format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
+                };
+                return err("lower-hit-slop", message, a.span);
             }
         }
         crate::attrs::check_owner_clearance(expanded)?;

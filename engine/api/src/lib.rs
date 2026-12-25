@@ -237,6 +237,9 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// An event that an authored test sends as a native view.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    View(ViewEvent),
     /// A platform Back selection on the stack shown at this revision.
     #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     Traverse {
@@ -256,6 +259,17 @@ pub struct Touch {
     pub phase: TouchPhase,
     pub offset: [f64; 2],
     pub client: [f64; 2],
+}
+
+/// A declared event from the mount that sends it, which may be gone when it arrives.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewEvent {
+    pub node: Node,
+    pub generation: u32,
+    pub event: String,
+    /// The payload as JSON text.
+    pub payload: Option<String>,
 }
 
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]

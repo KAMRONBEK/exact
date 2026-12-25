@@ -1,7 +1,7 @@
 //! Evaluate bindings whose inputs are known at build time.
 use crate::plan::Plan;
 use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
-use exact_plan::{bytecode::Instruction, ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
+use exact_plan::{ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 
 use super::{changing_slots, fixed_slot};
@@ -150,7 +150,7 @@ impl Constants<'_> {
                         self.derives[id] = Option::Some(self.value(plan.derives[id].body)?);
                     }
                 }
-                _ if keeps(&instruction) => {}
+                op if keeps(op, instruction.args[0]) => {}
                 _ => return Option::None,
             }
         }
@@ -190,7 +190,8 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     if slot.persist || chosen || written {
                         return false;
                     }
-                    pending.push((slot.init, slot.owner, true));
+                    // A state with an owner begins whenever its owner mounts.
+                    pending.push((slot.init, slot.owner, start || slot.owner.is_none()));
                 }
                 LoadDerive => match plan.component_prop(id as u32) {
                     Some((def, prop)) => {
@@ -209,7 +210,7 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     let region = plan.region(region);
                     pending.push((region.subject, region.arm, start));
                 }
-                _ if keeps(&instruction) => {}
+                op if keeps(op, instruction.args[0]) => {}
                 _ => return false,
             }
         }
@@ -217,15 +218,15 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
     true
 }
 
-/// Whether an instruction gives the same value for the same operands.
-fn keeps(instruction: &Instruction) -> bool {
+/// Whether an instruction with this first operand gives the same value for the same operands.
+pub(crate) fn keeps(op: Opcode, first: u64) -> bool {
     use Opcode::*;
-    match instruction.op {
+    match op {
         Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat | Sub
         | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump | JumpIfFalse
         | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal | Return | Map | Filter
         | CallFn | CountScalars => true,
-        Call => Stdlib::from_wire(instruction.args[0] as u8).is_some_and(pure),
+        Call => Stdlib::from_wire(first as u8).is_some_and(pure),
         _ => false,
     }
 }

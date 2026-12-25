@@ -801,7 +801,7 @@ component App:
 #[test]
 fn nested_imports_finish_while_the_scene_and_ordinary_replies_wait() {
     use exact_apple_session::{
-        app_modules::{exact_app_modules_live, exact_app_modules_reply},
+        app_modules::{exact_app_modules_live, exact_app_modules_reply, exact_app_modules_settled},
         mac_calls::{
             exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump,
             exact_mac_calls_start, exact_mac_calls_transfer,
@@ -904,11 +904,13 @@ export async function write() {
         };
         assert_eq!(target, b"local/probe.stamp");
         assert!(unsafe { exact_app_modules_live(raw(&mut session), *id) });
+        assert!(!unsafe { exact_app_modules_settled(raw(&mut session)) });
         let body = value.to_string();
         assert!(!unsafe {
             exact_app_modules_reply(raw(&mut session), *id, true, body.as_ptr(), body.len())
         });
         assert!(!unsafe { exact_app_modules_live(raw(&mut session), *id) });
+        assert!(unsafe { exact_app_modules_settled(raw(&mut session)) });
         assert_eq!(session.engine().unwrap().next_turn_index(), before);
     }
     wait();

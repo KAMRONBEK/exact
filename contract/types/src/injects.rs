@@ -676,7 +676,7 @@ fn check_inject_let<'a>(
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
-    let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
+    let ty = scope.probe(value, &types.shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
     inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
     check_inject_nodes(

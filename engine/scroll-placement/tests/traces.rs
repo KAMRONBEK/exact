@@ -506,35 +506,26 @@ fn held_end(mutant: Mutant) -> Checked {
     trace.quiet()
 }
 
-/// A prepend under a live gesture waits for rest, then applies its remainder.
-fn deferred_anchor(mutant: Mutant, mounted: bool) -> Checked {
+/// A prepend under a live gesture moves the reader with the rows at once.
+fn live_anchor(mutant: Mutant) -> Checked {
     let mut trace = Trace::reading(mutant)?;
     trace.host.begin_drag();
     let report = trace.host.drag(-10.);
     trace.user(report);
     trace.edit(101, 4020., true, 20.);
     let writes = trace.frame()?;
-    ensure!(writes == 0, "a live gesture saw {writes} writes");
-    ensure!(
-        trace.core.unapplied() == 20.,
-        "unapplied {}",
-        trace.core.unapplied()
-    );
-    trace.host.anchor_mounted = mounted;
-    let report = trace.host.rest();
-    trace.user(report);
-    trace.frame()?;
-    let expected = if mounted { 1010. } else { 990. };
-    ensure!(
-        trace.host.y == expected,
-        "the rest left {}, not {expected}",
-        trace.host.y
-    );
+    ensure!(writes == 1, "a live gesture saw {writes} writes");
     ensure!(
         trace.core.unapplied() == 0.,
         "unapplied {}",
         trace.core.unapplied()
     );
+    let report = trace.host.drag(-5.);
+    trace.user(report);
+    let report = trace.host.rest();
+    trace.user(report);
+    trace.frame()?;
+    ensure!(trace.host.y == 1005., "the rest left {}", trace.host.y);
     trace.quiet()
 }
 
@@ -609,7 +600,6 @@ fn unmount(mutant: Mutant) -> Checked {
     let report = trace.host.drag(-10.);
     trace.user(report);
     trace.edit(101, 4020., true, 20.);
-    trace.frame()?;
     trace.core.retire();
     let report = trace.host.rest();
     ensure!(
@@ -688,44 +678,6 @@ fn unmeasured_start(mutant: Mutant) -> Checked {
     ensure!(
         trace.host.y == 1020.,
         "the prepend left the reader at {}",
-        trace.host.y
-    );
-    trace.quiet()
-}
-
-/// The first report beyond a viewport must select rows at the finger's offset,
-/// even while the drag continues.
-fn departed_anchor(mutant: Mutant) -> Checked {
-    let mut trace = Trace::reading(mutant)?;
-    trace.host.begin_drag();
-    let report = trace.host.drag(-10.);
-    trace.user(report);
-    trace.edit(101, 4020., true, 20.);
-    let writes = trace.frame()?;
-    ensure!(writes == 0, "a live gesture saw {writes} writes");
-    let report = trace.host.drag(-BOUNDS);
-    trace.user(report);
-    ensure!(
-        trace.core.observed(report.offset) == report.offset + 20.,
-        "a displacement at the viewport boundary was lost"
-    );
-    let report = trace.host.drag(BOUNDS - 800.);
-    trace.user(report);
-    ensure!(
-        trace.core.pending().is_none(),
-        "a departed anchor stayed published"
-    );
-    ensure!(
-        trace.core.observed(report.offset) == report.offset,
-        "unapplied {}",
-        trace.core.unapplied()
-    );
-    let report = trace.host.rest();
-    trace.user(report);
-    trace.frame()?;
-    ensure!(
-        trace.host.y == 190.,
-        "the departed anchor moved the reader to {}",
         trace.host.y
     );
     trace.quiet()
@@ -882,7 +834,8 @@ fn answered_baseline(mutant: Mutant) -> Checked {
             trace.user(report);
         }
         let report = trace.host.rest();
-        let row = trace.user(report);
+        trace.user(report);
+        let row = trace.notice();
         ensure!(
             trace.core.pinned() == hold,
             "hold={hold}: pinned {}",
@@ -934,37 +887,6 @@ fn a_short_drag_without_live_reports_breaks_the_pin() {
 #[test]
 fn a_start_list_corrects_prepends_before_its_end_is_measured() {
     unmeasured_start(Mutant::None).unwrap();
-}
-
-#[test]
-fn an_earlier_placement_does_not_count_as_reader_travel() {
-    for (change, offset) in [(550., 1650.), (-2000., 0.)] {
-        let mut trace = Trace::reading(Mutant::None).unwrap();
-        let first = trace.edit(101, 4000. + change, true, change);
-        trace.host.content = trace.geometry.extent;
-        let answer = trace.host.layout(trace.list, first).unwrap();
-        assert_eq!(answer.offset, offset);
-        let newer = trace.edit(102, 4015. + change, true, 15.);
-        trace.core.acknowledge(answer);
-
-        trace.host.begin_drag();
-        for distance in [60., -60.] {
-            let report = trace.host.drag(distance);
-            trace.user(report);
-            assert_eq!(trace.core.pending(), newer, "first change {change}");
-            assert_eq!(trace.frame().unwrap(), 0);
-        }
-        let rest = trace.host.rest();
-        trace.user(rest);
-        assert_eq!(trace.frame().unwrap(), 1);
-        assert_eq!(trace.host.report(Origin::Placement).offset, offset + 15.);
-        trace.quiet().unwrap();
-    }
-}
-
-#[test]
-fn a_deferred_anchor_lapses_when_the_reader_leaves_its_window() {
-    departed_anchor(Mutant::None).unwrap();
 }
 
 #[test]
@@ -1026,7 +948,7 @@ fn an_empty_following_list_is_pinned_at_its_first_fill() {
 }
 
 #[test]
-fn leaving_a_prepend_before_publication_after_follow_is_paused() {
+fn leaving_a_paused_end_keeps_a_staged_prepend() {
     let mut trace = Trace::new(policy(Start::Start, true), Mutant::None);
     assert!(trace.edit(50, 2000., true, 0.).is_none());
     let report = Report {
@@ -1049,8 +971,7 @@ fn leaving_a_prepend_before_publication_after_follow_is_paused() {
         ..report
     });
     assert_eq!(trace.core.pending(), None);
-    assert!(!trace.core.staged());
-    assert_eq!(trace.core.unapplied(), 0.);
+    assert!(trace.core.staged());
 }
 
 #[test]
@@ -1180,13 +1101,8 @@ fn a_reader_holding_the_end_follows_at_rest() {
 }
 
 #[test]
-fn an_anchor_deferred_by_a_gesture_applies_its_remainder_at_rest() {
-    deferred_anchor(Mutant::None, true).unwrap();
-}
-
-#[test]
-fn an_anchor_that_left_the_window_is_cancelled_at_rest() {
-    deferred_anchor(Mutant::None, false).unwrap();
+fn a_prepend_under_a_gesture_moves_the_reader_once() {
+    live_anchor(Mutant::None).unwrap();
 }
 
 #[test]
@@ -1205,7 +1121,7 @@ fn a_reveal_supersedes_follow_for_its_turn() {
 }
 
 #[test]
-fn unmount_retires_work_the_host_deferred() {
+fn unmount_retires_work_the_host_has_not_applied() {
     unmount(Mutant::None).unwrap();
 }
 
@@ -1217,11 +1133,6 @@ fn a_sequence_applies_once_across_layout_passes() {
 #[test]
 fn seeded_applying_a_run_total_twice_is_refused() {
     assert!(prepends(Mutant::AppliesTotal).is_err());
-}
-
-#[test]
-fn seeded_writing_during_a_gesture_is_refused() {
-    assert!(deferred_anchor(Mutant::WritesWhileLive, true).is_err());
 }
 
 #[test]
@@ -1295,7 +1206,7 @@ fn visible_survivors_choose_the_shift_before_rounding() {
 }
 
 #[test]
-fn a_translated_edit_survives_range_changes_and_lift() {
+fn an_edit_under_a_gesture_survives_range_changes_and_lift() {
     for (start, travel, shift, port, finish) in [
         (1197., -485., 1600., 380., 2312.),
         (7800., -500., 80., 200., 7380.),
@@ -1304,7 +1215,6 @@ fn a_translated_edit_survives_range_changes_and_lift() {
         (7700., -60., -320., 200., 7320.),
     ] {
         let mut trace = Trace::new(policy(Start::Start, true), Mutant::None);
-        trace.core.set_translated(true);
         trace.geometry.viewport = if shift == 100. { 300. } else { port };
         trace.edit(200, 8000., true, 0.);
         let mut position = Report {
@@ -1347,7 +1257,6 @@ fn a_translated_edit_survives_range_changes_and_lift() {
 #[test]
 fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
     let mut t = Trace::new(policy(Start::Start, false), Mutant::None);
-    t.core.set_translated(true);
     t.edit(200, 8000., true, 0.);
     t.host.begin_drag();
     t.notice();
@@ -1366,9 +1275,8 @@ fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
 
 #[test]
 fn a_followed_end_carries_the_rows_into_a_newer_gesture() {
-    for (translated, displacement) in [(true, 80.), (true, 0.), (false, 80.)] {
+    for displacement in [80., 0.] {
         let mut t = Trace::new(policy(Start::Start, true), Mutant::None);
-        t.core.set_translated(translated);
         t.geometry.viewport = 200.;
         t.edit(200, 8000., true, 0.);
         t.user(Report {
@@ -1385,7 +1293,7 @@ fn a_followed_end_carries_the_rows_into_a_newer_gesture() {
         t.notice();
         let held = t.core.pending().unwrap();
         assert_eq!(held.sequence, end.sequence);
-        if !translated || displacement == 0. {
+        if displacement == 0. {
             assert_eq!(end.payload, Payload::End);
             assert_eq!(held, end);
             continue;

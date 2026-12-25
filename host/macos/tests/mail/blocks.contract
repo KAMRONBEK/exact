@@ -1,0 +1,40 @@
+component App:
+  state rows = range(40)
+  state draft = "# Weekly review\n\nTwo runs failed.\n\n- Buy milk\n- Call Sam"
+  state plain = "Plain"
+  state edits = 0
+  state taps = 0
+  action edit(value: string):
+    draft = value
+    edits = edits + 1
+  action bold:
+    taps = taps + 1
+    format("draft", "bold")
+  action link:
+    taps = taps + 1
+    format("draft", "link", "/plan")
+  action other:
+    taps = taps + 1
+    format("plain", "bold")
+  action up:
+    taps = taps + 1
+    format("draft", "moveBlockUp")
+  action down:
+    taps = taps + 1
+    format("draft", "moveBlockDown")
+  view:
+    column width="100%" height="100%" padding=20:
+      row:
+        button "Bold" press=bold testId="bold"
+        button "Link" press=link testId="link"
+        button "Other" press=other testId="other"
+        button "Up" press=up testId="up"
+        button "Down" press=down testId="down"
+        text taps testId="taps"
+        text edits testId="edits"
+      textarea id="draft" testId="draft" value=draft input=edit markup="markdown" -exact-block-handles=true aria-label="Draft" width=420 height=220
+      textarea id="plain" testId="plain" bind=plain aria-label="Plain" width=420 height=60
+      list id="messages" virtualized=true listStyle="none" width=320 height=120 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Message"

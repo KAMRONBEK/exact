@@ -183,10 +183,11 @@ pub fn marked(flag: &str, marker: &str) -> bool {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 3] {
+pub fn style_readers() -> [bool; 4] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
         marked("exact_item_order", code_links::ITEM_ORDER),
+        marked("exact_text_fit", code_links::TEXT_FIT),
     ]
 }

@@ -5,14 +5,15 @@ import { inlineDevelopment } from '../support/route-scripts.mjs';
 import { parseAst } from 'rolldown/parseAst';
 
 function activation(html) {
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  const script = scripts.at(-1);
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1);
   assert.ok(script, 'the fixture publishes an inline activation script');
-  const { body } = parseAst(script[1]);
+  const parsed = parseAst(script[1]).body;
+  // Beside an inspector table the publisher puts the activation in a condition.
+  const body = parsed[0]?.consequent?.body ?? parsed;
   const fn = body[0]?.expression?.callee;
   assert.ok(body.length === 1 && fn?.type === 'ArrowFunctionExpression' && fn.body.type === 'BlockStatement',
     'activation has one outer function body');
-  return [fn.body.body, script.index + '<script>'.length];
+  return [fn.body.body, script.index + '<script>'.length, body[0]];
 }
 
 function one(statements, matches, label) {
@@ -22,7 +23,7 @@ function one(statements, matches, label) {
 }
 
 export function withoutDevelopmentHost(html) {
-  const [statements, offset] = activation(html);
+  const [statements, offset, { start, end }] = activation(html);
   // The publisher inserts the host between its tables and the development route opener.
   const first = one(statements, node => node.declarations?.[0]?.id.name === 'hostSlots', 'host table');
   const last = one(statements, ({ expression }) => {
@@ -31,7 +32,9 @@ export function withoutDevelopmentHost(html) {
       left.object?.property?.name === 'routeCheck' && left.object.object?.name === 'r';
   }, 'host opener');
   assert.ok(first.end <= last.start, 'the development host range is ordered');
-  return html.slice(0, offset + first.start) + html.slice(offset + last.end);
+  const code = html.slice(offset + start, offset + first.start) + html.slice(offset + last.end, offset + end);
+  return (html.slice(0, offset) + code + html.slice(html.indexOf('</script>', offset)))
+    .replace(/<script data-exact-(?:inspector|retry)>[^]*?<\/script>/g, '');
 }
 
 export function seedPublication(html, kind) {

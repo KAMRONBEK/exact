@@ -695,13 +695,9 @@ fn format_owner(owner: &Owner) -> String {
     match owner {
         Owner::Entity(e) => format!("entity:{}:{}", e.index, e.generation),
         Owner::Instance { scope, key } => {
-            if key.len() >= 4 {
-                let len = u32::from_le_bytes([key[0], key[1], key[2], key[3]]) as usize;
-                if len == key.len() - 4 {
-                    if let Ok(name) = std::str::from_utf8(&key[4..]) {
-                        return format!("instance:{}:{}:{name}", scope.0, scope.1);
-                    }
-                }
+            let mut reader = data::Reader::new(key);
+            if let (Ok(name), true) = (reader.str(), reader.is_empty()) {
+                return format!("instance:{}:{}:{name}", scope.0, scope.1);
             }
             let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
             format!("instance:{}:{}:0x{hex}", scope.0, scope.1)
@@ -738,14 +734,11 @@ pub fn json(drawn: &Drawn) -> String {
     let colour = |(rgba, n)| format!("{{\"rgba\":{rgba:?},\"drawn\":{n}}}");
     let colours = counts.iter().map(colour);
     let records = drawn.report.seen.iter().map(|s| {
-        let (rect, rgba, depth) = (s.placed.rect, s.placed.tint, s.placed.depth);
+        let [l, t, r, b] = s.placed.rect.map(json_f32);
+        let rgba = s.placed.tint;
         format!(
-            "{{\"rect\":[{},{},{},{}],\"rgba\":{rgba:?},\"depth\":{}}}",
-            json_f32(rect[0]),
-            json_f32(rect[1]),
-            json_f32(rect[2]),
-            json_f32(rect[3]),
-            json_f32(depth)
+            "{{\"rect\":[{l},{t},{r},{b}],\"rgba\":{rgba:?},\"depth\":{}}}",
+            json_f32(s.placed.depth)
         )
     });
     let (tick, hash, pixels) = (drawn.report.tick.0, drawn.hash, drawn.report.pixels);
@@ -761,24 +754,16 @@ pub fn json(drawn: &Drawn) -> String {
         let part = *entry;
         *entry += 1;
         let [l, t, r, b] = s.placed.rect;
-        let on_screen = l.is_finite()
-            && t.is_finite()
-            && r.is_finite()
-            && b.is_finite()
-            && r > l
-            && b > t
-            && r > 0.0
-            && b > 0.0
+        let on_screen = s.placed.rect.into_iter().all(f32::is_finite)
+            && r > l.max(0.0)
+            && b > t.max(0.0)
             && l < vw
             && t < vh;
+        let [l, t, r, b] = s.placed.rect.map(json_f32);
         format!(
-            "{{\"producer\":{},\"owner\":{},\"part\":{part},\"screen_bounds\":[{},{},{},{}],\"on_screen\":{on_screen}}}",
+            "{{\"producer\":{},\"owner\":{},\"part\":{part},\"screen_bounds\":[{l},{t},{r},{b}],\"on_screen\":{on_screen}}}",
             json_escape(s.producer),
             json_escape(&owner),
-            json_f32(l),
-            json_f32(t),
-            json_f32(r),
-            json_f32(b),
         )
     });
     let head = format!("\"tick\":{tick},\"hash\":\"{hash:016x}\",\"pixels\":{pixels:?}");
@@ -786,34 +771,25 @@ pub fn json(drawn: &Drawn) -> String {
     for r in &drawn.report.rejected {
         *counts.entry((r.producer, r.reason)).or_insert(0usize) += 1;
     }
-    let rejections = counts
-        .into_iter()
-        .map(|((producer, code), count)| {
-            format!(
-                r#"{{"producer":{},"code":{},"count":{count}}}"#,
-                json_escape(producer),
-                json_escape(code)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let capacities = drawn
-        .report
-        .capacities
-        .iter()
-        .map(|s| {
-            format!(
-                r#"{{"producer":{},"code":{},"used":{},"peak":{},"capacity":{},"refused":{}}}"#,
-                json_escape(s.producer),
-                json_escape(s.code),
-                s.used,
-                s.peak,
-                s.capacity,
-                s.refused
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+    let rejections = counts.into_iter().map(|((producer, code), count)| {
+        format!(
+            r#"{{"producer":{},"code":{},"count":{count}}}"#,
+            json_escape(producer),
+            json_escape(code)
+        )
+    });
+    let capacities = drawn.report.capacities.iter().map(|s| {
+        format!(
+            r#"{{"producer":{},"code":{},"used":{},"peak":{},"capacity":{},"refused":{}}}"#,
+            json_escape(s.producer),
+            json_escape(s.code),
+            s.used,
+            s.peak,
+            s.capacity,
+            s.refused
+        )
+    });
+    let (rejections, capacities) = (join(rejections.collect()), join(capacities.collect()));
     let workload = drawn.render_workload.as_ref().map_or_else(String::new, |w| {
         format!(
             ",\"render_workload\":{{\"render_passes\":{},\"draws\":{},\"direct_indices\":{},\"direct_vertices\":{},\"indirect_draws\":{}}}",
@@ -857,10 +833,7 @@ pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
     );
     let mut hist = [0u64; 256];
     let mut sum = 0.0f64;
-    let mut left_sum = 0.0f64;
-    let mut right_sum = 0.0f64;
-    let mut left_n = 0u64;
-    let mut right_n = 0u64;
+    let mut halves = [0.0f64; 2];
     let mut clipped = 0u64;
     let half_w = (width as usize) / 2;
     for y in 0..height as usize {
@@ -874,15 +847,10 @@ pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
             let bin = (luma.round() as usize).min(255);
             hist[bin] += 1;
             sum += luma;
-            if x < half_w {
-                left_sum += luma;
-                left_n += 1;
-            } else {
-                right_sum += luma;
-                right_n += 1;
-            }
+            halves[usize::from(x >= half_w)] += luma;
         }
     }
+    let left_pixels = half_w * height as usize;
     let percentile = |pct: f64| -> f32 {
         let target = ((total as f64 * pct).ceil() as u64).max(1);
         let mut acc = 0u64;
@@ -901,16 +869,8 @@ pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
         p95: percentile(0.95),
         p99: percentile(0.99),
         clipped_pct: (clipped as f64 * 100.0 / total as f64) as f32,
-        left_mean_luma: if left_n > 0 {
-            (left_sum / left_n as f64) as f32
-        } else {
-            0.0
-        },
-        right_mean_luma: if right_n > 0 {
-            (right_sum / right_n as f64) as f32
-        } else {
-            0.0
-        },
+        left_mean_luma: (halves[0] / left_pixels.max(1) as f64) as f32,
+        right_mean_luma: (halves[1] / (total - left_pixels) as f64) as f32,
     }
 }
 

@@ -1,10 +1,9 @@
-// Plan validation allows one live instance per conditional mutation.
 // Sends through the last unmount still belong to the session.
 function detachMutation(key) {
   const m = mutations[routeLocals.get(key)?.mutation];
   routeLocals.delete(key);
   if (!m) return;
-  m.retired = sequence;
+  m.retired = sequence;/*instances{*/if (m.base !== undefined) m.key = null;/*}else{*//*}instances*/
   m.value = m.failure = null;
   m.pending = false;
   m.due = Infinity;

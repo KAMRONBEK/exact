@@ -153,6 +153,12 @@ pub fn modal_back_required(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an app declares or commands short sounds (LLP 1096).
+pub fn sounds_required(plan: &Plan) -> bool {
+    !plan.sounds.is_empty()
+        || any_command(plan, |name, _| exact_plan::SOUND_COMMANDS.contains(&name))
+}
+
 /// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.
 pub fn haptic_commands_required(plan: &Plan) -> bool {
     plan.strings.iter().any(|name| name == "haptic")

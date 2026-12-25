@@ -315,7 +315,7 @@ release window and a virtualized list on the worker.
    - Invalidate the cached order when controls move, appear, disappear or change focus eligibility. Compare focus and editing flags and crossings between empty and positive sizes on changed nodes. When an ancestor gains or loses `inert`, refresh its descendants even through layout-only groups. The scene publishes the flag on the ancestor and each native control holds its own enabled state. Text, colour and highlight edits alone keep the cached order.
    - When a video's playback controls become disabled or disappear while they hold focus, restore the document as first responder. `mail::video::video_controls_on_appkit` checks both transitions.
    - `list_fields_on_appkit` and `list_fields_on_main` check the links in both directions and the editor AppKit selects. Each eligibility change defers a single rebuild until traversal. An ordinary letter key leaves the order intact.
-   - Keep ordinary buttons subject to AppKit's Keyboard Navigation setting. Explicit nonnegative ranks participate even when it is off. A custom pressable with its own key handler or an explicit rank can take focus on a click. If it or an ancestor sets `retainFocus=true`, leave focus where it was. Resolve this through the current scene so a group needs no view and a binding can change between clicks.
+   - Ordinary buttons follow AppKit's Keyboard Navigation setting by default. AppKit also leaves its own checkboxes, switches, sliders, menus and segmented rows to that setting. With `host.macos.keyboardNavigation` enabled, include all of these even when it is off and let plain Tab and Shift-Tab leave a text area outside composition. Explicit nonnegative ranks participate even when it is off. A custom pressable with its own key handler or an explicit rank can take focus on a click. If it or an ancestor sets `retainFocus=true`, leave focus where it was. Resolve this through the current scene so a group needs no view and a binding can change between clicks.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
    - A press on blank space ends a field's edit, as in a browser, in the window, a sheet, a dialog and a popover. AppKit passes a press that no view handles up to the root view, and the root ends the edit there. In a popover, whose window has AppKit's own root, the view around its content does so. A press in the field's text, on an ordinary button, on a box with pointer handlers that takes no focus, or on the blank space of a container with `retainFocus=true` keeps it. A press on the bezel of a one-line field starts its edit again, as AppKit does. In an app with fields, give each such container a view, so that the root finds the container under the press. The root asks the host's hit test with every box counted. The view takes no press itself unless the container has a `hover` handler, and a binding can change the answer between presses. A field in an alert keeps AppKit's behavior. `blank_press_ends_editing_on_main` and `blank_press_ends_editing_on_worker` press these places in every surface except an alert.
@@ -324,7 +324,7 @@ release window and a virtualized list on the worker.
    - A glyph label with `pointer-events: none` lets a press reach the control behind it. Use the label’s resolved value so that `auto` inside such an overlay still permits text selection. Clear the flag on reuse even when the glyphs stay the same. `checkGlyphHits` checks the label, the space beside it and a toggle in the overlay.
    - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
    - Select the native `KeyboardHints` rank reader when the plan uses `tabindex`. Keep negative ranks out of the key-view loop without changing explicit focus, click handling or accessibility order. Visit positive ranks first, in ascending order with ties in reading order. Follow with zero and implicit stops in reading order. Sort only the positive ranks. Adding, changing or removing a rank invalidates the loop for its next traversal. From a focused negative rank, resume at the next eligible stop in reading order in the requested direction. Leave native validation to AppKit.
-   - When the window or its content view holds focus, offer Tab and Shift-Tab to the app once, before AppKit routes the event to a toolbar with Keyboard Navigation on. A handled key leaves the loop untouched. Otherwise start Tab at the first eligible control and Shift-Tab at the last. Follow the declared key-view links between scene buttons, including inside sheets. A segmented control takes the row’s place. Route Tab and Shift-Tab from that control through the owning window’s forward and backward traversal commands. Leave editor traversal to AppKit. The navigation exercises check both origins with key events and window commands. The mail key exercises check that a list can handle Tab without rebuilding the loop.
+   - When the window or its content view holds focus, offer Tab and Shift-Tab to the app once, before AppKit routes the event to a toolbar with Keyboard Navigation on. By default a handled key leaves the loop untouched. With `keyboardNavigation` enabled, offer the same keys from a read-only paragraph selection. At either origin, wait for the handler and traverse unless it prevents the default or moves focus. From a selection, resume in reading order. Otherwise start Tab at the first eligible control and Shift-Tab at the last. Follow the declared key-view links between scene buttons, including inside sheets. A segmented control takes the row’s place. Route Tab and Shift-Tab from that control through the owning window’s forward and backward traversal commands. Leave editor traversal to AppKit. The navigation exercises check both origins with key events and window commands. The mail key exercises check that a list can handle Tab without rebuilding the loop.
    - After Tab or Shift-Tab changes focus, reveal the mounted control in its own window or sheet. Ask AppKit to scroll each enclosing document from the inside out. Convert the control’s bounds again after each move. AppKit accounts for the clip insets, so extend the rectangle only by the safe area the document supplies (LLP 1263.000 D5.1). Before moving any document, check every enclosing scene scroll view. During live scrolling, transfer focus and keep all scroll positions unchanged.
    - In the navigation exercise, put Pause halfway behind the toolbar. Shift-Tab from Edit must bring Pause to the safe edge within half a point with automatic insets and with document padding. A live scroll keeps its position. Tab back to the visible Edit button must leave the clip still. Moving back to the draft must expose the multiline editor at the same safe edge. In the sheet, start a live scroll in the horizontal strip and then in its enclosing vertical list. In both cases Shift-Tab from the root must focus Done without moving either list. After the gesture ends, repeat Shift-Tab and require Done to be visible in both lists.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
@@ -1314,9 +1314,11 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Use the union of a link’s fragments for its accessibility frame and the
-origin of its press coordinates. Keep paragraph children in document
-order because their frames can be empty.
+A link with a visible fragment participates in the same Tab order as a
+standalone link. Draw the focus ring around each fragment so it skips
+unrelated words on wrapped lines. Use their union for scroll reveal,
+the accessibility frame and the origin of press coordinates. Keep paragraph
+children in document order because their frames can be empty.
 The paragraph also registers the `title` of a link with an `href` as a tooltip
 over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
 measure the line as it is drawn, so no fragment lies behind the ellipsis.
@@ -1335,8 +1337,9 @@ when a state change leaves its frame unchanged. A return to `auto` drops
 the cursor override and keeps any pointer handlers.
 The two pointer windows check the pointing hand on a box with a bound cursor,
 a standalone link and both lines of a wrapped link. They check adjacent
-text, activation by mouse and accessibility, and the link’s frame,
-tooltip and reading order before and after a text edit.
+text, Tab in both directions, activation by mouse, Return and accessibility,
+the Tab order as a link emerges from behind an ellipsis, and the link’s
+frame, tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 
@@ -1654,17 +1657,14 @@ for several edits between frames and applies each sequence only once.
 Use the clip's position before resizing the document, even if the total
 height stays the same.
 
-While a gesture runs, defer the correction until release. Apply the
-remaining displacement to the final native position if the reader has
-moved no more than one viewport since the edit. If the reader was already
-at the start when the edit arrived, leave the new first row in view.
-In a 200-point viewport, prepending 80 points at offset 100 and releasing
-at zero must settle at 80. A held `End` moves the clip to the measured end
-unless cancelled. Discard pending movement on replacement or reuse.
-A valid row reveal uses the current layout and supersedes prior deferred
-placement even when the clip is already at its destination. Count the
-superseded displacement toward its run so a later edit contributes only
-its own movement. Relative motion leaves the pending adjustment in place.
+While a gesture runs, move the document under the clip and leave the clip
+to AppKit (LLP 1172.002.001 D3). If the reader was already at the start
+when the edit arrived, leave the new first row in view. In a 200-point
+viewport, prepending 80 points at offset 100 and releasing the clip at
+zero must settle at 80. A held `End` moves the clip to the measured end
+unless cancelled. Discard it on replacement or reuse. A valid row reveal
+uses the current layout and supersedes a held `End` even when the clip is
+already at its destination.
 
 Both Mac scroll action tests insert 15 rows above a partially visible
 message, load another page from `reachstart` and check the first
@@ -1835,6 +1835,8 @@ The navigation inset test checks toolbar changes, fixed frames, all four edges, 
 #### External links
 
 The builder takes the built-in `href` schemes from Contract (LLP 1191 D2.4). AppKit hands admitted URLs to `NSWorkspace` so the system chooses the handler. Internal links stay in the session.
+
+A middle click on a web link opens its URL through the same system handler. A drag offers a web or mail URL as both a URL and plain text unless the control already handles a pan gesture. A completed drag consumes the press. If the app supplies no context menu for the hit, offer Copy Link for a web URL or Copy Email Address for a mail link. Omit the subject and other headers when copying an address. Link these interactions only when a plan can supply an external destination.
 
 For an accessibility URL query, read the destination from the displayed
 snapshot and apply the same scheme check as a press. Only a mounted,
@@ -2580,9 +2582,8 @@ For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
 true. The main and named windows open with a hidden title and an empty unified
 toolbar so the window buttons keep their position when the scene appears.
 Restore the requested content size after attaching the toolbar. AppKit can
-otherwise add the old title bar's height to the content. Store a named
-window's frame with a plain title bar. On reopening, recover the content
-size and top edge with the current toolbar. Keep the title bar transparent
+otherwise add the old title bar's height to the content. A named window
+reopens at the frame it had. Keep the title bar transparent
 when the page leaves cover mode. When the last toolbar action goes away,
 leave the empty toolbar in place.
 
@@ -3007,6 +3008,16 @@ even when another request for that path is pending. Skip the decoded
 cache and discard the bitmap on row reuse. The AppKit image test
 replaces a 40 by 20 image with a 30 by 10 image before the first
 result arrives and checks both sizes.
+
+For an explicit export, a module can ask a displayed image for its
+original bytes (LLP 1172.008.003 D5). Reopen an app file with the same
+path checks and byte limit. Check the descriptor's device, inode, size,
+change time and modification time before and after both reads. Decode a
+data URL again with the same size and media type checks. Keep no extra
+copy of the encoded bytes. Reuse clears the export even if it keeps the
+bitmap. The AppKit image test checks a JPEG thumbnail, a tinted data
+URL, a replacement at the same path and an edit that leaves the size
+unchanged.
 
 Bundled images and system symbols need no network session or disk cache.
 For a remote image, the window's serial disk queue resolves the cache

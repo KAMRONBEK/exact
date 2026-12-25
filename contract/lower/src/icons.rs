@@ -456,6 +456,7 @@ pub(crate) fn clear(cx: &mut LowerCx, targets: Vec<Target>) {
     cx.icons_refused.clear();
     cx.icons_used.clear();
     cx.icons_computed = false;
+    cx.icons_read = true;
 }
 
 /// The icon a name after `symbol:` means: `icon.reply` by its name, or

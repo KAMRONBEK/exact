@@ -861,7 +861,7 @@ impl Pass<'_> {
                 self.unknown_call(Form::Text, args, input)
             }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
-            | ElementFromPoint => self.opaque(Input::Geometry),
+            | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
             Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)

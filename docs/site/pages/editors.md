@@ -6,11 +6,19 @@ Open a `.contract` file. The server checks the nearest `app.contract` with your 
 
 A file that the app does not use, such as `app.test.contract`, a widget's entry or a new component, gets the language checks on its own. Errors that depend on the app, such as an unknown design token, appear after you add its `use` line. Outside an app the server checks each file alone.
 
-Try **Go to Definition** on a state read, then **Find References**. You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming. In a file that the app does not use, you can rename only the names it declares.
+Hover over a tag, attribute or style property to see its type or accepted values. Hover over a component to see its props, or over a prop, state or record type to see its checked type.
 
-Ask for completion on an indented line in `view:` to see tags and components, including local names from `use`. After `button "Save" `, try `press`. The list skips attributes already on the element. Type `disabled=` for boolean values or `user.` in an expression for the fields of a record named `user`.
+Inside a standard function, your own `fn` or a component call, ask for signature help. The editor highlights the current argument even before you type the closing parenthesis. Try `formatNumber(42, ` or a named prop such as `Row(title=`.
+
+Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. Hover and Go to Definition also work for quoted design tokens in the app's saved Forma file. In `color="tone.brand"`, hover over `tone.brand` to see its kind and value, or go to its declaration.
+
+You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming. In a file that the app does not use, you can rename only the names it declares.
+
+Ask for completion on an indented line in `view:` to see tags and components, including local names from `use`. After `button "Save" `, try `press`. The list skips attributes already on the element, even if another line in the view is unfinished. Type `disabled=` for boolean values or `user.` in an expression for the fields of a record named `user`.
 
 In a `style` block, try `border-r` for `border-radius`. At a property value, the server suggests keywords and compatible tokens from `app.forma`. Completion covers common attributes and values. Use `exact check` to verify the result for your target.
+
+In `app.test.contract`, try completion after `tap "` or `expect text "` for the app's literal `testId` values. After `expect state `, the list contains state, derive and resource names from the root component.
 
 ## Zed
 

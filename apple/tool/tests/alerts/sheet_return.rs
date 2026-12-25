@@ -21,6 +21,7 @@ fn list_opener_after_dismissal() -> exact_apple_tool::Result<()> {
         &[
             &doubles,
             &swift.join("Dialogs.swift"),
+            &repo_root().join("apple/swift/AlertUpdate.swift"),
             &swift.join("SheetReturn.swift"),
             &repo_root().join("apple/tool/tests/alerts/SheetReturnProbe.swift"),
         ],

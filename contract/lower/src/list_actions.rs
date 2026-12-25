@@ -275,7 +275,7 @@ impl Lowerer<'_> {
             self.targeted(&mut asm, action, list.0.into(), &key, scope, locals)?;
             asm.jump_if_false(next);
             if let Some(m) = action.mutation {
-                asm.pending_mutation(m)
+                self.mutation_read(&mut asm, m, Opcode::PendingMutation)
                     .simple(Opcode::Not)
                     .jump_if_false(pending);
                 asm.simple(Opcode::Pop).number(0.);

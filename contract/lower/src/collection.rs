@@ -467,7 +467,7 @@ impl Lowerer<'_> {
         };
         let mut sections = children.to_vec();
         let ty = section_grip(attrs, &mut sections)
-            .and_then(|list| contract_types::infer(&list, scope, &self.types.shapes).ok());
+            .and_then(|list| scope.probe(&list, &self.types.shapes).ok());
         if !matches!(ty, Some(Ty::List(t) | Ty::BoundedList(t, _)) if *t == Ty::String) {
             return err(
                 "lower-reorder-collection",
@@ -833,7 +833,7 @@ impl Lowerer<'_> {
     /// `reorderdrop`'s action takes the dragged row's key and the key it
     /// lands before as strings, and a host lifts no row keyed otherwise.
     fn check_reorder_key(&self, key: &Expr, scope: &Scope) -> Result<(), LowerError> {
-        match contract_types::infer(key, scope, &self.types.shapes) {
+        match scope.probe(key, &self.types.shapes) {
             Ok(ty) if !ty.is_string() && ty.is_complete() => err(
                 "lower-reorder-key",
                 format!("`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `{ty}`"),
@@ -923,7 +923,7 @@ impl Lowerer<'_> {
         };
         let mut inner = scope.clone();
         inner.push_each(var, index.as_deref(), item);
-        let key_ty = contract_types::infer(key, &inner, shapes).ok();
+        let key_ty = inner.probe(key, shapes).ok();
         let keyed = key_ty.as_ref().and_then(kind);
         if keep.name == "bind" {
             let keys = match &bound {

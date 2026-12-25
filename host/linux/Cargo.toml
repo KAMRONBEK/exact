@@ -343,6 +343,12 @@ required-features = ["wall-clock"]
 test = false
 
 [[bin]]
+name = "exact-linux-timed-commands"
+path = "src/timed_commands_main.rs"
+required-features = ["wall-clock", "commands"]
+test = false
+
+[[bin]]
 name = "exact-linux-facts"
 path = "src/facts_main.rs"
 required-features = ["desktop", "facts"]

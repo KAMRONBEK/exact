@@ -52,7 +52,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         if DATA
             && !p.fetches.is_empty()
-            && needs_failure_records(&a.used)
+            && needs_failure_records::<SELECT>(p, &a.used)
             && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
         {
             a.count_str("fetches.failure-unlinked", 1, false);
@@ -180,6 +180,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             record("command.saveFile.text", count)
                         }
                     }
+                    ("scrollBy", 2) => record("command.scrollBy.page", count),
                     ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)
@@ -425,6 +426,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             .is_none()
         {
             emit("value.style.safe_area");
+        }
+        #[cfg(not(exact_core_no_std))]
+        // Only the Apple hosts paint a radial gradient or a second layer.
+        if paint::LAYERS
+            && !apple
+            && b.is_style(StyleId::BackgroundImage)
+            && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
+        {
+            emit("value.style.background_image");
         }
         #[cfg(not(exact_core_no_std))]
         // The angle and axis are checked together in each mount's scope.
@@ -1114,10 +1124,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             {
                 mark(location, reason, true);
             }
-            if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))
-                && rule.is_some()
-                && !sites::editor_sizing(p, &n, &b)
-            {
+            let refused = match b.style_id() {
+                Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
+                #[cfg(exact_text_fit)]
+                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b),
+                _ => false,
+            };
+            if refused && rule.is_some() {
                 mark(location, &format!("value.{bname}"), true);
             }
             if checked.check_press_target

@@ -100,7 +100,7 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
     };
     let tap = [(0, "0.05")];
     let drag = [(0, "0.05"), (12, "0.05"), (30, "0.05"), (70, "0.05")];
-    let cases: [(i32, &[(i32, &str)], &[&str]); 13] = [
+    let cases: [(i32, &[(i32, &str)], &[&str]); 16] = [
         (0, &tap, &["press"]),
         (0, &drag, &["SwipeRight"]),
         // Short of the knee, the swipe calls no handler.
@@ -115,10 +115,57 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
         (2, &tap, &["press"]),
         (3, &tap, &["press"]),
         (3, &drag, &["SwipeRight"]),
+        (4, &tap, &["press"]),
         (4, &drag, &["TransformRelease"]),
+        (4, &[(0, "0.05"), (3, "0.05")], &["press"]),
+        (
+            4,
+            &[(0, "0.05"), (6, "0.05"), (0, "0.05")],
+            &["TransformRelease"],
+        ),
     ];
     for (row, steps, expected) in cases {
         assert_eq!(act(row, steps), expected, "row {row}: {steps:?}");
+    }
+    // Place the scaled photo’s top edge at the pointer. In local coordinates
+    // GTK can round the starting point just above the photo.
+    let photo = frame
+        .controls
+        .iter()
+        .rev()
+        .find(|c| c.meta.has_gesture)
+        .unwrap();
+    let widget = &mounted[&photo.target].widget;
+    let parent = widget.parent().and_downcast::<Fixed>().unwrap();
+    let transform = gtk4::gsk::Transform::new()
+        .translate(&gtk4::graphene::Point::new(0., 280.))
+        .scale(0.8, 0.8);
+    parent.set_child_transform(widget, Some(&transform));
+    composition::wait_for_editor_frame(&window);
+    assert_eq!(act(4, &drag), ["TransformRelease"], "scaled edge");
+    // Present another frame between the button's press and release.
+    for button in mounted
+        .values()
+        .filter_map(|n| n.widget.downcast_ref::<Button>())
+    {
+        let shown = receipt.clone();
+        native::aim::click(button)
+            .unwrap()
+            .connect_pressed(move |_, _, _, _| {
+                let mut next = shown.get();
+                next.id += 1;
+                shown.set(next);
+            });
+    }
+    for row in [2, 4] {
+        let before = receipt.get().id;
+        let actions = act(row, &tap);
+        assert_eq!(receipt.get().id, before + 1);
+        assert_eq!(actions, ["press"], "row {row} after a frame");
+        assert!(
+            act(row, &drag).is_empty(),
+            "row {row} committed a stale drag"
+        );
     }
     window.close();
 }

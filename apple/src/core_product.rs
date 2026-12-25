@@ -61,10 +61,17 @@ const LINKS: exact_core_plan::Links =
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(exact_wakelock));
 #[cfg(any(not(exact_core_product), exact_apple_world))]
-pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true)
-    .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
-    .with_wakelock(cfg!(any(exact_wakelock, test)))
-    .with_orientationlock(cfg!(test));
+pub(super) const LINKS: exact_core_plan::Links = {
+    let mut links = exact_core_link::dynamic_window(COLUMN, true)
+        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+        .with_wakelock(cfg!(any(exact_wakelock, test)))
+        .with_orientationlock(cfg!(test));
+    // Hostless tests take the sound operations without a player.
+    if cfg!(not(exact_core_product)) {
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    }
+    links
+};
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]

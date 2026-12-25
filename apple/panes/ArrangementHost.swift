@@ -198,8 +198,12 @@ private final class Arrangements {
         pane.report()
       }
       let initial = pair.bar.settings == nil
-      if controller.view.superview !== target { target.addSubview(controller.view) }
-      if controller.view.frame != frame { controller.view.frame = frame }
+      if controller.view.superview !== target {
+        target.addSubview(controller.view)
+        controller.view.frame = frame
+      } else if controller.view.frame != frame {
+        joinLayout(host) { controller.view.frame = frame }
+      }
       let fitted = settings.layout == "vertical-fit"
       (pair.panes[1].view as? SecondaryPaneView)?.contentHeight =
         fitted ? secondary.contentSize.height : nil

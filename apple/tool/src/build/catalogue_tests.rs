@@ -707,7 +707,11 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
 
 #[test]
 fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
-    for name in ["EXACT_CORE_LINKS", "EXACT_ORIGIN_CODE"] {
+    for name in [
+        "EXACT_CORE_LINKS",
+        "EXACT_ORIGIN_CODE",
+        "LIBM_BUILD_VERBOSE",
+    ] {
         audit::check_build_environment(&format!("cargo:rerun-if-env-changed={name}")).unwrap();
     }
     audit::check_build_environment(
@@ -1224,6 +1228,14 @@ fn catalogue_refuses_untracked_cargo_inputs() {
     ] {
         assert_eq!(inputs::recipes_bypass(&[recipe(config)], lock), expected);
     }
+    let mut shipping = recipe(RELEASE_CONFIG);
+    shipping.extend(strings(&OWN_STD));
+    assert_eq!(inputs::recipes_bypass(&[shipping.clone()], lock), None);
+    shipping.extend(strings(&[
+        "--config",
+        "profile.release.package.std.opt-level=2",
+    ]));
+    assert_eq!(inputs::recipes_bypass(&[shipping], lock), external);
     let mixed = [recipe(&own), recipe(RELEASE_CONFIG)];
     assert_eq!(inputs::recipes_bypass(&mixed, lock), external);
     let flags = strings(&["rustc", "--", "@flags.rsp"]);

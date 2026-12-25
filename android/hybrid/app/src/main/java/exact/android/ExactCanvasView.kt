@@ -94,7 +94,9 @@ class ExactCanvasView(
     internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
-    private val reports = CanvasScrollReports(scene, onScrollReport)
+    private val reports = CanvasScrollReports(scene, { node, range ->
+        onGestureCommit(scene.revision, node.id, node.generation, SCROLL_ENDED, range)
+    }, onScrollReport)
     internal val gestures: GestureController = GestureController(
         this,
         scene,
@@ -277,7 +279,7 @@ class ExactCanvasView(
 
     private fun stopForGesture() {
         if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
-        stopScroll()
+        if (flinging) stopFling(held = true) else stopScroll()
     }
 
     internal fun stopScroll(report: Boolean = true) {
@@ -290,7 +292,8 @@ class ExactCanvasView(
         }
     }
 
-    private fun stopFling(report: Boolean = true) {
+    /** A finger or a wheel that stops the fling holds its `scrollend` until it lets go. */
+    private fun stopFling(report: Boolean = true, held: Boolean = false) {
         if (!flinging) return
         flinging = false
         // A fling can end without changing the offset or drawing another frame.
@@ -306,6 +309,7 @@ class ExactCanvasView(
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
         downHit = null
         reports.flush(renderRootOverride)
+        if (!held) reports.end()
     }
 
     // An app-written axis supersedes feedback and motion that came before it.
@@ -366,6 +370,8 @@ class ExactCanvasView(
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
         if (report) reports.offer(node, force = true)
+        // Several jumps of one action end together, where the last one left the scroller.
+        if (report && reports.moved(node)) post { if (!isScrolling) reports.end() }
         invalidate()
     }
 
@@ -382,6 +388,7 @@ class ExactCanvasView(
     private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
         val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
         scrolledLocally(node)
+        if (report) reports.moved(node)
         if (report) reports.offer(node, force = false)
     }
 
@@ -400,6 +407,7 @@ class ExactCanvasView(
                     wheelEnd = null
                     releaseScroll(owner = -1, index = -1)
                     if (LIST_PLACEMENT && !flinging) scene.placements.rest(scene, activeScrollId, downHit)
+                    if (!flinging) reports.end()
                 }
             } else {
                 removeCallbacks(wheelEnd)
@@ -434,6 +442,7 @@ class ExactCanvasView(
                 val report = node.moveScroll(newX, newY)
                 scrolledLocally(node)
                 reportVelocity(scroller.currVelocity)
+                if (report) reports.moved(node)
                 if (report && landing == null) reports.offer(node, force = false)
             }
             if (scroller.isFinished) stopFling() else postOnAnimation(this)
@@ -1199,6 +1208,7 @@ class ExactCanvasView(
         if (!flinging) {
             activeScrollAxis = SCROLL_AXIS_NONE
             downHit = null
+            reports.end()
         }
         downTargetId = 0
         downTargetGen = 0

@@ -60,7 +60,7 @@ function instantiateHover() {
 // CSSOM View cancels a pending smooth scroll when another scroll starts.
 function instantiateReveal(scrollBehavior = 'auto') {
   let pending;
-  const node = { scrollTop: 0 };
+  const node = { scrollTop: 0, dataset: { exactList: 'true' } };
   function scroll(top, behavior = 'auto') {
     const smooth = (behavior === 'auto' ? scrollBehavior : behavior) === 'smooth';
     pending = smooth ? top : null;

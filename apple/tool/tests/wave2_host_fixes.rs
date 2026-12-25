@@ -979,8 +979,12 @@ extension SessionView {{
     let end = arrangement[pane..].find("@available(iOS 27.1, *)").unwrap() + pane;
     let sidebar = include_str!("../../panes/TabSidebar.swift");
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
+    let (owner_report, _) = include_str!("../../swift/ContentOwners.swift")
+        .split_once("\nextension OwnerReport")
+        .unwrap();
     let text = format!(
         r#"{text}
+{owner_report}
 {}
 @MainActor
 {}
@@ -1082,7 +1086,7 @@ extension SessionView {{
     }
     for (from, to, failure) in [
         (
-            "self.mounted(host, self.root) === self.view",
+            "mounted(host, root) === view",
             "true",
             "a replaced pane reported its old safe area",
         ),
@@ -1110,6 +1114,21 @@ extension SessionView {{
             "watchOwnerEdge(view) { [weak self] in self?.report() }",
             "if self is ResultPane { watchOwnerEdge(view) { [weak self] in self?.report() } }",
             "missing arrangement observer",
+        ),
+        (
+            "  override func viewSafeAreaInsetsDidChange() {\n    super.viewSafeAreaInsetsDidChange()\n    view.setNeedsLayout()\n  }",
+            "  override func viewSafeAreaInsetsDidChange() {\n    super.viewSafeAreaInsetsDidChange()\n  }",
+            "pane safe area change missed layout request",
+        ),
+        (
+            "  override func viewLayoutMarginsDidChange() {\n    super.viewLayoutMarginsDidChange()\n    view.setNeedsLayout()\n  }",
+            "  override func viewLayoutMarginsDidChange() {\n    super.viewLayoutMarginsDidChange()\n  }",
+            "pane margins change missed layout request",
+        ),
+        (
+            "if pane.ownerReport.keyboard != host.ownerKeyboardDepth(view)",
+            "if false",
+            "pane keyboard change missed measure",
         ),
         (
             "_ = applyControllerMinimum(host, root, pane)",
@@ -1167,19 +1186,14 @@ extension SessionView {{
             "dismissal changed the covered page",
         ),
         (
-            " && !modals.resizingSheet",
-            "",
-            "bar geometry blocked a resizing sheet",
+            "if changing, p.position",
+            "if p.position",
+            "a resized bar held the next scene",
         ),
         (
-            "!keys.isEmpty && !modals.resizingSheet",
-            "false",
-            "ordinary layout ignored moving bar geometry",
-        ),
-        (
-            "if p.opacity != l.opacity ||",
-            "if (!modals.resizingSheet && p.opacity != l.opacity) ||",
-            "sheet resize released an outgoing item",
+            "if changing || !keys.isEmpty,",
+            "if changing,",
+            "a resize released an outgoing item",
         ),
         (
             "if top != 0, base == top,",
@@ -1297,11 +1311,35 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
 fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
     let source = root.join("apple/panes/ArrangementBar.swift");
+    let host_source = root.join("apple/panes/ArrangementHost.swift");
+    let pane_source = root.join("apple/panes/ContentPane.swift");
+    let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
+    let viewport = include_str!("../../swift/Viewport.swift");
+    let (_, joins) = viewport
+        .split_once("// A retained frame moves with")
+        .unwrap();
+    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let (owner_report, _) = include_str!("../../swift/ContentOwners.swift")
+        .split_once("\nextension OwnerReport")
+        .unwrap();
+    let join_path = tmp.path().join("JoinLayout.swift");
+    fs::write(&join_path, format!("{owner_report}\n//{joins}\n")).unwrap();
     let bin = tmp.path().join("arrangement");
-    compile_swift(&[&source, &probe], &[], &bin);
-    let Some(sim) = acquire_simulator() else {
+    compile_swift(
+        &[
+            &source,
+            &host_source,
+            &pane_source,
+            &join_path,
+            &clock,
+            &probe,
+        ],
+        &[],
+        &bin,
+    );
+    let Some(sim) = own_simulator::acquire_duo_or_ios_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
@@ -1313,7 +1351,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
         return;
     }
     assert!(stdout.contains("Arrangement settings passed"), "{result:?}");
-    let text = fs::read_to_string(source).unwrap();
+    let text = fs::read_to_string(&source).unwrap();
     let seed = tmp.path().join("ArrangementBar.swift");
     for (from, to, failure) in [
         (
@@ -1336,7 +1374,46 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
         assert_eq!(text.matches(from).count(), 1, "{from}");
         fs::write(&seed, text.replace(from, to)).unwrap();
         let mutant = tmp.path().join("mutant");
-        compile_swift(&[&seed, &probe], &[], &mutant);
+        compile_swift(
+            &[
+                &seed,
+                &host_source,
+                &pane_source,
+                &join_path,
+                &clock,
+                &probe,
+            ],
+            &[],
+            &mutant,
+        );
+        let result = run_on_sim(&sim, &mutant);
+        assert!(
+            !result.status.success() && String::from_utf8_lossy(&result.stderr).contains(failure),
+            "{from}: {result:?}"
+        );
+    }
+    let host_text = fs::read_to_string(&host_source).unwrap();
+    let host_seed = tmp.path().join("ArrangementHost.swift");
+    for (from, to, failure) in [
+        (
+            "joinLayout(host) { controller.view.frame = frame }",
+            "controller.view.frame = frame",
+            "retained arrangement snapped",
+        ),
+        (
+            "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        controller.view.frame = frame\n      }",
+            "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        joinLayout(host) { controller.view.frame = frame }\n      }",
+            "initial arrangement animated",
+        ),
+    ] {
+        assert_eq!(host_text.matches(from).count(), 1, "{from}");
+        fs::write(&host_seed, host_text.replace(from, to)).unwrap();
+        let mutant = tmp.path().join("mutant_host");
+        compile_swift(
+            &[&source, &host_seed, &pane_source, &join_path, &clock, &probe],
+            &[],
+            &mutant,
+        );
         let result = run_on_sim(&sim, &mutant);
         assert!(
             !result.status.success() && String::from_utf8_lossy(&result.stderr).contains(failure),

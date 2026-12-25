@@ -1,7 +1,6 @@
-// A resource's `when` (LLP 1161.002): closed, it asks nothing and keeps its
-// value, which is not current; a refresh while closed asks nothing; opened,
-// it is asked again at the same arguments or at new ones. Closed before its
-// first answer it holds its type's zero. A gate may read a derive and
+// A resource's `when` (LLP 1161.002): closed, it asks nothing and holds
+// its type's zero, which is not current; a refresh while closed asks nothing;
+// opened, it is asked again at the same arguments or at new ones. A gate may read a derive and
 // another resource's value.
 type Hit = {
   title: string,
@@ -51,6 +50,8 @@ test "close, refresh while idle, wake":
   tap "hide"
   expect state fresh == false
   expect state moreFresh == false
+  expect text "hits" == "0 false"
+  expect text "top" == " 0 false"
   tap "again"
   expect state fresh == false
   tap "show"

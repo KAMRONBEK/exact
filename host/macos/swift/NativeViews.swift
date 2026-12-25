@@ -58,6 +58,10 @@ extension SessionView {
       guard let self, !retired, firstFrameTime != nil, let container,
         container.nonce == nonce, views[id] === container
       else { return }
+      // A new view appears in its place, as it does inside an apply.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
       do {
         try syncNativeViewFace(id, accepted: true)
       } catch {

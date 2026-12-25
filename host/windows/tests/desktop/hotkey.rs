@@ -398,7 +398,7 @@ impl Drop for Keys {
 }
 
 #[test]
-#[ignore = "requires a signed-in, unlocked desktop and sends Control+Shift+PrintScreen"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_a_held_global_chord_runs_its_command_once_behind_other_windows() {
     let worker = launch::<MODIFIED>();
     unsafe {

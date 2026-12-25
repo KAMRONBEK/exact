@@ -160,7 +160,7 @@ pub(crate) fn compile_match(
     LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
     let kind = crate::match_view::classify_subject(l, subject, outcome, scope, span)?;
-    let want_ty = contract_types::infer(e, scope, &l.types.shapes).ok();
+    let want_ty = scope.probe(e, &l.types.shapes).ok();
 
     let subj_local = if outcome.is_none() {
         let _ = compile(l, asm, subject, scope, locals)?;

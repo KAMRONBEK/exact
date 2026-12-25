@@ -23,6 +23,7 @@ struct Live<C> {
     capability: C,
     shape: Shape,
     sequence: u64,
+    stream: bool,
     complete: Option<Completion>,
 }
 
@@ -290,6 +291,7 @@ impl Pending<Ticket> {
                     shape,
                     complete,
                     sequence: 0,
+                    stream: row.live,
                 },
             );
             changes.push(Notice::Start {
@@ -387,6 +389,19 @@ pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -
             request.complete.as_ref(),
         )
     })
+}
+
+/// Whether every Swift call has its answer. A subscription stays open, so it does not count.
+///
+/// # Safety
+/// The pointer is an exclusively borrowed Core session.
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_modules_settled(raw: *mut c_void) -> bool {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
+    session
+        .modules
+        .as_ref()
+        .is_none_or(|pending| pending.live.values().all(|call| call.stream))
 }
 
 unsafe fn update_modules(

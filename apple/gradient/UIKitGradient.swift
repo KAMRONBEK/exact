@@ -36,10 +36,13 @@ import UIKit
   NativeGradient.configure(view, snapshot, id)
   guard let gradient = NativeGradient.current(view) else { return }
   let owner = host.layers[id] ?? view.layer
-  gradient.paint(
-    owner, dark: gradientIsDark(view),
-    bounds: owner === view.layer ? host.paintBounds(id, view) : owner.bounds)
+  let bounds = owner === view.layer ? host.paintBounds(id, view) : owner.bounds
+  let paint = { gradient.paint(owner, dark: gradientIsDark(view), bounds: bounds) }
+  guard gradient.layer.superlayer === owner, gradient.layer.frame != bounds else { return paint() }
+  joinLayout(host, gradient.layer, ["position", "bounds"], paint)
 }
+
+private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () -> Void) { change() }
 
 @MainActor func resetGradient(_ view: UIView) { NativeGradient.clear(view) }
 

@@ -85,3 +85,66 @@ fn a_resting_style_still_names_a_row_that_only_a_look_may_use() {
         [("app.contract", 4)]
     );
 }
+
+#[test]
+fn a_translated_app_reads_the_page_and_offers_a_choice_on_every_host() {
+    let app = br#"{"app":{"id":"org.example.words","name":"Words"},"strings":{"base":"en"}}"#;
+    let source = r#"type Page = { hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state size = "small"
+  action choose(value: string):
+    size = value
+  view:
+    column:
+      text t("hello")
+      text (page.hasFocus ? "Active" : "Inactive")
+      select value=size change=choose aria-label="Size":
+        option "Small" value="small"
+        option "Large" value="large"
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        ("app.json", app),
+        ("strings/en.json", br#"{"hello":"Hello"}"#),
+        ("strings/de.json", br#"{"hello":"Hallo"}"#),
+    ];
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
+        let (check, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(check.exit_code, 0, "{host}: {:?}", check.findings);
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let (plan, _) = run("exact build linux --release --plan", files);
+        assert_eq!(plan.exit_code, 0, "{:?}", plan.findings);
+        assert_eq!(plan.result["host"]["runner"], "exact-linux-timed-commands");
+    }
+}
+
+#[test]
+fn linux_names_the_request_that_a_translated_app_cannot_make() {
+    let app = br#"{"app":{"id":"org.example.words","name":"Words"},"strings":{"base":"en"}}"#;
+    let source = br#"app App uses [http("https://words.example")]
+source headline() -> string:
+  url "https://words.example/today"
+
+component App:
+  resource news = headline() as shape string
+  view:
+    column:
+      text t("hello")
+      text news
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        ("app.json", app),
+        ("strings/en.json", br#"{"hello":"Hello"}"#),
+        ("strings/de.json", br#"{"hello":"Hallo"}"#),
+    ];
+    let (check, _) = run("exact check linux", files);
+    assert_eq!(check.exit_code, 1);
+    assert_eq!(
+        check.findings[0].message,
+        "Linux does not combine `headline` with translations, `exactTime()` or a countdown. Leave one of them out on Linux."
+    );
+}

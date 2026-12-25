@@ -133,9 +133,7 @@ func acknowledgeFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: inout Exa
 #endif
 
 final class SessionView: UIView {
-  func flushWindowResize() {}
   #if VIEWPORT
-    var rotatingFrom: CGSize?
     let session = UnsafeMutableRawPointer(bitPattern: 1)
     var views: [UInt32: UIView] = [:]
     var scrollInsets = Insets()
@@ -154,8 +152,8 @@ final class SessionView: UIView {
   var rested: [Float] = []
   var animatedHeights: [CGFloat] = []
   #if VIEWPORT
-    func publishKeyboardResize() {
-      if KeyboardHost.animatingResize(self) { animatedHeights.append(frame.height) }
+    func publishLayout() {
+      if UIView.inheritedAnimationDuration > 0 { animatedHeights.append(frame.height) }
     }
   #endif
   var resizeCount = 0
@@ -900,11 +898,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
     let owners = &search[start..end];
-    let (rotation, _) = include_str!("../../swift/Viewport.swift")
-        .split_once("#if SCROLL && VIEWPORT")
-        .expect("rotation helper before viewport scrolling");
-    let kb_src =
-        format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
+    let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../fold/FoldHost.swift");
 
     let caret = include_str!("navigation/KeyboardCaret.swift");
@@ -1050,7 +1044,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_late",
-            "view.publishKeyboardResize()",
+            "view.publishLayout()",
             "_ = view",
             "viewport missed the keyboard animation",
         ),

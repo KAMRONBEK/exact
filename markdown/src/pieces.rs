@@ -71,7 +71,7 @@ pub struct Piece {
 }
 
 /// What an atom piece carries besides its label (LLP 1045.000 D6, D7).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AtomPiece {
     /// The declaring kind's name.
     pub kind: String,
@@ -607,6 +607,18 @@ pub(crate) fn flatten(
     out
 }
 
+/// A pill's label, which stays on one line.
+pub(crate) fn one_line(label: &str) -> String {
+    let mut collapsed = String::with_capacity(label.len());
+    for word in label.split_whitespace() {
+        if !collapsed.is_empty() {
+            collapsed.push(' ');
+        }
+        collapsed.push_str(word);
+    }
+    collapsed
+}
+
 /// An atom's piece: its label in the formats around it (`**[x](…)**` draws a
 /// bold label, LLP 1045.000 D4), the link colour, its source range.
 #[allow(clippy::too_many_arguments)]
@@ -634,16 +646,8 @@ fn atom_piece(
         }
     }
     let flags = flags.unwrap_or(0);
-    let kind = &atoms.kinds[a.kind];
-    let mut collapsed = String::with_capacity(label.len());
-    for word in label.split_whitespace() {
-        if !collapsed.is_empty() {
-            collapsed.push(' ');
-        }
-        collapsed.push_str(word);
-    }
     Piece {
-        text: collapsed,
+        text: one_line(label),
         scale,
         weight: if flags & BOLD != 0 { 700 } else { weight },
         italic: flags & ITALIC != 0,
@@ -654,17 +658,6 @@ fn atom_piece(
         source: Some(offsets.range16(&a.range)),
         indent,
         hang: false,
-        atom: Some(Box::new(AtomPiece {
-            kind: kind.name.clone(),
-            role: kind.role,
-            icon: face.map(|f| f.icon.clone()).unwrap_or_default(),
-            title: face.map(|f| f.title.clone()).unwrap_or_default(),
-            href: a.href.clone(),
-            source: text.to_string(),
-            color: face.map(|f| f.color.clone()).unwrap_or_default(),
-            background_color: face.map(|f| f.background_color.clone()).unwrap_or_default(),
-            direction: face.map(|f| f.direction.clone()).unwrap_or_default(),
-            aria_label: face.map(|f| f.aria_label.clone()).unwrap_or_default(),
-        })),
+        atom: Some(Box::new(atoms.piece(a.kind, text, &a.href))),
     }
 }

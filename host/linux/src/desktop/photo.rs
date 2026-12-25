@@ -4,6 +4,7 @@ use exact_motion::{
     gesture::{GestureProgramEvent as Event, GestureRuntime, PointerPhase as Phase, PointerSample},
     Change, Engine, Property as Slot, Value,
 };
+use glib::Propagation::{self, Proceed, Stop};
 use gtk4::{graphene::Point, gsk::Transform, EventControllerLegacy};
 
 #[derive(Clone, Copy)]
@@ -65,12 +66,26 @@ struct Photo {
     runtime: GestureRuntime,
     engine: Engine,
     contacts: HashMap<Option<gdk::EventSequence>, u32>,
+    click: Option<gtk4::GestureClick>,
     committed: bool,
     next: u32,
     pose: Pose,
 }
 
+impl Drop for Photo {
+    fn drop(&mut self) {
+        self.cancel_click();
+    }
+}
+
 impl Photo {
+    // Unlike a GTK gesture, this controller must cancel the press itself.
+    fn cancel_click(&mut self) {
+        if let Some(click) = self.click.take() {
+            click.reset();
+        }
+    }
+
     fn new(
         frame: u64,
         start: u32,
@@ -110,6 +125,7 @@ impl Photo {
             runtime,
             engine,
             contacts: HashMap::new(),
+            click: None,
             committed: false,
             next: 0,
             pose,
@@ -129,6 +145,9 @@ impl Photo {
         point.y -= self.center[1];
         point.time_s = point.time_s.max(self.runtime.arena().now());
         let events = if point.phase == Phase::Down {
+            if self.runtime.arena().active_contact_count() > 0 {
+                self.cancel_click();
+            }
             self.runtime.step_down(point, &[key], &mut self.engine)
         } else {
             // The contact origin stays fixed for slop. The widget may scroll between taps.
@@ -151,13 +170,7 @@ impl Photo {
                 Event::Lifecycle {
                     kind: exact_motion::gesture::GestureEventKind::Began,
                     ..
-                } => {
-                    // This controller claims no contact, so it ends the press around it itself.
-                    let button = gesture::button_around(widget);
-                    if let Some(click) = button.and_then(|b| native::aim::click(&b)) {
-                        click.reset();
-                    }
-                }
+                } => self.cancel_click(),
                 Event::Commit(c) => {
                     self.committed = true;
                     let _ = tx.send(Action::Gesture(target, self.frame, c.kind));
@@ -176,7 +189,10 @@ impl Photo {
         phase: Phase,
         target: Target,
         tx: &Sender<Action>,
-    ) -> Option<()> {
+    ) -> Option<Propagation> {
+        if phase == Phase::Cancel {
+            return None;
+        }
         if phase == Phase::Down {
             if self.contacts.len() >= 2 || self.contacts.contains_key(&sequence) {
                 return None;
@@ -185,19 +201,17 @@ impl Photo {
             self.contacts.insert(sequence.clone(), self.next);
         }
         let id = *self.contacts.get(&sequence)?;
-        if phase == Phase::Move {
-            for mut point in gesture::history(event, self.start) {
-                point.pointer_id = id;
-                self.step(point, widget, target, tx)?;
-            }
+        let current = gesture::sample(event, phase, self.start)?;
+        for mut point in gesture::history(event, self.start).chain([current]) {
+            point.pointer_id = id;
+            self.step(point, widget, target, tx)?;
         }
-        let mut point = gesture::sample(event, phase, self.start)?;
-        point.pointer_id = id;
-        self.step(point, widget, target, tx)?;
+        let pressed = self.click.is_some();
         if phase == Phase::Up {
             self.contacts.remove(&sequence);
+            self.click = None;
         }
-        Some(())
+        Some(if pressed { Proceed } else { Stop })
     }
 }
 
@@ -215,23 +229,14 @@ pub(super) fn attach(
     let tracker = state.clone();
     controller.connect_event(move |controller, event| {
         use gdk::EventType::*;
-        use glib::Propagation::{Proceed, Stop};
-        let kind = event.event_type();
-        let (phase, sequence) = match kind {
-            ButtonPress | ButtonRelease
-                if event
-                    .downcast_ref::<gdk::ButtonEvent>()
-                    .is_some_and(|e| e.button() == 1) =>
-            {
-                (
-                    if kind == ButtonPress {
-                        Phase::Down
-                    } else {
-                        Phase::Up
-                    },
-                    None,
-                )
-            }
+        let primary = || {
+            event
+                .downcast_ref::<gdk::ButtonEvent>()
+                .is_some_and(|e| e.button() == 1)
+        };
+        let (phase, sequence) = match event.event_type() {
+            ButtonPress if primary() => (Phase::Down, None),
+            ButtonRelease if primary() => (Phase::Up, None),
             MotionNotify => (Phase::Move, None),
             TouchBegin => (Phase::Down, Some(event.event_sequence())),
             TouchUpdate => (Phase::Move, Some(event.event_sequence())),
@@ -248,45 +253,38 @@ pub(super) fn attach(
         let Some(parent) = widget.parent().and_downcast::<Fixed>() else {
             return Proceed;
         };
-        if phase == Phase::Down {
-            if event
-                .position()
-                .and_then(|(x, y)| widget_point(&widget, x, y))
-                .is_none_or(|[x, y]| gesture::native_control(&widget, x, y))
-            {
-                return Proceed;
-            }
-        }
         let mut state = tracker.borrow_mut();
         let frame = receipt.get().id;
-        if state.as_ref().is_some_and(|s| s.frame != frame) {
-            state.take();
-        }
-        if phase == Phase::Down && state.is_none() {
-            *state = Photo::new(
-                frame,
-                event.time(),
-                &parent,
-                rest.get(),
-                u64::from(target.node),
-                &spec,
-            );
+        // A frame retires the transform. Keep tracking a pending GTK click
+        // until the finger lifts or the gesture takes it.
+        state.take_if(|s| s.frame != frame && s.click.is_none());
+        if phase == Phase::Down {
+            let Some(hit) = gesture::gesture_target(&widget, event) else {
+                return Proceed;
+            };
+            if state.is_none() {
+                let key = u64::from(target.node);
+                *state = Photo::new(frame, event.time(), &parent, rest.get(), key, &spec);
+            }
+            // Only the first contact can press a button. A pinch can start on another one.
+            if let Some(photo) = state.as_mut().filter(|p| p.contacts.is_empty()) {
+                photo.click = gesture::button_around(&hit).and_then(|b| native::aim::click(&b));
+            }
         }
         let Some(photo) = state.as_mut() else {
             return Proceed;
         };
-        if phase != Phase::Down && phase != Phase::Cancel && !photo.contacts.contains_key(&sequence)
+        if !matches!(phase, Phase::Down | Phase::Cancel) && !photo.contacts.contains_key(&sequence)
         {
             return Proceed;
         }
-        if phase == Phase::Cancel
-            || photo
-                .feed(event, &widget, sequence, phase, target, &tx)
-                .is_none()
-        {
+        let Some(propagation) = photo.feed(event, &widget, sequence, phase, target, &tx) else {
             state.take();
             rest.get().apply(&parent, &widget);
             return Stop;
+        };
+        if photo.frame != frame {
+            return propagation;
         }
         if photo.contacts.is_empty() && !photo.committed {
             rest.get().apply(&parent, &widget);
@@ -297,15 +295,14 @@ pub(super) fn attach(
         {
             state.take();
         }
-        // A tap also presses the button around the photo.
-        if gesture::button_around(&widget).is_some() {
-            Proceed
-        } else {
-            Stop
-        }
+        propagation
     });
     widget.connect_unmap(move |_| {
         state.borrow_mut().take();
     });
     widget.add_controller(controller);
 }
+
+#[cfg(test)]
+#[path = "../../tests/desktop/photo.rs"]
+mod tests;

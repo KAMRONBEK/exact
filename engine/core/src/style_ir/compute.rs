@@ -299,11 +299,14 @@ impl StyleSite {
         {
             style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
+        // A style that is not computed again when the body changes cannot rely on having its size.
+        let at_body = style.named && style.text.size(style.font_size) == body.points();
         style.text.author(
             implied,
             style.written,
             kind,
             style.appearance,
+            at_body,
             &mut style.inherits,
         );
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {

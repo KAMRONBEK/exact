@@ -88,6 +88,7 @@ mod list_actions;
 mod live_time;
 mod match_view;
 mod media;
+mod media_rows;
 mod menu_rows;
 mod menus;
 mod metrics;
@@ -696,6 +697,16 @@ fn lower_body<'a>(
         let init = l.b.constant(&Value::Option(None));
         let slot = l.b.slot(&m.name, ot, init);
         let id = l.b.mutation(&m.name, slot, t);
+        if ex.instance_mutations.contains(&m.name) {
+            if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
+                l.sharing.mutation_arms.insert(tag);
+            }
+            let boolean = l.ty_id(&Ty::Bool)?;
+            let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
+            let idle = l.b.constant(&Value::Bool(false));
+            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            l.b.slot(&format!("@failed:{}", m.name), failure, init);
+        }
         l.mutation_slots.push(slot);
         l.mutations.push(id);
         // @ref LLP 1054.000.000 D1 — the type check named only resources.
@@ -787,8 +798,8 @@ fn lower_body<'a>(
         l.b.set_resource_placeholder(l.resources[i], row);
     }
     l.compile_route_guards(file, &scope)?;
-    for (i, a) in root.actions.iter().enumerate() {
-        let mut inner = scope.clone();
+    let body = |l: &mut Lowerer<'_>, i: usize, mut inner: Scope| -> Result<(), LowerError> {
+        let a = &root.actions[i];
         let mut params = Vec::with_capacity(a.params.len());
         for (pi, p) in a.params.iter().enumerate() {
             let at: u16 = operand(pi, p.span, |most| {
@@ -798,7 +809,22 @@ fn lower_body<'a>(
             params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
         }
         inner.push(params);
-        l.action_body(l.actions[i], &a.body, &inner)?;
+        l.action_body(l.actions[i], &a.body, &inner)
+    };
+    // A continuation can read the row item or visit that supplies its props.
+    // Its lexical scope becomes available when the view has been lowered.
+    let mut callbacks = BTreeMap::new();
+    for m in &root.mutations {
+        if ex.instance_mutations.contains(&m.name) {
+            for (name, _) in m.continuations() {
+                callbacks.insert(l.action_names[name.as_str()], ex.requests[&m.name]);
+            }
+        }
+    }
+    for i in 0..root.actions.len() {
+        if !callbacks.contains_key(&i) {
+            body(l, i, scope.clone())?;
+        }
     }
     for (i, m) in root.mutations.iter().enumerate() {
         let mode = match m.mode {
@@ -960,7 +986,22 @@ fn lower_body<'a>(
                 span: m.span,
             })?;
             l.b.set_slot_owner(l.mutation_slots[i], *id);
+            if let Some(slots) = l.b.plan().mutation_status(i) {
+                for slot in slots {
+                    l.b.set_slot_owner(slot, *id);
+                }
+            }
         }
+    }
+    for (i, (owner, instance)) in callbacks {
+        let Owner::Arm { tag, arm } = owner else {
+            unreachable!()
+        };
+        let (id, scope) = l.arm_scopes[&(tag, arm)].clone();
+        l.sharing.arm = Some(id);
+        l.sharing.instance = instance;
+        body(l, i, scope)?;
+        l.sharing.arm = None;
     }
     for &(resource, slot, initial_only) in &ex.visit_inputs {
         l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);

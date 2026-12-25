@@ -214,6 +214,8 @@ pub(crate) struct PublishedDelta {
     pub(crate) rect: Rect,
     pub(crate) baseline: i32,
     pub(crate) first_line: i32,
+    #[cfg(exact_text_fit)]
+    pub(crate) shrunk: i32,
     pub(crate) interior: Option<Rc<LayoutInterior>>,
     pub(crate) participates: bool,
 }
@@ -227,6 +229,8 @@ impl PublishedDelta {
             rect: self.rect,
             baseline: self.baseline,
             first_line: self.first_line,
+            #[cfg(exact_text_fit)]
+            shrunk: self.shrunk,
             participates: self.participates,
             interior: self.interior.as_deref().copied(),
         }

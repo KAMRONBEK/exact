@@ -154,10 +154,21 @@ impl StreamQueue {
     /// handling non-block-aligned `loop_start_frame` / `loop_end_frame` seamlessly
     /// and emitting silence on underrun without losing clock alignment.
     pub fn render_add(&mut self, frames: usize, gain: f32, out_stereo: &mut [f32]) {
+        self.render_with(frames, || gain, out_stereo);
+    }
+
+    /// [`Self::render_add`] with a gain asked for once per frame, underruns included.
+    pub(crate) fn render_with(
+        &mut self,
+        frames: usize,
+        mut gain: impl FnMut() -> f32,
+        out_stereo: &mut [f32],
+    ) {
         let loop_start_block = (self.header.loop_start_frame / BLOCK_FRAMES as u64) as u32;
         let loop_end_block =
             ((self.header.loop_end_frame.saturating_sub(1)) / BLOCK_FRAMES as u64) as u32;
         for f in 0..frames {
+            let gain = gain();
             let cur = self.cursor_frame;
             let wanted_block = (cur / BLOCK_FRAMES as u64) as u32;
             let offset = (cur % BLOCK_FRAMES as u64) as usize;

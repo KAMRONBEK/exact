@@ -1,0 +1,21 @@
+test "a late match for an earlier letter stays hidden":
+  emit "pad" strokes with 2
+  expect text "count" == "2"
+  defer emit "pad" recognized with { "request": 1, "text": "A" } as first
+  tap "b"
+  tap "a"
+  release emit first
+  expect tree missing "answer"
+  emit "pad" recognized with { "request": 3, "text": "A" }
+  expect text "answer" == "A"
+  expect state answers == 1
+  expect no failures
+
+test "a match for a closed pad is dropped":
+  defer emit "pad" recognized with { "request": 1, "text": "A" } as first
+  tap "toggle"
+  tap "toggle"
+  release emit first expect refusal
+  expect tree missing "answer"
+  emit "pad" recognized with { "request": 1, "text": "A" }
+  expect text "answer" == "A"

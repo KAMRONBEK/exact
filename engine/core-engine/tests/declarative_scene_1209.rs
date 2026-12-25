@@ -656,6 +656,11 @@ component NoteSection:
 "#;
     let use_site = "NoteSection(item=id, visit=visitId)";
     let resource = "resource detail = oneNote(item) as shape Note else empty()";
+    contract::compile(&subsection.replace(
+        resource,
+        &format!("mutation saved as shape Note\n  {resource}"),
+    ))
+    .unwrap();
     for (bad, finding) in [
         (
             subsection.replace(use_site, &format!("if edit:\n        {use_site}")),
@@ -679,13 +684,6 @@ component NoteSection:
                     "resource detail = oneNote(k) for k in [1, 2] key=k as shape Note",
                 )
                 .replace("text detail.title", "text \"A note\""),
-            "syntax-child-request-place",
-        ),
-        (
-            subsection.replace(
-                resource,
-                &format!("mutation saved as shape Note\n  {resource}"),
-            ),
             "syntax-child-request-place",
         ),
     ] {

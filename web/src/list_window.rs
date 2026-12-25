@@ -11,8 +11,15 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lazy;
 pub(crate) use lazy::lazy_parent;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Widget {
+    Set,
+    Grid,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
+    pub widget: Option<Widget>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
     project_sections: bool,
@@ -58,6 +65,11 @@ impl Window {
         } else {
             format!(",windowPitch:{}", self.pitch)
         };
+        match self.widget {
+            Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
+            Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
+            None => (),
+        }
         if let Some((top, inset)) = self.section_spacing {
             fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
         }
@@ -356,7 +368,14 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     } else {
         None
     };
+    let role = fixed_role(plan, id).filter(|_| section_spacing.is_none());
+    let widget = match role.as_deref().and_then(crate::press_keys::applied) {
+        Some("grid" | "treegrid") => Some(Widget::Grid),
+        Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
+        _ => None,
+    };
     Some(Window {
+        widget,
         pitch,
         section_spacing,
         project_sections: lazy
@@ -426,6 +445,11 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
             })
             .collect()
     })
+}
+
+/// Includes constant derives, which can remain runtime reads in the emitted role.
+pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
+    crate::projection::props::constant(plan, id.0 as usize, PropId::AccessibilityRole, true)
 }
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
@@ -513,6 +537,10 @@ fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
         }
     }
     false
+}
+
+pub(crate) fn widgets(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.widget.is_some())
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -646,6 +674,7 @@ macro_rules! window_flags {
 
 window_flags! {
     window,
+    widgets => window.widget.is_some(),
     sections => window.section_spacing.is_some(),
     project_sections => window.project_sections,
     document => window.document,
@@ -870,6 +899,7 @@ pub(crate) fn runtime(
     let source = select(
         &source,
         &[
+            ("widgets", selection.widgets),
             ("sections", selection.sections),
             ("section-roles", selection.project_sections),
             ("work", development),

@@ -60,6 +60,8 @@ pub(crate) struct Out {
     pub(crate) colds: BTreeMap<String, control::ColdControls>,
     /// Nodes selected by at least one independently scripted document.
     pub(crate) local_sites: Vec<bool>,
+    /// The documents that keep early presses if they turn out large.
+    pub(crate) pressed: BTreeSet<String>,
 }
 
 /// What only the sequential projection reads.
@@ -140,9 +142,8 @@ pub(crate) fn sheets(
     let scripted = !page.activation.is_empty();
     let shown = |site: &usize| scripted || page.control_sites.contains(site);
     let rules = census.control_paint.iter().filter(|(site, _)| shown(site));
-    for (_, rule) in rules {
-        layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
-    }
+    let rules = projection::styles::shared_control_paint(rules);
+    layout_css.push_str(html_css(&rules, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
     let whole = census.embed.is_none() && census.fragment.is_none();
@@ -648,6 +649,15 @@ pub(crate) fn project(
             out.readonly_sites
                 .extend(page.control_needs.readonly_sites());
         }
+        // A page that loads its script later has a queue of its own (`tx_lazy`, `data_split`).
+        let whole_script = !page.activation_module
+            && !shared.cache_session
+            && !census.split_regions
+            && !share_url_reader
+            && page.boot.split.is_none();
+        if !whole_script {
+            page.control_needs.early_presses = None;
+        }
         if page.control_needs.early_input.is_some() || !page.control_needs.union.is_empty() {
             out.control_needs.insert(file.clone(), page.control_needs);
         }
@@ -696,6 +706,15 @@ pub(crate) fn project(
                 );
             }
         }
+        let release = !options.development && options.fragment.is_none() && census.embed.is_none();
+        // A route's slide can hold back the change that an earlier press made. A page that
+        // captures keys cannot move its script to a file (`tx_lazy`), whatever its size.
+        let at_once = page.boot.startup.is_none()
+            && !plan.facts.route_options.slide
+            && !crate::events::root_capture(plan);
+        if page.cold.pressed && whole_script && at_once && release {
+            out.pressed.insert(file.clone());
+        }
         if page.boot.split.is_some() {
             out.tx_docs.extend(tx_doc);
         }
@@ -711,6 +730,71 @@ pub(crate) fn project(
             plan.facts.replies.enabled(),
         );
     }
+    Ok(())
+}
+
+/// Projects the large documents outside admission again, so that they keep early presses. The
+/// size that decides is the finished document's without the queue.
+pub(crate) fn project_large(
+    shared: &Shared<'_>,
+    plan: &plan::Plan<'_>,
+    census: &mut census::Census,
+    threads: usize,
+    snapshot: Option<&snapshot::Snapshot>,
+    without_drawing: Option<&plan::Plan<'_>>,
+    out: &mut Out,
+) -> Result<(), Box<Diagnostic>> {
+    out.finish_styles(census);
+    let mut pressed = std::mem::take(&mut out.pressed);
+    let reported = |needs: &control::Needs| needs.early_presses.is_some();
+    if !out.control_needs.values().any(reported) {
+        return Ok(());
+    }
+    // A script in a file reads no log of the document.
+    let documents = &out.document_files;
+    let moved = crate::tx_lazy::moved(plan, shared.options, census, documents, &out.files);
+    for file in &moved {
+        pressed.remove(file);
+        if let Some(needs) = out.control_needs.get_mut(file) {
+            needs.early_presses = None;
+        }
+    }
+    let documents = pressed.into_iter().map(|file| {
+        let mut html = out.files[&file].clone();
+        if let Some(script) = out.tabs_by_document.get(&file) {
+            tab_keys::emit(&mut html, None, *script, None);
+        }
+        html.extend_from_slice(output::DOCUMENT_END.as_bytes());
+        (file, html)
+    });
+    let large = control::large_presses::exceed_first_flight(documents.collect())?;
+    let routes = shared
+        .routes
+        .iter()
+        .filter(|(_, file)| large.contains(file));
+    let routes: Vec<_> = routes.cloned().collect();
+    if routes.is_empty() {
+        return Ok(());
+    }
+    census.large = true;
+    census.css_sheet.resume();
+    let mut again = Out::default();
+    if threads > 1 {
+        project_parallel(shared, plan, census, &routes, threads, &mut again)?;
+    } else {
+        let alone = Alone {
+            snapshot,
+            without_drawing,
+            readers: &mut Default::default(),
+        };
+        project(shared, plan, census, &routes, alone, &mut again)?;
+    }
+    census.large = false;
+    again.finish_styles(census);
+    // The first projection's records of a route hold for this one.
+    again.route_records.clear();
+    again.tx_docs.clear();
+    out.merge(again);
     Ok(())
 }
 
@@ -848,6 +932,7 @@ pub(crate) fn project_parallel(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
+    routes: &[(String, String)],
     threads: usize,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
@@ -861,11 +946,10 @@ pub(crate) fn project_parallel(
         .checked(plan);
     #[cfg(all(test, debug_assertions))]
     let work = &census.publication_work.routing;
-    let chunk = shared.routes.len().div_ceil(threads);
+    let chunk = routes.len().div_ceil(threads);
     let stack = projection_stack();
     let results = std::thread::scope(|scope| {
-        let handles = shared
-            .routes
+        let handles = routes
             .chunks(chunk)
             .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
@@ -916,6 +1000,16 @@ pub(crate) fn project_parallel(
 }
 
 impl Out {
+    fn finish_styles(&mut self, census: &mut census::Census) {
+        census.css_sheet.finalize_files(
+            &self.document_files,
+            &mut self.files,
+            &mut self.region_scripts,
+            &mut self.activations,
+            &mut census.boots,
+        );
+    }
+
     fn merge(&mut self, part: Self) {
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
@@ -936,5 +1030,6 @@ impl Out {
         for (seen, selected) in self.local_sites.iter_mut().zip(part.local_sites) {
             *seen |= selected;
         }
+        self.pressed.extend(part.pressed);
     }
 }

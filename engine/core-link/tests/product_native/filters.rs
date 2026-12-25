@@ -304,7 +304,7 @@ fn a_filter_refusal_preserves_other_missing_paint_readers() {
     column:
       text "Lake" filter=(query.trim())
       text "Peak" color-scheme=(query.trim()) opacity=(x / 2)
-      view background-image=(query == "day" ? "radial-gradient(red, green)" : "none")
+      view background-image=(query == "day" ? "conic-gradient(red, green)" : "none")
       text "Sky" color-scheme=(query == "day" ? "light" : "dark")
 "#,
     )

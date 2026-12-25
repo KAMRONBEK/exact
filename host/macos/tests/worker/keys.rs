@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn keyboard_navigation_is_opt_in_for_a_page_with_one_listener() {
+    let plan = contract::compile(
+        r#"component App:
+  state rows = range(20)
+  action hear(k: string):
+    preventDefault()
+  view:
+    column keydown=hear:
+      list virtualized=true height=100 estimated-item-height=20:
+        for i in rows key=`row${i}`:
+          text `Row ${i}`
+"#,
+    )
+    .unwrap();
+    for (settings, enabled) in [(r#"{}"#, false), (r#"{"keyboardNavigation":true}"#, true)] {
+        let json = format!(r#"{{"host":{{"macos":{settings}}}}}"#);
+        let config = MacosAppConfig::parse_json(&json, "Keys").unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.worker_engine && !selected.editor_keys);
+        assert_eq!(selected.keyboard_navigation, enabled);
+        assert_eq!(selected.ordered_keys, enabled);
+    }
+    let bad = r#"{"host":{"macos":{"keyboardNavigation":"true"}}}"#;
+    assert!(MacosAppConfig::parse_json(bad, "Keys").is_err());
+}
+
+#[test]
 fn stopping_a_key_is_local_to_apple_keyboard_dispatch() {
     let config = MacosAppConfig::defaults_for("Keys");
     for (event, allowed) in [("keydown", true), ("keycapture", true), ("press", false)] {

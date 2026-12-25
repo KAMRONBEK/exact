@@ -267,7 +267,8 @@ extension FoldHost {
 }
 
 final class SessionView: UIView {
-  var resizing = false
+  var publishingLayout = false, applyingRevision = false, joinsLayout = false
+  var probeArrangement = false, arrangementJoined = false, arrangementKeptJoin = false
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
@@ -290,10 +291,15 @@ final class SessionView: UIView {
   }
   func prepareRowRecycle(_ scene: Snapshot, _ rev: SceneRevision, _ removed: [UInt32])
     -> RowRecyclePlan
-  { [] }
-  func detachRecycledViews(_ plan: RowRecyclePlan) -> RecycledViews { [] }
+  { recycles }
+  var recycles: RowRecyclePlan = []
+  func detachRecycledViews(_ plan: RowRecyclePlan) -> RecycledViews {
+    plan.map { ($0.new, views.removeValue(forKey: $0.old), nil) }
+  }
   func recycledPairedChildren(_ plan: RowRecyclePlan, _ snapshot: Snapshot) -> Set<UInt32> { [] }
-  func adoptRecycledViews(_ recycled: RecycledViews) {}
+  func adoptRecycledViews(_ recycled: RecycledViews) {
+    for row in recycled { views[row.new] = row.view }
+  }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }
   func takePooledView(_ type: UIView.Type) -> UIView? { nil }
   func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
@@ -321,7 +327,7 @@ final class SessionView: UIView {
       }()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.frame = node.frame
+    joinLayout(self, layer, ["position", "bounds"]) { layer.frame = node.frame }
     CATransaction.commit()
   }
   func needsTypographyDraw(_ id: UInt32) -> Bool { id % 4 == 3 }
@@ -353,8 +359,17 @@ final class SessionView: UIView {
   @objc func press(_ sender: UIControl) {}
 }
 
-@MainActor func resizingWindowOwner(_ host: SessionView) -> Bool {
-  host.resizing && UIView.inheritedAnimationDuration > 0
+@MainActor func publishesLayout(_ host: SessionView) -> Bool { host.publishingLayout }
+@MainActor func syncArrangements(_ host: SessionView, _ revision: Revision) {
+  guard host.probeArrangement else { return }
+  host.arrangementJoined = host.joinsLayout
+  guard let view = host.views[11], let superview = view.superview else { return }
+  let savedFrame = view.frame
+  view.removeFromSuperview()
+  host.mount(11, ordering: false, framing: true)
+  host.arrangementKeptJoin = host.joinsLayout
+  if view.superview !== superview { superview.addSubview(view) }
+  view.frame = savedFrame
 }
 
 @main
@@ -516,29 +531,135 @@ struct FoldApplierProbeMain {
 
     clock.resume()
     FoldHost.detach(from: hostView)
-    // A controller resize inherits UIKit's animation only for layout.
-    func layoutWidth(_ width: Float, revision: UInt64, resizing: Bool) {
+    // UIKit animates the frames that its layout retains.
+    func place(
+      _ width: Float, revision: UInt64, layout: Bool = true, in parent: UInt32 = 2,
+      row: UInt32 = 13, generation: UInt32 = 1
+    ) {
       let change = SceneRevision()
       change.header = ExactSceneHeader(revision: revision, whole: 0, roots: 1)
-      change.children = [1]
+      change.children = [1] + (parent == 2 ? [10, row, 12] : [row, 12, 10])
       change.nodes = [
         ExactSceneNode(
-          node: 10, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable, x: 20, y: 40,
-          width: width, height: 76)
+          node: 2, children_offset: 1, children_count: parent == 2 ? 2 : 1, width: 450,
+          height: 669),
+        ExactSceneNode(
+          node: 3, children_offset: parent == 2 ? 3 : 2, children_count: parent == 2 ? 1 : 2,
+          x: 495, width: 456, height: 669),
+        ExactSceneNode(
+          node: 10, generation: generation, kind: SceneKind.button.rawValue,
+          flags: SceneFlag.pressable, x: 20, y: 40, width: width, height: 76),
       ]
-      hostView.resizing = resizing
+      hostView.recycles = []
+      if hostView.views[row] == nil {
+        change.removals = [ExactSceneRemoval(table: SceneTable.node.rawValue, key: 11)]
+        change.nodes.append(
+          ExactSceneNode(
+            node: row, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable, x: 20, y: 500,
+            width: 140, height: 44))
+        hostView.recycles = [(old: 11, new: row)]
+      }
+      hostView.publishingLayout = layout
+      btn10.layer.removeAllAnimations()
+      paint10.removeAllAnimations()
       UIView.animate(withDuration: 0.35) {
         _ = try! hostView.apply(change)
-        check(UIView.areAnimationsEnabled, "owner layout disabled the outer animation")
+        check(UIView.areAnimationsEnabled, "the applier disabled the outer animation")
+      }
+      check(
+        hostView.views[10]!.bounds.width == CGFloat(width)
+          && paint10.bounds.width == CGFloat(width),
+        "the placement did not reach the button and its paint")
+    }
+    func assertSnapped(_ layer: CALayer, width: CGFloat, _ message: String) {
+      let sampleClock = FoldClock(hostView.layer)
+      defer { sampleClock.resume() }
+      for _ in 0..<8 {
+        sampleClock.step()
+        if let presented = layer.presentation() {
+          check(abs(presented.bounds.width - width) < 0.5, message)
+        }
       }
     }
-    btn10.layer.removeAllAnimations()
-    layoutWidth(260, revision: 4, resizing: false)
-    check(btn10.bounds.width == 260, "the ordinary placement did not reach the button")
-    check(btn10.layer.animationKeys() == nil, "an ordinary placement inherited a rotation")
-    layoutWidth(320, revision: 5, resizing: true)
-    check(btn10.bounds.width == 320, "the rotating placement did not reach the button")
-    check(btn10.layer.animation(forKey: "bounds.size") != nil, "rotation snapped to final width")
+    func assertSnappedY(_ layer: CALayer, minY: CGFloat, _ message: String) {
+      let sampleClock = FoldClock(hostView.layer)
+      defer { sampleClock.resume() }
+      for _ in 0..<8 {
+        sampleClock.step()
+        if let presented = layer.presentation() {
+          check(abs(presented.frame.minY - minY) < 0.5, message)
+        }
+      }
+    }
+    place(260, revision: 4, layout: false, row: 11)
+    assertSnapped(btn10.layer, width: 260, "an ordinary placement inherited a rotation")
+    assertSnapped(paint10, width: 260, "an ordinary placement inherited a rotation")
+    hostView.probeArrangement = true
+    place(320, revision: 5, row: 11)
+    hostView.probeArrangement = false
+    let glideClock = FoldClock(hostView.layer)
+    guard let movingBtn = glideClock.intermediate(btn10.layer, above: 262, below: 318) else {
+      fail("rotation snapped to final width")
+    }
+    guard let glidePaint = paint10.presentation(),
+      glidePaint.bounds.width > 262 && glidePaint.bounds.width < 318,
+      abs(glidePaint.bounds.width - movingBtn.bounds.width) < 2
+    else { fail("the paint left its button") }
+    glideClock.resume()
+    check(hostView.arrangementJoined, "arrangement sync missed layout join")
+    check(hostView.arrangementKeptJoin, "mount cleared arrangement layout join")
+    // The new row takes over a view that still stands where the old row was.
+    place(320, revision: 6)
+    check(hostView.views[13] === btn11 && btn11.frame.minY == 500, "the row lost its view")
+    assertSnappedY(btn11.layer, minY: 500, "a recycled row flew in from the old one")
+    // A new parent gives the box no frame to start from. Neither does a new view.
+    place(280, revision: 7, in: 3)
+    check(btn10.superview === hostView.views[3], "the button kept its old parent")
+    assertSnapped(btn10.layer, width: 280, "a moved button glided in from its old parent")
+    assertSnapped(paint10, width: 280, "a moved button glided in from its old parent")
+    place(300, revision: 8, in: 3, generation: 2)
+    let renewed = hostView.views[10]!
+    check(renewed !== btn10, "a new generation kept its view")
+    assertSnapped(renewed.layer, width: 300, "a new button grew in from nothing")
+
+    // A wrapper that gains a view moves its child's view and paint together without gliding.
+    let wrapSetup = SceneRevision()
+    wrapSetup.header = ExactSceneHeader(revision: 9, whole: 0, roots: 1)
+    wrapSetup.children = [1, 4, 13, 12, 5, 10]
+    wrapSetup.nodes = [
+      ExactSceneNode(node: 2, children_offset: 1, children_count: 2, width: 450, height: 669),
+      ExactSceneNode(
+        node: 3, children_offset: 3, children_count: 1, x: 495, width: 456, height: 669),
+      ExactSceneNode(
+        node: 4, tier: .nothing, children_offset: 4, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 5, tier: .nothing, children_offset: 5, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 10, generation: 2, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable,
+        x: 20, y: 40, width: 300, height: 76),
+    ]
+    hostView.recycles = []
+    hostView.publishingLayout = false
+    _ = try! hostView.apply(wrapSetup)
+    renewed.layer.removeAllAnimations()
+    paint10.removeAllAnimations()
+    let wrapGain = SceneRevision()
+    wrapGain.header = ExactSceneHeader(revision: 10, whole: 0, roots: 1)
+    wrapGain.children = [1, 5, 10]
+    wrapGain.nodes = [
+      ExactSceneNode(
+        node: 4, tier: .view, children_offset: 1, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 5, tier: .nothing, children_offset: 2, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 10, generation: 2, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable,
+        x: 20, y: 40, width: 260, height: 76),
+    ]
+    hostView.publishingLayout = true
+    UIView.animate(withDuration: 0.35) { _ = try! hostView.apply(wrapGain) }
+    check(renewed.superview === hostView.views[4], "wrapper did not adopt its descendant")
+    assertSnapped(renewed.layer, width: 260, "a wrapper that gained a view let its child glide")
+    assertSnapped(paint10, width: 260, "a wrapper that gained a view let its child's paint glide")
 
     // The column moves with the title. Its child list travels in the frame record.
     let list = SessionView(frame: window.bounds)

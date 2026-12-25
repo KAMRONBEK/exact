@@ -307,7 +307,7 @@ impl<const F: usize> MutationChanges<F> {
         ended: Option<bool>,
     ) -> Result<(), CoreFault> {
         if delta != 0 {
-            for id in plan.mutations[index].refreshes.iter() {
+            for id in plan.mutations[data.declaration(index)].refreshes.iter() {
                 let resource = plan.mutation_refreshe(id).resource.0 as usize;
                 let count = self
                     .refresh_writers
@@ -335,6 +335,53 @@ impl<
         const OWNERS: usize,
     > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
+    // Extra rows are allocated only when instances overlap. A row is reusable
+    // once its observer and all its transport work have gone.
+    pub(super) fn declaration(&self, index: usize) -> usize {
+        self.extra(index).map_or(index, |(id, _)| id)
+    }
+
+    fn extra(&self, index: usize) -> Option<(usize, Option<exact_plan::ActionsId>)> {
+        let extra = self.observers.1.first()?;
+        let base = self.mutations.len() - extra.len();
+        extra.get(index.checked_sub(base)?).copied()
+    }
+
+    pub(super) fn instance(
+        &mut self,
+        plan: &Plan,
+        id: usize,
+        address: &alloc::rc::Weak<str>,
+    ) -> Result<usize, CoreFault> {
+        let observers = &self.observers.0[0];
+        if let Some((i, _)) = observers
+            .iter()
+            .find(|(i, a)| self.declaration(*i) == id && a.ptr_eq(address))
+        {
+            return Ok(*i);
+        }
+        let base = plan.mutations.len();
+        for i in core::iter::once(id).chain(base..self.mutations.len()) {
+            let row = &self.mutations[i];
+            if self.declaration(i) == id
+                && row.active.is_empty()
+                && row.waiting.is_empty()
+                && !observers.iter().any(|(index, _)| *index == i)
+            {
+                return Ok(i);
+            }
+        }
+        let i = self.mutations.len();
+        self.mutations.try_reserve(1)?;
+        self.observers.1[0].try_reserve(1)?;
+        let reserve = i + 1 - observers.len();
+        self.observers.0[0].try_reserve(reserve)?;
+        self.due.grow(i)?;
+        self.mutations.push(Mutation::default());
+        self.observers.1[0].push((id, plan.mutations[id].then));
+        Ok(i)
+    }
+
     fn staged<'r>(
         &self,
         rows: &'r mut BTreeMap<usize, Mutation<F>>,
@@ -368,7 +415,10 @@ impl<
         let desired = if row.follow {
             Some(match row.front() {
                 Some(c) => Due::Completion(index, c.action),
-                None => Due::Then(index),
+                None => match self.extra(index) {
+                    Some((_, Some(id))) => Due::Completion(index, id),
+                    _ => Due::Then(index),
+                },
             })
         } else if row.active.is_empty() && !row.waiting.is_empty() {
             Some(Due::Queue(index))
@@ -405,7 +455,7 @@ impl<
             };
             result.adjust_refreshes(self, plan, index, -1, Some(false))?;
             let candidate = self.staged(&mut rows, index);
-            candidate.conclude::<OWNERS>(plan, index, seq, Some(cause.clone()));
+            candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, Some(cause.clone()));
             #[cfg(exact_live_reads)]
             {
                 result.ended = true;
@@ -415,7 +465,7 @@ impl<
             let Some(Target::Mutation { index, .. }) = self.target(cap) else {
                 return Err(CoreFault::InvalidPlan);
             };
-            let row = &plan.mutations[index];
+            let row = &plan.mutations[self.declaration(index)];
             let candidate = self.staged(&mut rows, index);
             let seq = candidate.take_sequence(cap).ok_or(CoreFault::InvalidPlan)?;
             let (answer, cause) = match value {
@@ -427,7 +477,7 @@ impl<
                 result.ended = true;
             }
             result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
-            if candidate.conclude::<OWNERS>(plan, index, seq, cause) {
+            if candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, cause) {
                 result.value = answer.map(|value| (row.slot, Value::some(value)));
             }
         }
@@ -446,7 +496,7 @@ impl<
             ..
         } in sends
         {
-            let row = &plan.mutations[index];
+            let row = &plan.mutations[self.declaration(index)];
             let fetch = self.fetch_by_source.get(&source.0).copied();
             let work = if let Some(fetch) = fetch {
                 let link = self.fetch_link.ok_or(CoreFault::InvalidPlan)?;
@@ -476,6 +526,23 @@ impl<
             let candidate = self.staged(&mut rows, index);
             let staged = result.opening.get(&index).copied().unwrap_or(0);
             let completed = candidate.completions.0.first().map_or(0, VecDeque::len);
+            if OWNERS != 0 && plan.mutation_status(self.declaration(index)).is_some() {
+                // A detached write continues to occupy its declaration's budget.
+                let id = self.declaration(index);
+                let other: usize = core::iter::once(id)
+                    .chain(plan.mutations.len()..self.mutations.len())
+                    .filter(|&i| i != index && self.declaration(i) == id)
+                    .map(|i| self.mutations[i].active.len() + self.mutations[i].waiting.len())
+                    .sum();
+                let replace = row.mode == MutationMode::Newest
+                    && (candidate.observed::<OWNERS>() || staged > 0);
+                if !replace
+                    && other + candidate.active.len() + candidate.waiting.len() + staged
+                        >= OUTSTANDING
+                {
+                    return Err(CoreFault::BudgetExceeded);
+                }
+            }
             if completed >= OUTSTANDING {
                 return Err(CoreFault::BudgetExceeded);
             }
@@ -533,7 +600,7 @@ impl<
             // The front stays reserved while its handler runs. Clearing it
             // acknowledges only that failure, even through a helper action.
             if let Some(c) = row.front().filter(|c| !row.follow && c.error.is_some()) {
-                let slot = plan.mutations[index].slot;
+                let slot = plan.mutations[self.declaration(index)].slot;
                 let before = writes.len();
                 writes.retain(|(id, value)| !(*id == slot && *value == Value::NONE));
                 if writes.len() != before {
@@ -544,10 +611,10 @@ impl<
                 }
             }
             row.failure = None;
-            if plan.mutations[index].mode == MutationMode::Newest {
+            if plan.mutations[self.declaration(index)].mode == MutationMode::Newest {
                 let old = row.withdraw::<OWNERS>();
                 if result.opening.remove(&index).is_some() || old.is_some() {
-                    let refreshes = plan.mutations[index].refreshes.len > 0;
+                    let refreshes = plan.mutations[self.declaration(index)].refreshes.len > 0;
                     if refreshes && self.mutations[index].observed::<OWNERS>() {
                         cancelled.push(index);
                     } else {
@@ -588,7 +655,7 @@ impl<
         for (index, pending) in changes.opens {
             let work = pending.work.map_err(|_| CoreFault::InvalidPlan)?;
             let candidate = changes.rows.get_mut(&index).ok_or(CoreFault::InvalidPlan)?;
-            if plan.mutations[index].mode == MutationMode::Newest {
+            if plan.mutations[self.declaration(index)].mode == MutationMode::Newest {
                 if let Some(old) = candidate.withdraw::<OWNERS>() {
                     prepared.retire(turn, old)?;
                 }
@@ -645,7 +712,7 @@ impl<const F: usize> MutationChanges<F> {
             }
             Err(cause) => cause.clone(),
         };
-        candidate.conclude::<OWNERS>(plan, index, pending.seq, Some(cause));
+        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.seq, Some(cause));
         self.adjust_refreshes(data, plan, index, -1, Some(false))
     }
 }

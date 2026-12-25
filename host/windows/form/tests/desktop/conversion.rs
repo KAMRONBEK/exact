@@ -31,7 +31,7 @@ impl IUIAutomationTextEditTextChangedEventHandler_Impl for Edits_Impl {
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_japanese_text_edit_ranges_follow_the_converting_clause() -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;

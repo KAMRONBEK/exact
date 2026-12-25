@@ -71,6 +71,59 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     }
 }
 
+#[test]
+fn only_layered_backgrounds_link_their_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    for (image, layered) in [
+        ("none", false),
+        ("linear-gradient(red, blue)", false),
+        ("radial-gradient(red, blue)", true),
+        (
+            "linear-gradient(red, blue), linear-gradient(red, blue)",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    view width=8 height=8 background-image=\"{image}\"\n"
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.catalogue = "rust-native".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_background_layers")),
+            layered,
+            "{image}"
+        );
+        let mut sources = Vec::new();
+        let hooks = crate::build::swift_link::select_opt_in_hosts(
+            &plan,
+            dir.path(),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        let mut bridge = String::new();
+        hooks.link_background_layers(&mut bridge, &mut sources);
+        assert_eq!(bridge.contains("EXACT_BACKGROUND_LAYERS"), layered);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|p| p.ends_with("gradient/BackgroundLayers.swift")),
+            layered,
+            "{image}"
+        );
+    }
+}
+
 fn catalogues() -> impl Iterator<Item = [bool; 6]> {
     (0..64).map(|flags| [1, 2, 4, 8, 16, 32].map(|bit| flags & bit != 0))
 }
@@ -342,10 +395,19 @@ fn requires_a_per_app_reader(source: &str, prop: &str, reason: &str) {
 #[test]
 fn only_atom_faces_link_the_pill_and_the_image_loader() {
     let source = include_str!("../../tests/fields/atoms.contract");
-    let plain = source
-        .replace(" atomFaces=faces", "")
-        .replace(" atomFaces=[]", "");
-    for (text, atoms) in [(plain.as_str(), false), (source, true)] {
+    let without = |source: &str| {
+        let source = source.replace(" atomFaces=faces", "");
+        source.replace(" atomFaces=[]", "")
+    };
+    let fields = include_str!("../../tests/fields/field-atoms.contract");
+    let (plain, plain_fields) = (
+        without(source),
+        without(fields).replace(" atoms=\"who at\"", ""),
+    );
+    for (text, fields, atoms) in [
+        (plain.as_str(), plain_fields.as_str(), false),
+        (source, fields, true),
+    ] {
         let plan = contract::compile(text).unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
@@ -360,10 +422,19 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
             false,
             &mut sources,
         );
-        for file in ["AtomText.swift", "AtomCopy.swift"] {
+        for file in ["AtomPill.swift", "AtomText.swift", "AtomCopy.swift"] {
             assert_eq!(sources.iter().any(|s| s.ends_with(file)), atoms, "{file}");
         }
         assert_eq!(own.image_readers(&plan, false, None).0, atoms);
+        for resident in [false, true] {
+            let mut hooks = SwiftHooks {
+                resident,
+                ..SwiftHooks::default()
+            };
+            let fields = contract::compile(fields).unwrap();
+            hooks.select_plan_readers(&fields, &own, false);
+            assert_eq!(hooks.field_atoms, atoms, "resident: {resident}");
+        }
         own.config.catalogue = "rust-native".into();
         own.config.target = "aarch64-apple-ios".into();
         own.config.piece = "session".into();

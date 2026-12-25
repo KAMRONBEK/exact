@@ -2,6 +2,8 @@ package exact.android
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.FontVariationAxis
+import android.graphics.text.PositionedGlyphs.NO_OVERRIDE
 import android.graphics.text.TextRunShaper
 import android.icu.text.BreakIterator
 import android.os.Build
@@ -28,7 +30,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = sizePx
         val isBold = weight >= 600 || faceKey.contains(":bold")
-        val isItalic = faceKey.contains(":italic")
+        val isItalic = isItalic(faceKey)
         val customTypeface = when {
             faceKey.startsWith("stack:") -> fontRegistry?.resolveStackKeyTypeface(faceKey, weight, isItalic)
             faceKey.startsWith("family:") -> {
@@ -63,6 +65,36 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         return paint
     }
 
+    // Wrapped text is shaped again with its resolved key. That key names the slant in its
+    // axes, and it already has the suffix that glyphKey adds.
+    internal fun isItalic(faceKey: String) = faceKey.contains(":italic") || faceKey.contains("'ital' 1")
+
+    internal fun glyphKey(faceKey: String, path: String?, ttcIndex: Int, axes: String): String {
+        val face = path ?: faceKey.substringBefore('#')
+        return when {
+            axes.isNotEmpty() -> "$face#$ttcIndex?$axes"
+            path != null || ttcIndex != 0 -> "$face#$ttcIndex"
+            else -> faceKey
+        }
+    }
+
+    internal fun glyphAxes(axes: Array<FontVariationAxis>?, weight: Float, italic: Float): String {
+        if (axes.isNullOrEmpty() && weight == NO_OVERRIDE && italic == NO_OVERRIDE) return ""
+        return buildString {
+            fun axis(tag: String, value: Float) {
+                if (isNotEmpty()) append(',')
+                append('\'').append(tag).append("' ").append(value)
+            }
+            for (base in axes.orEmpty()) {
+                if (base.tag == "wght" && weight != NO_OVERRIDE) continue
+                if (base.tag == "ital" && italic != NO_OVERRIDE) continue
+                axis(base.tag, base.styleValue)
+            }
+            if (weight != NO_OVERRIDE) axis("wght", weight)
+            if (italic != NO_OVERRIDE) axis("ital", italic)
+        }
+    }
+
     /**
      * Shapes `context[targetStart .. targetStart + targetLen]` in context and
      * packs the result into the little-endian wire format read by
@@ -90,6 +122,9 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                 id
             }
         }
+        fun measure(advances: FloatArray) = paint.getTextRunAdvances(
+            context.toCharArray(), safeStart, safeLen, 0, context.length, isRtl, advances, 0,
+        )
 
         if (Build.VERSION.SDK_INT >= 31 && safeLen > 0) {
             val shaped = TextRunShaper.shapeTextRun(
@@ -109,22 +144,23 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             val gAdv = FloatArray(count)
             val gXOff = FloatArray(count)
             val gYOff = FloatArray(count)
-            val gUtf16 = IntArray(count)
             val totalAdvance = shaped.advance
             var pen = 0f
+            var lastWeight = NO_OVERRIDE
+            var lastItalic = NO_OVERRIDE
             for (i in 0 until count) {
                 val font = shaped.getFont(i)
-                val axesStr = font.axes?.takeIf { it.isNotEmpty() }?.joinToString(",") { axis ->
-                    "'${axis.tag}' ${axis.styleValue}"
-                } ?: ""
-                val key = font.file?.absolutePath?.let { path ->
-                    if (axesStr.isNotEmpty()) "$path#${font.ttcIndex}?$axesStr" else "$path#${font.ttcIndex}"
-                } ?: run {
-                    if (axesStr.isNotEmpty()) "$faceKey#${font.ttcIndex}?$axesStr"
-                    else if (font.ttcIndex != 0) "$faceKey#${font.ttcIndex}"
-                    else faceKey
+                // Android 15 can share a base Font across glyphs with different drawing axes.
+                val wght = if (Build.VERSION.SDK_INT >= 35) shaped.getWeightOverride(i) else NO_OVERRIDE
+                val ital = if (Build.VERSION.SDK_INT >= 35) shaped.getItalicOverride(i) else NO_OVERRIDE
+                if (i > 0 && font === shaped.getFont(i - 1) && wght == lastWeight && ital == lastItalic) {
+                    gFaces[i] = gFaces[i - 1]
+                } else {
+                    val axes = glyphAxes(font.axes, wght, ital)
+                    gFaces[i] = internFace(glyphKey(faceKey, font.file?.absolutePath, font.ttcIndex, axes))
+                    lastWeight = wght
+                    lastItalic = ital
                 }
-                gFaces[i] = internFace(key)
                 gIds[i] = shaped.getGlyphId(i)
                 val gx = shaped.getGlyphX(i)
                 val gy = shaped.getGlyphY(i)
@@ -141,11 +177,19 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                 gAdv[i] = adv
                 gXOff[i] = gx - pen
                 gYOff[i] = -gy
-                // Approximate UTF-16 cluster linearly when PositionedGlyphs does not
-                // expose per-glyph source indices on older API 31 builds.
-                val frac = if (count > 0) (i * safeLen) / count else 0
-                gUtf16[i] = safeStart + if (isRtl) (safeLen - 1 - frac).coerceAtLeast(0) else frac
                 pen += adv
+            }
+            // Font fallback shapes left to right. Interpolating across a surrogate
+            // pair can put the next face on the same character and erase the first.
+            val gUtf16 = if (!isRtl && faces.size > 1) {
+                val units = FloatArray(safeLen)
+                measure(units)
+                mixedFontClusters(safeStart, FloatArray(count) { shaped.getGlyphX(it) }, units)
+            } else {
+                IntArray(count) { i ->
+                    val frac = i * safeLen / count
+                    safeStart + if (isRtl) safeLen - 1 - frac else frac
+                }
             }
             return packRun(totalAdvance, faces, gIds, gFaces, gAdv, gXOff, gYOff, gUtf16)
         }
@@ -153,20 +197,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         // Pre-API-31 fallback: per-code-unit advances from `Paint.getTextRunAdvances`.
         val fIdx = internFace(faceKey)
         val advances = FloatArray(safeLen)
-        val total = if (safeLen > 0) {
-            paint.getTextRunAdvances(
-                context.toCharArray(),
-                safeStart,
-                safeLen,
-                0,
-                context.length,
-                isRtl,
-                advances,
-                0,
-            )
-        } else {
-            0f
-        }
+        val total = if (safeLen > 0) measure(advances) else 0f
         val gIds = IntArray(safeLen)
         val gFaces = IntArray(safeLen) { fIdx }
         val gXOff = FloatArray(safeLen)
@@ -178,6 +209,27 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             gUtf16[i] = u
         }
         return packRun(total, faces, gIds, gFaces, advances, gXOff, gYOff, gUtf16)
+    }
+
+    // PositionedGlyphs has no source indices. Paint assigns the cluster's width to
+    // its first UTF-16 unit, so the sums of those widths are where the clusters begin.
+    // A glyph belongs to the cluster that begins nearest to it. Do not go by advances:
+    // a mark can come before its letter and to its right, as in pointed Hebrew, and
+    // the glyph before the mark then seems to reach into that letter.
+    internal fun mixedFontClusters(start: Int, x: FloatArray, units: FloatArray): IntArray {
+        val edges = FloatArray(units.size)
+        for (i in 1..units.lastIndex) edges[i] = edges[i - 1] + units[i - 1]
+        var unit = 0
+        return IntArray(x.size) { i ->
+            while (unit > 0 && x[i] - edges[unit - 1] < edges[unit] - x[i]) unit--
+            // Units without a width share an edge with the next cluster. Take the last.
+            while (unit < edges.lastIndex &&
+                (edges[unit + 1] == edges[unit] || edges[unit + 1] - x[i] <= x[i] - edges[unit])
+            ) {
+                unit++
+            }
+            start + unit
+        }
     }
 
     private fun packRun(

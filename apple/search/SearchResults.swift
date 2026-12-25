@@ -143,7 +143,7 @@ private final class ResultPane: ContentPane {
       view.frame = frame
       didMove(toParent: owner)
     } else if moved {
-      view.frame = frame
+      joinLayout(host) { view.frame = frame }
     }
     let covered = projected ? secondary?.view : host.views[route]
     if obscured !== covered || !show {
@@ -345,3 +345,5 @@ func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CG
   else { return frame }
   return state.frames(host).first ?? frame
 }
+
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }

@@ -35,3 +35,12 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.simdutf8]
 opt-level = 3
+
+# An iOS or Mac release and an Android release compile the standard library too. The lines name
+# the place in a crash report from inside it. The shipped file holds none of them.
+[profile.release.package.core]
+debug = "line-tables-only"
+[profile.release.package.alloc]
+debug = "line-tables-only"
+[profile.release.package.std]
+debug = "line-tables-only"

@@ -4,7 +4,10 @@ use super::{markdown, owned_text};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, fmt::Write};
 use exact_core::layout_seam::{AtomSource, MarkdownRuns};
-use exact_core::{scene_delta::Properties, style_ir::apply_text_transform};
+use exact_core::{
+    scene_delta::{Properties, TextNode},
+    style_ir::apply_text_transform,
+};
 use exact_core_plan::{AtomLength, AtomLink, AtomPaint, ColumnLink};
 use exact_markdown::{pieces_with, AtomPiece, Atoms, Piece};
 use exact_plan::{value::quote_json, Plan};
@@ -124,6 +127,103 @@ impl Reader {
         };
         (pieces, pills)
     }
+
+    /// What a Markdown field draws its atoms with as its text changes, in JSON: the kinds, the
+    /// faces, and a paint row for each kind and then for each face, in the styler's order. A pill
+    /// takes the font size of the words around it, so a row holds its room in text of size 0 and,
+    /// last, of size 1. A length in between and beyond lies on the line through both.
+    pub(crate) fn publish_field(
+        &self,
+        plan: &Plan,
+        row: &TextNode,
+        node: u32,
+        sides: &mut exact_scene::Sides,
+    ) {
+        if let Some(wire) = self.field(plan, &row.properties) {
+            crate::publication::insert(sides, exact_scene::MarkdownRuns::new(node), wire);
+        }
+    }
+
+    fn field(&self, plan: &Plan, props: &Properties) -> Option<String> {
+        let table = |prop| owned_text(props, prop).filter(|text| !text.is_empty());
+        let (kinds, faces) = (table(PropId::Atoms)?, table(PropId::AtomFaces)?);
+        let styles = table(PropId::AtomStyles).unwrap_or_default();
+        let atoms = Atoms::parse(&kinds, &faces);
+        if atoms.kinds.is_empty() {
+            return None;
+        }
+        let plain = atoms.kinds.iter().map(|kind| AtomPiece {
+            kind: kind.name.clone(),
+            ..AtomPiece::default()
+        });
+        // A token stands between spaces, and at the start of a line it could open a block. In a
+        // plain field it can hold what Markdown reads as code or a link.
+        let faced = atoms.faces.keys().map(|source| {
+            let mut pieces = pieces_with(&alloc::format!("a {source} "), &atoms).into_iter();
+            pieces
+                .find_map(|piece| piece.atom)
+                .map_or_else(|| atoms.token(source), |atom| *atom)
+        });
+        let mut out = String::from("[");
+        quote_json(&kinds, &mut out);
+        out.push(',');
+        quote_json(&faces, &mut out);
+        out.push_str(",[");
+        for (at, atom) in plain.chain(faced).enumerate() {
+            out.push_str(if at == 0 { "[0,0," } else { ",[0,0," });
+            self.paint(plan, [&kinds, &styles], &atom, 0., &mut out);
+            out.push(',');
+            quote_json(&self.room(&kinds, &atom, 1.), &mut out);
+            out.push(']');
+        }
+        out.push_str("]]");
+        Some(out)
+    }
+
+    /// What an atom's row holds after its range: its room, its icon, its source and its paint.
+    fn paint(
+        &self,
+        plan: &Plan,
+        [kinds, styles]: [&str; 2],
+        atom: &AtomPiece,
+        size: f32,
+        out: &mut String,
+    ) {
+        let kind = (self.link.paint)(plan, styles, &atom.kind).unwrap_or_default();
+        let colour = |face: &str, own: Option<[u32; 2]>| {
+            if face.is_empty() {
+                own
+            } else {
+                (self.link.colour)(plan, face).or(own)
+            }
+        };
+        let paint = AtomPaint {
+            ink: colour(&atom.color, kind.ink),
+            fill: colour(&atom.background_color, kind.fill),
+            ..kind
+        };
+        let (icon, source) = icon(plan, &atom.icon);
+        quote_json(&self.room(kinds, atom, size), out);
+        write!(out, ",{icon},").unwrap();
+        quote_json(&source, out);
+        out.push(',');
+        quote_json(&atom.source, out);
+        let border = (self.link.room)(kinds, &atom.kind).map_or(0., |r| r.border);
+        write!(out, ",{border},{}", paint.radius.unwrap_or(-1.)).unwrap();
+        for pair in [paint.ink, paint.fill, paint.border] {
+            match pair {
+                Some([light, dark]) => write!(out, ",[{light},{dark}]"),
+                None => write!(out, ",null"),
+            }
+            .unwrap();
+        }
+        let direction = match atom.direction.as_str() {
+            "ltr" => 1,
+            "rtl" => 2,
+            _ => 0,
+        };
+        write!(out, ",{},{direction}", u32::from(paint.underline)).unwrap();
+    }
 }
 
 /// Take each piece's atom. A pill without a label still needs a place in the text.
@@ -158,43 +258,14 @@ impl Pills<'_> {
         let Some(Some(atom)) = self.atoms.next() else {
             return;
         };
-        let kind = (self.reader.link.paint)(&self.styles, &atom.kind).unwrap_or_default();
-        let colour = |face: &str, own: Option<[u32; 2]>| {
-            if face.is_empty() {
-                own
-            } else {
-                (self.reader.link.colour)(face).or(own)
-            }
-        };
-        let paint = AtomPaint {
-            ink: colour(&atom.color, kind.ink),
-            fill: colour(&atom.background_color, kind.fill),
-            ..kind
-        };
-        let (icon, source) = icon(self.plan, &atom.icon);
         let out = &mut self.rows;
         out.push_str(if out.is_empty() { "[[" } else { ",[" });
         write!(out, "{start},{length},").unwrap();
-        quote_json(&self.reader.room(&self.kinds, &atom, size), out);
-        write!(out, ",{icon},").unwrap();
-        quote_json(&source, out);
+        self.reader
+            .paint(self.plan, [&self.kinds, &self.styles], &atom, size, out);
         out.push(',');
-        quote_json(&atom.source, out);
-        let border = (self.reader.link.room)(&self.kinds, &atom.kind).map_or(0., |r| r.border);
-        write!(out, ",{border},{}", paint.radius.unwrap_or(-1.)).unwrap();
-        for pair in [paint.ink, paint.fill, paint.border] {
-            match pair {
-                Some([light, dark]) => write!(out, ",[{light},{dark}]"),
-                None => write!(out, ",null"),
-            }
-            .unwrap();
-        }
-        let direction = match atom.direction.as_str() {
-            "ltr" => 1,
-            "rtl" => 2,
-            _ => 0,
-        };
-        write!(out, ",{},{direction}]", u32::from(paint.underline)).unwrap();
+        quote_json(&atom.aria_label, out);
+        out.push(']');
     }
 
     /// The text's encoded runs, with the rows in JSON after them.

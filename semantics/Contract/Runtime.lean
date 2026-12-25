@@ -267,7 +267,7 @@ structure Settled where
   derives : List (String × Value) := []
   resources : List (String × Value) := []
   /-- The arguments each resource's value answers. An idle resource has
-  none: its value answers nothing now. -/
+  none: its value answers nothing. -/
   args : List (String × List Value) := []
   /-- The resources whose `when` was false (LLP 1161.002 D2). -/
   idle : List String := []
@@ -291,10 +291,18 @@ def zeroOf (shapes : List Shape) : Nat → Ty → Value
     | .some sh => .record s (sh.fields.map fun f => zeroOf shapes n f.ty)
     | .none => .record s []
 
-/-- What an idle resource holds (LLP 1161.002 D2, D5): its previous
-value, else its type's zero. -/
+/-- Sources that the runner or the account host answers itself, as `exact_plan::sources` lists them. -/
+def hostSources : List String :=
+  ["exactDelivery", "exactViewport", "exactGeometry", "exactNativeChain", "exactPage",
+   "exactSurface", "exactCanvasPerformance", "exactTime", "exactTransport", "exactMIDI",
+   "exactActivities", "startActivity", "updateActivity", "endActivity", "exactAccount",
+   "exactSignIn", "exactSignOut"]
+
+/-- What an idle resource holds (LLP 1161.002 D2, D5): its type's zero. A
+host's own reading, such as the time, keeps its previous value. -/
 def idleValue (p : Program) (prev : Settled) (r : ResourceDecl) : Value :=
-  (lookup r.name prev.resources).getD (zeroOf p.shapes (p.shapes.length + 1) r.ty)
+  let kept := if hostSources.contains r.source then lookup r.name prev.resources else .none
+  kept.getD (zeroOf p.shapes (p.shapes.length + 1) r.ty)
 
 /-- Whether a resource's `when` holds (LLP 1161.002 D1): with none it
 always does; a value other than `true` closes it, as the runner reads it. -/
@@ -404,8 +412,8 @@ answered keeps that value and asks nothing, unless the commit refreshes it
 
 A resource whose `when` is false is idle (LLP 1161.002 D2): its arguments
 are not read and nothing is asked, even when the commit refreshes it; it
-keeps its previous value, or its type's zero, with no arguments, so the
-settlement that opens the gate asks again (D3). -/
+holds `idleValue`, with no arguments, so the settlement that opens the gate
+asks again (D3). -/
 def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F64)
     (prev : Settled := {}) (force : List String := []) : Result Settled :=
   let rec pass : Nat → Settled → Result Settled

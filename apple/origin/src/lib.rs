@@ -380,6 +380,10 @@ fn open_styled(
     let mut collecting =
         Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)?;
     collecting.set_row_pairs(row_pairs);
+    #[cfg(exact_root_settings)]
+    if let Some(store) = exact_apple_session::root_settings() {
+        collecting.set_root_settings(store);
+    }
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     collecting.set_display_scale(exact_apple_session::display::scale());
     Ok(OriginEngine(collecting))

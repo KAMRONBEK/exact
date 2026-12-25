@@ -1175,6 +1175,15 @@ pub(crate) fn device_cargo(
     snapshots: &Path,
     args: &mut Vec<String>,
 ) -> Result<Command> {
+    if builds_std(args) {
+        let sysroot = run_recipe_command(
+            workspace,
+            tool_command("rustc"),
+            "rustc",
+            &strings(&["--print", "sysroot"]),
+        )?;
+        std_sources(Path::new(&sysroot))?;
+    }
     let bytes = DeviceWrapper::read(workspace)?;
     let wrapper = DeviceWrapper::publish(workspace, &workspace.join(snapshots), &bytes)?;
     archive_command(args, &wrapper, &wrapper.digest)
@@ -1303,6 +1312,10 @@ impl DeviceWrapper {
         cargo
             .env("RUSTC_WRAPPER", &self.path)
             .env("RUSTC_WORKSPACE_WRAPPER", "");
+        if builds_std(args) {
+            // The pinned stable Cargo takes `-Z` options only with this.
+            cargo.env("RUSTC_BOOTSTRAP", "1");
+        }
         Ok(())
     }
 }

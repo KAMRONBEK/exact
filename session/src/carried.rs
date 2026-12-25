@@ -723,9 +723,10 @@ fn script_worker(
         }
         let local = _faults.filter(|_| !names.is_empty()).cloned().map(|table| {
             Box::new(move |request: LocalRequest| {
-                let name = names
-                    .get(&(request.package, request.operation))
-                    .ok_or("undeclared local operation")?;
+                let key = (request.package, request.operation);
+                let name = names.get(&key).ok_or_else(|| {
+                    CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
+                })?;
                 table.lock().local_reply(name)
             }) as _
         });

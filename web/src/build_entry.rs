@@ -234,15 +234,15 @@ fn publish(
                     }
                     outcome.findings = prepared.warnings;
                     if !prepared.control_needs.is_empty() {
-                        outcome.text += &control::admission::notes(
+                        outcome.text += &control::large_presses::notes(
                             prepared.control_needs.iter().filter_map(|(file, needs)| {
-                                Some((
-                                    file.as_str(),
-                                    needs.early_input.as_ref()?,
-                                    needs.early_input_source.as_ref(),
-                                ))
+                                Some((file.as_str(), needs.early_presses.as_ref()?))
                             }),
                         );
+                        outcome.text +=
+                            &control::admission::notes(prepared.control_needs.iter().filter_map(
+                                |(file, needs)| Some((file.as_str(), needs.early_input.as_ref()?)),
+                            ));
                         outcome.result["control_needs"] = json!(prepared.control_needs);
                     }
                     if !prepared.layout_warnings.is_empty() {

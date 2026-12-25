@@ -106,6 +106,12 @@ fn seeded_another_protocol_is_refused_before_the_plan() {
     assert!(error.contains("another version"), "{error}");
 }
 
+#[test]
+fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
+    let page = view("scroll document height=90:\n        text \"Long\"");
+    assert_eq!(refused(&page), "");
+}
+
 /// Each construct used to be accepted without being performed.
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {

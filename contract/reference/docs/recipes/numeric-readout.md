@@ -14,10 +14,11 @@ Keep the number on one line with `white-space="nowrap"`. If it is too wide,
 `overflow="hidden"` and `text-overflow="ellipsis"` truncate it at the preferred
 font size.
 
-On the web, `text-fit="shrink 90%"` can draw a number that is too wide at a
-smaller size, down to 90% of its own. Chrome 159 truncates before it shrinks,
-so there it has no visible effect together with `text-overflow="ellipsis"`.
-The other targets refuse `text-fit`.
+On the web, iOS, Android and macOS, `text-fit="shrink 90%"` draws a number that
+is too wide at a smaller size, down to 90% of its own. The native targets
+truncate it only if it is still too wide at that limit. Chrome 159 truncates
+before it shrinks, so there `text-fit` has no visible effect together with
+`text-overflow="ellipsis"`. Linux and Windows refuse `text-fit`.
 
 ```contract
 component Water:

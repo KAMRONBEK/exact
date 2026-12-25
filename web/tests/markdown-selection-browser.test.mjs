@@ -338,7 +338,7 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     writeFileSync(file,code);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
     expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
-    for(const host of ['ios','android','macos','linux','windows']){
+    for(const host of ['android','linux','windows']){
       const check=Bun.spawnSync([cli,'check',host,'--json'],{cwd:app});
       expect(check.exitCode).toBe(1);
       expect(check.stdout.toString()).toContain('Remove `-exact-block-handles`');

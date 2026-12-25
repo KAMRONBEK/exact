@@ -12,6 +12,7 @@ internal object Wave3AccessibilityTest {
         testModalSheetEscapeAndInertOcclusionParity()
         testLiveRegionRolesAndSemantics()
         testLiveRegionTrackerLifecycleAndCadence()
+        testFinishedSentencesAndTheLastText()
         testInactiveLiveRegionPruneAndGestureOpacity()
         testHiddenAncestryAndScopedLiveSnapshots()
         testTopologyInvalidationAndP1Scaling()
@@ -430,6 +431,34 @@ internal object Wave3AccessibilityTest {
         requireHybridTrue(!CanvasAccessibility.isExposableNode(unlabelledMutedBox)) { "unlabelled aria-live=off box is not exposable" }
         requireHybridTrue(CanvasAccessibility.isExposableNode(logNode)) { "ROLE_LOG box is exposable" }
         requireHybridTrue(!CanvasAccessibility.isExposableNode(invalidField)) { "editable EditText stays excluded from virtual canvas tree" }
+    }
+
+    private fun testFinishedSentencesAndTheLastText() {
+        val (scene, status) = buildLiveTrackerScene()
+        val tracker = LiveRegionTracker(baselineInitialized = true)
+        val heard = ArrayList<String>()
+        var now = 1_000L
+        fun update(text: String) {
+            status.text = text
+            now += 10
+            tracker.reconcile(scene, listOf(101), setOf(101), now) { _, said -> heard.add(said) }
+        }
+        val sentences = listOf("Saved.", "読みました。", "هل تم الحفظ؟", "محفوظ ہو گیا۔", "सहेजा गया।")
+        update("Saving")
+        for (sentence in sentences) {
+            update(sentence.dropLast(1))
+            update(sentence)
+        }
+        requireHybridEquals(listOf("Saving") + sentences, heard, "each finished sentence must be heard at once")
+
+        update("保存中、")
+        update("保存済み")
+        requireHybridEquals(sentences.last(), heard.last(), "an unfinished text must wait")
+        tracker.flush(scene, listOf(101), setOf(101), now + LiveRegionTracker.LIVE_CADENCE_MS) { _, said ->
+            heard.add(said)
+        }
+        requireHybridEquals("保存済み", heard.last(), "the last text must be heard when the interval ends")
+        requireHybridEquals(sentences.size + 2, heard.size, "only the last waiting text must be heard")
     }
 
     private fun testLiveRegionTrackerLifecycleAndCadence() {

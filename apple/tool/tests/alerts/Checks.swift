@@ -10,6 +10,9 @@ final class AlertChecks {
   private var baseRootTop: CGFloat?
   private var presenterDeadline: CFTimeInterval = 0
   private var awaitingAction = false
+  private var opened: UIAlertController?
+  private var covers = 0, bareFrames = 0
+  private var held: UpdateDuringPress?
   var stage = 0, comparisons = 0, failures: [String] = [], ticks = 0
   init(_ host: SessionView) {
     self.host = host
@@ -19,6 +22,11 @@ final class AlertChecks {
           HeldPressCheck(host, mode: mode).start()
         }
       #endif
+    } else if CommandLine.arguments.contains("--held-update") {
+      DispatchQueue.main.async {
+        guard let window = host.window else { return self.check(false, "missing window") }
+        self.held = UpdateDuringPress(window) { self.update("Rename action") }
+      }
     } else {
       DispatchQueue.main.async { self.next() }
     }
@@ -261,6 +269,99 @@ final class AlertChecks {
     stage += 1
     DispatchQueue.main.async { self.next() }
   }
+  private func watchFrames(_ host: SessionView) {
+    // UIKit commits a frame as the main thread goes to sleep.
+    let frames = CFRunLoopObserverCreateWithHandler(nil, 32, true, .max) {
+      [weak self, weak host] _, _ in
+      guard let self, let window = host?.window else { return }
+      let covered = window.subviews.contains {
+        $0.layer.zPosition == CGFloat(Float.greatestFiniteMagnitude)
+      }
+      if covered { self.covers += 1 }
+      let open = host?.dialogues.owner() as? UIAlertController
+      if self.opened != nil, open?.viewIfLoaded?.window == nil, !covered { self.bareFrames += 1 }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), frames, .commonModes)
+  }
+  private func checkLiveUpdate(_ host: SessionView) {
+    let alert = host.dialogues.owner() as? UIAlertController
+    let titles = alert?.actions.map { $0.title ?? "" } ?? []
+    let field = alert?.textFields?.first
+    func anchored() -> Bool {
+      let item = alert?.popoverPresentationController?.sourceItem as? UIView
+      return item != nil && item === id("Options").flatMap { host.views[$0] }
+    }
+    func shownAgain(_ expected: [String]) {
+      check(alert !== opened && titles == expected, "expected new actions, got \(titles)")
+      check(covers > 0 && bareFrames == 0, "\(bareFrames) frames without the alert")
+      covers = 0
+      opened = alert
+    }
+    switch stage {
+    case 0:
+      watchFrames(host)
+      press("Choose")
+    case 1:
+      check(titles == ["Cancel", "Keep"], "opened with \(titles)")
+      opened = alert
+      update("Rename action")
+    case 2:
+      shownAgain(["Cancel", "Keep both"])
+      opened = nil
+      action("Keep both")
+    case 3:
+      state("keep|1")
+      press("Choose")
+    case 4:
+      opened = alert
+      update("Add action")
+    case 5:
+      check(alert === opened && titles == ["Cancel", "Keep both", "Share"], "added to \(titles)")
+      opened = nil
+      action("Share")
+    case 6:
+      state("share|2")
+      press("Options")
+    case 7:
+      check(anchored(), "the sheet starts at its button")
+      opened = alert
+      update("Restore action")
+    case 8:
+      shownAgain(["Keep here", "Mail", "Link", "Close options"])
+      check(anchored(), "the sheet lost its button")
+      update("Move action")
+    case 9:
+      shownAgain(["Keep here", "Link", "Mail", "Close options"])
+      update("Remove action")
+    case 10:
+      shownAgain(["Keep here", "Link", "Close options"])
+      check(anchored(), "the sheet lost its button after three updates")
+      opened = nil
+      action("Keep here")
+    case 11:
+      state("keep|3")
+      press("Name")
+    case 12:
+      field?.insertText("!")
+      opened = alert
+      update("Add prompt action")
+    case 13:
+      let expected = ["Close name", "Keep name", "Share name"]
+      check(alert === opened && titles == expected, "added to \(titles)")
+      update("Rename action")
+    case 14:
+      check(
+        host.failure?.text?.contains("an open alert with a text field cannot rename") == true,
+        "refusal: \(host.failure?.text ?? "none")")
+      check(alert === opened && field?.isFirstResponder == true, "the prompt kept its field")
+      check(field?.text?.contains("!") == true, "draft \(field?.text ?? "missing")")
+      return finish()
+    default:
+      return finish()
+    }
+    stage += 1
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.next() }
+  }
   func next() {
     guard let host = host else { return }
     #if FIELD
@@ -313,6 +414,7 @@ final class AlertChecks {
       return
     }
     if CommandLine.arguments.contains("--rename") { return checkRename(host) }
+    if CommandLine.arguments.contains("--live-update") { return checkLiveUpdate(host) }
     if CommandLine.arguments.contains("--nested-sheet") {
       checkPresenter(host)
       return
@@ -467,10 +569,12 @@ final class AlertChecks {
             && remove?.isEnabled == false,
           "live disabled toggle updates UIAlertAction.isEnabled in place without refusing")
       } else {
-        let refusal = host.failure?.text
+        let titles = alert()?.actions.map { $0.title ?? "" } ?? []
         check(
-          refusal?.contains("open alert action list changed") == true,
-          "live action update refused by name, got \(refusal ?? "no refusal")")
+          host.failure == nil && alert()?.presentingViewController != nil
+            && titles == ["Cancel", "Another action", "Remove"],
+          "live action update shows \(titles)")
+        state("remove|5")
       }
       finish()
       return
@@ -487,6 +591,24 @@ final class AlertChecks {
     try! JSONSerialization.data(withJSONObject: ["comparisons": comparisons, "failures": failures])
       .write(to: path, options: .atomic)
   }
+}
+
+private final class UpdateDuringPress: NSObject, UIGestureRecognizerDelegate {
+  let update: () -> Void
+  init(_ window: UIWindow, _ update: @escaping () -> Void) {
+    self.update = update
+    super.init()
+    let press = UILongPressGestureRecognizer(target: self, action: #selector(held))
+    press.cancelsTouchesInView = false
+    press.delegate = self
+    window.addGestureRecognizer(press)
+  }
+  @objc private func held(_ press: UILongPressGestureRecognizer) {
+    if press.state == .began { update() }
+  }
+  func gestureRecognizer(
+    _: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer
+  ) -> Bool { true }
 }
 
 #if DIALOG_COMMANDS

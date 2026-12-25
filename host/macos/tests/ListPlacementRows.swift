@@ -1,85 +1,109 @@
 import AppKit
 
-extension SessionView {
-  /// Publish a placement request for `node`, as core's scene table carries it. Without an
-  /// epoch it follows every gesture the host began.
-  func publish(_ node: UInt32, kind: UInt32, total: Double = 0, epoch: UInt32 = .max) {
-    guard let snapshot else { return }
-    sequence += 1
-    let row = ExactSceneScrollPlacement(
-      node: node, sequence: sequence, input_epoch: epoch, kind: kind, run: kind == 1 ? run : 0,
-      total: Float(total))
-    snapshot.placements[node] = (snapshot.generation, row)
+// Two 40-point rows arrive during a drag. The rows on screen stay where they are, and
+// the clip that AppKit is moving keeps its own origin until rest.
+MainActor.assumeIsolated {
+  for atEdit: CGFloat in [0, 100, 200, 201] {
+    let host = SessionView()
+    let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+    let clip = list.contentView
+    list.host = host
+    host.views[8] = list
+    host.rowCount = 200
+    list.updateExtent(CGSize(width: 320, height: 8000))
+    clip.scroll(to: CGPoint(x: 0, y: 100))
+    host.flushMacScrollReports()
+    NotificationCenter.default.post(
+      name: NSScrollView.willStartLiveScrollNotification, object: list)
+    clip.scroll(to: CGPoint(x: 0, y: atEdit))
+    host.flushMacScrollReports()
+    host.placed.removeAll()
+    host.reportModes.removeAll()
+    host.anchorShift = 80
+    host.rowCount += 2
+    list.updateExtent(CGSize(width: 320, height: 8080))
+    precondition(clip.bounds.minY == atEdit, "an edit moved a clip in a gesture")
+    precondition(list.mainAxis().offset == atEdit + 80)
+    host.flushMacScrollReports()
+    precondition(
+      host.placed.count == 1 && host.placed[0].sequence == host.sequence
+        && host.placed[0].offset == atEdit + 80 && !host.placed[0].cancelled)
+    // Core hears a step that no report carried before the answer that follows it.
+    let first = atEdit == 100 ? ["placed", "report 8"] : ["report 8", "placed", "report 8"]
+    precondition(
+      host.wire.suffix(first.count).map { $0.hasPrefix("placed") ? "placed" : $0 } == first)
+    precondition(host.reportModes == (atEdit == 100 ? [false] : [true, true]))
+    precondition(host.changes.suffix(2).first == atEdit)
+    host.reportModes.removeAll()
+    // The drag goes on from the clip's origin, past the old start of the content.
+    clip.scroll(to: CGPoint(x: 0, y: atEdit - 30))
+    precondition(list.mainAxis().offset == atEdit + 50)
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+    host.flushMacScrollReports()
+    precondition(list.mainAxis().offset == atEdit + 50, "rest moved the rows on screen")
+    precondition(clip.bounds.minY == atEdit + 50 && list.flippedDoc.frame.minY == 0)
+    precondition(host.changes.last == atEdit + 50 && host.reportModes == [true])
+    precondition(host.placed.filter { $0.sequence != 0 }.count == 1)
   }
 }
 
-// The session records each answer and gesture notice as the host sends it.
-func appListPlaced(
-  _ raw: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
-  _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32,
-  _ applied: Double, _ offset: Double, _ cancelled: Bool
-) -> Bool {
-  let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
-  if host.placedFull { return false }
-  host.wire.append("placed \(sequence)")
-  host.placed.append(
-    MacPlaced(
-      node: target.pointee.node, sequence: sequence, epoch: epoch, run: run, applied: applied,
-      offset: offset, cancelled: cancelled))
-  return true
-}
-struct MacPlaced: Equatable {
-  let node, sequence, epoch, run: UInt32
-  let applied, offset: Double
-  let cancelled: Bool
+// The worker can take the reader's step and refuse the answer behind it. The next
+// attempt sends the answer alone.
+MainActor.assumeIsolated {
+  let host = SessionView()
+  let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+  list.host = host
+  host.views[8] = list
+  host.rowCount = 200
+  list.updateExtent(CGSize(width: 320, height: 8000))
+  NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+  host.flushMacScrollReports()
+  list.contentView.scroll(to: CGPoint(x: 0, y: 100))
+  host.anchorShift = 80
+  host.rowCount += 2
+  list.updateExtent(CGSize(width: 320, height: 8080))
+  host.wire.removeAll()
+  host.placedFull = true
+  flushAppScrollReports(host)
+  precondition(host.wire == ["report 8"])
+  host.placedFull = false
+  flushAppScrollReports(host)
+  precondition(host.wire == ["report 8", "placed \(host.sequence)", "report 8"])
 }
 
-// Two 40-point rows arrive during a drag in a 200-point viewport.
+// An end waits for rest while a drag holds the start of the list. The next edit puts 80
+// points of rows above. The reader keeps the rows on screen if core moved them there,
+// and the start if core kept the start.
 MainActor.assumeIsolated {
-  let cases: [(CGFloat, CGFloat, Double)] = [
-    (100, 0, 80), (100, 1, 81), (0, 0, 0), (200, 0, 80), (201, 0, 0),
-  ]
-  for (atEdit, release, expected) in cases {
+  for (total, rest) in [(Float(80), CGFloat(80)), (0, 0)] {
     let host = SessionView()
     let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
     list.host = host
     host.views[8] = list
     host.rowCount = 200
+    let snapshot = host.snapshot!
+    func edit(_ kind: UInt32, _ total: Float, above: CGFloat) {
+      let row = ExactSceneScrollPlacement(
+        node: 8, sequence: host.sequence + 1, input_epoch: 1, kind: kind, run: 1, total: total)
+      host.sequence += 1
+      list.captureRows(for: row)
+      snapshot.placements[8] = (snapshot.generation, row)
+      if above > 0 { snapshot.childIds[8] = [12, 10] }
+      snapshot.frames[12] = CGRect(x: 0, y: 0, width: 320, height: above)
+      snapshot.frames[10] = CGRect(x: 0, y: above, width: 320, height: 40)
+      list.updateExtent(CGSize(width: 320, height: 8000 + above))
+    }
+    (snapshot.childIds[8], snapshot.childIds[10]) = ([10], [11])
+    snapshot.frames[10] = CGRect(x: 0, y: 0, width: 320, height: 40)
     list.updateExtent(CGSize(width: 320, height: 8000))
-    list.contentView.scrollToPosition(CGPoint(x: 0, y: 100))
-    host.flushMacScrollReports()
     NotificationCenter.default.post(
       name: NSScrollView.willStartLiveScrollNotification, object: list)
-    list.contentView.scrollToPosition(CGPoint(x: 0, y: atEdit))
-    host.anchorShift = 80
-    host.rowCount += 2
-    list.updateExtent(CGSize(width: 320, height: 8080))
-    host.flushMacScrollReports()
-    precondition(list.mainAxis().offset == atEdit)
-    precondition(host.placed.allSatisfy { $0.sequence == 0 })
-    list.contentView.scrollToPosition(CGPoint(x: 0, y: release))
-    if atEdit > 200 {
-      // Core withdraws the request on the report that leaves the edit window.
-      host.onTake = {
-        guard host.changes.last == release else { return }
-        host.onTake = nil
-        host.snapshot?.placements[8] = nil
-        host.snapshot?.header.revision += 1
-      }
-    }
+    edit(0, 80, above: 0)
+    precondition(list.mainAxis().offset == 0, "an end moved a live clip")
+    edit(1, total, above: 80)
+    precondition(list.mainAxis().offset == rest, "the start rested at \(list.mainAxis().offset)")
     NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-    host.flushMacScrollReports()
-    let rest = list.mainAxis().offset
-    precondition(
-      rest == expected,
-      "edit at \(atEdit), release at \(release), rested at \(rest), expected \(expected)")
-    let answers = host.placed.filter { $0.sequence != 0 }
-    if atEdit > 200 {
-      precondition(host.onTake == nil && answers.isEmpty)
-    } else {
-      precondition(answers.count == 1 && answers[0].sequence == host.sequence)
-      precondition(answers[0].offset == expected && !answers[0].cancelled)
-    }
+    precondition(list.mainAxis().offset == rest)
   }
 }
 
@@ -113,12 +137,17 @@ MainActor.assumeIsolated {
       node: 8, sequence: sequence, epoch: epoch, run: run, applied: applied, offset: offset(),
       cancelled: cancelled)
   }
-  // A movement outside a gesture is the reader's: it begins an epoch before its report.
+  // A movement outside a gesture is the reader's. Its epoch begins before its report
+  // and ends after it.
+  func reported() -> Bool {
+    host.wire.removeAll()
+    epoch += 1
+    return answers() == [answer(0), answer(0)]
+      && host.wire == ["placed 0", "report 8", "placed 0"]
+  }
   func moveAway(_ to: CGFloat) {
     move(to)
-    epoch += 1
-    let sent = answers()
-    precondition(sent == [answer(0)], "a movement sent \(sent)")
+    precondition(reported(), "a movement sent \(host.wire)")
   }
 
   // A chat opens at its end once core has measured it, including its first fill.
@@ -133,33 +162,33 @@ MainActor.assumeIsolated {
   // even when the destination is inside the quiet interval.
   for y: CGFloat in [40, 80] {
     list.revealPosition(CGPoint(x: 0, y: y))
-    epoch += 1
-    precondition(answers() == [answer(0)] && host.changes.last == y, "lost reveal at \(y)")
+    precondition(reported() && host.changes.last == y, "lost reveal at \(y)")
   }
   moveAway(40)
   update(14)
   precondition(offset() == 40, "an answered end was applied again")
   precondition(answers().isEmpty)
-  // Several movements before their report send one notice.
+  // Several movements before their report share one epoch.
   move(30)
   move(20)
-  epoch += 1
-  precondition(answers() == [answer(0)], "each movement sent its own notice")
+  precondition(reported(), "each movement sent its own notice")
 
   // An unrelated revision can land between a wheel step and its report.
   host.changes.removeAll()
   move(10)
   host.snapshot?.header.revision += 1
-  epoch += 1
-  precondition(answers() == [answer(0)])
+  precondition(reported())
   precondition(host.changes == [10], "a revision dropped the wheel report")
   moveAway(5)
 
   // At the end, a full worker can take the notice but refuse the report.
   host.full = true
-  moveAway(80)
+  move(80)
+  epoch += 1
+  precondition(answers() == [answer(0)], "a movement ended before its report")
   host.full = false
   flushAppScrollReports(host)
+  precondition(answers() == [answer(0)])
   precondition(host.changes == [10, 5, 80], "the worker lost the wheel step at the end")
   moveAway(20)
 
@@ -208,22 +237,18 @@ MainActor.assumeIsolated {
   precondition(offset() == 150, "the applied total was not subtracted")
   _ = answers()
 
-  // A gesture begins an input epoch and defers a displacement to rest.
+  // A gesture begins an input epoch. A displacement applies during it.
   center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
   epoch += 1
   precondition(answers() == [answer(0)], "the gesture did not report its epoch")
   host.anchorShift = 70
   update(20)
-  precondition(offset() == 150, "a displacement moved a live clip")
-  precondition(answers().isEmpty, "a deferred request was answered during the gesture")
+  precondition(offset() == 170, "a displacement waited for rest")
+  precondition(answers() == [answer(host.sequence, run: 1, applied: 70)])
   move(140)
   center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-  precondition(offset() == 160, "rest lost the deferred displacement")
-  let rest = host.placed
-  host.placed.removeAll()
-  precondition(
-    rest == [answer(0), answer(host.sequence, run: 1, applied: 70)],
-    "rest must end the epoch before answering the deferred request")
+  precondition(offset() == 140, "rest applied the displacement again")
+  precondition(answers() == [answer(0)], "rest must end the epoch")
 
   // An end published before the gesture began is cancelled, not deferred.
   center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
@@ -231,12 +256,12 @@ MainActor.assumeIsolated {
   host.publish(8, kind: 0, epoch: epoch)
   epoch += 1
   update(20)
-  precondition(offset() == 160, "a stale end moved a live clip")
+  precondition(offset() == 140, "a stale end moved a live clip")
   precondition(answers() == [answer(host.sequence, run: 1, applied: 70, cancelled: true)])
   // One published during the gesture waits for rest.
   host.publish(8, kind: 0, epoch: epoch)
   update(20)
-  precondition(offset() == 160, "an end moved a live clip")
+  precondition(offset() == 140, "an end moved a live clip")
   center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
   precondition(offset() == 200, "rest lost the requested end")
   _ = answers()
@@ -262,26 +287,7 @@ MainActor.assumeIsolated {
     if expected != 200 { moveAway(200) }
   }
 
-  // The final position lets core withdraw a displacement before delivery at rest.
   update(40)
-  moveAway(20)
-  center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
-  host.anchorShift = 90
-  update(40)
-  move(300)
-  _ = answers()
-  host.onTake = {
-    guard host.changes.last == 300 else { return }
-    host.onTake = nil
-    host.snapshot?.placements[8] = nil
-    host.snapshot?.header.revision += 1
-    update(40)
-  }
-  center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-  precondition(offset() == 300, "a departed reader received the displacement")
-  precondition(host.onTake == nil && host.placed.allSatisfy { $0.sequence == 0 })
-  host.placed.removeAll()
-
   // A full worker queue keeps a gesture's notices. The list's reports wait behind
   // them, so its rest report cannot reach core before the epoch it belongs to.
   host.placedFull = true
@@ -295,10 +301,10 @@ MainActor.assumeIsolated {
     "a report overtook its epoch notice: \(host.changes)")
   host.placedFull = false
   host.wire.removeAll()
-  // The worker's wake after a drain sends both in the order they happened.
+  // The worker's wake after a drain sends all three in the order they happened.
   flushAppScrollReports(host)
   precondition(
-    host.wire == ["placed 0", "placed 0", "report 8"], "a drain sent \(host.wire)")
+    host.wire == ["placed 0", "report 8", "placed 0"], "a drain sent \(host.wire)")
   precondition(host.changes == [300], "the deferred report carried \(host.changes)")
   host.placed.removeAll()
 
@@ -306,7 +312,7 @@ MainActor.assumeIsolated {
   host.snapshot?.generation += 1
   update(40)
   precondition(offset() == 300, "a replacement inherited the old run")
-  host.anchorShift = 110
+  host.anchorShift = 90
   update(40)
   precondition(offset() == 320, "a new generation lost its first displacement")
   _ = answers()
@@ -320,132 +326,140 @@ MainActor.assumeIsolated {
   precondition(answers().isEmpty, "a recycled view answered for its old node")
 }
 
-// Let the worker finish the reader's last report before applying the
-// displacement in an older snapshot, even when the worker returns no scene.
-@MainActor func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool {
-  host.settleChecks += 1
-  return !host.workerBusy
+private final class PressedScroller: NSScroller {
+  var part = NSScroller.Part.incrementPage
+  override var hitPart: NSScroller.Part { part }
 }
 
+// AppKit moves the list in several ways besides a trackpad gesture. Each is the reader's,
+// rows that arrive in the middle stay out of its way, and the list comes to rest. The
+// cases post what AppKit posts, since its animations need an unlocked screen.
 MainActor.assumeIsolated {
-  enum Outcome: CaseIterable {
-    case returned, finalStep, lateStep, retained, refused, nextDrag, recycled
-    case slowWorker, unreadRetired, unreadRetained, reversal, reversalNearStart
-  }
-  for outcome in Outcome.allCases {
+  enum Movement: CaseIterable { case page, pageAtEnd, trough, knob, wheel, accessibility }
+  for movement in Movement.allCases {
     let host = SessionView()
     let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+    let clip = list.contentView
     list.host = host
     host.views[8] = list
-    host.rowCount = 400
-    let size = CGSize(width: 320, height: 8000)
-    func move(_ offset: CGFloat) { list.contentView.scrollToPosition(CGPoint(x: 0, y: offset)) }
-    func offset() -> Double { list.mainAxis().offset }
-    func retire() {
-      host.snapshot?.placements[8] = nil
-      host.snapshot?.header.revision += 1
-      list.updateExtent(size)
-    }
-    list.updateExtent(size)
-    move(outcome == .reversalNearStart ? 200 : 1800)
+    host.rowCount = 200
+    list.updateExtent(CGSize(width: 320, height: 8000))
+    clip.scroll(to: CGPoint(x: 0, y: 1000))
     host.flushMacScrollReports()
-    list.beginScrollGesture()
-    if outcome == .finalStep || outcome == .reversal { move(1950) }
-    host.flushMacScrollReports()
-    // The request can arrive between the first drag sample and its report.
-    if outcome == .reversalNearStart { move(350) }
-    func deliver() {
-      host.anchorShift = 3040
-      list.updateExtent(size)
-    }
-    if outcome == .unreadRetired || outcome == .unreadRetained {
-      host.onTake = {
-        host.onTake = nil
-        deliver()
-      }
-    } else {
-      deliver()
-    }
-    switch outcome {
-    case .returned:
-      move(2001)
-      host.enqueueMacScroll(list, allowQuiet: false, interactive: true)
-      host.flushMacScrollReports()
-      move(1800)
-    case .reversal:
-      move(1700)
-    case .reversalNearStart:
-      move(100)
-    case .finalStep:
-      // Core started the correction at 1800, before the host received it.
-      move(2050)
-      host.onTake = { if host.changes.last == 2050 { retire() } }
-    default:
-      move(1840)
-    }
-    host.full = outcome == .refused
-    host.workerBusy = outcome != .finalStep
-    let reader = offset()
     host.placed.removeAll()
-    list.finishScrollSettle()
-    host.onTake = nil
-    precondition(offset() == reader, "\(outcome) applied a stale displacement at \(offset())")
-    if outcome == .finalStep {
-      precondition(!list.isLiveScrolling && host.changes.last == reader)
-      continue
+    host.reportModes.removeAll()
+    func post(_ name: Notification.Name) {
+      NotificationCenter.default.post(name: name, object: list)
     }
-    precondition(list.isLiveScrolling)
-    if host.full {
-      host.full = false
-      flushAppScrollReports(host)
+    func step(_ y: CGFloat) {
+      clip.scroll(to: CGPoint(x: 0, y: y))
+      if movement != .accessibility { post(NSScrollView.didLiveScrollNotification) }
     }
-    precondition(host.changes.last == reader && host.reportModes.last == true)
-    switch outcome {
-    case .returned, .unreadRetired: retire()
-    case .lateStep:
-      move(2050)
-      host.onTake = { if host.changes.last == 2050 { retire() } }
-    case .slowWorker:
-      let timeout = Date().addingTimeInterval(2)
-      while host.settleChecks < 3 && Date() < timeout {
-        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.025))
-      }
-      precondition(host.settleChecks >= 3, "settlement stopped while the worker was busy")
-      precondition(list.isLiveScrolling && offset() == reader)
-    case .nextDrag: list.beginScrollGesture()
-    case .recycled:
-      list.resetForRecycle(oldId: 8, newId: 9, host: host)
-      host.views.removeValue(forKey: 8)
-    default: break
+    // AppKit announces each of these, a press beside the knob while the button is down.
+    let window = NSWindow(
+      contentRect: list.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    let scroller = PressedScroller(frame: NSMakeRect(0, 0, 12, 200))
+    if movement == .trough {
+      list.verticalScroller = scroller
+      knobEvent(.leftMouseDown, in: window)
     }
-    host.workerBusy = false
-    let deadline = Date().addingTimeInterval(2)
-    repeat {
-      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-    } while list.isLiveScrolling && outcome != .nextDrag && Date() < deadline
-    host.onTake = nil
-    if outcome == .nextDrag {
-      precondition(list.isLiveScrolling && offset() == reader)
-    } else if outcome == .recycled {
-      precondition(!list.isLiveScrolling && host.placed.allSatisfy { $0.sequence == 0 })
-    } else {
-      let cancelled = outcome == .returned || outcome == .lateStep || outcome == .unreadRetired
-      let expected = outcome == .lateStep ? 2050 : (cancelled ? reader : reader + 3040)
-      precondition(
-        !list.isLiveScrolling && offset() == expected, "\(outcome) rested at \(offset())")
-      host.flushMacScrollReports()
-      let replies = host.placed.filter { $0.sequence != 0 }
-      precondition(replies.count == (cancelled ? 0 : 1))
+    if [.page, .pageAtEnd, .trough, .knob].contains(movement) {
+      post(NSScrollView.willStartLiveScrollNotification)
     }
+    scroller.part = .noPart
+    let turn = MacLineWheel(list)
+    if movement == .wheel {
+      wheelLine(list, -2.5)
+      precondition(clip.bounds.minY == 1100)
+      list.lineWheel = turn
+      _ = turn.retarget(CGPoint(x: 0, y: 90), at: 1, late: 0)
+      turn.advance(to: 1.03)
+    } else if movement != .pageAtEnd {
+      step(1100)
+    }
+    let live = movement != .accessibility
+    precondition(list.isLiveScrolling == live, "\(movement)")
+    let shown = clip.scrollPosition.y
+    host.anchorShift = 80
+    host.rowCount += 2
+    list.updateExtent(CGSize(width: 320, height: 8080))
+    precondition(clip.scrollPosition.y == shown + 80, "\(movement) moved the rows")
+    precondition(clip.bounds.minY == (live ? shown : shown + 80), "\(movement) lost its clip")
+    if movement == .trough { knobEvent(.leftMouseUp, in: window) }
+    if [.page, .trough, .knob].contains(movement) { step(1190) }
+    turn.advance(to: 2)
+    if movement == .knob { post(NSScrollView.didEndLiveScrollNotification) }
+    let deadline = Date().addingTimeInterval(10)
+    while list.isLiveScrolling && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+    }
+    let rest: CGFloat
+    switch movement {
+    case .page, .trough, .knob, .wheel: rest = 1270
+    case .accessibility: rest = 1180
+    case .pageAtEnd: rest = 1080
+    }
+    precondition(!list.isLiveScrolling, "\(movement) did not come to rest")
+    precondition(list.flippedDoc.frame.minY == 0)
+    precondition(clip.bounds.minY == rest, "\(movement) rested at \(clip.bounds.minY)")
+    host.flushMacScrollReports()
+    let moved = movement != .pageAtEnd
+    precondition(host.reportModes.contains(true) == moved, "\(movement) lost its cause")
+    precondition(!moved || host.changes.last == rest)
+    precondition(host.placed.filter { $0.sequence != 0 }.count == 1)
+    let last = host.placed.last { $0.sequence == 0 }
+    precondition(last?.epoch == list.placement?.epoch, "\(movement) left its epoch open")
   }
 }
 
-enum ScenePresentation: UInt32 { case inspector = 1 }
-struct ExactSceneChrome { let scroll: UInt32 }
-struct ExactContentOwnerId { let node, generation: UInt32 }
-struct InspectorEntry {
-  var node: UInt32 = 1, presentation = ScenePresentation.inspector.rawValue, modal_group: UInt32 = 0
-  var visit: UInt64 = 1
+// A label among rows that arrived during a drag waits outside the prepared area. It draws
+// when the reader jumps back to it after rest.
+MainActor.assumeIsolated {
+  let host = SessionView()
+  let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+  list.host = host
+  host.views[8] = list
+  host.rowCount = 200
+  list.updateExtent(CGSize(width: 320, height: 8000))
+  list.contentView.scroll(to: CGPoint(x: 0, y: 1000))
+  host.flushMacScrollReports()
+  NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+  host.anchorShift = 1600
+  host.rowCount += 40
+  list.updateExtent(CGSize(width: 320, height: 9600))
+  let label = NSTextField(labelWithString: "Row 26")
+  label.frame = NSMakeRect(0, 1040, 320, 20)
+  list.flippedDoc.addSubview(label)
+  label.needsDisplay = false
+  precondition(deferMacScrollText(label))
+  NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+  precondition(list.contentView.bounds.minY == 2600 && list.deferredDisplays != nil)
+  list.contentView.scroll(to: CGPoint(x: 0, y: 1000))
+  precondition(list.deferredDisplays == nil, "a label stayed blank after a jump back")
+}
+
+// Rows measured again for a new width are not a movement of the reader.
+MainActor.assumeIsolated {
+  let host = SessionView()
+  let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+  list.host = host
+  host.views[8] = list
+  host.rowCount = 200
+  list.updateExtent(CGSize(width: 320, height: 8000))
+  list.contentView.scroll(to: CGPoint(x: 0, y: 4000))
+  host.flushMacScrollReports()
+  host.placed.removeAll()
+  host.reportModes.removeAll()
+  for (width, height): (CGFloat, CGFloat) in [(280, 8800), (240, 3000)] {
+    let pane = CGSize(width: width, height: 200)
+    list.updateExtent(CGSize(width: width, height: height), paneSize: pane) {
+      list.setFrameSize(pane)
+    }
+    host.flushMacScrollReports()
+  }
+  precondition(list.mainAxis().offset == 2800 && host.changes.last == 2800)
+  precondition(!host.reportModes.contains(true), "Core heard a resize as a movement")
+  precondition(host.placed.isEmpty)
 }
 
 // A taller pane temporarily takes 220 points of the inspector's travel.

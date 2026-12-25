@@ -169,6 +169,8 @@ impl LayoutDriver for TextRoot {
             },
             baseline: m.baseline,
             first_line: m.baseline,
+            #[cfg(exact_text_fit)]
+            shrunk: 0,
             participates: true,
             interior: None,
         };

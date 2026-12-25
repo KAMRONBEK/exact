@@ -249,6 +249,7 @@ final class SessionView: UIView {
   func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {}
   func holdUnpostedFieldCapture(_ id: UInt32, _ field: UITextField, _ composition: FieldComposition) {}
   func clearUnpostedFieldCapture(_ field: UITextField) {}
+  func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}
 }
 
 #if UNPADDED

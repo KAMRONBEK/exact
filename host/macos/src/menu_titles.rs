@@ -31,6 +31,8 @@ pub(crate) fn for_language(lang: &str) -> &'static [(&'static str, &'static str)
         ("Paste", "ペースト"),
         ("Paste and Match Style", "ペーストしてスタイルを合わせる"),
         ("Select All", "すべてを選択"),
+        ("Copy Link", "リンクをコピー"),
+        ("Copy Email Address", "メールアドレスをコピー"),
         ("Table View", "表で表示"),
         ("Focus Editor", "エディタに移動"),
         ("Reset Pane Widths", "パネルの幅をリセット"),

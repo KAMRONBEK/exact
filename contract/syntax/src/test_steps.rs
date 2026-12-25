@@ -84,7 +84,16 @@ macro_rules! concat_words {
 }
 
 failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode" });
-failure_words!(CallFailure { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
+failure_words!(CallFailureKind { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
+
+/// A failed app call, either a protocol failure or an application error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallFailure {
+    /// A failure with no application code.
+    Kind(CallFailureKind),
+    /// The code of a thrown Error.
+    Error(String),
+}
 
 /// `test "name"` with steps: the agent API's own operations (LLP 1012) and
 /// `expect` lines that read their replies — compiled to a script the agent
@@ -125,9 +134,15 @@ impl Step {
         }
     }
 
-    /// Why `host` cannot run a secret step. It never quotes the value.
-    pub fn secret_refusal(&self, host: &str) -> Option<String> {
-        let (word, _) = self.secret_step()?;
+    /// Why a hostless fixture cannot run on `host`. Never quote a stored secret.
+    pub fn host_refusal(&self, host: &str) -> Option<String> {
+        let word = match self {
+            Self::Burst { .. } => return Some(format!(
+                "{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs."
+            )),
+            Self::FailCall { .. } => "fail call",
+            _ => self.secret_step()?.0,
+        };
         Some(format!(
             "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
         ))
@@ -390,6 +405,31 @@ pub enum Step {
     ReleaseSend {
         /// The mutation name in the app.
         slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// `emit "testId" event with JSON`: the native view sends one of its declared events.
+    /// `defer emit … as name` keeps the event for the mount that exists at this step.
+    Emit {
+        /// The view, by `testId`.
+        target: String,
+        /// The event its module declares.
+        event: String,
+        /// The payload as JSON text. None for an event without one.
+        payload: Option<String>,
+        /// The name `release emit` takes. None sends the event now.
+        held: Option<String>,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
+    /// `release emit name`: the mount of the `defer emit` sends its event.
+    ReleaseEmit {
+        /// The name in the `defer emit`.
+        name: String,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
         /// Where.
         span: Span,
     },
@@ -885,7 +925,10 @@ impl Step {
             } => Some(format!(
                 "fail call {} as {} times {times}",
                 quote(source),
-                kind.word()
+                match kind {
+                    CallFailure::Kind(kind) => kind.word().to_owned(),
+                    CallFailure::Error(code) => format!("error {}", quote(code)),
+                }
             )),
             _ => None,
         }

@@ -8,7 +8,7 @@ import QuartzCore
   private static let token = NSObject()
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  private let layer = CAGradientLayer()
+  let layer = CAGradientLayer()
   private var source = ExactSceneLinearGradient()
   private var paintedDark: Bool?
 
@@ -56,28 +56,12 @@ import QuartzCore
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     if paintedDark != dark {
-      layer.startPoint = CGPoint(x: CGFloat(source.start_x), y: CGFloat(source.start_y))
-      layer.endPoint = CGPoint(x: CGFloat(source.end_x), y: CGFloat(source.end_y))
-      let ramp = dark ? source.dark : source.light
-      withUnsafeBytes(of: ramp.stops) { bytes in
-        let buffer = bytes.bindMemory(to: ExactSceneGradientStop.self)
-        guard (2...buffer.count).contains(Int(ramp.count)) else {
-          layer.colors = nil
-          layer.locations = nil
-          return
-        }
-        let stops = buffer.prefix(Int(ramp.count))
-        layer.colors = stops.map {
-          let n = $0.rgba
-          return CGColor(
-            srgbRed: CGFloat(n >> 24) / 255, green: CGFloat(n >> 16 & 255) / 255,
-            blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
-        }
-        layer.locations = stops.map { NSNumber(value: $0.at) }
-      }
+      layer.paint(dark ? source.dark : source.light)
+      paintLayers(layer, source, dark: dark)
       paintedDark = dark
     }
     layer.frame = bounds ?? owner.bounds
+    layer.aim(source.start_x, source.start_y, source.end_x, source.end_y)
     layer.contentsScale = owner.contentsScale
     layer.cornerRadius = owner.cornerRadius
     layer.maskedCorners = owner.maskedCorners
@@ -90,7 +74,50 @@ import QuartzCore
     } else {
       layer.mask = nil
     }
+    placeLayers(layer, source)
     // CALayer.render(in:) snapshots follow array order even when zPosition differs.
     if owner.sublayers?.first !== layer { owner.insertSublayer(layer, at: 0) }
   }
 }
+
+extension CAGradientLayer {
+  /// Sets the ends, given as fractions of the box. Core Animation measures along the line in
+  /// the unit square, so turn a diagonal one until its stops cross the box at right angles.
+  func aim(_ x: Float, _ y: Float, _ u: Float, _ v: Float) {
+    var start = CGPoint(x: CGFloat(x), y: CGFloat(y))
+    var end = CGPoint(x: CGFloat(u), y: CGFloat(v))
+    let size = bounds.size
+    if type == .axial, x != u, y != v, size.width > 0, size.height > 0 {
+      let (dx, dy) = ((end.x - start.x) * size.width, (end.y - start.y) * size.height)
+      let (a, b) = (dx * size.width, dy * size.height)
+      let half = (dx * dx + dy * dy) / (a * a + b * b) / 2
+      start = CGPoint(x: 0.5 - a * half, y: 0.5 - b * half)
+      end = CGPoint(x: 0.5 + a * half, y: 0.5 + b * half)
+    }
+    startPoint = start
+    endPoint = end
+  }
+
+  @inline(__always) func paint(_ ramp: ExactSceneGradientRamp) {
+    withUnsafeBytes(of: ramp.stops) { bytes in
+      let buffer = bytes.bindMemory(to: ExactSceneGradientStop.self)
+      guard (2...buffer.count).contains(Int(ramp.count)) else {
+        colors = nil
+        locations = nil
+        return
+      }
+      let stops = buffer.prefix(Int(ramp.count))
+      colors = stops.map {
+        let n = $0.rgba
+        return CGColor(
+          srgbRed: CGFloat(n >> 24) / 255, green: CGFloat(n >> 16 & 255) / 255,
+          blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
+      }
+      locations = stops.map { NSNumber(value: $0.at) }
+    }
+  }
+}
+
+// BackgroundLayers.swift replaces these in an app whose background needs it.
+private func paintLayers(_: some CAGradientLayer, _: ExactSceneLinearGradient, dark: Bool) {}
+private func placeLayers(_: some CAGradientLayer, _: ExactSceneLinearGradient) {}

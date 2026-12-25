@@ -56,7 +56,7 @@ func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool {
 @MainActor @inline(__always)
 func layoutSearchPanes(_ host: SessionView) {}
 func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect { frame }
-func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {
+func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
   if let c = content as? SceneContent { view.sceneContentDidLayout(c) }
 }
 @MainActor @inline(__always)

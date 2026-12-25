@@ -161,6 +161,11 @@ impl Tokens {
         self.matching(&kinds)
     }
 
+    /// The checked kind of a design token, for editor queries.
+    pub fn kind(&self, name: &str) -> Option<forma::Kind> {
+        self.names.iter().find(|(n, _)| n == name)?.1
+    }
+
     fn matching(&self, kinds: &[forma::Kind]) -> Vec<&str> {
         self.names
             .iter()
@@ -794,6 +799,11 @@ fn text(
     }
     out.push_str(&text[at..]);
     Ok(Some((out, fallbacks)))
+}
+
+/// Whether `e` reads a custom property that an element declares. Its value is known where the row is placed.
+pub(crate) fn reads_property(e: &Expr) -> bool {
+    scoped::reference(e, |name| !host_property(name)).is_some()
 }
 
 /// Whether `name` (after its `--`) is a custom property the host sets.

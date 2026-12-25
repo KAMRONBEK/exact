@@ -118,11 +118,19 @@ enum ImagePixels {
 
 extension ExactAppFiles {
   func source(_ name: String) throws -> CGImageSource? {
+    ImagePixels.source(try imageBytes(name))
+  }
+
+  func imageBytes(_ name: String, check: (FileHandle, Int) throws -> Void = { _, _ in }) throws
+    -> Data
+  {
     let (file, _, size) = try open(name)
     defer { try? file.close() }
+    try check(file, size)
     guard size > 0, size <= ImagePixels.encodedLimit,
       let data = try file.read(upToCount: size), data.count == size
     else { throw CocoaError(.fileReadCorruptFile) }
-    return ImagePixels.source(data)
+    try check(file, size)
+    return data
   }
 }

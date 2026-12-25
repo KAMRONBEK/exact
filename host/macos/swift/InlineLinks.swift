@@ -65,17 +65,34 @@ struct MacInlineHits {
 }
 
 extension SceneLinkTextView {
-  var inlineBox: (NSView, NSRect)? {
+  // A paragraph draws its links. Each link has a control but no layout box.
+  private func fragments(_ visit: (NSView, NSRect) -> Void) -> (NSView, NSRect)? {
     guard bounds.isEmpty, !isHiddenOrHasHiddenAncestor else { return nil }
     var parent = superview
     while let view = parent as? SceneTextView {
-      let rect = view.inlineHits.layout(view).reduce(CGRect.null) { frame, run in
-        run.1 == nodeId ? frame.union(run.0) : frame
+      var frame = NSRect.null
+      for (rect, id) in view.inlineHits.layout(view) where id == nodeId && !rect.isEmpty {
+        frame = frame.union(rect)
+        visit(view, rect)
       }
-      if !rect.isNull { return (view, rect) }
+      if !frame.isNull { return (view, frame) }
       parent = view.superview
     }
     return nil
+  }
+
+  var inlineBox: (NSView, NSRect)? { fragments { _, _ in } }
+
+  override var focusRingMaskBounds: NSRect {
+    guard let (view, rect) = inlineBox else { return super.focusRingMaskBounds }
+    return convert(rect, from: view)
+  }
+
+  override func drawFocusRingMask() {
+    guard bounds.isEmpty else { return super.drawFocusRingMask() }
+    _ = fragments { view, rect in
+      NSBezierPath(roundedRect: convert(rect, from: view), xRadius: 2, yRadius: 2).fill()
+    }
   }
 
   override func accessibilityFrame() -> NSRect {

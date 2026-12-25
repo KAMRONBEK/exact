@@ -358,7 +358,12 @@ where
     }
 
     /// Live node slot for native callback dispatch after target validation (or in legacy mode).
-    #[cfg(any(exact_native, feature = "typed-drag", feature = "form-controls"))]
+    #[cfg(any(
+        exact_native,
+        exact_engine_development,
+        feature = "typed-drag",
+        feature = "form-controls"
+    ))]
     pub(super) fn live_native_slot(
         &self,
         target: Target,
@@ -382,10 +387,11 @@ where
         &mut self,
         id: exact_core::SlotId,
         entering: bool,
+        related: Option<exact_core::SlotId>,
         writes: &mut Vec<Write>,
         verdict: Verdict,
     ) -> Verdict {
-        let route = match self.focus_route(id, entering) {
+        let route = match self.focus_route(id, entering, related) {
             Ok(route) => route,
             Err(verdict) => return verdict,
         };
@@ -430,7 +436,7 @@ where
         entering: bool,
     ) -> Result<(), Verdict> {
         if entering {
-            let route = self.focus_route(id, false)?.collect();
+            let route = self.focus_route(id, false, None)?.collect();
             self.receiver.focus_out = Some((id, route));
         } else if self
             .receiver
@@ -472,6 +478,7 @@ where
         &self,
         id: exact_core::SlotId,
         entering: bool,
+        related: Option<exact_core::SlotId>,
     ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
@@ -491,13 +498,23 @@ where
         }
         let mut record = None;
         if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
-            let row = session.reader().get(id).ok_or(Verdict::Dropped)?;
-            let name = row
-                .properties
-                .owned(StringProperty::Id)
-                .map_err(|_| Verdict::AppRefused)?;
-            let target = Value::str(name.as_deref().unwrap_or(""));
-            record = Some(Value::record(vec![target, Value::NONE, Value::Bool(false)]));
+            let name = |slot| {
+                session
+                    .reader()
+                    .get(slot)
+                    .ok_or(Verdict::Dropped)?
+                    .properties
+                    .owned(StringProperty::Id)
+                    .map_err(|_| Verdict::AppRefused)
+            };
+            let target = Value::str(name(id)?.as_deref().unwrap_or(""));
+            let other = related
+                .map(name)
+                .transpose()?
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
+            record = Some(Value::record(vec![target, other, Value::Bool(false)]));
         }
         Ok(first
             .into_iter()

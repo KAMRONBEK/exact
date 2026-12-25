@@ -298,6 +298,7 @@ extension MacImageLoader {
           source: path, kind: kind, fit: 2, tint: nil, label: "Photo", scale: 1,
           loader: loader, onNatural: nil)
         precondition(view.currentImage === image.cgImage, "A different path kept the old image")
+        precondition(view.originalImageData() == nil, "a bundled or remote image exported bytes")
         precondition(view.layer!.sublayers!.first!.contents as AnyObject? === image.cgImage)
       }
     }
@@ -490,7 +491,7 @@ extension MacImageLoader {
     loader.expectNoNetwork()
   }
 
-  static func checkDataImage() throws {
+  @MainActor static func checkDataImage() throws {
     let png = try Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
     let loader = MacImageLoader()
     let source = "data:image/png;base64," + png.base64EncodedString()
@@ -515,6 +516,19 @@ extension MacImageLoader {
       _ = RunLoop.main.run(mode: .default, before: deadline)
     }
     precondition(received && !loader.hasPendingLoads)
+    let view = SceneImageView(nodeId: 8, frame: CGRect(origin: .zero, size: box))
+    view.configure(
+      source: source, kind: 1, fit: 2, tint: .blue, label: "Photo", scale: 1,
+      loader: loader, onNatural: nil)
+    while view.currentImage == nil && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+    precondition(view.originalImageData() == png)
+    view.configure(
+      source: source, kind: 1, fit: 2, tint: nil, label: "Photo", scale: 1,
+      loader: loader, onNatural: nil)
+    view.resetForRecycle(newId: 9, bundledSource: source)
+    precondition(view.currentImage != nil && view.originalImageData() == nil)
     loader.expectNoNetwork()
   }
 

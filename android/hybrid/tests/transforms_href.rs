@@ -492,6 +492,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     let activity_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
             .unwrap();
+    let dispatch_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/OwnerDispatch.kt"))
+            .unwrap();
     let build_sh = ["build.sh", "plan-features.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
@@ -524,9 +527,9 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         "ExactExternalLinkStub must not reference HrefNative (P9)"
     );
     assert!(
-        activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())")
-            && activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)"),
-        "ExactActivity must dispatch presses atomically through externalLink.dispatchPress on owner"
+        dispatch_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())")
+            && dispatch_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)"),
+        "OwnerDispatch.kt must dispatch presses atomically through externalLink.dispatchPress on owner"
     );
     assert!(hit_kt.contains("if (node.inert || !inside || node.isPointerNone) return false"));
     assert!(a11y_kt

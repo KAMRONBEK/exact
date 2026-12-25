@@ -477,7 +477,7 @@ fn move_with_clipboard_or_world_message_drains_commands_alongside_posn() {
         "ExactActivity.drainOwner must not skip outbound queue drains on POSN frames"
     );
     let drain_body = activity
-        .split_once("private fun drainOwner(")
+        .split_once("internal fun drainOwner(")
         .expect("drainOwner in ExactActivity.kt")
         .1
         .split_once("private fun syncSceneImages(")

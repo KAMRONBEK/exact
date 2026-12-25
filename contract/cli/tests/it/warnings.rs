@@ -911,6 +911,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
     for (view, function) in [
         ("text `${events.length} events`", ""),
         ("text `${known} of ${total} cards`", ""),
+        ("text `This week ${total} events`", ""),
         (
             "text daysText(total)",
             "fn daysText(d: number) -> string = `${d} days`",
@@ -981,6 +982,9 @@ fn a_chosen_noun_a_string_a_unit_or_a_total_is_not_named() {
         ("text `${total} lbs · ${total} ms · ${total} kg`", ""),
         ("text `${total}% done`", ""),
         ("text `${total} plus tax, ${total} was`", ""),
+        // A label makes the number a name.
+        ("text `Up next: Ch. ${known} begins Week ${total}`", ""),
+        ("text `Order # ${known} ships, Round ${total} starts`", ""),
     ] {
         let src = counted(view, function);
         assert_eq!(warned(&src), [], "{src}");

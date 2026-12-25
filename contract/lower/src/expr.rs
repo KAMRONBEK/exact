@@ -585,7 +585,11 @@ fn compile_call(
         return Ok(Ty::String);
     }
     if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
-        asm.pending_mutation(exact_plan::MutationsId(*id as u32));
+        l.mutation_read(
+            asm,
+            exact_plan::MutationsId(*id as u32),
+            Opcode::PendingMutation,
+        );
         return Ok(Ty::Bool);
     }
     if name == crate::collection::GRIP_NAME {
@@ -699,9 +703,9 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
-                    asm.failed_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailedMutation);
                 } else {
-                    asm.failure_mutation(m);
+                    l.mutation_read(asm, m, Opcode::FailureMutation);
                 }
             }
             _ => {
@@ -762,7 +766,7 @@ fn compile_call(
                     compile(l, asm, key, scope, locals)?;
                     asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
                 } else {
-                    asm.pending_mutation(mutation)
+                    l.mutation_read(asm, mutation, Opcode::PendingMutation)
                 }
             }
             _ => {

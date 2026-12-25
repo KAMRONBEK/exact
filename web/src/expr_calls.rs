@@ -129,7 +129,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDecimal => Refused(INTL),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
+        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint | F::ScrollMetrics => Refused(GEOMETRY),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
     }
@@ -157,7 +157,9 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
     }
     match function {
         SortBy | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame
-        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll => Refuses,
+        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics => {
+            Refuses
+        }
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow

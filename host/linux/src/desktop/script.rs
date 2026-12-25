@@ -129,7 +129,7 @@ impl<C> CollectionCalls<C> {
     }
 
     pub(super) fn drain(&mut self, mut deliver: impl FnMut(C, exact_engine_api::Reply)) {
-        for message in self.replies.take() {
+        for message in self.replies.take(true) {
             let crate::answer::Mail::Called(id, result) = message else {
                 unreachable!("only application calls use this mailbox")
             };

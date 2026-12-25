@@ -24,7 +24,7 @@ pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
 
 fn image_data_swift(enabled: bool) -> String {
     if !enabled {
-        return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
+        return "import Foundation\nimport ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int, capture: (Data) -> Void = { _ in }) throws -> CGImageSource? { nil }\n".into();
     }
     format!(
         "extension ImagePixels {{\n  static let dataHeaders = {RASTER_DATA_IMAGE_PREFIXES:?}\n  static let headerLimit = {}\n}}\n{}",

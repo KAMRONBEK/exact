@@ -226,16 +226,16 @@ pub(crate) fn emit_pattern_cond(
                 let slot_id = l.mutation_slots[*index];
                 match variant.as_str() {
                     "Pending" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                     }
                     "Failed" => {
-                        asm.failed_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                     }
                     "Ok" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -244,10 +244,10 @@ pub(crate) fn emit_pattern_cond(
                         })?;
                     }
                     "Idle" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -445,7 +445,7 @@ pub(crate) fn emit_arm_binding_value(
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::MutationFailure(idx) => {
-            asm.failure_mutation(l.mutations[*idx]);
+            l.mutation_read(asm, l.mutations[*idx], Opcode::FailureMutation);
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::EnumField(field_idx) => {
@@ -858,4 +858,29 @@ fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
         }
     }
     count
+}
+
+impl Lowerer<'_> {
+    pub(crate) fn mutation_read<'a>(
+        &mut self,
+        asm: &'a mut Asm,
+        id: exact_plan::MutationsId,
+        op: Opcode,
+    ) -> &'a mut Asm {
+        match (op, self.b.plan().mutation_status(id.0 as usize)) {
+            (Opcode::PendingMutation, Some([slot, _])) => asm.load_slot(slot),
+            (Opcode::FailureMutation, Some([_, slot])) => {
+                self.b.read_failure_payload(id, slot);
+                asm.load_slot(slot)
+            }
+            (Opcode::FailedMutation, Some([_, slot])) => {
+                emit_slot_is_some(asm, slot);
+                asm
+            }
+            (Opcode::PendingMutation, None) => asm.pending_mutation(id),
+            (Opcode::FailureMutation, None) => asm.failure_mutation(id),
+            (Opcode::FailedMutation, None) => asm.failed_mutation(id),
+            _ => unreachable!(),
+        }
+    }
 }

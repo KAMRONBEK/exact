@@ -370,7 +370,7 @@ pub enum PlanError {
     TimerDelay {
         timer: u32,
     },
-    /// A mutation's result slot must have at most one live owner.
+    /// A mutation needs a valid arm chain and separate status slots for repeated owners.
     MutationSlotOwned {
         mutation: u32,
         slot: u32,
@@ -1010,7 +1010,7 @@ impl Plan {
     pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
         let row = self.mutation(mutation);
         let slot = self.slot(row.slot);
-        if !self.single_mutation_owner(slot.owner) {
+        if !self.valid_mutation_owner(mutation.0 as usize, slot.owner) {
             return Err(PlanError::MutationSlotOwned {
                 mutation: mutation.0,
                 slot: row.slot.0,

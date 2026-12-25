@@ -9,7 +9,7 @@ struct AppShortcutInput {
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
-    case editor(NSEvent, ObjectIdentifier, ExactSceneTarget, UInt64)
+    case action(NSEvent, NSResponder, ExactSceneTarget, UInt64)
     case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
   }
@@ -70,12 +70,12 @@ struct AppShortcutInput {
 
   mutating func postFocus(
     _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot,
-    _ kind: UInt32
+    _ kind: UInt32, _ related: String
   ) -> Bool {
     // The last responder change fences both halves of a move. A late acknowledgement
     // for its blur must not release a shortcut ahead of the new focus.
     next &+= 1
-    guard postAppNativeEventWithRequest(session, target, kind, next, "", snapshot) else {
+    guard postAppNativeEventWithRequest(session, target, kind, next, related, snapshot) else {
       return false
     }
     didPost(session, focus: true)
@@ -99,13 +99,13 @@ struct AppShortcutInput {
     return true
   }
 
-  @MainActor mutating func holdEditorAction(
-    _ host: SessionView, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget
+  @MainActor mutating func holdDefaultAction(
+    _ host: SessionView, _ event: NSEvent, _ responder: NSResponder, _ target: ExactSceneTarget
   ) -> Bool {
     guard pending == next, let session = host.session, waiting(session) else { return false }
     if events.isEmpty { limitWait(host) }
     // During replay the rest of the keystrokes are already in the queue.
-    events.insert(.editor(event, ObjectIdentifier(editor), target, next), at: events.startIndex)
+    events.insert(.action(event, responder, target, next), at: events.startIndex)
     return true
   }
 
@@ -190,14 +190,21 @@ struct AppShortcutInput {
     while !blocked, let input = host.shortcutInput.events.popFirst() {
       guard !host.retired, keyWindow(host) === window else { return }
       switch input {
-      case .editor(let event, let owner, let target, let key):
+      case .action(let event, let owner, let target, let key):
         // AppKit can share a single field editor between two controls.
         guard key == request, !prevented, host.editorData.delivered === event,
           let sender = macKeyRecipient(host, window, event),
-          let editor = window.firstResponder as? NSTextView, ObjectIdentifier(editor) == owner,
-          !editor.hasMarkedText(), host.activeFocusedMacNodeId() == target.node,
+          let responder = window.firstResponder, responder === owner,
           host.snapshot?.node(target.node)?.generation == target.generation
         else { continue }
+        if let editor = responder as? NSTextView {
+          if editor.hasMarkedText() { continue }
+          if editor.isEditable || editor.isFieldEditor,
+            host.activeFocusedMacNodeId() != target.node
+          {
+            continue
+          }
+        }
         sender.sendEvent(event)
       case .key(let event), .equivalent(let event):
         guard let sender = macKeyRecipient(host, window, event) else { return }

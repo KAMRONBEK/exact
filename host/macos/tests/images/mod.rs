@@ -25,6 +25,8 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
         include_str!("../../swift/Borders.swift"),
+        include_str!("../../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../../swift/ImageOriginal.swift"),
         include_str!("../../swift/Images.swift"),
         include_str!("AppImageFiles.swift"),
         "MainActor.assumeIsolated { try! MacImageLoader.checkAppFiles() }\n",
@@ -77,6 +79,37 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "== mode_t(S_IFREG)\n",
             "== mode_t(S_IFREG), info.st_size <= 16 << 20\n",
             "a player has the size limit of an image",
+        ),
+        (
+            "any file at the same path",
+            "guard let old = first else {",
+            "guard let old = first, now.st_size < 0 else {",
+            "export read a replacement file",
+        ),
+        (
+            "bytes kept for a moved file",
+            "readFile = { try? read() }",
+            "readFile = { files.url(name) == nil ? bytes : try? read() }",
+            "export read a moved file",
+        ),
+        (
+            "bytes that outlive their picture",
+            concat!(
+                "guard kind == 1, currentImage != nil, rasterTarget != nil else { return nil }\n",
+                "    return original.read(source)\n  }\n\n",
+                "  private func clearImage() {\n    original = MacImageOriginal()\n",
+            ),
+            concat!(
+                "guard currentImage != nil else { return nil }\n",
+                "    return original.read(source)\n  }\n\n  private func clearImage() {\n",
+            ),
+            "a symbol exported the last file",
+        ),
+        (
+            "no check after the read",
+            "    try check(file, size)\n    return data\n",
+            "    return data\n",
+            "a file can change while it is read",
         ),
     ];
     std::thread::scope(|scope| {

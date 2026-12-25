@@ -19,7 +19,7 @@ pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
         if !c.resources.iter().any(|r| &r.name == name) {
             sink.push(TypeError::new(
                 "type-refreshes-not-resource",
-                format!("`{name}` is not a resource: `refreshes` names this component's resources"),
+                format!("`{name}` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child."),
                 *span,
             ));
         } else if m.refreshes[..i].iter().any(|(n, _)| n == name) {

@@ -809,13 +809,15 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         seed_targets.push((*name, src_path, bin_path, *expected));
     }
 
+    let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
+    let compile = |dialogs: &Path, bin: &Path| {
+        compile_swift(&[&anim_path, dialogs, &update_path, &harness_path], bin)
+    };
     std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile_swift(&[&anim_path, &dialogs_path, &harness_path], &bin));
+        let ctrl = scope.spawn(|| compile(&dialogs_path, &bin));
         let built: Vec<_> = seed_targets
             .iter()
-            .map(|(_, src_path, bin_path, _)| {
-                scope.spawn(|| compile_swift(&[&anim_path, src_path, &harness_path], bin_path))
-            })
+            .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))
             .collect();
         ctrl.join().unwrap();
         for handle in built {
@@ -1350,6 +1352,10 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
             "Lifecycle",
             &anim_path.display().to_string(),
             &d_path.display().to_string(),
+            &repo_root()
+                .join("apple/swift/AlertUpdate.swift")
+                .display()
+                .to_string(),
             &harness_path.display().to_string(),
             "-o",
             &exec.display().to_string(),

@@ -164,6 +164,55 @@ fn macos_replacement_input_links_only_for_a_trailing_record() {
 }
 
 #[test]
+fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
+    for (markup, command, formats, moves) in [
+        (
+            r#" markup="markdown""#,
+            r#"format("draft", "bold")"#,
+            true,
+            false,
+        ),
+        (
+            r#" markup="markdown""#,
+            r#"format("draft", "moveBlockUp")"#,
+            true,
+            true,
+        ),
+        (
+            r#" markup="markdown" -exact-block-handles=true"#,
+            r#"format("draft", "bold")"#,
+            true,
+            true,
+        ),
+        ("", r#"format("draft", "moveBlockUp")"#, false, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = "ab"
+  action apply:
+    {command}
+  view:
+    column:
+      textarea id="draft" bind=draft aria-label="Draft"{markup}
+      button "Apply" press=apply
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Blocks"), true);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("struct TextReplacement {"));
+        assert!(!swift.contains(".rangereplacement, record"));
+        let refuses = "func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }";
+        assert_eq!(swift.contains(refuses), !formats, "{command}{markup}");
+        assert_eq!(
+            swift.contains("struct BlockMove"),
+            moves,
+            "{command}{markup}"
+        );
+    }
+}
+
+#[test]
 fn macos_workers_link_the_publication_hold_only_for_replacements() {
     check_worker(include_str!("../mail/replacement.contract"), true, true);
     let field = r#"input id="draft" aria-label="Draft""#;
@@ -182,6 +231,7 @@ fn macos_workers_link_the_publication_hold_only_for_replacements() {
             false,
             true,
         ),
+        (r#"format("draft", "bold")"#, field, false, true),
     ] {
         let source = format!(
             r#"component App:

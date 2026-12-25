@@ -8,5 +8,8 @@ publish = false
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 core-foundation = "0.10.1"

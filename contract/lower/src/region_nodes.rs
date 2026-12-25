@@ -26,8 +26,9 @@ impl Lowerer<'_> {
                 name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
             Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
-            Node::Each { body, span, .. }
-                if n.is_keyed_use()
+            // An inlined editor keeps its state and mutation in the key's own arm.
+            Node::Each { tag, body, span, .. }
+                if n.is_keyed_use() && !self.sharing.mutation_arms.contains(tag)
                     && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
             {
                 err(

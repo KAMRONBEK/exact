@@ -477,3 +477,179 @@ import Foundation
     let out = run(&bin, &[path(dir)]).unwrap();
     assert_eq!(out, "EXLS_PRELOAD_CHECK_OK");
 }
+
+/// A Swift program that ends in the crash its argument names, inside the Rust it calls. It is linked
+/// as a shipping app is, and its handler walks the stack as a crash reporter does.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn crashing_program(extra: &[&str]) -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = |name: &str| dir.join(name).display().to_string();
+    fs::create_dir(dir.join("src")).unwrap();
+    for (name, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"crash\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[lib]\ncrate-type = [\"staticlib\"]\n[profile.release]\npanic = \"abort\"\n[workspace]\n",
+        ),
+        (
+            "src/lib.rs",
+            r#"use std::{arch::asm, hint::black_box};
+#[inline(never)]
+fn reads(at: *const u8) -> usize {
+    let mut words: Vec<String> = (0..black_box(4)).map(|i| format!("{i}")).collect();
+    words.push(format!("{}", unsafe { at.read_volatile() }));
+    words.iter().map(String::len).sum()
+}
+#[no_mangle]
+pub extern "C" fn crash(kind: u8) -> usize {
+    let bad = black_box(16 as *const u8);
+    match kind {
+        b'p' => vec![0u8; 4].insert(black_box(8), 0),
+        b'r' => return reads(bad) + 1,
+        // The frame pointer leads to a record without a caller.
+        _ => unsafe {
+            asm!("stp xzr, xzr, [sp, #-16]!", "mov x29, sp", "ldrb wzr, [{0}]", in(reg) bad)
+        },
+    }
+    0
+}
+"#,
+        ),
+        (
+            "walk.h",
+            "#include <stddef.h>\n#include <stdint.h>\nvoid walkOnCrash(void);\nsize_t crash(uint8_t kind);\n",
+        ),
+        (
+            "walk.c",
+            r#"#include <mach-o/dyld.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+#include <unwind.h>
+static _Unwind_Reason_Code frame(struct _Unwind_Context *context, void *unused) {
+  printf(" %p", (void *)(_Unwind_GetIP(context) - 1));
+  return _URC_NO_REASON;
+}
+static void stopped(int signal, siginfo_t *info, void *context) {
+  printf("%p\n", (void *)_dyld_get_image_header(0));
+  _Unwind_Backtrace(frame, 0);
+  printf("\n");
+  uintptr_t *next = (uintptr_t *)((ucontext_t *)context)->uc_mcontext->__ss.__fp;
+  for (; next; next = (uintptr_t *)next[0]) printf(" %p", (void *)((next[1] & 0x7fffffffff) - 1));
+  printf("\n");
+  fflush(stdout);
+  _exit(0);
+}
+void walkOnCrash(void) {
+  struct sigaction action = {.sa_sigaction = stopped, .sa_flags = SA_SIGINFO};
+  int signals[] = {SIGABRT, SIGBUS, SIGSEGV};
+  for (int i = 0; i < 3; i++) sigaction(signals[i], &action, 0);
+}
+"#,
+        ),
+        (
+            "main.swift",
+            r#"@inline(never)
+func callsRust(_ kind: UInt8) -> Int { crash(kind) + 1 }
+walkOnCrash()
+print(callsRust(CommandLine.arguments[1].utf8.first!))
+"#,
+        ),
+    ] {
+        fs::write(dir.join(name), text).unwrap();
+    }
+    let target = "aarch64-apple-darwin";
+    let mut args = strings(&["rustc", "--release", "--lib", "--target", target]);
+    args.extend(["--manifest-path".into(), path("Cargo.toml")]);
+    args.extend(["--target-dir".into(), path("target")]);
+    args.extend(strings(&["--config", catalogue::RELEASE_CONFIG]));
+    push_own_std(&mut args, target, false);
+    args.extend(strings(extra));
+    args.push("--message-format=json".into());
+    let cargo = catalogue::device_cargo(&root(), dir, &mut args).unwrap();
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args).unwrap();
+    let archive = messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["target"]["name"] == "crash")
+        .find_map(|message| message["filenames"][0].as_str().map(String::from))
+        .unwrap();
+    let mut clang = strings(&["clang", "-c", "-Os", "-o"]);
+    clang.extend([path("walk.o"), path("walk.c")]);
+    run("xcrun", &clang).unwrap();
+    let mut swiftc = strings(&["swiftc", "-g", "-O", "-Xlinker", "-dead_strip"]);
+    swiftc.extend(["-import-objc-header".into(), path("walk.h")]);
+    swiftc.extend([path("main.swift"), path("walk.o"), archive]);
+    swiftc.extend(["-o".into(), path("crash")]);
+    run("xcrun", &swiftc).unwrap();
+    run("xcrun", &["dsymutil".into(), path("crash")]).unwrap();
+    temp
+}
+
+/// The stack of one crash by the unwind tables and by the frame pointers, with the names and lines
+/// that the debug symbols give it.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn stacks(program: &tempfile::TempDir, crash: &str) -> [String; 2] {
+    let binary = program.path().join("crash").display().to_string();
+    let walked = run(&binary, &[crash.into()]).unwrap();
+    let mut walked = walked.lines();
+    let image = walked.next().unwrap();
+    [(); 2].map(|()| {
+        let addresses = walked
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from);
+        let mut names = strings(&["atos", "-i", "-arch", "arm64", "-o"]);
+        names.extend([format!("{binary}.dSYM"), "-l".into(), image.into()]);
+        // The image itself is no caller. Without any address `atos` would read its input.
+        names.push(image.into());
+        names.extend(addresses);
+        run("xcrun", &names).unwrap()
+    })
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "compiles the standard library three times"]
+fn a_crash_report_names_the_callers_and_the_lines_of_std() {
+    let all = |stack: &str, names: &[&str]| names.iter().all(|name| stack.contains(name));
+    let any = |stack: &str, names: &[&str]| names.iter().any(|name| stack.contains(name));
+    let callers = ["crash (in crash)", "callsRust"];
+    // Lines of `alloc`, where the panic starts, and of `core` and `std`, which end the app.
+    let std_lines = ["(mod.rs:", "(panicking.rs:"];
+
+    let shipped = crashing_program(&[]);
+    for stack in stacks(&shipped, "panic") {
+        assert!(all(&stack, &callers) && all(&stack, &std_lines), "{stack}");
+    }
+    let [tables, frames] = stacks(&shipped, "read");
+    assert!(
+        all(&tables, &callers) && tables.contains("reads"),
+        "{tables}"
+    );
+    assert!(all(&frames, &callers), "{frames}");
+    // Without the frame pointer of its caller the second walk finds nobody.
+    let [_, frames] = stacks(&shipped, "lost frame pointer");
+    assert!(!any(&frames, &callers), "{frames}");
+
+    let without_lines = crashing_program(&[
+        "--config",
+        "profile.release.package.core.debug=false",
+        "--config",
+        "profile.release.package.alloc.debug=false",
+        "--config",
+        "profile.release.package.std.debug=false",
+    ]);
+    for stack in stacks(&without_lines, "panic") {
+        assert!(!any(&stack, &std_lines), "{stack}");
+    }
+    let without_tables =
+        crashing_program(&["--config", "build.rustflags=['-Cforce-unwind-tables=no']"]);
+    for crash in ["panic", "read"] {
+        let [tables, _] = stacks(&without_tables, crash);
+        assert!(!any(&tables, &callers), "{tables}");
+    }
+}

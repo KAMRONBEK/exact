@@ -1,63 +1,5 @@
 import AppKit
 
-// These scroll views have no mounted route changing its safe area.
-struct TestRouteOwners {
-  func topInsetChanged(_ id: UInt32) -> Bool { false }
-}
-
-extension SessionView {
-  var geometryObservers: SessionView { self }
-  func moved(_ host: SessionView, _ root: UInt32) {}
-}
-
-extension Snapshot {
-  func childCount(_ id: UInt32) -> Int { children(id).count }
-}
-
-func queryAppScrollQuiet(
-  _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ lo: inout Double, _ hi: inout Double
-) -> Bool {
-  if id == 5 { return false }
-  lo = -.infinity
-  hi = .infinity
-  return true
-}
-func postAppScrolled(
-  _ raw: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
-  _ target: inout ExactSceneTarget, _ offset: Double, _ maximum: Double, _ completed: Bool
-) -> Bool {
-  let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
-  if host.full { return false }
-  host.reportModes.append(host.reportInteractive)
-  host.wire.append("report \(target.node)")
-  if target.node == 33 { host.lastStrip = (offset, maximum) }
-  if target.node == 5 || target.node == 8 { host.changes.append(offset) }
-  if completed { host.ends.append(offset) }
-  return true
-}
-func setAppScrollInteractive(_ raw: UnsafeMutableRawPointer, _ active: Bool) {
-  Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().reportInteractive = active
-}
-func setAppScrollActive(_ raw: UnsafeMutableRawPointer, _ active: Bool) {
-  Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().scrollActivity.append(active)
-}
-
-protocol MacAccessibilityLeaf: AnyObject { var axHidden: Bool { get set } }
-
-extension MacWheelState {
-  var pendingBeganDecision: Bool { unsentBegan != nil }
-  var momentumChained: Bool { parentIncarnation != nil }
-  fileprivate var latchedToSelf: Bool { dragging && !momentumChained }
-}
-
-@MainActor final class RecordingScrollGeometry {
-  var pending: Set<UInt32> = []
-  var fields: UInt8 = 1
-  func schedule(_ host: SessionView, node: UInt32, fields: UInt8 = .max) {
-    if self.fields & fields != 0 { pending.insert(node) }
-  }
-}
-
 class RecordingScrollView: NSScrollView {
   var safeReads = 0
   var readsBeforeTiling = 0
@@ -77,13 +19,6 @@ class RecordingScrollView: NSScrollView {
 }
 
 precondition(MemoryLayout<Plain.MacDeferredWrites>.size == 0)
-
-enum ScrollPositionWrites {
-  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32) {
-    scroll.host?.changes.append(Double(axes))
-    scroll.moveClip(to: CGPoint(x: 0, y: 500))
-  }
-}
 
 MainActor.assumeIsolated {
   let host = SessionView()
@@ -983,17 +918,20 @@ MainActor.assumeIsolated {
       apply(0)
       precondition(list.mainAxis().offset == 880)
       let expected: CGFloat
+      var shown: CGFloat = 880
       switch change {
       case .stationary: expected = start
       case .moved:
         list.contentView.scrollToPosition(CGPoint(x: 0, y: 840))
         expected = 840
+        shown = 840
       case .edited:
         host.anchorShift = -20
         expected = start - 20
+        shown = 860
       }
       apply(36)
-      precondition(list.mainAxis().offset == (change == .moved ? 840 : 880))
+      precondition(list.mainAxis().offset == shown)
       center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
       precondition(
         list.mainAxis().offset == expected,

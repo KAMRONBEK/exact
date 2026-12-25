@@ -82,9 +82,7 @@ struct ExactSceneNode {
 @MainActor func refreshChromeBadges(_: SessionView, _: Set<UInt32>?, _: Set<UInt32>?) {}
 @MainActor func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {}
 @MainActor func allowZeroScrollSeed() -> Bool { false }
-@MainActor func sceneContentDidLayoutHook(
-  _ view: SessionView, _ content: UIView, layout: Bool = false
-) {}
+@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {}
 @MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) {}
 @MainActor func layoutSearchPanes(_ view: SessionView) {}
 @MainActor func searchSidebar(_ view: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
@@ -186,7 +184,7 @@ final class Snapshot {
   }
 }
 
-@MainActor func resizingColumns(_ view: SessionView) -> Bool { view.resizingWindow }
+@MainActor func publishesLayout(_ view: SessionView) -> Bool { view.publishingLayout }
 @MainActor func chromeReadoutCacheEnabled(_ cache: ChromeBarCache) -> Bool { true }
 @MainActor func chromeReadoutRoute(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> UInt32?
 {
@@ -204,10 +202,11 @@ func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewContro
 
 final class SessionView: UIView {
   var sheetStack: UINavigationController?
-  var resizingWindow = false
+  var publishingLayout = false
   func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }
   var ownerViewport = false
   var viewport = CGSize.zero
+  var placedViewport = CGSize.zero
   var menu: UIBarButtonItem?
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
@@ -246,7 +245,6 @@ final class SessionView: UIView {
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) {}
   func worked(_ name: String, _ id: UInt32) {}
-  var rotatingFrom: CGSize?
   var viewportCover = true
   var placed: (UIView, CGRect)?
   var placementReads = 0
@@ -447,7 +445,7 @@ struct PrePushAndInsetProbeMain {
         window.traitOverrides.horizontalSizeClass = .regular
         let session = SessionView(frame: CGRect(x: 0, y: 24, width: 1024, height: 724))
         session.traitOverrides.horizontalSizeClass = .regular
-        session.resizingWindow = resizing
+        session.publishingLayout = resizing
         window.addSubview(session)
         session.viewportCover = false
         session.snapshot = Snapshot()
@@ -493,7 +491,7 @@ struct PrePushAndInsetProbeMain {
       session.addSubview(page.view)
       session.controllers[2] = page
       check(session.nativeContentRect?.width == 519, "fixed detail lost its trailing inset")
-      session.resizingWindow = true
+      session.publishingLayout = true
       check(session.nativeContentRect?.width == 594, "detail clipping reduced the window width")
       check(session.nativeContentRect?.minY == 20, "window lost the bar inset")
     }
@@ -954,52 +952,42 @@ struct PrePushAndInsetProbeMain {
     // UIKit has the new bounds before the scene receives the window sample.
     let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
     let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
-    for (old, next) in [(portrait, landscape), (landscape, portrait)] {
-      host.rotatingFrom = old.size
-      host.placed = (host, old)
-      host.frame = next
-      host.layoutEntries()
-      // A status bar update can lay out the old placement again.
-      host.layoutEntries()
-      check(altNav.view.frame == next, "rotation combined two different window sizes")
-      check(tab1Root.view.bounds.size == next.size, "rotation delivered an intermediate page")
-
-      // Only the root that filled both old axes follows the window.
-      let partial = CGRect(x: 0, y: 0, width: old.width, height: 160)
-      host.placed = (host, partial)
-      host.layoutEntries()
-      check(altNav.view.frame == partial.intersection(next), "rotation expanded a partial outlet")
-
-      host.rotatingFrom = nil
-      host.placed = (host, old)
-      host.layoutEntries()
-      check(altNav.view.frame == old.intersection(next), "new placement lost to the window")
-    }
-
     let closed = CGRect(x: 0, y: 0, width: 466, height: 678)
     let open = CGRect(x: 0, y: 0, width: 951, height: 669)
-    for (old, next) in [(closed, open), (open, closed)] {
+    for (old, next) in [
+      (portrait, landscape), (landscape, portrait), (closed, open), (open, closed),
+    ] {
       host.viewport = old.size
+      host.placedViewport = old.size
       host.frame = next
       host.placed = (host, old)
       host.ownerViewport = false
       host.layoutEntries()
-      check(altNav.view.frame == old.intersection(next), "a content viewport grew to the display")
+      check(altNav.view.frame == old.intersection(next), "a content viewport grew to the window")
       host.ownerViewport = true
       host.layoutEntries()
+      // A status bar update can lay out the old placement again.
       host.layoutEntries()
-      check(altNav.view.frame == next, "display change combined two window sizes")
-      check(tab1Root.view.bounds.size == next.size, "display change delivered an intermediate page")
+      check(altNav.view.frame == next, "a resize combined two window sizes")
+      check(tab1Root.view.bounds.size == next.size, "a resize delivered an intermediate page")
+      // Sending the window size while a revision is held leaves the mounted placement at the old size.
       host.viewport = next.size
+      host.layoutEntries()
+      host.layoutEntries()
+      check(altNav.view.frame == next, "a held revision combined two window sizes")
+      host.placedViewport = next.size
       settleWindowPlacement(host, from: old.size)
       check(altNav.view.frame == old.intersection(next), "fixed outlet kept the new window size")
+
+      // Only the root that filled both old axes follows the window.
       host.viewport = old.size
+      host.placedViewport = old.size
       let partial = CGRect(x: 0, y: 0, width: old.width, height: 160)
       host.placed = (host, partial)
       host.layoutEntries()
-      check(
-        altNav.view.frame == partial.intersection(next), "display change expanded a partial outlet")
+      check(altNav.view.frame == partial.intersection(next), "a resize expanded a partial outlet")
       host.viewport = next.size
+      host.placedViewport = next.size
       host.placed = (host, old)
       host.layoutEntries()
       check(altNav.view.frame == old.intersection(next), "resized scene lost its own placement")

@@ -38,7 +38,122 @@ component Settings:
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
 - The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to import or share a value.
 - iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). Linux keeps each value in a file in the `settings` folder of [the app's data directory](platforms/linux.md#run-and-build-the-app), which `exact dev linux` keeps apart from the built app's. `exact check linux` refuses `persist` without an `app.id`, and a persisted state whose name is longer than 250 bytes. While one copy of a Linux app is open, a second copy starts with the saved values but does not save changes. Its window title says so, as it does when the app cannot open its `settings` folder. On iOS, macOS, Android and Linux, a value longer than 256 KiB once encoded is not saved, and the last saved one stays.
+- On iOS and macOS, an app with [a collection for each signed-in account](sign-in.md) runs, but the value starts from its declared value at each launch.
 - On Linux, an app with a `collection`, a `canvas` drawer, a game trial or [signed updates](platforms/linux.md#signed-updates) runs, but the value starts from its declared value at each launch.
+
+### Send text as a person types
+
+An editor without a **Save** button must not lose words when the connection drops, the person leaves the screen or the app quits. Keep the unsent text in a persisted state of the root and let a task of the root send it. A screen that the person goes back from loses its own state. If its last request then fails, nothing sends the words again.
+
+```contract
+type Note = {
+  id: string,
+  text: string,
+}
+
+type Unsent = {
+  id: string,
+  text: string,
+  sent: bool,
+}
+
+type Reply = {
+  ok: bool,
+}
+
+api desk:
+  url "https://notes.example"
+  source notes() -> Note[50]:
+    get "/notes"
+  source save(id: string, text: string) -> Reply:
+    patch "/note"
+    body json
+    timeout 10000
+
+routes nav:
+  notes "/" Notes:
+    note "/note/:id" Editor
+  notfound render=build
+
+component App:
+  state unsent: Unsent[50] = [] persist
+  state sending = Unsent(id="", text="", sent=false)
+  resource notes = desk.notes() else empty()
+  mutation saved as shape Reply
+    refreshes notes
+    then markSent
+    on failed(e):
+      unsent = unsent.filter(u => u.id != sending.id).concat(unsent.filter(u => u.id == sending.id))
+  derive next = unsent.find(u => !u.sent) ?? Unsent(id="", text="", sent=true)
+  provide:
+    notes
+    unsent
+    edit
+  task outbox when !next.sent && !pending(saved) && !failed(saved):
+    every(1000, post)
+  task again when !next.sent && !pending(saved) && failed(saved):
+    every(10000, post)
+  task tidy when unsent.some(u => u.sent) && !pending(notes) && !failed(notes):
+    after(1, dropSent)
+  action edit(id: string, text: string):
+    let entry = Unsent(id=id, text=text, sent=false)
+    if unsent.some(u => u.id == id):
+      unsent = unsent.map(u => u.id == id ? entry : u)
+    else:
+      unsent = unsent.concat([entry])
+  action post:
+    sending = next
+    send saved = desk.save(next.id, next.text)
+  action markSent:
+    unsent = unsent.map(u => u.id == sending.id && u.text == sending.text ? Unsent(id=u.id, text=u.text, sent=true) : u)
+  action dropSent:
+    unsent = unsent.filter(u => !u.sent)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Notes:
+  inject:
+    notes: Note[50]
+  view:
+    scroll position="absolute" inset=0:
+      column padding=16 gap=8:
+        text "Notes" role="heading" aria-level=1
+        for n in notes key=n.id:
+          link n.id href=path("note", n.id)
+
+component Editor(id: string):
+  inject:
+    notes: Note[50]
+    unsent: Unsent[50]
+    edit: action(string, string)
+  derive draft = unsent.find(u => u.id == id)
+  derive loaded = notes.find(n => n.id == id)
+  derive shown = match draft { case some(u) => u.text, case none => match loaded { case some(n) => n.text, case none => "" } }
+  derive ready = unsent.some(u => u.id == id) || (notes.some(n => n.id == id) && unsent.length < 50)
+  action typed(text: string):
+    edit(id, text)
+  view:
+    column position="absolute" inset=0 padding=16 gap=8:
+      link "Notes" href=path("notes")
+      textarea value=shown input=typed disabled=!ready maxlength=1000 aria-label="Note"
+      text (match draft { case some(u) => u.sent ? "Saved" : "Not sent yet", case none => "" })
+```
+
+- **While a text waits,** the editor shows it instead of the server's copy, also after a relaunch without a connection.
+- **One request at a time.** `outbox` sends the first text that waits, a second after the last reply. More typing meanwhile changes the entry, so `markSent` leaves it unsent and it goes out again.
+- **After a failure,** the entry moves to the end of the list, so one text that the server refuses does not hold up the others. `again` waits ten seconds.
+- **After a reply,** the entry stays until `notes` has loaded again. Without `sent`, the editor would show the old text for a moment.
+- **When the list is full,** the editor of any other note is disabled. Dropping the oldest entry would lose its words.
+- **Until `notes` has loaded,** the editor is disabled too, because typing into an empty field would replace a text that the person has not seen.
+
+A value over [the size limit](#save-a-small-value) is not saved, and nothing reports it. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each. Linux refuses `maxlength`. Leave it out there and check the length in `edit`.
+
+Each request holds the whole text, so sending it twice does no harm. Without a `timeout`, a request that never gets an answer would stop the task on the web.
+
+In an app with several windows or tabs, each one would send the same text. [Let one window do it](windows.md#let-one-window-do-the-shared-work). The others show what they last loaded, so refresh `notes` there too when an entry leaves the list.
 
 ### Isolate a packaged macOS probe
 

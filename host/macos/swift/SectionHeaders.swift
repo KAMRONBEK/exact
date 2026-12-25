@@ -83,7 +83,8 @@ struct MacHeaderFace: Equatable {
     guard !headers.isEmpty else { return }
     let edge = list.visibleDocumentTop
     pinned = headers.pinSections(
-      clipTop: list.contentView.bounds.minY, edge: edge, previous: pinned)
+      clipTop: list.contentView.scrollPosition.y - list.contentView.contentInsets.top, edge: edge,
+      previous: pinned)
   }
 }
 

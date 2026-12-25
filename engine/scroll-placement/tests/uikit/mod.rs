@@ -17,8 +17,6 @@ pub enum Mutant {
     None,
     /// Moves by a run's whole total instead of its remainder.
     AppliesTotal,
-    /// Writes while a gesture or its deceleration moves the viewport.
-    WritesWhileLive,
     /// Applies an `End` from an earlier input epoch.
     IgnoresEpoch,
     /// Applies a sequence again on another layout pass.
@@ -46,8 +44,6 @@ pub struct Uikit {
     pub inset: [f64; 2],
     pub epoch: u32,
     pub live: bool,
-    /// Whether a deferred anchor still belongs to the window at rest.
-    pub anchor_mounted: bool,
     /// `contentOffset` writes that moved the viewport.
     pub writes: u32,
     mutant: Mutant,
@@ -63,7 +59,6 @@ impl Uikit {
             inset,
             epoch: 0,
             live: false,
-            anchor_mounted: true,
             writes: 0,
             mutant,
             applied: None,
@@ -126,12 +121,12 @@ impl Uikit {
         if row.sequence <= state.sequence && self.mutant != Mutant::ReappliesSequence {
             return None;
         }
-        let live = self.live && self.mutant != Mutant::WritesWhileLive;
         let cancelled = match row.payload {
             Payload::End if row.input_epoch < self.epoch && self.mutant != Mutant::IgnoresEpoch => {
                 true
             }
-            _ if live => return None,
+            Payload::End if self.live => return None,
+            Payload::Follow { .. } if self.live && row.input_epoch >= self.epoch => return None,
             Payload::End => {
                 self.write(self.end());
                 false
@@ -141,7 +136,6 @@ impl Uikit {
                 (state.run, state.total) = (run, f64::from(total as f32));
                 false
             }
-            Payload::Delta { .. } if !self.anchor_mounted => true,
             Payload::Follow { run, total } | Payload::Delta { run, total } => {
                 // ScrollPlacement carries the total as f32. UIKit widens it for the answer.
                 let total = f64::from(total as f32);

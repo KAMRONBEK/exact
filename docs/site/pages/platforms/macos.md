@@ -38,6 +38,8 @@ The development copy keeps its data where the built app does, in `$HOME/Library/
 
 In `app.json`, set `width` and `height` under `host.macos.window` to choose the main window's opening content size in points. The main window and windows opened by name share `minWidth` and `minHeight`. In this example, each window leaves at least 320 by 420 points for content below the title bar.
 
+Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
+
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
 ```json
@@ -959,6 +961,120 @@ Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://develop
 A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` off the main thread and wait for the write to finish before returning `true` and releasing the prepared file.
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
+
+## Save a package from a Swift document writer
+
+A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document.
+
+Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
+
+```json app.json
+{
+  "app": { "id": "org.example.lesson", "name": "Lesson" },
+  "packages": ["local/lesson"],
+  "host": {
+    "macos": {
+      "document": { "name": "Lesson", "type": "org.example.lesson.document", "extension": "lesson" }
+    }
+  }
+}
+```
+
+```text modules/lesson/module.contract
+module:
+  async open() -> string
+  async edit(text: string) -> string
+  async addAudio() -> string
+```
+
+`openDocument` attaches the document to the window. Call `updateChangeCount(.changeDone)` after each edit so that AppKit knows there is something to save.
+
+```swift modules/lesson/macos/Lesson.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+
+final class LessonModule: ExactModule, ExactDocumentWriter {
+  struct Lesson: Sendable {
+    var text = ""
+    var audio: [String: URL] = [:]
+  }
+
+  private var lesson = Lesson()
+  private var document: NSDocument?
+
+  func open(context: CallContext, args: LocalLesson_OpenArgs) async throws -> String {
+    document = try self.context.openDocument(self)
+    return lesson.text
+  }
+
+  func edit(context: CallContext, args: LocalLesson_EditArgs) async throws -> String {
+    lesson.text = args.text
+    document?.updateChangeCount(.changeDone)
+    return args.text
+  }
+
+  func addAudio(context: CallContext, args: LocalLesson_AddAudioArgs) async throws -> String {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.audio]
+    guard await panel.begin() == .OK, let url = panel.url else { return "" }
+    let name = "\(UUID().uuidString).\(url.pathExtension)"
+    lesson.audio[name] = url
+    document?.updateChangeCount(.changeDone)
+    return url.lastPathComponent
+  }
+
+  func snapshot() throws -> Lesson { lesson }
+
+  nonisolated func write(_ lesson: Lesson, to package: ExactDocumentPackage) async throws {
+    let files = FileManager.default
+    try files.createDirectory(
+      at: package.url.appending(path: "media"), withIntermediateDirectories: true)
+    for (name, source) in lesson.audio where try !package.keep("media/\(name)") {
+      try files.copyItem(at: source, to: package.url.appending(path: "media/\(name)"))
+    }
+    try Data(lesson.text.utf8).write(to: package.url.appending(path: "text.txt"))
+  }
+}
+```
+
+```contract app.contract
+use open, edit, addAudio from "local/lesson"
+
+component App:
+  state body = ""
+  mutation opened as shape string
+  mutation edited as shape string
+  mutation added as shape string
+  task start mount:
+    after(1, load)
+  action load:
+    send opened = open()
+  action type(text: string):
+    body = text
+    send edited = edit(text=text)
+  action attach:
+    send added = addAudio()
+  view:
+    column gap=8:
+      textarea value=body input=type aria-label="Text" width="20rem" height="8rem"
+      button "Add audio" press=attach
+      if failed(opened) || failed(edited) || failed(added):
+        text "Something went wrong"
+```
+
+For each save, autosaves included, Exact first commits the field being edited and waits for the window's Swift calls to finish. It then calls `snapshot()` on the main actor and `write` away from it, so you can keep typing during a slow save. An edit made after the snapshot leaves the document unsaved until the next save. Saves run one at a time, and a save that waited for another covers every edit made before it starts.
+
+- Write every file into `package.url`. The new package replaces the saved one after `write` returns. If `write` throws, the saved package stays as it was and AppKit shows the error.
+- `package.keep(path)` brings over a file that has not changed. `path` is relative to the package. A save in place reuses the stored file without rewriting its bytes, so never modify a file after keeping it. Save As makes a copy. `keep` returns `false` if the saved package lacks the file. It throws for a folder, for an absolute path or one with `..`, and for a symbolic link that leads out of the package.
+- `write` must not wait for the main actor, because AppKit can block it until a save ends.
+- Keep the source of each new media file until a save has written it.
+
+To show a package that is already saved, read its text and the names of its media files in `open`, then pass its location: `openDocument(self, at: url)`. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
+
+A document that was never saved has no autosaved draft. Closing its window or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
+
+An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
 
 ## Known limits
 

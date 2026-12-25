@@ -110,10 +110,19 @@ published('scroll document lets the window scroll the page under its header',
 
 component App:
   state place = 300
+  state heard = 0
+  state ends = 0
+  state all = ""
   action follow(url: string):
     nav = go(nav, url)
   action further:
     place = 700
+  action hear(x: number, y: number):
+    heard = y
+  action rest:
+    ends = ends + 1
+  action read:
+    all = (match scrollMetrics("home") { case some(m) => \`\${m.scrollTop} \${m.scrollHeight > m.clientHeight}\`, case none => "none" })
   action nudge:
     scrollBy("home", 0, 50)
   view:
@@ -121,10 +130,13 @@ component App:
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=\`\${e.id}\` position="absolute" inset=0:
-            header appearance="none" height=60 testId="bar":
+            header appearance="none" height=140 testId="bar":
               link "Detail" href="/detail"
               link "Box" href="/box"
-            scroll document id="home" flex=1 min-height=0:
+              button "Read" press=read
+              text \`\${heard} \${ends}\` testId="heard"
+              text all testId="all"
+            scroll document id="home" flex=1 min-height=0 scroll=hear scrollend=rest:
               button "Nudge" press=nudge
               for i in range(100) key=i:
                 text \`Home \${i}\` height=20
@@ -150,10 +162,13 @@ component App:
     await page.keyboard.press('PageDown');
     expect(await still).toBeGreaterThan(300);
     expect(await bar()).toBe(0);
+    await page.waitForFunction(() => document.querySelector('[data-testid=heard]').textContent === `${scrollY} 1`);
     await page.getByRole('button', {name: 'Nudge'}).evaluate(node => node.scrollIntoView());
     await at(0);
     await page.getByRole('button', {name: 'Nudge'}).click();
     await at(50);
+    await page.getByRole('button', {name: 'Read'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=all]').textContent === '50 true');
     await page.evaluate(() => scrollTo(0, 500));
     await page.getByRole('link', {name: 'Box'}).evaluate(node => node.focus());
     await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -328,17 +343,18 @@ published('scroll document stands still under a dialog and leaves a reload and a
     await page.waitForFunction(() => scrollY > 500);
   });
 
-for (const [place, before, top] of [
-  ['at the root', '', 0],
-  ['in a plain box', `    view height="100%":
+for (const [name, place, height, before, top] of [
+  ['root', 'at the root', '100%', '', 0],
+  ['root-dvh', 'at the root with a height of its own', '100dvh', '', 0],
+  ['box', 'in a plain box', '100%', `    view height="100%":
       header height=40:
         text "Top"
 `, 40],
 ]) {
   const indent = before && '  ';
-  published(`a short page that the window scrolls fills it ${place}`, `page-short-${top}`, `component App:
+  published(`a short page that the window scrolls fills it ${place}`, `page-short-${name}`, `component App:
   view:
-${before}${indent}    scroll document height="100%" display="flex" flex-direction="column" justify-content="center":
+${before}${indent}    scroll document height="${height}" display="flex" flex-direction="column" justify-content="center":
 ${indent}      text "Empty" testId="empty" height=20
 `, '/',
   async page => {

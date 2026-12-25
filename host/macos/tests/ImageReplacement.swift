@@ -48,9 +48,17 @@ MainActor.assumeIsolated {
   area.formatting = MacMarkdownEditor()
   let prefix = image + "🪶" + image
   area.applyControlledValue(prefix + "Tail")
+  precondition(area.selectedRange().location == 0, "text that arrives opens at its start")
   window.makeFirstResponder(area)
   let rendered = "\u{fffc}🪶\u{fffc}"
   precondition(area.string == rendered + "Tail", "fixture must compact images")
+  area.setSelectedRange(NSRange(location: 8, length: 0))
+  area.applyControlledValue(prefix + "Tail one")
+  precondition(area.selectedRange() == NSRange(location: 12, length: 0), "the caret left the end")
+  area.setSelectedRange(NSRange(location: 5, length: 0))
+  area.applyControlledValue("")
+  area.applyControlledValue(prefix + "Tail")
+  precondition(area.selectedRange() == NSRange(location: 8, length: 0), "an empty field")
   let index = UInt32(prefix.utf16.count)
   @MainActor func replace(_ start: UInt32, _ end: UInt32, _ text: String, _ mode: UInt32) {
     var pending: TextReplacement?

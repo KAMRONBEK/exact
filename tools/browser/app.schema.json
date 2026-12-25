@@ -290,6 +290,18 @@
             "pattern": "^[a-zA-Z_][a-zA-Z_0-9.]+$"
           },
           "description": "Android permissions the app approves for selected module manifests (LLP 1172.008.003 D3)."
+        },
+        "contributions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^jni/arm64-v8a/lib[A-Za-z0-9_.+-]+[.]so$"
+            }
+          },
+          "description": "Native libraries the app approves in selected Android archives. Each key is a Maven coordinate with its version, or the path of an AAR in its module, such as android/meter.aar. Each value lists entries of that archive (LLP 1172.008.003 D3)."
         }
       },
       "x-ios-impact": "metadata-only"
@@ -2050,6 +2062,17 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
               },
               "description": "Custom callback schemes reserved for selected macOS modules using auth.redirect."
+            },
+            "document": {
+              "type": "object",
+              "required": ["name", "type", "extension"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "\\S", "description": "The document kind that Finder shows." },
+                "type": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "A reverse-DNS type name that the app owns." },
+                "extension": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "description": "The file extension without a dot." }
+              },
+              "description": "The package type that a Swift module saves with openDocument."
             }
           },
           "x-ios-impact": "metadata-only"

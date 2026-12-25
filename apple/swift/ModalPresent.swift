@@ -165,8 +165,6 @@ import UIKit
   var inspectorFills: (owner: ObjectIdentifier?, route: UInt32, scroll: UInt32) = (nil, 0, 0)
   var reportedBounds: [UInt32: CGSize] = [:]
   var boundsUpdatePending = false
-  var resizingSheet = false
-  weak var heldSheetLayout: UIView?
   var dismissalOwners: [UInt32: (visit: UInt64, node: UInt32, generation: UInt32)] = [:]
 
   /// A fullscreen presentation detaches the presenter's view from its window.
@@ -314,7 +312,6 @@ import UIKit
     let active = Array(navigation.values) + retiring + displaced.map(\.nav)
     (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])
     (retiring, displaced) = ([], [])
-    heldSheetLayout = nil
     (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)
     dismissDetached(active)
   }

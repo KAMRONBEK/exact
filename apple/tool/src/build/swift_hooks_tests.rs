@@ -490,7 +490,7 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     let mut sheet_out = String::new();
     sheet_hooks.emit(&mut sheet_out);
     assert!(sheet_out
-        .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false)"));
+        .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView)"));
     assert!(sheet_out.contains("func scheduleModalBoundsSyncHook(_ view: SessionView)"));
 }
 
@@ -705,7 +705,6 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);
     assert!(!plain.contains("KeyboardHost"));
-    assert!(!plain.contains("func animatingKeyboardResize("));
     assert!(!plain.contains("func prepareKeyboardHost("));
     assert!(!plain.contains("func recordKeyboardLayout("));
     assert!(!plain.contains("func observedKeyboardOverlap("));
@@ -726,7 +725,6 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
     ] {
         let mut wired = String::new();
         hooks.emit(&mut wired);
-        assert!(wired.contains("KeyboardHost.animatingResize(view)"));
         assert!(wired.contains("func prepareKeyboardHost(_ screen: ScreenController)"));
         assert!(wired.contains(
             "func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?)"

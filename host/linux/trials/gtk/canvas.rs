@@ -981,7 +981,7 @@ impl<P: Into<Motion> + 'static> Session<P> {
 
     fn pump(&mut self) -> Result<(), String> {
         run_turns(&mut self.engine)?;
-        for entry in self.mail.take() {
+        for entry in self.mail.take(true) {
             if let Mail::Called(key, value) = entry {
                 if let Some(cap) = self.pending.remove(&key) {
                     #[cfg(all(

@@ -2,6 +2,23 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn only_a_collection_on_the_device_gets_the_preference_store() {
+    for (root_settings, piece, kept) in [
+        (true, "origin", true),
+        (false, "origin", false),
+        (true, "account-origin", false),
+    ] {
+        let flags = origin_product::target_flags(&CoreArchivePlan {
+            root_settings,
+            piece: piece.into(),
+            catalogue: "rust-native".into(),
+            ..Default::default()
+        });
+        assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+    }
+}
+
+#[test]
 fn appkit_origin_uses_the_installed_keyboard_hints_layout() {
     for mac_type_select in [false, true] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
@@ -35,12 +52,18 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 
 #[cfg(unix)]
 #[test]
-fn origin_archive_matches_the_swift_press_reader() {
+fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
-    for (press_detail, context_events) in [(false, false), (true, false), (false, true)] {
+    for (press_detail, context_events, background_layers) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             context_events,
+            background_layers,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -59,7 +82,7 @@ fn origin_archive_matches_the_swift_press_reader() {
             hooks.images = images;
             let (_, args) = origin_product::command(
                 out.path(),
-                catalogue::target(true),
+                (catalogue::target(true), false),
                 (catalogue, "shown"),
                 (false, selected, &hooks),
             )
@@ -85,6 +108,8 @@ fn origin_archive_matches_the_swift_press_reader() {
             ("-press-detail", press_detail),
             ("exact_context_events", context_events),
             ("-context", context_events),
+            ("exact_background_layers", background_layers),
+            ("-background-layers", background_layers),
             ("exact_native", native),
             ("exact_typography", native),
         ] {
@@ -771,7 +796,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let selected = crate::selection::OriginArchive::for_envelope(&envelope)?;
     let archive = origin_product::archive(
         out,
-        catalogue::target(RELEASE.simulator),
+        (catalogue::target(RELEASE.simulator), RELEASE.development),
         "rust",
         "shown",
         (false, selected, &Default::default()),

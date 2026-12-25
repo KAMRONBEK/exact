@@ -122,16 +122,10 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
-/// Baked direction components as binary32 and the two resolved stop lists.
-/// A repeated mount shares both lists with its declaration.
-#[derive(Debug, PartialEq, Eq)]
-pub struct LinearFill {
-    pub axis: [u32; 2],
-    pub corner: bool,
-    pub ramps: [alloc::boxed::Box<[[u32; 2]]>; 2],
-}
-
-pub type Gradient = alloc::sync::Arc<LinearFill>;
+#[path = "gradients.rs"]
+mod gradients;
+pub use exact_schema::gradient as shape;
+pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
 #[derive(Default)]
 pub struct PaintInputs<'a> {

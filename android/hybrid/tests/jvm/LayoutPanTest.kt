@@ -55,7 +55,7 @@ internal fun testCanvasMotion() {
     clip.children = intArrayOf(2)
     photo.children = intArrayOf(3)
     fun apply(id: Int, kind: Int = 0, depth: Int = 0, touch: Int = 0, scale: Float = 1f,
-              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false) {
+              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false, angle: Float = 0f) {
         val buf = ByteBuffer.allocate(200).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(16))
         buf.putInt(0x4e544f4d).putInt(1)
@@ -68,6 +68,7 @@ internal fun testCanvasMotion() {
         }
         if (!truncate) {
             if (timed and 8 != 0) buf.putFloat(25f).putFloat(-10f)
+            if (timed and 64 != 0) buf.putFloat(angle)
             repeat(4) { buf.putInt(0) }
         }
         scene.applyDelta(buf.array().copyOf(buf.position()))
@@ -104,6 +105,14 @@ internal fun testCanvasMotion() {
     }
     check(handle.motion!!.run { listOf(timing, opacityTiming, translateTiming) }.all { it?.curve == 6 })
     check(handle.motion!!.run { txPct == 25f && tyPct == -10f })
+    // A full turn ends at the same place, but it plays.
+    for (angle in listOf(0f, 360f)) {
+        apply(3, bezier = cubic, timed = 1 or 64, angle = angle)
+        check(scene.gesturesChanged && handle.motion!!.rotate == angle && handle.motion!!.rotateTiming?.curve == 6)
+        apply(3, bezier = cubic, timed = 1 or 64, angle = angle)
+        check(!scene.gesturesChanged) { "An unchanged angle must not reach the motion engine" }
+    }
+    requireThrows("nonfinite angle") { apply(3, bezier = cubic, timed = 1 or 64, angle = Float.NaN) }
     requireThrows("cubic x out of range") { apply(3, bezier = listOf(-1f, 0f, 1f, 0f)) }
     requireThrows("nonfinite cubic y") { apply(3, bezier = listOf(0f, 0f, 1f, Float.NaN)) }
     apply(3, 24, 1)

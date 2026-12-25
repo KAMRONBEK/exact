@@ -277,6 +277,18 @@ pub struct Shapes {
 }
 
 impl Shapes {
+    /// Whether a style operand can share an inference result across source locations.
+    /// Calls, field reads and conversions can also record facts at that location.
+    pub fn site_independent(&self, expr: &Expr) -> bool {
+        expr.walk().all(|part| match part {
+            Expr::Number(..) | Expr::Bool(..) | Expr::Unary(..) | Expr::Ternary(..) => true,
+            Expr::Str(_, span) => !self.defaulted_inputs.contains_key(span),
+            Expr::Ident(..) => self.collections.is_none(),
+            Expr::Binary(op, ..) => !matches!(op, BinOp::Eq | BinOp::Ne),
+            _ => false,
+        })
+    }
+
     /// Whether an authored declaration enables tracking list maxima.
     pub fn tracks_list_maxima(&self) -> bool {
         self.track_list_maxima
@@ -332,6 +344,7 @@ pub enum Ref {
 pub struct Scope {
     // Branches own their stacks, and shared frames remain immutable.
     frames: Vec<Arc<Frame>>,
+    probing: bool,
     // Inside an action's body, where geometry reads are allowed (LLP 1051.000 D2).
     action: bool,
     // The component whose declarations are the bottom frame; empty for a
@@ -346,6 +359,25 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// A caller that discards error messages can skip spelling searches throughout inference.
+    pub fn for_probe(mut self) -> Self {
+        self.probing = true;
+        self
+    }
+
+    /// Infer for a decision that can use the refusal's kind and location alone.
+    pub fn probe(&self, expr: &Expr, shapes: &Shapes) -> Result<Ty, (&'static str, Span)> {
+        let probe;
+        let scope =
+            if self.probing || matches!(expr, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)) {
+                self
+            } else {
+                probe = self.clone().for_probe();
+                &probe
+            };
+        infer(expr, scope, shapes).map_err(|e| (e.id, e.span))
+    }
+
     /// The component this scope belongs to, for a refusal that names it.
     pub fn component(&self) -> &str {
         &self.component
@@ -752,7 +784,7 @@ pub fn check_declarations(
         .collect();
     routes::declare(file, &mut shapes)?;
     selection::declare(file, &mut shapes);
-    geometry::declare(&mut shapes);
+    geometry::declare(file, &mut shapes);
     decorations::declare(&mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {

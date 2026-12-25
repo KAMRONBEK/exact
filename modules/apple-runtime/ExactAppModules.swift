@@ -5,6 +5,13 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Read the encoded bytes of a displayed app file or data URL on an export gesture.
+  /// Returns nil for a replaced file, a bundled asset, a symbol or a remote image.
+  @MainActor
+  public protocol ExactImageSource: AnyObject {
+    func originalImageData() -> Data?
+  }
+
   /// A module can highlight selectable text without changing the user's selection or Copy.
   @MainActor
   public protocol ExactTextMark: AnyObject {

@@ -363,6 +363,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             sources.push(access_swift);
             sources.push(r.join("apple/accessibility/Accessibility.swift"));
             sources.push(r.join("apple/swift/Dialogs.swift"));
+            sources.push(r.join("apple/swift/AlertUpdate.swift"));
             sources.push(r.join("apple/accessibility/TestIdentifiers.swift"));
             super::super::captured_inputs::emit_field_entries(
                 &mut sources,

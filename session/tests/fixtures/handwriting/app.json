@@ -1,0 +1,4 @@
+{
+  "app": {"id": "dev.exact.handwriting", "name": "Handwriting"},
+  "packages": ["local/handwriting"]
+}

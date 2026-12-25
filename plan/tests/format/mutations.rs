@@ -2,7 +2,7 @@ use super::*;
 use exact_plan::{ArgsRange, ComponentUsesRow, DerivesRange};
 
 #[test]
-fn mutations_require_a_single_owner_and_an_option_of_their_result_type() {
+fn mutations_require_status_slots_for_repeated_owners_and_an_option_of_their_result_type() {
     let mut b = PlanBuilder::new(0xdead_beef, 0x1234);
     let number = b.primitive(TypeKind::Number);
     let string = b.primitive(TypeKind::String);
@@ -72,7 +72,9 @@ fn mutations_require_a_single_owner_and_an_option_of_their_result_type() {
         mutation: 0,
         slot: 0,
     };
-    for owner in [each[0], optional[0], nested[0], body[0], fill[0]] {
+    plan.regions[inner.0 as usize].arm = Some(optional[0]);
+    assert_eq!(Plan::decode(&plan.encode()).unwrap(), plan);
+    for owner in [each[0], nested[0], body[0], fill[0]] {
         plan.regions[inner.0 as usize].arm = Some(owner);
         assert_refused(plan.clone(), owned.clone());
         plan.slots[0].owner = Some(owner);

@@ -33,8 +33,14 @@ pub(super) fn initializers(
     {
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
-            initializers.push(if let Some(index) = plan.conditional_mutations().get(&id) {
-                format!("routeLocal({i},k).mutation={index}")
+            let mutation = plan.conditional_mutations().get(&id);
+            initializers.push(if let Some(&index) = mutation {
+                if plan.mutation_status(index).is_some() {
+                    let args = environment(plan, scope).join(",");
+                    format!("routeLocal({i},k).args=[{args}]")
+                } else {
+                    format!("routeLocal({i},k).mutation={index}")
+                }
             } else if sources::delayed(plan, slot) {
                 let value = crate::list_maximum::admit(
                     plan,

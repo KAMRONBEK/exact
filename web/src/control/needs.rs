@@ -28,6 +28,8 @@ pub(crate) struct Needs {
     pub(crate) early_input: Option<admission::Decision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input_source: Option<exact_diag::Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) early_presses: Option<super::large_presses::Report>,
     controls: Vec<(usize, Vec<&'static str>)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) control_sources: Vec<ControlSource>,

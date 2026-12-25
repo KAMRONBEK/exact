@@ -9,49 +9,6 @@ final class TestAction: NSView {
   }
 }
 
-struct ExactSceneTarget {
-  let revision: UInt64, node: UInt32, generation: UInt32
-}
-enum SceneNativeEvent: UInt32 {
-  case hoverenter = 7
-  case hoverleave = 8
-  case refresh = 28
-}
-struct HoverEffect { var interactive: UInt32 = 1 }
-func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> HoverEffect? { nil }
-@MainActor func macScrollDocumentNode(_ v: NSView) -> UInt32? {
-  (v as? FlippedDocumentView)?.scrollOwner?.nodeId
-}
-@MainActor func macScrollDocumentContainer(_ view: NSView) -> NSView? {
-  (view as? SceneScrollView)?.flippedDoc
-}
-func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
-func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?)
-  -> [NSAccessibilityElementProtocol]?
-{ sorted }
-@MainActor func macScrollIsLive(_ v: NSView) -> Bool {
-  (v as? SceneScrollView)?.isLiveScrolling == true
-}
-enum SceneTable { case paint, scrollplacement, chrome, refresh, site }
-struct ExactSceneRefresh { let flags: UInt32 }
-
-extension SessionView {
-  var retired: Bool { false }
-}
-
-@MainActor func postAppNativeEvent(
-  _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String,
-  _ scene: Snapshot
-) -> Bool {
-  guard kind == SceneNativeEvent.refresh.rawValue else { return false }
-  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
-  precondition(scene === host.snapshot && target.revision == scene.header.revision)
-  precondition(target.node == 55 && target.generation == scene.generation)
-  precondition(kind == SceneNativeEvent.refresh.rawValue && value.isEmpty)
-  host.changes.append(1)
-  return true
-}
-
 @MainActor func checkRowGestures(in root: NSView) {
   let host = SessionView()
   let snapshot = host.snapshot!
@@ -256,31 +213,5 @@ extension SessionView {
     for label in [title, subtitle] { scroll.flippedDoc.addSubview(label) }
     box.removeFromSuperview()
     host.views[58] = nil
-  }
-}
-
-struct ExactSceneSite {
-  let grouped_edges: UInt32 = 256 | 512 | (1 << 11)
-}
-extension Snapshot {
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .site && (id == 56 || id == 61) { return ExactSceneSite() as? T }
-    if table == .refresh { return refresh as? T }
-    if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
-    guard table == .scrollplacement, let held = placements[id], held.generation == generation
-    else { return nil }
-    return held.row as? T
-  }
-  func name(_ id: UInt32) -> String { [57: pin.name, 59: "Delete", 60: "Reset"][id] ?? "" }
-  func inert(_ id: UInt32) -> Bool { groupInert }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    !groupInert && generation == self.generation && (id != 57 || pin.enabled)
-  }
-}
-extension SessionView {
-  var pointerRoot: NSView { testWindow?.contentView ?? self }
-  func performAccessiblePress(_ id: UInt32) -> Bool {
-    changes.append(Double(id))
-    return true
   }
 }

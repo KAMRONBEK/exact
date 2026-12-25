@@ -22,7 +22,7 @@ pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32;
             let profile = exact_kernel_style::style::profiled::profiled(id)
                 .ok_or("Unknown colour profile.")?;
             return Err(format!(
-                "iOS cannot use the profile colour `{}` in `{owner}`. Use a literal sRGB colour or a `light-dark` pair.",
+                "An Apple app cannot use the profile colour `{}` in `{owner}`. Use a literal sRGB colour or a `light-dark` pair.",
                 profile.text
             ));
         }
@@ -30,7 +30,7 @@ pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32;
         ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
         other => style::literal_pair(other),
     }
-    .ok_or_else(|| format!("`{owner}` has a colour iOS cannot resolve. {COLOUR_REPAIR}"))
+    .ok_or_else(|| format!("`{owner}` has a colour that an Apple app cannot resolve. {COLOUR_REPAIR}"))
 }
 
 /// The link's `decoration` field.

@@ -38,8 +38,12 @@ func exact_mac_markdown(
 }
 func exact_mac_markdown_free(_ result: UnsafeMutablePointer<CChar>) { free(result) }
 
+// These take the place of the length check that an app links.
+@MainActor func fieldLimit(_ row: ExactSceneFieldHints?) -> Int? {
+  row.flatMap { $0.max_length_plus_one > 0 ? Int($0.max_length_plus_one) - 1 : nil }
+}
+
 extension SessionView {
-  // Takes the place of the length check that an app links.
   func acceptFieldLength(_: TextInputView, _ edit: (NSRange, String)?) -> Bool {
     edit == nil || !refusesEdits
   }

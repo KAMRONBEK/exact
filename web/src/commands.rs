@@ -42,8 +42,11 @@ pub(crate) struct Selection {
     seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
+    /// `scrollBy(x, y)`, which moves the window.
+    pub(crate) scrolls_window: bool,
     geometry: bool,
     range: bool,
+    metrics: bool,
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
@@ -321,6 +324,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 match Stdlib::from_wire(instruction.args[0] as u8) {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
+                    Some(Stdlib::ScrollMetrics) => seen.metrics = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -342,6 +346,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 _ if plan.facts.modules.has_command(name) => {
                     seen.module_command = true;
                     seen.browser = true;
+                }
+                "scrollBy" if instruction.args[1] == 2 => {
+                    seen.browser = true;
+                    seen.scrolls = true;
+                    seen.scrolls_window = true;
                 }
                 _ => {
                     seen.browser = true;
@@ -380,6 +389,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || plan.facts.mounted_refs
             || seen.geometry
             || seen.range
+            || seen.metrics
             || seen.popover
             || seen.element_command
             || seen.fields;
@@ -691,6 +701,11 @@ pub(crate) fn lower(
             selected(plan).field_command.set(true);
             return Ok(target_command("fieldCommand"));
         }
+        ("scrollBy", [x, y]) => {
+            return Ok(format!(
+                "browserCommands.push([by=>window.scrollBy(...by),[{x},{y}]]);"
+            ));
+        }
         ("showPicker", [_])
         | ("scrollBy", [_, _, _])
         | ("setSelectionRange", [_, _, _] | [_, _, _, _]) => {
@@ -799,6 +814,7 @@ impl Selection {
 
     fn ordered(&self) -> bool {
         self.focus
+            || self.scrolls_window
             || self.blur
             || self.picture
             || self.exit_fullscreen
@@ -956,6 +972,7 @@ pub(crate) fn wire(
             selection.select_text,
             selection.reveal,
             selection.geometry,
+            selection.metrics,
             selection.popover
                 || selection.context
                 || selection.picture
@@ -981,7 +998,11 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(include_str!("reveal-row.js"));
+            script.push_str(&crate::routes::select_template(
+                include_str!("reveal-row.js"),
+                "development",
+                development,
+            ));
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
@@ -1002,6 +1023,10 @@ pub(crate) fn wire(
             });
         }
         script.push_if(selection.range, include_str!("range-frame.js"));
+        if selection.metrics {
+            let metrics = include_str!("scroll-metrics.js");
+            script.push_str(&crate::page_scroll::select(plan, "page", metrics));
+        }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
             selection.request_fullscreen,

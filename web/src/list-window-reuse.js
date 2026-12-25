@@ -65,7 +65,7 @@ function windowDomSig(node){
   return node?node.localName+':'+node.children.length+':'+(c0?.localName??'')+':'+(c0?c0.children.length:-1):'';
 }
 function windowTakePool(pool,state,i){
-  const stub=state.next[i],item=windowResolve(null,stub);
+  const stub=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/,item=windowResolve(null,stub);
   let pick=pool.length-1,wantSig;
   if(pick>0){
     wantSig=windowShapeSig(item);
@@ -83,14 +83,17 @@ function windowTakePool(pool,state,i){
   if(reuse)windowResolve(slot,stub);
   else patch(slot,[]);
   slot.dataset.k='w:'+item.key;
-  /*sections{*/if(slot.hasAttribute('data-section-pos')){
+  /*widgets{*/if(state.widget)slot.dataset.windowPos=i+1;
+  else{
+    /*}else{*//*}widgets*//*sections{*/if(slot.hasAttribute('data-section-pos')){
     slot.dataset.sectionPos=i+1;
   }else{
     /*}else{*//*}sections*/slot.setAttribute('aria-posinset',i+1);
   const size=String(state.next.length);
   if(slot.getAttribute('aria-setsize')!==size)slot.setAttribute('aria-setsize',size);
   /*sections{*/}
-  /*}else{*//*}sections*/windowSlotStyle(state.offsetAt(i),slot);
+  /*}else{*//*}sections*//*widgets{*/}
+  /*}else{*//*}widgets*/windowSlotStyle(state.offsetAt(i),slot);
   if(reuse){
     windowReuse(child,item);
     slot._windowItem=item;

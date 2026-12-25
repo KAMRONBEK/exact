@@ -332,6 +332,54 @@ component Meter(name: string, prefix: string):
     }
 }
 
+/// The hostless `release emit` step meets the same rule (LLP 1172.025.000 §1.8).
+#[test]
+fn a_message_from_an_earlier_mount_is_dropped_after_the_view_returns() {
+    let (_, mut engine, mut scene) = boot_with_source(
+        r#"use Sample, meter-view from "local/meter"
+component App:
+  state shown = true
+  state status = "ready"
+  action toggle:
+    shown = !shown
+  action accept(item: Sample):
+    status = item.code
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      if shown:
+        meter-view(testId="meter", status=status, changed=accept, width=100, height=50)
+"#,
+    );
+    let mount = |engine: &mut CoreEngine, scene: &Snapshot| {
+        let node = find(engine, "meter");
+        (node, scene.item(node).unwrap().node.generation)
+    };
+    let first = mount(&mut engine, &scene);
+    for _ in 0..2 {
+        let node = find(&mut engine, "toggle");
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+    let second = mount(&mut engine, &scene);
+    assert_ne!(first, second);
+    for ((node, generation), verdict) in [(first, Verdict::Dropped), (second, Verdict::Accepted)] {
+        // A bridge stamps the revision it shows on the event of an earlier mount.
+        let target = Target::new(scene.header.revision, node, generation);
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::Message,
+                request: 0,
+                value: r#"{"exact:event":"changed","args":[{"code":"late"}]}"#.into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), verdict);
+    }
+}
+
 #[test]
 fn mixed_unit_and_result_calls_dispatch_once_per_statement() {
     let (plan, mut engine, _) = boot();

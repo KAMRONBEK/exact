@@ -1123,3 +1123,19 @@ fn locked_packages_skips_dev_only_edges_and_refuses_duplicate_identities() {
         .to_string()
         .contains("repeats a package identity"));
 }
+
+#[test]
+fn the_archive_key_follows_the_standard_librarys_sources() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("core/src/lib.rs");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "one").unwrap();
+    let digest = || source_tree(directory.path(), &mut Snapshot::default()).unwrap();
+    let first = digest();
+    assert_eq!(digest(), first);
+    std::fs::write(&source, "other").unwrap();
+    let edited = digest();
+    assert_ne!(edited, first);
+    std::fs::rename(&source, source.with_file_name("main.rs")).unwrap();
+    assert_ne!(digest(), edited);
+}

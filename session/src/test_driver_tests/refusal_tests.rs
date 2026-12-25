@@ -170,7 +170,7 @@ fn seeded_a_failure_before_the_first_step_points_at_the_line_that_caused_it() {
     let pass = r#"pass fetch "https://fixture.example/item""#;
     let safe_area = r#"prefer safe-area "1 2 3 4""#;
     for (steps, line, why) in [
-        (vec![r#"time-zone "Mars/Olympus""#], 1, "Mars/Olympus"),
+        (vec![r#"time-zone "Mars/Olympus""#], 2, "Mars/Olympus"),
         (
             vec![r#"prefer safe-area "1 2""#, r#"at "/""#],
             2,

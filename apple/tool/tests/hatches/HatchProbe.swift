@@ -201,7 +201,7 @@ final class SessionView: UIView {
   var hasMockNativeContainer = false
   var syncTraitRefresh = false
   var needsAppearanceRefresh = false
-  var applyingFieldRevision = false
+  var applyingRevision = false
   var postedRuns = 0
   let dirtyFields = Set<UInt32>()
   func listPostsClose() -> Bool { false }

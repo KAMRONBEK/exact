@@ -16,6 +16,12 @@ use exact_layout::*;
 
 #[cfg(exact_button_metrics)]
 pub(super) mod button;
+#[cfg(exact_text_fit)]
+pub(crate) mod fit;
+#[cfg(exact_text_fit)]
+pub use fit::with_text_fit;
+#[cfg(not(exact_text_fit))]
+pub use with_typography as with_text_fit;
 mod reservation;
 pub(crate) use reservation::auto_ratio;
 #[cfg(exact_button_metrics)]
@@ -91,9 +97,18 @@ impl CoreLeaf {
         measurer: &TextSource,
         font: MeasureFont<'_>,
     ) -> Result<Measurement, LeafFailure> {
-        if let Some((nat, _)) = self.intrinsic.get() {
-            return Ok(nat);
+        match self.intrinsic.get() {
+            Some((nat, _)) => Ok(nat),
+            None => self.words(measurer, font),
         }
+    }
+
+    /// The displayed words on one line, without a reservation for other words.
+    fn words(
+        &self,
+        measurer: &TextSource,
+        font: MeasureFont<'_>,
+    ) -> Result<Measurement, LeafFailure> {
         self.asked.set(self.asked.get() + 1);
         let (mut nat, pts) = font
             .runs
@@ -738,15 +753,19 @@ impl super::CoreLayoutDriver {
 
 pub(crate) type Typography = fn(CoreLeaf, &ComputedStyle) -> Rc<dyn MeasureLeaf>;
 
-pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
-    driver.typography = Some(|base, style| match style.measurement_typography() {
+fn typographic(base: CoreLeaf, style: &ComputedStyle) -> Rc<dyn MeasureLeaf> {
+    match style.measurement_typography() {
         Some(t) => Rc::new(TypographicLeaf {
             base,
             typography: Some(t),
             runs: None,
         }),
         None => Rc::new(base),
-    });
+    }
+}
+
+pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
+    driver.typography = Some(typographic);
 }
 
 impl super::CoreLayoutDriver {
@@ -759,6 +778,7 @@ impl super::CoreLayoutDriver {
             && definite(meta.style.width)
             && definite(meta.style.height)
             && !meta.style.has_intrinsic_bounds()
+            && meta.style.text_fit().is_none()
             && meta.style.shrink() == 0.0
             && meta.style.flex_basis == StyleValue::Auto
             && meta.style.align_self == 0
@@ -841,10 +861,17 @@ impl super::CoreLayoutDriver {
 
 /// Select the extended measurement payload for a product with typography declarations.
 pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    with(driver, typographic)
+}
+
+fn with(
+    driver: Box<dyn LayoutDriver>,
+    attach: Typography,
+) -> Result<Box<dyn LayoutDriver>, String> {
     let mut driver = (driver as Box<dyn core::any::Any>)
         .downcast::<super::CoreLayoutDriver>()
         .map_err(|_| "typography requires the core layout driver")?;
-    enable_typography(&mut driver);
+    driver.typography = Some(attach);
     Ok(driver)
 }
 

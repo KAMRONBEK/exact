@@ -350,7 +350,10 @@ pub(crate) fn prepare(
     ))
 }
 
-fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
+/// The names of the consts declared above, each checked already.
+type Known = BTreeSet<String>;
+
+fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
     let expr = expr.get_inner_expression();
     match expr {
         ast::Expression::BooleanLiteral(_)
@@ -361,17 +364,18 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
         | ast::Expression::RegExpLiteral(_)
         | ast::Expression::ArrowFunctionExpression(_)
         | ast::Expression::FunctionExpression(_) => Ok(()),
-        ast::Expression::Identifier(id) if id.name == "undefined" => Ok(()),
-        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(check_pure_top_const_init),
-        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument),
+        ast::Expression::Identifier(id) if id.name == "undefined" || known.contains(id.name.as_str()) => Ok(()),
+        ast::Expression::Identifier(id) => Err(format!("a top-level const in app.ts reads `{}`, which is not a const declared above it in this file; declare it above, or compute the value inside a function", id.name)),
+        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(|e| check_pure_top_const_init(e, known)),
+        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument, known),
         ast::Expression::BinaryExpression(b) => {
-            check_pure_top_const_init(&b.left)?;
-            check_pure_top_const_init(&b.right)
+            check_pure_top_const_init(&b.left, known)?;
+            check_pure_top_const_init(&b.right, known)
         }
         ast::Expression::ConditionalExpression(c) => {
-            check_pure_top_const_init(&c.test)?;
-            check_pure_top_const_init(&c.consequent)?;
-            check_pure_top_const_init(&c.alternate)
+            check_pure_top_const_init(&c.test, known)?;
+            check_pure_top_const_init(&c.consequent, known)?;
+            check_pure_top_const_init(&c.alternate, known)
         }
         ast::Expression::CallExpression(call) => {
             if let ast::Expression::StaticMemberExpression(m) = call.callee.get_inner_expression() {
@@ -380,7 +384,7 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
                     && call.arguments.len() == 1
                 {
                     if let Some(arg) = call.arguments[0].as_expression() {
-                        return check_frozen_literal(arg);
+                        return check_frozen_literal(arg, known);
                     }
                 }
             }
@@ -390,7 +394,7 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
     }
 }
 
-fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
+fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
     const SPREAD: &str = "spread inside top-level Object.freeze literal is forbidden in app.ts";
     match expr.get_inner_expression() {
         ast::Expression::ArrayExpression(arr) => {
@@ -399,7 +403,7 @@ fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
                     return Err(SPREAD.into());
                 }
                 if let Some(e) = elem.as_expression() {
-                    check_pure_top_const_init(e)?;
+                    check_pure_top_const_init(e, known)?;
                 }
             }
         }
@@ -417,15 +421,18 @@ fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
                             .into(),
                     );
                 }
-                check_pure_top_const_init(&p.value)?;
+                check_pure_top_const_init(&p.value, known)?;
             }
         }
-        other => return check_pure_top_const_init(other),
+        other => return check_pure_top_const_init(other, known),
     }
     Ok(())
 }
 
-fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String> {
+fn check_top_const_decls(
+    v: &ast::VariableDeclaration<'_>,
+    known: &mut Known,
+) -> Result<(), String> {
     if v.kind != ast::VariableDeclarationKind::Const {
         return Err("top-level mutable state (`let`/`var`) is forbidden in app.ts".into());
     }
@@ -434,7 +441,10 @@ fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String>
             .init
             .as_ref()
             .ok_or_else(|| "top-level const in app.ts needs an initializer".to_owned())?;
-        check_pure_top_const_init(init)?;
+        check_pure_top_const_init(init, known)?;
+        if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
+            known.insert(id.name.to_string());
+        }
     }
     Ok(())
 }
@@ -520,7 +530,7 @@ fn transpile_and_admit(
     positions: Option<&mut MapWriter>,
 ) -> Result<(String, BTreeSet<String>), String> {
     let source = semantic.source_text();
-    let mut exports = BTreeSet::new();
+    let (mut exports, mut consts) = (BTreeSet::new(), BTreeSet::new());
     let mut edits = Vec::new();
 
     for stmt in &semantic.nodes().program().body {
@@ -566,7 +576,7 @@ fn transpile_and_admit(
                 return Err("app.ts must use named exports matching Contract resources".into());
             }
             ast::Statement::VariableDeclaration(decl) => {
-                check_top_const_decls(decl)?;
+                check_top_const_decls(decl, &mut consts)?;
             }
             ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
                 ast::Declaration::TSTypeAliasDeclaration(_)
@@ -579,7 +589,7 @@ fn transpile_and_admit(
                     }
                 }
                 ast::Declaration::VariableDeclaration(v) => {
-                    check_top_const_decls(v)?;
+                    check_top_const_decls(v, &mut consts)?;
                     for d in &v.declarations {
                         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
                             exports.insert(id.name.as_str().to_owned());

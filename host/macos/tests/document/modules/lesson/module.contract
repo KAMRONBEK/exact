@@ -1,0 +1,3 @@
+module:
+  async open() -> string
+  async edit(text: string) -> string

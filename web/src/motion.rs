@@ -360,6 +360,10 @@ impl Motion {
                 ("surface", motion.surface),
                 ("photo", motion.photo_geometry),
                 ("sections", sections),
+                (
+                    "widgets",
+                    motion.reorder && crate::list_window::widgets(plan),
+                ),
                 ("tap", motion.tap_position),
                 ("tiles", tiles),
                 ("order", motion.reorder),

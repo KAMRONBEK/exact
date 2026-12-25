@@ -403,7 +403,7 @@ func runTestIdentifierCursorProbes() {
     check(HatchProbeMain.takeEvents().contains("world:drain"), "idle input held a repaired frame")
   }
 
-  for own in [nil, "open alert action list changed"] {
+  for own in [nil, "a refusal of this frame"] {
     let s = SessionView(frame: .zero)
     s.session = UnsafeMutableRawPointer(bitPattern: 0x6022)
     s.refuse("earlier refusal")

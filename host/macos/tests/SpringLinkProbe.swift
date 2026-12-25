@@ -88,6 +88,7 @@ class SceneBoxView: NSView {
   var isDisabled = false
   var expandedHitBounds: NSRect { bounds }
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: SceneBoxView {
   let nodeId: UInt32 = 9
   var presses = 0

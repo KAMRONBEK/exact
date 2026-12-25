@@ -152,3 +152,6 @@ pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
 /// The host reads the hours that a person chose only for a plan that writes or shows them.
 pub const FORMAT_HOURS: &str = "// format hours\n";
+
+/// Fixed products only keep a size apart from the style when a text can shrink to its box.
+pub const TEXT_FIT: &str = "// shrinking text\n";

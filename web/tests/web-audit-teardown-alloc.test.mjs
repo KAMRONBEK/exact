@@ -23,6 +23,7 @@ function plainAuth() {
     'development',
     'routed',
     'observers',
+    'instances',
     'handlers',
     'current',
   ]) {

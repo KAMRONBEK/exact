@@ -86,6 +86,8 @@ impl LayoutDriver for MockDriver {
                     },
                     baseline: h,
                     first_line: 0,
+                    #[cfg(exact_text_fit)]
+                    shrunk: 0,
                     participates: true,
                     interior: border.map(|b| {
                         LayoutInterior::Scroll(ScrollBounds {

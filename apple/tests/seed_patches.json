@@ -13,6 +13,11 @@
     "alert-loses-action",
     "alert-message",
     "alert-title",
+    "alert-update-closes",
+    "alert-update-forgets-opener",
+    "alert-update-ignores-press",
+    "alert-update-replaces-prompt",
+    "alert-update-uncovered",
     "allows-guarded-swipe",
     "always-masks-paint",
     "announces-closed-dialog-status",
@@ -851,8 +856,8 @@
         "answers-moving-bar"
       ],
       "infrastructure": false,
-      "find": "      self.layoutIfNeeded()\n      self.notifyLateScrollFrame()\n      #if ALERTS\n        if self.dialogues.moving { return }\n      #endif\n      #if NAVIGATION\n        if self.barsMoving(ignoringPushes: true) { return }\n        let takePushLayout = self.isPushing(self.pendingPushOwner)\n        self.pendingPushOwner = nil\n      #else\n        let takePushLayout = false\n      #endif\n",
-      "replace": "      self.layoutIfNeeded()\n      #if DIALOG_COMMANDS && DEVELOPMENT\n        if holdDialogAck != 0 && CACurrentMediaTime() < holdDialogAck { return }\n      #endif\n      self.notifyLateScrollFrame()\n      #if ALERTS\n        if self.dialogues.moving { return }\n      #endif\n      #if NAVIGATION\n        if self.barsMoving(ignoringPushes: true) && !self.seeded(\"answers-moving-bar\") { return }\n        let takePushLayout = self.isPushing(self.pendingPushOwner)\n        self.pendingPushOwner = nil\n      #else\n        let takePushLayout = false\n      #endif\n"
+      "find": "      self.layoutIfNeeded()\n      // That layout can settle this revision and take the next.\n      guard self.acknowledgement === observer else { return }\n      self.notifyLateScrollFrame()\n      #if ALERTS\n        if self.dialogues.moving { return }\n      #endif\n      #if NAVIGATION\n        if self.barsMoving(ignoringPushes: true) { return }\n        let takePushLayout = self.isPushing(self.pendingPushOwner)\n        self.pendingPushOwner = nil\n      #else\n        let takePushLayout = false\n      #endif\n",
+      "replace": "      self.layoutIfNeeded()\n      // That layout can settle this revision and take the next.\n      guard self.acknowledgement === observer else { return }\n      #if DIALOG_COMMANDS && DEVELOPMENT\n        if holdDialogAck != 0 && CACurrentMediaTime() < holdDialogAck { return }\n      #endif\n      self.notifyLateScrollFrame()\n      #if ALERTS\n        if self.dialogues.moving { return }\n      #endif\n      #if NAVIGATION\n        if self.barsMoving(ignoringPushes: true) && !self.seeded(\"answers-moving-bar\") { return }\n        let takePushLayout = self.isPushing(self.pendingPushOwner)\n        self.pendingPushOwner = nil\n      #else\n        let takePushLayout = false\n      #endif\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -1144,8 +1149,8 @@
         "alert-action-style"
       ],
       "infrastructure": false,
-      "find": "      for part in parts(id) where part.part == 4 {\n        let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default\n        guard let captured = s.nativeTarget(part.node) else {\n",
-      "replace": "      for part in parts(id) where part.part == 4 {\n        let style =\n          host.seeded(\"alert-action-style\")\n          ? UIAlertAction.Style.default : (UIAlertAction.Style(rawValue: Int(part.style)) ?? .default)\n        guard let captured = s.nativeTarget(part.node) else {\n"
+      "find": "    guard let host else { return false }\n    let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default\n",
+      "replace": "    guard let host else { return false }\n    let style =\n      host.seeded(\"alert-action-style\")\n      ? UIAlertAction.Style.default : (UIAlertAction.Style(rawValue: Int(part.style)) ?? .default)\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1153,8 +1158,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "          }\n          _ = deliver(action, close)\n        }\n",
-      "replace": "          }\n          if host.seeded(\"alert-loses-action\") {\n            close(.immediate)\n          } else {\n            _ = deliver(action, close)\n          }\n        }\n"
+      "find": "      }\n      _ = deliver(action, close)\n    }\n",
+      "replace": "      }\n      if host.seeded(\"alert-loses-action\") {\n        close(.immediate)\n      } else {\n        _ = deliver(action, close)\n      }\n    }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1193,13 +1198,58 @@
       "replace": "    }\n    #if NAVIGATION && DEVELOPMENT\n      if host.seeded(\"dialog-retirement-extra-work\") {\n        for id in controllers.keys {\n          _ = s.inert(id)\n          host.worked(\"dialog-retirement\", id)\n        }\n      }\n    #endif\n    reconcilePresented()\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "alert-keeps-action-update"
       ],
       "infrastructure": false,
-      "find": "      if let old = actionShapes[id], old != shape {\n        if controllers[id]?.presentingViewController != nil {\n          host.refuse(\"open alert action list changed; close the alert before changing its actions\")\n",
-      "replace": "      if let old = actionShapes[id], old != shape {\n        if controllers[id]?.presentingViewController != nil\n          && !host.seeded(\"alert-keeps-action-update\")\n        {\n          host.refuse(\"open alert action list changed; close the alert before changing its actions\")\n"
+      "find": "    if shape.starts(with: old) {\n",
+      "replace": "    if host?.seeded(\"alert-keeps-action-update\") == true { return true }\n    if shape.starts(with: old) {\n"
+    },
+    {
+      "file": "AlertUpdate.swift",
+      "seeds": [
+        "alert-update-uncovered"
+      ],
+      "infrastructure": false,
+      "find": "    window.addSubview(cover)\n",
+      "replace": "    if host?.seeded(\"alert-update-uncovered\") != true { window.addSubview(cover) }\n"
+    },
+    {
+      "file": "AlertUpdate.swift",
+      "seeds": [
+        "alert-update-replaces-prompt"
+      ],
+      "infrastructure": false,
+      "find": "    } else if alert.textFields?.isEmpty != false {\n",
+      "replace": "    } else if alert.textFields?.isEmpty != false\n      || host?.seeded(\"alert-update-replaces-prompt\") == true\n    {\n"
+    },
+    {
+      "file": "AlertUpdate.swift",
+      "seeds": [
+        "alert-update-ignores-press"
+      ],
+      "infrastructure": false,
+      "find": "!isPressed(alert.view),",
+      "replace": "!isPressed(alert.view) || host?.seeded(\"alert-update-ignores-press\") == true,"
+    },
+    {
+      "file": "Dialogs.swift",
+      "seeds": [
+        "alert-update-forgets-opener"
+      ],
+      "infrastructure": false,
+      "find": "      if replacing.contains(id) { return actionSheetOpeners[id] }\n",
+      "replace": "      if replacing.contains(id) {\n        return host.seeded(\"alert-update-forgets-opener\") ? nil : actionSheetOpeners[id]\n      }\n"
+    },
+    {
+      "file": "Dialogs.swift",
+      "seeds": [
+        "alert-update-closes"
+      ],
+      "infrastructure": false,
+      "find": "      return !live.contains(id) && pending?.1 != id && !replacing.contains(id)\n",
+      "replace": "      return !live.contains(id) && pending?.1 != id\n        && (!replacing.contains(id) || host?.seeded(\"alert-update-closes\") == true)\n"
     },
     {
       "file": "Dialogs.swift",

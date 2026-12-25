@@ -145,7 +145,8 @@ impl Session {
         let geometry = u8::from(covered || authored_inert)
             | (u8::from(windowed) << 7)
             | (u8::from(across) << 1)
-            | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
+            // The bit asks a field for focus and a scroller for `scrollend`.
+            | (u8::from(n.flags & (flag::AUTOFOCUS | flag::SCROLLCOMPLETION) != 0) << 4);
         (
             SentGeom {
                 generation: n.generation,

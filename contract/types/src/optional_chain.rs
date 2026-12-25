@@ -69,7 +69,13 @@ pub(crate) fn is_option(value: &Expr, scope: &Scope, shapes: &Shapes) -> bool {
 }
 
 /// The type of `field`, which `?.` reads at `span` from a value of type `of`.
-pub(crate) fn field(of: &Ty, field: &str, span: Span, shapes: &Shapes) -> Result<Ty, TypeError> {
+pub(crate) fn field(
+    of: &Ty,
+    field: &str,
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
     let (held, optional) = match of {
         Ty::Option(held) => (&**held, true),
         held => (held, false),
@@ -86,7 +92,7 @@ pub(crate) fn field(of: &Ty, field: &str, span: Span, shapes: &Shapes) -> Result
         );
     };
     let Some((_, ty)) = shapes.field(shape, field) else {
-        return Err(shapes.unknown_field(shape, field, span));
+        return Err(shapes.unknown_field(shape, field, span, scope));
     };
     let declared = matches!(ty, Ty::Option(_));
     if let Ok(mut reads) = shapes.optional_reads.lock() {

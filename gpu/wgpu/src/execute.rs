@@ -189,6 +189,18 @@ pub(crate) fn diagnostic(
 }
 
 impl WgpuDevice {
+    /// Read the pool without polling. A retired slot no longer counts toward capacity.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn timestamp_pool(&self) -> Option<TimestampPool> {
+        self.capabilities()
+            .has(Capability::TimestampQueries)
+            .then(|| TimestampPool {
+                busy_slots: self.timestamps.iter().filter(|ts| ts.pending()).count(),
+                slot_capacity: self.timestamps.len(),
+                completed_submission: self.completed_timestamp,
+            })
+    }
+
     // Metal can lose the device if it cannot allocate another counter sample
     // buffer. Reserve the whole pool while the host can still retry untimed.
     pub(crate) async fn reserve_timestamps(&mut self) -> Result<(), String> {
@@ -240,10 +252,18 @@ impl WgpuDevice {
             let current = map.generation == generation
                 && !self.lost
                 && !self.loss_signal.load(std::sync::atomic::Ordering::Relaxed);
-            let mapped = match map.ready.get() {
-                None => return true,
+            let Some(completion) = map.ready.get() else {
+                return true;
+            };
+            // Metal signals queue completion before resolve. Elsewhere a successful
+            // map proves completion. A failed map alone proves neither.
+            #[cfg(not(target_arch = "wasm32"))]
+            if current && !matches!(completion, Completion::Mapped(false)) {
+                self.completed_timestamp = self.completed_timestamp.max(Some(map.submission.0));
+            }
+            let mapped = match completion {
                 #[cfg(not(target_arch = "wasm32"))]
-                Some(Completion::Sampled) => {
+                Completion::Sampled => {
                     if !current {
                         ts.mapping = None;
                         ts.passes.clear();
@@ -266,7 +286,7 @@ impl WgpuDevice {
                     // A rejected resolve leaves old bytes in the readback buffer.
                     false
                 }
-                Some(Completion::Mapped(ok)) => *ok,
+                Completion::Mapped(ok) => *ok,
             };
             if current {
                 let bytes = u64::from(ts.query_count()) * 8;

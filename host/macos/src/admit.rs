@@ -252,16 +252,44 @@ pub(super) fn plan_refusals(
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
     }
-    if exact_core_plan::wakelock_required(plan) {
+    let atoms = if is_origin {
+        exact_apple_stamp::classify::unlinked_atom_faces(plan)
+    } else {
+        exact_core_plan::needs_tier2_text(plan)
+            .then(|| exact_apple_stamp::classify::tier2_atom_faces(plan))
+            .flatten()
+    };
+    out.extend(atoms.map(|(key, message)| keyed(key, message)));
+    out.extend(
+        exact_core_link::check_atoms(plan)
+            .err()
+            .map(|message| keyed("prop.atomFaces", message)),
+    );
+    for (required, key, missing, fix) in [
+        (
+            exact_core_plan::wakelock_required(plan),
+            "prop.wakelock",
+            "This macOS host has no screen wake reader",
+            "Omit `wakelock` or build a standalone AppKit app without a world.",
+        ),
+        (
+            exact_core_plan::sounds_required(plan),
+            "table.sounds",
+            "This macOS host has no sound player",
+            "Omit the sounds or build a standalone AppKit app without a world.",
+        ),
+    ] {
+        if !required {
+            continue;
+        }
         let message = match crate::build::app_has_worlds(app_dir) {
-            Ok(false) if !is_origin => return (out, has_motion),
-            Ok(_) => "This macOS host has no screen wake reader".into(),
+            Ok(false) if !is_origin => continue,
+            Ok(_) => missing.into(),
             Err(error) => error,
         };
-        let fix = "Omit `wakelock` or build a standalone AppKit app without a world.";
         out.push(MacosAdmissionRefusal {
             guidance: Some(fix.into()),
-            ..keyed("prop.wakelock", message)
+            ..keyed(key, message)
         });
     }
     (out, has_motion)
@@ -300,6 +328,7 @@ fn macos_checker<'a>(
             .as_ref()
             .map_err(|e| vec![keyed("host.macos.manifest", e.clone())])?;
         config.workspace_columns(plan).map_err(|r| vec![r])?;
+        config.admit_document(plan).map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {

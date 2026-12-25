@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, sync::mpsc};
 const RUN: usize = 2 * 1024 * 1024;
-/// Retained pool ceiling: four 2 MiB chunks (8 MiB), holding two steady 2.5 MiB
-/// frames across an in-flight map while dropping spikes.
+const SMALL: usize = 64 * 1024;
 pub(crate) const MAX_FREE_CHUNKS: usize = 4;
+const MAX_BYTES: u64 = (MAX_FREE_CHUNKS * RUN) as u64;
 /// Retained CPU staging buffer ceiling (4 MiB, matching two chunks).
 pub(crate) const MAX_STAGED_CAPACITY: usize = 2 * RUN;
 /// Retained copy-op scratch ceiling (8,192 ops ~= 320 KiB, well above 10% scattered
@@ -13,8 +13,9 @@ pub(crate) const MAX_OPS_CAPACITY: usize = 8_192;
 pub(crate) struct UploadBelt {
     free: Vec<wgpu::Buffer>,
     in_flight: usize,
-    tx: mpsc::Sender<Option<wgpu::Buffer>>,
-    rx: mpsc::Receiver<Option<wgpu::Buffer>>,
+    in_flight_bytes: u64,
+    tx: mpsc::Sender<(wgpu::Buffer, bool)>,
+    rx: mpsc::Receiver<(wgpu::Buffer, bool)>,
     staged: Vec<u8>,
     ops: Vec<(usize, u64, u32, u64, u64)>,
     #[cfg(debug_assertions)]
@@ -24,6 +25,7 @@ pub(crate) struct UploadBelt {
 #[derive(Default)]
 pub(crate) struct UploadStats {
     pub allocations: u64,
+    allocated_bytes: u64,
     pub encoders: u64,
     pub submissions: u64,
     pub written: u64,
@@ -37,6 +39,7 @@ impl UploadBelt {
         Self {
             free: vec![],
             in_flight: 0,
+            in_flight_bytes: 0,
             tx,
             rx,
             staged: vec![],
@@ -61,11 +64,13 @@ impl UploadBelt {
     }
     pub fn reclaim(&mut self) {
         let keep = self.keep_all();
-        for returned in self.rx.try_iter() {
+        for (buf, mapped) in self.rx.try_iter() {
             self.in_flight -= 1;
-            if let Some(buf) = returned
-                && (keep || self.free.len() < MAX_FREE_CHUNKS)
-            {
+            self.in_flight_bytes -= buf.size();
+            if mapped {
+                if !keep && self.free.len() == MAX_FREE_CHUNKS {
+                    self.free.remove(0);
+                }
                 self.free.push(buf);
             }
         }
@@ -119,16 +124,34 @@ impl UploadBelt {
             return;
         }
         self.reclaim();
+        let mut available = MAX_BYTES.saturating_sub(self.in_flight_bytes);
+        let keep = self.keep_all();
         let mut staging = Vec::with_capacity(self.staged.len().div_ceil(RUN));
         for data in self.staged.chunks(RUN) {
-            let buf = self.free.pop().unwrap_or_else(|| {
+            // A mapped allocation clears its whole range. Use a smaller class for
+            // uniforms and allocate only the payload when no remap fits.
+            let size = if data.len() <= SMALL { SMALL } else { RUN } as u64;
+            let idle = self
+                .free
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.size() >= size)
+                .min_by_key(|(_, b)| b.size())
+                .map(|(i, _)| i);
+            let buf = idle.map(|i| self.free.swap_remove(i)).unwrap_or_else(|| {
+                let size = if size <= available || keep {
+                    size
+                } else {
+                    data.len() as u64
+                };
                 #[cfg(debug_assertions)]
                 {
                     self.stats.allocations += 1;
+                    self.stats.allocated_bytes += size;
                 }
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: RUN as u64,
+                    size,
                     usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
                 })
@@ -141,11 +164,18 @@ impl UploadBelt {
                 self.stats.written += data.len() as u64;
             }
             buf.unmap();
-            staging.push(buf);
+            // Borrow a large idle chunk for a small write, but leave room for
+            // small maps if large chunks would consume the entire budget.
+            let reuse =
+                keep || (size <= available && (buf.size() == size || buf.size() < available));
+            if reuse {
+                available = available.saturating_sub(buf.size());
+            }
+            staging.push((buf, reuse));
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         for (chunk, src, target, dst, len) in self.ops.drain(..) {
-            encoder.copy_buffer_to_buffer(&staging[chunk], src, &buffers[&target], dst, len);
+            encoder.copy_buffer_to_buffer(&staging[chunk].0, src, &buffers[&target], dst, len);
         }
         queue.submit([encoder.finish()]);
         #[cfg(debug_assertions)]
@@ -153,16 +183,22 @@ impl UploadBelt {
             self.stats.encoders += 1;
             self.stats.submissions += 1;
         }
-        let keep = self.keep_all();
-        for buf in staging {
-            if !keep && self.free.len() + self.in_flight >= MAX_FREE_CHUNKS {
+        if !keep {
+            // Retire idle chunks from an earlier workload before dropping a new size.
+            while self.free.iter().map(wgpu::Buffer::size).sum::<u64>() > available {
+                self.free.pop();
+            }
+        }
+        for (buf, reuse) in staging {
+            if !reuse {
                 continue;
             }
             self.in_flight += 1;
+            self.in_flight_bytes += buf.size();
             let (tx, ready) = (self.tx.clone(), buf.clone());
             buf.map_async(wgpu::MapMode::Write, .., move |result| {
                 // A failed mapping belongs to a lost device; its chunk cannot be reused.
-                let _ = tx.send(result.ok().map(|()| ready));
+                let _ = tx.send((ready, result.is_ok()));
             });
         }
         self.staged.clear();
@@ -188,3 +224,6 @@ impl UploadBelt {
         )
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod tests;

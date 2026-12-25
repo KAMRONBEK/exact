@@ -290,9 +290,21 @@ fn writing_mode_preview_names_the_property_and_repair() {
 
 #[test]
 fn a_refused_text_fit_names_the_styles_that_cut_a_line_off() {
-    let source = b"component App:\n  view:\n    text \"A\" text-fit=\"shrink 90%\"\n";
-    let (out, _) = run("exact check --strict", &[("app.contract", source)]);
-    let error = finding(&out, "style.fit").unwrap();
-    let repair = error.expected.as_deref().unwrap();
-    assert!(repair.contains(r#"text-overflow="ellipsis""#), "{repair}");
+    for (text, refused) in [
+        (r#""A""#, true),
+        (r#""A" white-space="nowrap""#, false),
+        (r#""*A*" markup="markdown" white-space="nowrap""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    text {text} text-fit=\"shrink 90%\"\n");
+        let (out, _) = run(
+            "exact check --strict",
+            &[("app.contract", source.as_bytes())],
+        );
+        let error = finding(&out, "value.style.fit");
+        assert_eq!(error.is_some(), refused, "{text}");
+        if let Some(error) = error {
+            let repair = error.expected.as_deref().unwrap();
+            assert!(repair.contains(r#"text-overflow="ellipsis""#), "{repair}");
+        }
+    }
 }

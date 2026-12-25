@@ -356,7 +356,6 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func syncListSelection(_: SessionView, _: Set<UInt32>, _: Set<UInt32>) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
-@MainActor func resizingWindowOwner(_ host: SessionView) -> Bool { false }
 
 extension FoldHost {
   static func divisions(of view: UIView) -> [(frame: CGRect, active: Bool)]? {
@@ -379,6 +378,7 @@ final class SessionView: UIView {
   var failure: UIView?
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+  var applyingRevision = false, joinsLayout = false
   var accessCustom: Set<UInt32> = []
   var containerAccess: Set<ObjectIdentifier> = []
   var bodyFont: UIFont?

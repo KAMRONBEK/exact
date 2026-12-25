@@ -5,6 +5,6 @@ readings_ms = [556, 332, 343, 336, 331]
 
 gate = true
 
-paths = ["game/player", "game/audio"]
+paths = ["game/player", "game/audio", "game/music"]
 
-reason = "The player's clock rule and its held rendering block changes to the player and to the mixer it renders through."
+reason = "The player's clock rule and its held rendering block changes to the player, to the mixer it renders through and to the music its bridge adds."

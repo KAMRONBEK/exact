@@ -21,6 +21,9 @@ test('a free reference in an emitted script fails the document scope check', () 
 test('optional names need their emitted guards', () => {
   const guards = [
     ["if(typeof kept==='function'){const old=kept;kept=old;}", [['if(typeof kept===\'function\')', 'if(true)']], 'kept'],
+    ["const row=typeof windowResolve==='function'?windowResolve(null,1):1;", [["typeof windowResolve==='function'", '1']], 'windowResolve'],
+    ["const prefix=typeof embedKey==='string'&&embedKey?embedKey+':':'';",
+      [["typeof embedKey==='string'&&", ''], ["'string'", "'undefined'"]], 'embedKey'],
     ["const clean=typeof leafPaint==='undefined'||!leafPaint.size;", [["typeof leafPaint==='undefined'||", '']], 'leafPaint'],
     ["if(typeof deriveCache!=='undefined')deriveCache.clear();", [["if(typeof deriveCache!=='undefined')", '']], 'deriveCache'],
     ["function scopeUse(kind,id){}scopeUse('b','a');scopeUse('r','z');function retire(k){return k[0]==='b'?1:k[0]==='r'?2:deriveCache;}",

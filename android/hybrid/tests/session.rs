@@ -1005,3 +1005,7 @@ fn hit_slop_arrives_with_each_mount() {
 
 #[path = "session/scheme.rs"]
 mod scheme;
+
+#[cfg(exact_native)]
+#[path = "session/scroll_end.rs"]
+mod scroll_end;

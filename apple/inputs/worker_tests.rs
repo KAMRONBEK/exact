@@ -1470,6 +1470,9 @@ mod geometry;
 #[path = "worker_wakelock_tests.rs"]
 mod wakelock;
 
+#[path = "worker_sounds_tests.rs"]
+mod sounds;
+
 #[cfg(all(exact_native, exact_host_appkit))]
 #[path = "tests/system_scheme.rs"]
 mod system_scheme;

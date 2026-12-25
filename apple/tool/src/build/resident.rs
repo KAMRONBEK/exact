@@ -424,6 +424,7 @@ fn inspect(
         classify::unlinked_list_selection(plan),
         classify::unlinked_intersect(plan),
         classify::unlinked_wakelock(plan),
+        classify::unlinked_sounds(plan),
         classify::unlinked_audio(plan),
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),

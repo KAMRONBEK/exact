@@ -187,6 +187,8 @@ impl Provider {
             Self::AccountScript => Self::Account,
             #[cfg(feature = "account")]
             Self::AccountCommands => Self::Account,
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => Self::TimedFacts,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false),
             Self::MotionWindow(window) => window.identity().0,
@@ -233,7 +235,7 @@ impl Provider {
 
     #[cfg(feature = "facts")]
     pub fn is_facts(self) -> bool {
-        match self {
+        match self.base() {
             Self::Facts => true,
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => true,
@@ -267,6 +269,8 @@ impl Provider {
             Self::DrawingActivities => "drawing-activities-v1",
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "timed-facts-v1",
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => "timed-commands-v1",
             #[cfg(feature = "facts")]
             Self::Facts => "embedded-facts-v1",
             #[cfg(feature = "signed-live")]
@@ -324,6 +328,8 @@ impl Provider {
             Self::DrawingActivities => "exact-linux-drawing-activities",
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "exact-linux-timed-facts",
+            #[cfg(feature = "wall-clock")]
+            Self::TimedCommands => "exact-linux-timed-commands",
             #[cfg(feature = "facts")]
             Self::Facts => "exact-linux-facts",
             #[cfg(feature = "signed-live")]
@@ -384,7 +390,15 @@ impl App {
             #[cfg(feature = "activity-queries")]
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
-            Some(Payload::Facts(_)) if services::needs_clock(plan) => return Provider::TimedFacts,
+            Some(Payload::Facts(_)) if services::needs_clock(plan) => {
+                let needs = interactions(plan, false);
+                let window = needs.collection_commands || needs.other_commands;
+                return if window || self.workspace.is_some() {
+                    Provider::TimedCommands
+                } else {
+                    Provider::TimedFacts
+                };
+            }
             #[cfg(feature = "facts")]
             Some(Payload::Facts(_)) => return Provider::Facts,
             #[cfg(feature = "signed-live")]

@@ -1,6 +1,9 @@
 //! The binding bridge decides validity and the meaning of a paint literal. A paint
 //! requiring an environment or a colour role has no fixed operand.
-use super::super::paint::{press_opacity_active, press_scale_active, PaintField, PaintOp};
+use super::super::paint::{
+    paints_layers, press_opacity_active, press_scale_active, shape::Radial, Gradient, LinearFill,
+    PaintField, PaintOp, LAYERS,
+};
 use super::{literal_pair, resolve_role_pair};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
@@ -20,21 +23,30 @@ pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
     }
 }
 
-/// Bake both appearances once. The host only resolves the current appearance
-/// and Core Animation interpolates the kernel's premultiplied ramp.
+/// The layers of a background, the bottom one holding those above it.
 pub(super) fn gradient(
     image: &exact_kernel_style::gradient::BackgroundImage,
-) -> Option<Option<super::super::paint::Gradient>> {
+) -> Option<Option<Gradient>> {
+    let Some((bottom, above)) = image.layers().split_last() else {
+        return Some(None);
+    };
+    let mut fill = layer(bottom)?;
+    if !above.is_empty() {
+        let above = above.iter().rev().map(layer).collect::<Option<_>>()?;
+        fill = fill.below(above)?;
+    }
+    Some(Some(fill.into()))
+}
+
+/// Bake both appearances once. The host only resolves the current appearance
+/// and Core Animation interpolates the kernel's premultiplied ramp.
+fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
     use exact_kernel_style::gradient::{premultiplied_ramp, GradientKind, StopUnit};
-    let g = match image.layers() {
-        [] => return Some(None),
-        [g] => g,
+    let (axis, corner) = match g.kind {
+        GradientKind::Linear(direction) => direction.axis(),
+        GradientKind::Radial { .. } if LAYERS => ([0.; 2], false),
         _ => return None,
     };
-    let GradientKind::Linear(direction) = g.kind else {
-        return None;
-    };
-    let (axis, corner) = direction.axis();
     if g.repeating
         || !axis.iter().all(|v| v.is_finite())
         || g.stops.iter().any(|s| {
@@ -97,14 +109,32 @@ pub(super) fn gradient(
         Some(keep.into_iter().map(|i| encode(ramp[i])).collect())
     };
     let ramps = [bake(false)?, bake(true)?];
-    Some(Some(
-        super::super::paint::LinearFill {
-            axis: axis.map(f32::to_bits),
-            corner,
-            ramps,
+    match g.kind {
+        GradientKind::Radial { circle, size, at } => {
+            LinearFill::radial(Radial { circle, size, at }, ramps)
         }
-        .into(),
-    ))
+        _ => Some(LinearFill::linear(axis.map(f32::to_bits), corner, ramps)),
+    }
+}
+
+/// The Rust source of a declaration. Only a layered one names the readers a build without
+/// layers lacks.
+pub(crate) fn emit_gradient(g: &LinearFill) -> String {
+    use std::fmt::Write as _;
+    let ramps = format!("[Box::new({:?}),Box::new({:?})]", g.ramps[0], g.ramps[1]);
+    let mut out = String::from("exact_core_plan::paint::LinearFill::");
+    let _ = match g.shape() {
+        Some(shape) => write!(
+            out,
+            "radial({{ use exact_core_plan::paint::shape::{{*, Extent::*, Length::*, RadialSize::*}}; {shape:?} }}, {ramps}).unwrap()"
+        ),
+        None => write!(out, "linear({:?}, {}, {ramps})", g.axis, g.corner),
+    };
+    if !g.above().is_empty() {
+        let above: Vec<_> = g.above().iter().map(emit_gradient).collect();
+        let _ = write!(out, ".below(Box::new([{}])).unwrap()", above.join(","));
+    }
+    out
 }
 
 fn uses_filter(plan: &Plan, draw: impl Fn(&FilterList) -> bool) -> bool {
@@ -180,6 +210,12 @@ pub fn plan_uses_gradient(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::BackgroundImage])
         .next()
         .is_some()
+}
+
+/// Whether a background needs more than one linear gradient.
+pub fn plan_uses_background_layers(p: &Plan) -> bool {
+    let layered = |b: &BindingsRow| paints_layers(p, b, super::parse);
+    active_bindings(p, &[StyleId::BackgroundImage]).any(|id| layered(&p.binding(id)))
 }
 
 /// Check all three translation styles, including translations owned by a gesture.

@@ -433,6 +433,7 @@ final class SessionView: UIView {
   var bodyFont: UIFont?
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+  var applyingRevision = false, joinsLayout = false
   var pooledViews: [UIView] = []
   var announced: [String] = []
   var viewportOutlet: UInt32? = 1

@@ -134,6 +134,8 @@ pub(super) fn needs_node_check<const SELECT: u32>(
             | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
             | LayoutTransition,
         ) => true,
+        #[cfg(exact_text_fit)]
+        Some(Fit) => true,
         Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,
         _ if single_writer(rule.and_then(Lower::style)).is_some() => {
             SELECT & BOUND_STYLE != 0 && computed

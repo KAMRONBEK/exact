@@ -30,6 +30,8 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         url: "/".into(),
         page: true,
         workspace: None,
+        #[cfg(feature = "facts")]
+        installed: None,
         updates,
     };
     let mut home = open(&port);
@@ -57,6 +59,8 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         url: url.to_owned(),
         page: true,
         workspace: None,
+        #[cfg(feature = "facts")]
+        installed: None,
         updates: port.updates.clone(),
     });
     assert_eq!(note.text("focus").as_deref(), Some("Inactive"));
@@ -94,6 +98,40 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     note.press(note.find("edit").unwrap()).unwrap();
     note.frame().unwrap();
     assert_eq!(note.text("count").as_deref(), Some("Edits 1"));
+}
+
+#[cfg(feature = "facts")]
+#[test]
+fn a_window_shows_the_version_of_the_installed_app() {
+    let source = include_str!("../../tests/desktop/windows.contract");
+    let root = tempfile::tempdir().unwrap();
+    let plain = contract::compile(source).unwrap();
+    let mut app = api::describe(root.path(), &plain, false).unwrap();
+    let installed = serde_json::json!({ "version": "2.1.0", "buildNumber": "42" });
+    let installed = serde_json::from_value(installed).unwrap();
+    app.payload = Some(api::Payload::Facts(Some(installed)));
+    let release = "type Release = { version: string, buildNumber: string }\n\ncomponent App:
+  resource release = exactDelivery() as shape Release";
+    let shown = "text `${release.version} (${release.buildNumber})` testId=\"release\"";
+    let source = source
+        .replace("component App:", release)
+        .replace("text \"Reuse\"", shown);
+    let plan = contract::compile(&source).unwrap();
+    let updates = unbounded().0;
+    let port = Port::new(&app, &plan, (2, "/note".into()), Ticket::default(), updates);
+    let mut host: crate::Host = crate::Host::start_measured(
+        plan,
+        start(Some(&port), false, "/", &mpsc::channel().0),
+        (),
+        (),
+        (540, 480),
+        api::desktop_links(),
+        Box::new(crate::font::Measurer),
+    )
+    .unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("release").as_deref(), Some("2.1.0 (42)"));
 }
 
 #[test]
@@ -138,6 +176,8 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
             url: "/note".into(),
             page: false,
             workspace: None,
+            #[cfg(feature = "facts")]
+            installed: None,
             updates,
         };
         let mut host: crate::Host = crate::Host::start_measured(
@@ -244,6 +284,8 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
             url: url.into(),
             page: false,
             workspace: None,
+            #[cfg(feature = "facts")]
+            installed: None,
             updates: updates.clone(),
         };
         let (id, url, attach) = start(Some(&port), false, "/", &input);

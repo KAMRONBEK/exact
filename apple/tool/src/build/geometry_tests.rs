@@ -355,7 +355,7 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
                 "route != 0 && usesLoadedOwners(view)",
                 "func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }",
                 "func usesScrollTerms(_ view: SessionView) -> Bool { usesLoadedOwners(view) }",
-                "view.scheduleOwnerReport(c, layout: layout)",
+                "view.scheduleOwnerReport(c, layout: true)",
                 "exact_session_next_view_geometry(",
                 "exact_session_update_view_geometry(",
                 "FoldHost.sampleRegions(of: view",

@@ -149,8 +149,8 @@ pub struct Sites {
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
-    /// First node with inline atoms that is not a `text` with `atomFaces`.
-    pub unfaced_atoms: Option<Span>,
+    /// First node whose atoms no Apple host draws: those without `atomFaces`.
+    pub undrawn_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -584,7 +584,7 @@ impl Sites {
             share_paths: Default::default(),
             share_files: Default::default(),
             atoms: None,
-            unfaced_atoms: None,
+            undrawn_atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
@@ -631,7 +631,14 @@ impl Sites {
                 .iter()
                 .zip(&ex.state_instances)
                 .map(|(s, i)| declared(&s.name, s.span, *i))
-                .chain(root.mutations.iter().map(|m| declared(&m.name, m.span, 0)))
+                .chain(root.mutations.iter().flat_map(|m| {
+                    let count = if ex.instance_mutations.contains(&m.name) {
+                        3
+                    } else {
+                        1
+                    };
+                    std::iter::repeat_n(declared(&m.name, m.span, 0), count)
+                }))
                 .collect(),
             derives: root
                 .derives

@@ -1,0 +1,15 @@
+check = "cargo test -p exact-apple-tool --lib build::swift_link::release_flags_tests::a_crash_report_names_the_callers_and_the_lines_of_std -- --ignored --exact --nocapture"
+
+builds = "Compiles the standard library three times for a small Mac program."
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple/tool/src/build/catalogue_recipe.rs", "apple/tool/src/build/release_flags_tests.rs", "toolchain/device", "rust-toolchain.toml"]
+
+requires = ["xcrun --sdk macosx --show-sdk-path"]
+
+reason = "A panic inside the standard library resolves to file and line from the debug symbols, and a bad memory access in Rust leads to its Swift caller by the unwind tables and by the frame pointers. Without the library's line tables or the unwind tables those names are gone."

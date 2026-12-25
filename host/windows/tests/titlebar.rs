@@ -155,7 +155,7 @@ unsafe fn check_clipped_button(hwnd: HWND, bar: &TitleBar) {
 }
 
 #[test]
-#[ignore = "requires a signed-in Windows session"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn system_buttons_and_resize_edges_answer_as_they_did_before() {
     const ALL: u32 = WS_OVERLAPPEDWINDOW;
     unsafe {
@@ -342,7 +342,7 @@ impl Sources for Page {
 }
 
 #[test]
-#[ignore = "requires a signed-in Windows session"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
     let source = r##"component App:
   state count = 0

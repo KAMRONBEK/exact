@@ -35,7 +35,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
-mod journal;
+pub(crate) mod journal;
 mod replay;
 mod style;
 mod undo;

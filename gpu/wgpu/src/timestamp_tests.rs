@@ -172,10 +172,16 @@ mod native {
         capture(&mut device, 1);
         pending_slot(&mut device).resolve_buf.destroy();
         assert_eq!(capture_replies(&mut device), [timing(1, 0, None)]);
-        assert_eq!(device.timestamps.len(), 7);
+        let pool = device.timestamp_pool().unwrap();
+        assert_eq!(pool.slot_capacity, 7);
+        assert_eq!(pool.busy_slots, 0);
+        assert_eq!(pool.completed_submission, Some(1));
 
         capture(&mut device, 2);
         assert_eq!(capture_replies(&mut device), []);
+        let pool = device.timestamp_pool().unwrap();
+        assert_eq!(pool.busy_slots, 1);
+        assert_eq!(pool.completed_submission, Some(2));
         // Cancel the real map before the next device poll runs its callback.
         pending_slot(&mut device).read_buf.unmap();
         assert_eq!(device.poll(), [timing(2, 0, None)]);
@@ -192,6 +198,9 @@ mod native {
         assert_eq!(capture_replies(&mut device), [timing(3, 0, None)]);
         assert_eq!(device.timestamps.len(), 5);
         check_deferred_capture(&mut device, 4);
+        device.simulate_loss();
+        device.recover().unwrap();
+        assert_eq!(device.timestamp_pool().unwrap().completed_submission, None);
     }
 
     #[test]

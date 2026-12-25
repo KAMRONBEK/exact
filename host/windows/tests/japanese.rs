@@ -53,27 +53,27 @@ fn mode(manager: &ITfCompartmentMgr, client: u32, key: windows::core::GUID) -> R
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn japanese_ime_converts_commits_and_cancels() -> Result<()> {
     exercise(Case::Typing)?;
     exercise(Case::Reconvert).map(|_| ())
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_japanese_reconversion_preserves_horizontal_scroll() -> Result<()> {
     exercise(Case::Scrolled).map(|_| ())
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn japanese_conversion_ends_on_transfer_to_private_input() -> Result<()> {
     exercise(Case::Leave { limit: 1 })?;
     exercise(Case::Leave { limit: 0 }).map(|_| ())
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn japanese_candidate_window_follows_the_composition() -> Result<()> {
     let (first, popup) = exercise(Case::Candidates(POINT { x: 16, y: 16 }))?.unwrap();
     let (second, moved) = exercise(Case::Candidates(POINT { x: 206, y: 67 }))?.unwrap();
@@ -85,13 +85,13 @@ fn japanese_candidate_window_follows_the_composition() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_japanese_clauses_move_the_target_underline() -> Result<()> {
     exercise(Case::Clauses).map(|_| ())
 }
 
 #[test]
-#[ignore = "requires a loaded Japanese IME and exclusive use of an unlocked Windows desktop"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn seeded_japanese_ime_reuses_the_previous_candidate() -> Result<()> {
     exercise(Case::LongCandidates).map(|_| ())
 }

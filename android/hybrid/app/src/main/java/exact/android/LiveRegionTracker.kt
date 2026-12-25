@@ -1,5 +1,7 @@
 package exact.android
 
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
 import android.view.View
 
 internal data class LiveText(val text: String, val trailingNewline: Boolean)
@@ -440,11 +442,10 @@ internal class LiveRegionTracker(
         /**
          * Decides whether a live-region text update announces immediately or waits for the trailing
          * [LIVE_CADENCE_MS] flush (`LiveRegionTracker`). Assertive regions, newly mounted or
-         * revealed regions, settled flushes, sentence boundaries (`.`, `!`, `?`, trailing newline),
-         * and updates past [LIVE_CADENCE_MS] announce immediately; rapid mid-sentence polite
-         * updates wait for [LIVE_CADENCE_MS] (sharing the 350 ms window and sentence-boundary rule
-         * with `apple/accessibility/Accessibility.swift` `shouldAnnounceLiveText`, while Android
-         * additionally dispatches assertive updates immediately and flushes trailing updates).
+         * revealed regions, settled flushes, finished sentences and updates past [LIVE_CADENCE_MS]
+         * announce immediately; rapid mid-sentence polite updates wait. A sentence is finished by a
+         * trailing newline or a character with Unicode's `Sentence_Terminal` property, as in
+         * `apple/accessibility/Accessibility.swift` `shouldAnnounceLiveText`.
          */
         fun shouldAnnounceLiveUpdate(
             mode: Int,
@@ -461,9 +462,10 @@ internal class LiveRegionTracker(
             if (mode == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE || revealed || settled || prevAnnouncedText == null) {
                 return true
             }
-            val last = nextText[nextText.length - 1]
-            val sentenceBoundary = trailingNewline || last == '.' || last == '!' || last == '?' || last == '\n'
-            return sentenceBoundary || (nowMs - prevAnnouncedMs) >= LIVE_CADENCE_MS
+            val last = nextText.codePointBefore(nextText.length)
+            return trailingNewline || last == '\n'.code ||
+                (nowMs - prevAnnouncedMs) >= LIVE_CADENCE_MS ||
+                UCharacter.hasBinaryProperty(last, UProperty.S_TERM)
         }
 
         fun collectLiveRegionTextWithBoundary(

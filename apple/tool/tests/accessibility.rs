@@ -6,6 +6,8 @@ mod duplicate;
 mod hourly;
 #[path = "accessibility/status.rs"]
 mod status;
+#[path = "accessibility/switch_touch.rs"]
+mod switch_touch;
 use exact_apple_tool::{
     build::{self, Options},
     root, run,
@@ -131,6 +133,30 @@ fn a_row_reads_its_title_before_the_label_drawn_above_it() -> Result<()> {
         false,
         include_str!("accessibility/TitleFirst.swift"),
         "TitleFirst",
+    )
+}
+
+#[test]
+#[ignore = "taps around the bounds of UIKit switches through XCTest"]
+fn a_switch_takes_a_tap_in_its_44_points() -> Result<()> {
+    observe_controls(
+        "switch-target",
+        "apple/tool/tests/accessibility/switch-target.contract",
+        false,
+        include_str!("accessibility/SwitchTarget.swift"),
+        "SwitchTarget",
+    )
+}
+
+#[test]
+#[ignore = "taps around a UIKit switch in an app without appearance styles through XCTest"]
+fn a_plain_app_gives_its_switch_the_same_target() -> Result<()> {
+    observe_controls(
+        "plain-switch",
+        "apple/tool/tests/accessibility/plain-switch.contract",
+        false,
+        include_str!("accessibility/PlainSwitch.swift"),
+        "PlainSwitch",
     )
 }
 

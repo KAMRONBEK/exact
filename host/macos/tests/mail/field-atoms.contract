@@ -1,0 +1,29 @@
+atom who link="who:" color="light-dark(#112233, #ddeeff)" background-color="#ffffff" border="1px solid #777777"
+atom at prefix="@"
+component App:
+  state draft = "# Ask [Sam](who:1) now\n\nSee [notes](https://example.org) by [Kim](who:2)"
+  state label = "Sam  Lee"
+  state known = "nobody"
+  state to = "*Ask* @ann # [Sam](who:1) @ann"
+  derive faces = [AtomFace(source="[Sam](who:1)", label=label, icon="assets/sender.png", title="", color="", backgroundColor="", direction="", ariaLabel="Sam from work"), AtomFace(source="[](who:3)", label="Cy", icon="", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source=known, label="Samuel", icon="", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="@ann", label="Ann Lee", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="Ann from home")]
+  action rename:
+    label = "Samantha Lee"
+  action reset:
+    draft = "One [Sam](who:1) [Sam](who:1)"
+    to = "@ann and @ann, _all_"
+  action mention:
+    draft = "With @sam and [](who:3)\n\nLast"
+  action join:
+    known = "@sam"
+  view:
+    column width="100%" height="100%" align-items="flex-start" gap=4:
+      textarea bind=draft markup="markdown" atoms="who at" atomFaces=faces aria-label="Draft" testId="field" width=400 height=160
+      text draft testId="value" white-space="pre-wrap"
+      textarea value="[Sam](who:1)" markup="markdown" atoms="" atomFaces=[] aria-label="None" height=20
+      textarea bind=to atoms="who at" atomFaces=faces aria-label="To" testId="plain" width=300 height=40
+      text to testId="to" white-space="pre-wrap"
+      text "[Sam](who:1)" markup="markdown" atoms="" atomFaces=[]
+      button "Rename" press=rename testId="rename"
+      button "Reset" press=reset testId="reset"
+      button "Mention" press=mention testId="mention"
+      button "Join" press=join testId="join"

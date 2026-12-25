@@ -2438,9 +2438,9 @@
           "u32",
           [
             0,
-            2
+            6
           ],
-          "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return."
+          "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return. 4 more if the field offers block moves."
         ],
         [
           "editor_events",
@@ -2654,6 +2654,15 @@
             1,
             6
           ]
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -3616,6 +3625,15 @@
         [
           "target",
           "u32"
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -4376,6 +4394,11 @@
           "GradientRamp"
         ]
       ],
+      "layer_fields": [
+        ["radial", "u32", [0, 15]],
+        ["above_count", "u32", [0, 3]],
+        ["above", "GradientLayer", {"repeat": 3}]
+      ],
       "raises": {
         "uikit": "View",
         "appkit": "View",
@@ -4383,7 +4406,9 @@
         "android": "Nothing"
       },
       "rules": {
-        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box."
+        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box.",
+        "radial": "A set bit makes that layer radial, counting up from the bottom one: it starts at the centre and ends at the centre plus both radii.",
+        "above": "The first above_count layers paint over this one, in order. Only a build with `exact_background_layers` has these fields (LLP 1066)."
       }
     },
     {
@@ -5198,6 +5223,7 @@
       "text_box_edge",
       "line_clamp",
       "text_overflow",
+      "fit",
       "white_space",
       "letter_spacing",
       "font_style",
@@ -5346,6 +5372,18 @@
             "repeat": 16
           }
         ]
+      ]
+    },
+    {
+      "name": "GradientLayer",
+      "feature": "native",
+      "fields": [
+        ["start_x", "f32"],
+        ["start_y", "f32"],
+        ["end_x", "f32"],
+        ["end_y", "f32"],
+        ["light", "GradientRamp"],
+        ["dark", "GradientRamp"]
       ]
     },
     {

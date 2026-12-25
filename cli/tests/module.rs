@@ -99,8 +99,8 @@ export async function load(mode: string): Promise<string> {
     try {
       await Promise.all([label(), label()])
       return "unexpected"
-    } catch {
-      return "caught"
+    } catch (error) {
+      return (error as { code?: string }).code ?? "caught"
     }
   }
   if (mode === "race") return await Promise.race([label(), other()])
@@ -138,6 +138,10 @@ test "caught rejection":
   tap "caught"
   clock data
   expect state reply == "caught"
+  fail call "read" as error "clipboard_busy" times 2
+  tap "caught"
+  clock data
+  expect state reply == "clipboard_busy"
 test "race loser":
   answer call "read" with "first"
   tap "race"

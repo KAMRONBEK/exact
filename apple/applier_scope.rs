@@ -28,6 +28,7 @@ const NON_APPLIER: &[&str] = &[
     "LinkOffer.swift",
     // Selection commands post edits through UITextView. They never apply scene revisions.
     "MarkdownMenu.swift",
+    "BlockMoves.swift",
     // A pending menu selection waits for Back before sending input to the returning visit.
     "BarSelection.swift",
     "WindowHost.swift",

@@ -171,7 +171,7 @@ fn a_remounted_instance_shows_the_stand_in_until_its_own_reply() {
 }
 
 #[test]
-fn an_ordinary_when_gate_keeps_its_value_while_closed() {
+fn an_ordinary_when_gate_drops_its_answer_when_it_closes() {
     let p = compiled(
         r#"
 component App:
@@ -184,7 +184,7 @@ component App:
       text `${got}`
 "#,
     );
-    assert!(p.resources.iter().all(|r| r.gate.len == 1));
+    assert!(p.resources.iter().all(|r| r.gate.len == 2));
     let mut s = boot_selected(
         &p,
         7,
@@ -199,5 +199,5 @@ component App:
     s.settle_work(cap, Some(Value::Number(7.))).unwrap();
     s.action(ActionsId(0), &[]).unwrap();
     shown(&mut s);
-    assert_eq!(got(&p, &s), (Some(Value::Number(7.)), false));
+    assert_eq!(got(&p, &s), (Some(Value::Number(0.)), false));
 }

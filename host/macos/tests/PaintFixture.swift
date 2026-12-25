@@ -1,3 +1,10 @@
+import AppKit
+
+let macKeyboardNavigation = false
+extension NSWindow {
+  func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {}
+}
+
 struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0

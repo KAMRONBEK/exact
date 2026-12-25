@@ -17,11 +17,13 @@ commit=$("$1" -vV | sed -n 's/^commit-hash: //p')
 # crates built for speed before fat LTO combines them with size-optimized code.
 opt_level=
 outliner=
+crate=
 previous=
 for arg in "$@"; do
-    if [ "$previous" = -C ]; then
-        arg=-C$arg
-    fi
+    case "$previous" in
+        -C) arg=-C$arg ;;
+        --crate-name) crate=$arg ;;
+    esac
     case "$arg" in
         -Copt-level=*) opt_level=${arg#*=} ;;
         -Cllvm-args=-enable-machine-outliner=*) outliner=${arg##*=} ;;
@@ -30,6 +32,18 @@ for arg in "$@"; do
 done
 if [ "$opt_level" = 3 ] && [ "$outliner" = always ]; then
     set -- "$@" -C passes=forceattrs -C llvm-args=-force-attribute=nooutline
+fi
+
+# Function merging leaves two weak functions of compiler_builtins without a name, and fat LTO
+# refuses a module with such a function.
+if [ "$crate" = compiler_builtins ]; then
+    for arg in "$@"; do
+        shift
+        case "$arg" in
+            -C*mergefunc*) ;;
+            *) set -- "$@" "$arg" ;;
+        esac
+    done
 fi
 
 set -- "$@" \

@@ -1,5 +1,9 @@
 import AppKit
 
+extension NSControl {
+  var isMacTabStop: Bool { false }
+}
+
 struct ExactSceneFormControl {
   let flags: UInt32
   let min: Float

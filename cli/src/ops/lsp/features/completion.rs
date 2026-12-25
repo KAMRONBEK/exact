@@ -12,7 +12,7 @@ use std::ops::Range;
 
 /// The text from each enclosing line to the cursor's line, innermost first.
 /// A line that closes an argument list belongs to the line that opened it.
-fn parents(text: &str, mut indent: usize) -> impl Iterator<Item = &str> {
+pub(super) fn parents(text: &str, mut indent: usize) -> impl Iterator<Item = &str> {
     let mut start = text.len();
     text.split_inclusive('\n').rev().filter_map(move |line| {
         start -= line.len();
@@ -26,7 +26,7 @@ fn parents(text: &str, mut indent: usize) -> impl Iterator<Item = &str> {
     })
 }
 
-fn head(s: &str) -> &str {
+pub(super) fn head(s: &str) -> &str {
     s.split(|c: char| c.is_whitespace() || matches!(c, ':' | '('))
         .next()
         .unwrap_or("")
@@ -46,7 +46,7 @@ fn container<'a>(parents: impl Iterator<Item = &'a str>) -> &'a str {
 }
 
 /// Whether `text` leaves an argument list open.
-fn open(text: &str) -> bool {
+pub(super) fn open(text: &str) -> bool {
     let depth = |n, t: contract_syntax::lex_raw::RawToken| match t.text(text) {
         "(" => n + 1,
         ")" => n - 1,
@@ -56,14 +56,14 @@ fn open(text: &str) -> bool {
 }
 
 /// The declarations that parse, also beside a syntax error.
-fn parse(draft: &str) -> Option<File> {
+pub(super) fn parse(draft: &str) -> Option<File> {
     contract_syntax::parse_source_partial_raw(draft, 0)
         .or_else(|partial| partial.file.map(|file| *file).ok_or(()))
         .ok()
 }
 
 impl Server {
-    fn cursor<'a>(&self, text: &'a str, pos: &Value) -> Option<(&'a str, usize, usize)> {
+    pub(super) fn cursor<'a>(&self, text: &'a str, pos: &Value) -> Option<(&'a str, usize, usize)> {
         let line = pos["line"].as_u64()? as usize;
         let col = pos["character"].as_u64()? as usize;
         let mut rows = text.split('\n');
@@ -141,6 +141,41 @@ impl Server {
         let argument = ancestors().next().filter(|parent| open(parent));
         let tag = head(argument.unwrap_or(row.trim_start()));
         let root = self.root(file);
+        if ancestors().any(|s| head(s) == "test") {
+            let step = left.split_whitespace().collect::<Vec<_>>();
+            let state = step == ["expect", "state"] && !quoted;
+            let target = matches!(
+                step.as_slice(),
+                ["tap" | "type" | "scroll"]
+                    | [
+                        "expect",
+                        "text" | "name" | "focused" | "enabled" | "disabled" | "layout"
+                    ]
+                    | ["expect", "tree", "has" | "missing"]
+            );
+            if state || target {
+                let graph = self
+                    .compiler
+                    .symbols_json(&root, None)
+                    .unwrap_or_else(|e| e.json);
+                let symbols: Symbols = serde_json::from_str(&graph).ok()?;
+                let app = symbols
+                    .definitions
+                    .iter()
+                    .find(|d| d.file == root && d.kind == "component");
+                for d in &symbols.definitions {
+                    if target && d.kind == "testId" {
+                        add(&d.name, 12, true);
+                    } else if state
+                        && matches!(d.kind.as_str(), "state" | "derive" | "resource")
+                        && app.is_some_and(|a| d.component.as_ref() == Some(&a.name))
+                    {
+                        add(&d.name, 6, false);
+                    }
+                }
+            }
+            return Some(Value::Array(items));
+        }
         let value = left.trim_end().strip_suffix('=').and_then(|s| {
             let s = s.trim_end();
             let name = &s[s.trim_end_matches(word).len()..];
@@ -196,7 +231,30 @@ impl Server {
                 "completion=?"
             };
             draft.replace_range(site.clone(), placeholder);
-            if let Some(names) = element_attributes(&draft, line, start) {
+            let names = element_attributes(&draft, line, start).or_else(|| {
+                // A broken sibling can hide the entire view. Ask the same parser
+                // about just this element, preserving its continued arguments.
+                let first = offset - argument.map_or(0, str::len);
+                let first = draft[..first].rfind('\n').map_or(0, |i| i + 1);
+                let element = &draft[first..];
+                let mut depth = 0;
+                let end = scan_raw(element)
+                    .into_iter()
+                    .find(|t| {
+                        match t.text(element) {
+                            "(" => depth += 1,
+                            ")" => depth -= 1,
+                            _ => {}
+                        }
+                        depth == 0 && t.kind == RawKind::Newline
+                    })
+                    .map_or(element.len(), |t| t.start as usize);
+                let line = 3 + draft[first..offset].matches('\n').count() as u32;
+                let line_text = element[..end].trim_end().trim_end_matches(':');
+                let one = format!("component App:\n view:\n{line_text}");
+                element_attributes(&one, line, start)
+            });
+            if let Some(names) = names {
                 for name in names {
                     add(name, 10, false);
                 }
@@ -236,12 +294,6 @@ impl Server {
         Some(Value::Array(items))
     }
 
-    fn overlay(&mut self, file: &Path, draft: Arc<str>) {
-        self.compiler
-            .set_contract_overlays(self.docs.iter().map(|(p, d)| (p, d.text.clone())));
-        self.compiler.set_contract_overlay(file, draft);
-    }
-
     fn components_at(
         &mut self,
         file: &Path,
@@ -260,7 +312,7 @@ impl Server {
             .filter(|n| Some(n.as_str()) != owner)
             .collect();
         if !parsed.uses.is_empty() {
-            self.overlay(file, draft.into());
+            self.compiler.set_contract_overlay(file, draft);
             let graph = self
                 .compiler
                 .symbols_json(file, None)
@@ -291,12 +343,12 @@ impl Server {
         path: Option<&str>,
     ) -> Option<Vec<String>> {
         let draft: Arc<str> = draft.into();
-        self.overlay(file, draft.clone());
+        self.compiler.set_contract_overlay(file, draft.clone());
         let hole = loop {
             let entry = if root == file {
                 draft.clone()
             } else {
-                self.text(root)?
+                self.indexed_text(root)?.as_ref().into()
             };
             let report = self.compiler.check_path_source(root, &entry);
             let hole = report.diagnostics.into_iter().find_map(|d| {

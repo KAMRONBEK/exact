@@ -151,7 +151,7 @@ extension SceneDelegate {
     motion.toValue = 0
     motion.duration = 1
     oldFrame.add(motion, forKey: "move")
-    check(host.barsMoving(ignoringPushes: true), "a moving bar released the next scene")
+    check(!host.barsMoving(ignoringPushes: true), "a resized bar held the next scene")
     oldFrame.removeAllAnimations()
     oldFrame.removeFromSuperlayer()
 
@@ -255,6 +255,7 @@ private final class PreviousBarFrame: CALayer {
 }
 
 private final class FadingBarLayer: CALayer {
+  override func animationKeys() -> [String]? { ["opacity"] }
   override func presentation() -> Self? {
     let copy = Self.init()
     copy.opacity = 0

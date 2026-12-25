@@ -60,3 +60,17 @@ fn an_atom_ios_cannot_draw_names_its_repair() {
     let named = |e: &IosAdmissionRefusal| e.message.contains("Tier-2 text cannot draw");
     assert!(errors.iter().any(named), "{errors:?}");
 }
+
+#[test]
+fn a_markdown_and_a_plain_field_draw_their_atoms() {
+    for markup in ["markup=\"markdown\"", "markup=\"none\"", ""] {
+        let (app, plan) = compile_ios_plan(&format!(
+            "{SOURCE}      textarea aria-label=\"To\" value=\"[Kim](who:2)\" atoms=\"who\" atomFaces=faces {markup}\n"
+        ));
+        admit_ios_plan(&plan, app.path(), false).unwrap();
+        assert!(exact_core_plan::field_atoms(&plan), "{markup}");
+        assert!(crate::selection::markdown_editor(&plan), "{markup}");
+    }
+    let (_, plan) = compile_ios_plan(SOURCE);
+    assert!(!exact_core_plan::field_atoms(&plan));
+}

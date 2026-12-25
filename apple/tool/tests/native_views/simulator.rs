@@ -197,3 +197,32 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
     run(bin.to_str().unwrap(), &[])?;
     Ok(())
 }
+
+#[test]
+#[ignore = "animates an app-owned view on an owned iOS simulator"]
+fn a_mounted_view_can_animate_a_changed_prop() -> exact_apple_tool::Result<()> {
+    let app = tempfile::tempdir()?;
+    fs::create_dir_all(app.path().join("modules/apple"))?;
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Motion","app":{"id":"dev.exact.motion","name":"Motion"},"modules":["motion-panel"]}"#,
+    )?;
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"component App:
+  state right = false
+  action move(text: string):
+    right = !right
+  view:
+    main:
+      column align-items="flex-start":
+        motion-panel moved=right message=move width=(right ? 300 : 200) height=40
+"#,
+    )?;
+    fs::write(
+        app.path().join("modules/apple/Motion.swift"),
+        include_str!("UpdateAnimation.swift"),
+    )?;
+    super::run_native_panel(&source, "animation")
+}

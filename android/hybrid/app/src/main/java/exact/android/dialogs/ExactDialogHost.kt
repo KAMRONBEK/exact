@@ -968,6 +968,8 @@ internal class ExactDialogHost(
         if (!useList) bindAlertButtons(dialog, record)
         if (preserved != null && preserved.generation == spec.generation) {
             preserved.ownFieldFocus?.let { promptFields?.restoreFocusIfLive(it) }
+        } else {
+            promptFields?.autofocusDialog(spec.node)
         }
     }
 
@@ -1292,6 +1294,8 @@ internal class ExactDialogHost(
                 if (preserved.ownAxFocus != 0L) {
                     sheetCanvas.restoreAccessibilityTarget(preserved.ownAxFocus)
                 }
+            } else {
+                sheetFields.autofocusDialog(spec.node)
             }
         } catch (t: Throwable) {
             if (!EXACT_NATIVE_VIEWS_ENABLED) throw t
@@ -1477,4 +1481,18 @@ internal class ExactDialogHost(
         fun decodeTail(buf: ByteBuffer): Pair<List<DialogSpec>, List<Int>>? =
             decodeDialogTail(buf, DIALOG_TAIL_MAGIC)
     }
+}
+
+/** An opened dialog starts in its first `autofocus` field, which can have mounted with the page. */
+private fun ExactFieldHost.autofocusDialog(dialogNodeId: Int) {
+    if (bindings.isEmpty()) return
+    val found = ArrayList<Int>(4)
+    collectPromptFieldsInOrder(dialogNodeId, found, 0)
+    val id = found.firstOrNull {
+        val autofocus = scene.nodes.getValue(it).scrollFlags.toInt() and 16 != 0
+        autofocus && bindings[it]?.run { !isDisabled && !isReadonly && !isAxHidden } == true
+    } ?: return
+    // Without touch Android focuses the first field of a new window, unless another has the focus already.
+    if (isSurfaceActive()) bindings.getValue(id).view.requestFocus()
+    autofocus(id)
 }

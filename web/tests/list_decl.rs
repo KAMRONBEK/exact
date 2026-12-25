@@ -578,85 +578,14 @@ fn contain_intrinsic_height_emits_integer_and_fractional_px() {
 }
 
 #[test]
-fn control_publication_matches_main_bytes() {
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeMap;
-
-    fn collect_hashes(root: &Path, dir: &Path, out: &mut BTreeMap<String, (usize, String)>) {
-        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let path = entry.path();
-            if path.is_dir() {
-                collect_hashes(root, &path, out);
-            } else {
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let bytes = fs::read(&path).unwrap();
-                let mut h = Sha256::new();
-                h.update(&bytes);
-                let hex = h
-                    .finalize()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>();
-                out.insert(rel, (bytes.len(), hex));
-            }
-        }
-    }
-
-    let with_src = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
-    let control_src = with_src.replace(
-        " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"",
-        "",
-    );
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.json"),
-        fs::read(fixture_dir().join("app.json")).unwrap(),
-    )
-    .unwrap();
-    fs::write(dir.path().join("app.contract"), control_src).unwrap();
-    let out = dir.path().join("out");
-    let env = build(&Build {
-        app: dir.path().to_path_buf(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(env.exit_code, 0, "{:?}", env.findings);
-
-    let mut files = BTreeMap::new();
-    collect_hashes(&out, &out, &mut files);
-    assert!(!files.is_empty());
-    let actual: String = files
-        .iter()
-        .map(|(rel, (len, sha))| format!("{sha}  {len}  {rel}\n"))
-        .collect();
-
-    let record_path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/list-decl-control-main.sha256");
-    if std::env::var_os("EXACT_LIST_DECL_RECORD_CONTROL").is_some() {
-        fs::write(&record_path, &actual).unwrap();
-        return;
-    }
-    let recorded = fs::read_to_string(&record_path).unwrap_or_else(|e| {
-        panic!(
-            "missing main control record {}: {e}; record with EXACT_LIST_DECL_RECORD_CONTROL=1 on main's sources",
-            record_path.display()
-        )
-    });
-    assert_eq!(
-        actual, recorded,
-        "control variant release publication differs from main's recorded SHA-256 digests"
-    );
-
-    // W1 seed: mutating 1 byte of a published output changes its digest and fails comparison.
-    let seeded = recorded.replacen("index.html", "index.htm", 1);
-    assert_ne!(actual, seeded);
+fn a_list_without_the_declarations_publishes_neither() {
+    let written = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
+    let declared = " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"";
+    let words = ["content-visibility", "contain-intrinsic"];
+    let (_, _, html) = build_source(&written, false);
+    assert!(words.iter().all(|word| html.contains(word)), "{html}");
+    let (_, _, html) = build_source(&written.replace(declared, ""), false);
+    assert!(!words.iter().any(|word| html.contains(word)), "{html}");
 }
 
 #[test]

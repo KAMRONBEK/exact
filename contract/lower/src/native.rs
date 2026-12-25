@@ -385,8 +385,9 @@ impl Lowerer<'_> {
             ) || local && matches!(t, Ty::Id(_, contract_syntax::IdCarrier::String))
         };
         for (key, a) in &keyed {
-            let ty =
-                contract_types::infer(&a.value, scope, &self.types.shapes).unwrap_or(Ty::Unknown);
+            let ty = scope
+                .probe(&a.value, &self.types.shapes)
+                .unwrap_or(Ty::Unknown);
             if let Some(decl) = view.props.get(*key).filter(|d| {
                 !crate::native_typed::accepts_prop(d, &a.value, &ty, scope, &self.types.shapes)
             }) {

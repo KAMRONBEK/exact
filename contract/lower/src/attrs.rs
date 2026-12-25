@@ -632,7 +632,8 @@ impl Lowerer<'_> {
                     let (wire, _) = values::safe_area_ignore(&a.value)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
-                    let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
+                    let ty = scope
+                        .probe(&a.value, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
                     self.check_style(a, rows, &ty, font, scope)?;
                     let wire_value = crate::containment::contain_intrinsic_height_wire(

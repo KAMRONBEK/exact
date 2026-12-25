@@ -5,12 +5,14 @@
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
 //! signed APK before atomic publication: ZIP32 layout (at most 16 core entries plus verified
 //! SDK resources and allowlisted app assets, `4..=512` total), stored uncompressed
-//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs, zero WGSL payload
+//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs for the host's own,
+//! approved digests for those of Android archives, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod delivery;
 mod jni;
+mod native;
 mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
@@ -129,6 +131,8 @@ pub struct HybridSizes {
     pub apk: u64,
     pub android_library: u64,
     pub surface_library: u64,
+    /// Native libraries from Android archives.
+    pub archive_libraries: u64,
     pub dex: u64,
     pub resources: u64,
     pub plan: u64,
@@ -205,6 +209,14 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
     check_play_providers(stage, &dex)?;
+    let receipt = stage.join(KEEP);
+    let receipt = receipt
+        .exists()
+        .then(|| io(fs::read(&receipt), "read ExactKeep.json"))
+        .transpose()?;
+    native::check_stage(stage, receipt.as_deref(), |name, _| {
+        sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
+    })?;
     jni::product(
         &plan,
         false,
@@ -900,6 +912,7 @@ pub(crate) fn verify_hybrid_with(
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
     let mut services = native_views::Services::new();
+    let mut natives = BTreeMap::new();
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -1024,6 +1037,11 @@ pub(crate) fn verify_hybrid_with(
                 } else {
                     sizes.android_library += len;
                 }
+            }
+            name if let Some(library) = name.strip_prefix(native::DIR) => {
+                natives.insert(library, item.stored_asset("zip -0")?);
+                sizes.archive_libraries += len;
+                continue;
             }
             WORLD_NAME_ASSET => {
                 reject_if!(item.method != 0 => "{WORLD_NAME_ASSET} must be stored uncompressed");
@@ -1219,6 +1237,9 @@ pub(crate) fn verify_hybrid_with(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
+    native::check(&natives, payload(KEEP), |name, data| {
+        tools.needed(name, data)
+    })?;
     let android_dynsym = tools.dynamic_symbols(HYBRID_LIB, android_lib)?;
     check_dynamic_colour_symbols(options.expect_dynamic_colours, &android_dynsym)?;
     // Strict fail-closed DEX class-definition P9 isolation / presence checks.
@@ -1418,6 +1439,7 @@ pub(crate) fn verify_hybrid_with(
 
     let accounted = sizes.android_library
         + sizes.surface_library
+        + sizes.archive_libraries
         + sizes.dex
         + sizes.resources
         + sizes.plan

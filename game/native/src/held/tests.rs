@@ -244,6 +244,11 @@ fn frame_metrics_reports_luma_percentiles_clipping_and_halves() {
     let mg = frame_metrics(&green_only, 1, 1);
     let mb = frame_metrics(&blue_only, 1, 1);
     assert!(mg.mean_luma > 180.0 && mb.mean_luma < 25.0);
+    assert_eq!(mg.left_mean_luma, 0.0);
+    assert_eq!(mg.right_mean_luma, mg.mean_luma);
+    let odd = frame_metrics(&[green_only, blue_only, blue_only].concat(), 3, 1);
+    assert_eq!(odd.left_mean_luma, mg.mean_luma);
+    assert_eq!(odd.right_mean_luma, mb.mean_luma);
 }
 
 #[test]
@@ -291,6 +296,7 @@ fn delayed_pass_times_keep_the_original_schedule_when_the_next_frame_changes() {
             generation: 1,
             submission,
             supported: true,
+            pool: None,
             replies: replies.drain(..),
         };
         FrameTimes::shown(

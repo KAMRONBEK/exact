@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+fn a_document_scroller_is_packaged_as_a_box() {
+    let page = "component App:\n  view:\n    scroll document height=90:\n      text \"Long\"\n";
+    let (dir, _) = app("hello");
+    describe(&dir, &contract::compile(page).unwrap(), false).unwrap();
+}
+
+#[test]
 fn seeded_scroll_ports_keep_their_own_extents() {
     let plan = contract::compile(include_str!("../../trials/gtk/scroll.contract")).unwrap();
     let (dir, _) = app("hello");

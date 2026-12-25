@@ -772,6 +772,14 @@ impl Inputs {
         hash.update(common);
         hash.update(lock_format);
         hash.update(host_libraries);
+        if recipes.iter().any(|recipe| builds_std(recipe)) {
+            let library = std_sources(&sysroot)?;
+            let digest = source_tree(&library, &mut snapshot)
+                .map_err(|e| format!("read the standard library's sources: {e}"))?;
+            hash.update(digest);
+            let sources = snapshot.files.keys();
+            shared_watch.extend(sources.filter(|file| file.starts_with(&library)).cloned());
+        }
         Ok(Self {
             common: hash.finalize().into(),
             bypass,
@@ -1176,9 +1184,10 @@ pub(super) fn lockfile_config(path: &Path) -> String {
     )
 }
 
-// Inline Rust flags select code after dependency resolution.
+// Inline Rust flags and the levels of the standard library select code after dependency
+// resolution. The archive key holds every argument.
 fn resolution_configs(args: &[String]) -> impl Iterator<Item = &str> {
-    recipe_configs(args).filter(|config| !only_rustflags(config))
+    recipe_configs(args).filter(|config| !only_rustflags(config) && !OWN_STD.contains(config))
 }
 
 pub(super) fn recipes_bypass(recipes: &[Vec<String>], lock: &Path) -> Option<&'static str> {
@@ -1395,18 +1404,50 @@ fn library_paths(dir: &Path) -> io::Result<BTreeSet<PathBuf>> {
         })
 }
 
+fn hash_state(
+    hash: &mut Sha256,
+    name: &OsStr,
+    file: &Path,
+    snapshot: &mut Snapshot,
+) -> io::Result<()> {
+    snapshot.watch(file)?;
+    let state = snapshot.files[file]
+        .as_ref()
+        .ok_or_else(|| io::Error::other(format!("{} disappeared", file.display())))?;
+    frame(hash, name.as_encoded_bytes());
+    hash.update(state.size.to_le_bytes());
+    hash.update(state.modified.0.to_le_bytes());
+    hash.update(state.modified.1.to_le_bytes());
+    Ok(())
+}
+
+/// Every file below `root`, by its path there, size and time.
+fn source_tree(root: &Path, snapshot: &mut Snapshot) -> io::Result<Hash> {
+    let mut files = BTreeSet::new();
+    let mut directories = vec![root.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in directory.read_dir()? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                directories.push(entry.path());
+            } else {
+                files.insert(entry.path());
+            }
+        }
+    }
+    let mut hash = Sha256::new();
+    for file in &files {
+        let name = file.strip_prefix(root).map_err(io::Error::other)?;
+        hash_state(&mut hash, name.as_os_str(), file, snapshot)?;
+    }
+    Ok(hash.finalize().into())
+}
+
 pub(super) fn target_libraries(directory: &Path, snapshot: &mut Snapshot) -> io::Result<Hash> {
     let files = library_paths(directory)?;
     let mut hash = Sha256::new();
     for file in &files {
-        snapshot.watch(file)?;
-        let state = snapshot.files[file]
-            .as_ref()
-            .ok_or_else(|| io::Error::other(format!("{} disappeared", file.display())))?;
-        frame(&mut hash, file.file_name().unwrap().as_encoded_bytes());
-        hash.update(state.size.to_le_bytes());
-        hash.update(state.modified.0.to_le_bytes());
-        hash.update(state.modified.1.to_le_bytes());
+        hash_state(&mut hash, file.file_name().unwrap(), file, snapshot)?;
     }
     snapshot
         .library_directories

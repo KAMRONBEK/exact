@@ -341,7 +341,13 @@ where
             return Verdict::Dropped;
         };
         if matches!(action, Focus | Blur) {
-            return self.dispatch_focus(id, matches!(action, Focus), writes, Verdict::Dropped);
+            return self.dispatch_focus(
+                id,
+                matches!(action, Focus),
+                None,
+                writes,
+                Verdict::Dropped,
+            );
         }
         let kind = super::field_kind(action);
         let late = matches!(action, Change(_)) && self.locked_field(id);

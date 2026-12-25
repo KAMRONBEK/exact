@@ -25,7 +25,12 @@ impl CoreLayoutDriver {
     }
 
     /// Dialogs fit the block axis. Popovers fit both axes.
-    pub(crate) fn fit_top_layer(out: &mut BoxStyle, kind: LayoutKind, space: Constraints) {
+    pub(crate) fn fit_top_layer(
+        &self,
+        out: &mut BoxStyle,
+        kind: LayoutKind,
+        space: Constraints,
+    ) -> Result<(), CoreFault> {
         let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
@@ -45,14 +50,10 @@ impl CoreLayoutDriver {
             out.inset[1] = LengthValue::Px(0.);
             out.inset[3] = LengthValue::Px(0.);
         }
-        let resolve = |value, basis, fallback| match value {
-            LengthValue::Px(n) => n,
-            LengthValue::AuthoredPercent(p) => p.fraction() as f32 * basis,
-            LengthValue::Percent(p) => p * basis,
-            _ => fallback,
-        };
-        let width = space.width as f32 / 64.;
-        for (axis, basis) in [width, space.height as f32 / 64.].into_iter().enumerate() {
+        let calc = self.job.tree().calc_table();
+        let width = LayoutUnit::from_raw(space.width);
+        let height = LayoutUnit::from_raw(space.height);
+        for (axis, basis) in [width, height].into_iter().enumerate() {
             if axis == 0 && dialog {
                 continue;
             }
@@ -73,18 +74,21 @@ impl CoreLayoutDriver {
             }
             if out.size[axis] == LengthValue::Auto && !out.max_size[axis].is_intrinsic_keyword() {
                 let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
-                    resolve(out.padding[0], width, 0.)
-                        + resolve(out.padding[2], width, 0.)
-                        + out.border.top.to_f64() as f32
-                        + out.border.bottom.to_f64() as f32
+                    pad_and_edges(&out.padding, out.border, Some(width), calc)
+                        .map_err(|_| CoreFault::OutOfBounds)?
+                        .1[axis]
                 } else {
-                    0.
+                    LayoutUnit::ZERO
                 };
-                let limit = (basis - edges).max(0.);
-                let own = resolve(out.max_size[axis], basis, limit);
-                out.max_size[axis] = LengthValue::Px(own.min(limit));
+                let limit = (basis - edges).max(LayoutUnit::ZERO);
+                let own = resolve_length(out.max_size[axis], Some(basis), calc)
+                    .map_err(|_| CoreFault::OutOfBounds)?
+                    .unwrap_or(limit);
+                out.max_size[axis] =
+                    LengthValue::Px(own.clamp(LayoutUnit::ZERO, limit).to_f64() as f32);
             }
         }
+        Ok(())
     }
 
     pub(crate) fn styled_for(

@@ -8,6 +8,7 @@ mod facts;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
+pub(crate) mod large_presses;
 #[path = "control/needs.rs"]
 mod needs;
 use crate::events::Template;
@@ -114,6 +115,10 @@ pub(crate) struct ColdControls {
     pub routed: bool,
     pub fragment: bool,
     pub press: bool,
+    /// A document outside admission has a button with a press.
+    pub pressed: bool,
+    /// That document is large, so it keeps those presses for its script (`large_presses`).
+    pub queued: bool,
     pub control_press: bool,
     pub press_point: bool,
     pub reader: bool,
@@ -154,7 +159,7 @@ pub(crate) struct ColdControls {
 impl ColdControls {
     /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
-        self.gestures() || self.media_log && (self.reader || self.choice_reader)
+        self.queued || self.gestures() || self.media_log && (self.reader || self.choice_reader)
     }
 
     /// The document has a choice whose edits go in that log.
@@ -241,6 +246,14 @@ impl ColdControls {
         } else {
             pick(self.fragment, "r._ime?.abort();r._ime=null;")
         }
+    }
+
+    /// The page script's part that delivers what the recorder kept.
+    pub fn replay(self, plan: &Plan) -> String {
+        if self.queued {
+            return large_presses::drain(plan, self);
+        }
+        self.activation()
     }
 
     pub fn activation(self) -> String {
@@ -619,6 +632,13 @@ impl Hooks {
 
     pub(crate) fn finish_adoption(&self, js: &mut String, presses: bool, refused: &str) {
         if self.ordinary {
+            if self.activates_early() && presses && refused != "true" {
+                // An early edit has a turn of its own, whose verdict says nothing on the presses.
+                js.push_str(&format!(
+                    "{{const refused={refused};controlActivate();drain(refused);}}"
+                ));
+                return;
+            }
             if self.activates_early() {
                 if refused == "true" {
                     js.push_if(self.persisted_text, "r._draftEdits?.();");
@@ -627,6 +647,8 @@ impl Hooks {
                     js.push_str("controlActivate();");
                 }
             }
+            // Outside admission only a large page has presses to deliver.
+            js.push_if(presses, &format!("drain({refused});"));
             return;
         }
         if self.activates_early() && !self.presses {

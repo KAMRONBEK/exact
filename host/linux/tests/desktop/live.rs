@@ -520,6 +520,38 @@ component App:
         assert!(services::needs_clock(&decoded));
         assert_eq!(delivery::installed(&restored).is_some(), source == hidden);
     }
+    // A window that a control or a page read needs has a runner of its own, also for the clock.
+    let page = time
+        .replace("component", "type Page = { hasFocus: bool }\ncomponent")
+        .replace(
+            "  view",
+            "  resource page = exactPage() as shape Page\n  view",
+        )
+        .replace("clock.timeZone", "(page.hasFocus ? clock.timeZone : \"\")");
+    let form = "component App:
+  state on = false
+  action flip(checked: bool):
+    on = checked
+  action clear:
+    setRangeText(\"note\", \"\", 0, 1)
+  view:
+    column:
+      time datetime=1700000300000 format=\"countdown\"
+      input type=\"checkbox\" checked=on change=flip aria-label=\"On\"
+      textarea id=\"note\" value=\"\" aria-label=\"Note\"
+      button \"Clear\" press=clear
+";
+    for source in [page.as_str(), form] {
+        let plan = compile(source);
+        let app = product(&plan);
+        assert_eq!(app.provider(&plan), Provider::TimedCommands);
+        let bytes = encode(&app, &plan).unwrap();
+        for other in [Provider::TimedFacts, Provider::Facts] {
+            assert!(delivery::decode_for(&bytes, other).is_err());
+        }
+        let (restored, decoded) = delivery::decode_for(&bytes, Provider::TimedCommands).unwrap();
+        assert_eq!(restored.provider(&decoded), Provider::TimedCommands);
+    }
     let rewrite = |package: &[u8], plan: &exact_plan::Plan| {
         use sha2::{Digest, Sha256};
         let parts = package[32..].splitn(3, |&b| b == b'\n').collect::<Vec<_>>();

@@ -235,16 +235,17 @@ component A:
       text "a"
 ---
 == syntax-child-request-place
-# A write may commit after its row leaves the list (LLP 1191 S4b).
+# A read needs a whole row to own its request (LLP 1191 S4b).
 component App:
   view:
     column:
       for id in [1, 2] key=id:
-        Row()
+        if id == 1:
+          Row()
 component Row:
-  mutation saved as shape string
+  resource title = read() as shape string
   view:
-    text "Ready"
+    text title
 ---
 == type-persist-child
 # `persist` is the root's (LLP 1116 D5): a child's state lives as long as
@@ -1883,6 +1884,13 @@ component A
   view
     column id="box"
       text match under { case some(id) => id, case none => "" }
+---
+== type-geometry-outside-action
+component A:
+  derive over = scrollMetrics("feed") == none
+  view:
+    scroll id="feed" height=80:
+      text over ? "short" : "long"
 ---
 == type-geometry-outside-action
 component A:
@@ -4975,3 +4983,10 @@ component Wrap(on: bool):
       else:
         children
         children
+---
+== lower-hit-slop
+component App:
+  state on = false
+  view:
+    box -exact-hit-slop=12:
+      input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"

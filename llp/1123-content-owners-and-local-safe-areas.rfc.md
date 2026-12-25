@@ -122,7 +122,9 @@ instead. Use the same rule for descendants of the box.
 
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
-keep modal focus and dismissal. To center a box, set
+keep modal focus and dismissal. Place it where the document starts:
+inside the safe area, or at the window’s edge under
+`viewport-fit="cover"`. To center a box, set
 `position="absolute" inset=0 margin="auto"` with a width and
 `height="fit-content"`. A manual popover with its own background
 and no light dismissal can draw a banner. Set `top=0 left=0 right=0`
@@ -236,6 +238,11 @@ incoming band into the box, add its reservation, then intersect the
 result with each reader. A scroll view consumes the incoming band.
 A reservation inside its document still reaches the children there.
 Keep keyboard and region readings in their original coordinate space.
+
+When fitting a modal dialog, resolve its padding against the viewport
+width, including percentages inside calculations. Limit its content
+height to the space left after padding, reservations and borders.
+A border-box limit already includes those edges.
 
 Accept one to four values in physical CSS order. Each can be a
 nonnegative px length, zero or `auto`. Resolve `auto` on each selected

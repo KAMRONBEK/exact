@@ -5,10 +5,12 @@ use exact_core_plan::{native_tables::NativeTables, StyleColumn};
 
 const SOURCE: &str = r##"atom rank link="rank:" padding-inline="0" border="1px solid #112233" -exact-icon-size="0.9em" gap="0"
   background-color="transparent"
+atom quote prefix=">"
 component App:
   state rank = "1"
   state name = "Rank one"
   derive faces = [AtomFace(source="[1](rank:key)", label=rank, icon="symbol:checkmark", title="", color="#445566", backgroundColor="no colour", direction="", ariaLabel=name)]
+  derive marks = [AtomFace(source="[1](rank:key)", label=rank, icon="symbol:checkmark", title="", color="#445566", backgroundColor="no colour", direction="", ariaLabel=name), AtomFace(source=">sam", label="Sam", icon="", title="", color="#445566", backgroundColor="", direction="", ariaLabel=""), AtomFace(source=">`x`", label="X", icon="", title="", color="#445566", backgroundColor="", direction="", ariaLabel="")]
   action promote:
     rank = "12"
   action rename:
@@ -20,6 +22,8 @@ component App:
       text "Nap [1](rank:key)" markup="markdown" atoms="rank" testId="nap"
       text "Swim [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces aria-label="Swim, first" testId="swim"
       text "un**do** l’**orange**[Sam](rank:me)" markup="markdown" atoms="rank" atomFaces=[AtomFace(source="[Sam](rank:me)", label="sam lee", icon="", title="", color="", backgroundColor="light-dark(#010203, #040506)", direction="rtl", ariaLabel="")] text-transform="capitalize" testId="caps"
+      textarea value="Buy [1](rank:key)" markup="markdown" atoms="rank quote" atomFaces=marks font-size=20 aria-label="List" testId="field"
+      textarea value="[1](rank:key)" markup="markdown" atoms="" atomFaces=[] aria-label="None" testId="none"
       button "Promote" press=promote testId="promote"
       button "Rename" press=rename testId="rename"
 "##;
@@ -66,7 +70,7 @@ mod reader {
                     border: 1.,
                 })
             },
-            paint: |_, name| {
+            paint: |_, _, name| {
                 (name == "rank").then_some(AtomPaint {
                     ink: Some([1, 2]),
                     fill: Some([0, 0]),
@@ -75,7 +79,7 @@ mod reader {
                     underline: false,
                 })
             },
-            colour: exact_core_plan::colour_text,
+            colour: |_, text| exact_core_plan::colour_text(text),
         },
         ..exact_core_plan::COLUMNS
     };
@@ -111,7 +115,7 @@ mod reader {
         assert_eq!(
             atoms(&scene, food).as_deref(),
             Some(
-                r#"[[5,1,"1 8 2 ",2,"checkmark","[1](rank:key)",1,4,[1146447615,1146447615],[0,0],[3,3],0,0]]"#
+                r#"[[5,1,"1 8 2 ",2,"checkmark","[1](rank:key)",1,4,[1146447615,1146447615],[0,0],[3,3],0,0,"Rank one"]]"#
             )
         );
         // An atom without a face is a pill with the link's own text.
@@ -136,7 +140,7 @@ mod reader {
         );
         // The face's fill replaces its kind's.
         assert!(
-            row.ends_with(",[1,2],[16909311,67438335],[3,3],0,2]]"),
+            row.ends_with(r#",[1,2],[16909311,67438335],[3,3],0,2,""]]"#),
             "{row}"
         );
         let asked = |run: &str| {
@@ -148,6 +152,24 @@ mod reader {
         for run in ["\u{fffc}1 8 2 1", "do", "\u{fffc}1 0 0 Sam Lee"] {
             assert!(asked(run), "{run}: {:?}", measured.borrow());
         }
+
+        // A field finds its atoms itself, so it is given each kind's look and then each face's,
+        // also of a token that would open a quote at the start of a line, and of one with code
+        // in it. A field without a kind has no pills.
+        let none = crate::contract::find(&mut engine, "none").unwrap();
+        assert!(scene.row::<MarkdownRuns>(none).is_none());
+        let field = crate::contract::find(&mut engine, "field").unwrap();
+        let faces = |scene: &Snapshot| {
+            let wire = &scene.row::<MarkdownRuns>(field).unwrap().1;
+            let row: (String, String, serde_json::Value) = serde_json::from_str(wire).unwrap();
+            assert!(row.0.contains(r#""link":"rank:""#), "{}", row.0);
+            assert!(row.1.contains(r#""source":"[1](rank:key)""#), "{}", row.1);
+            row.2.to_string()
+        };
+        assert_eq!(
+            faces(&scene),
+            r#"[[0,0,"1 0 0 ",3,"","",1,4,[1,2],[0,0],[3,3],0,0,"1 0 0 "],[0,0,"0 0 0 ",3,"","",0,-1,null,null,null,0,0,"0.3 0 0 "],[0,0,"0 0 0 ",3,"",">`x`",0,-1,[1146447615,1146447615],null,null,0,0,"0.3 0 0 "],[0,0,"0 0 0 ",3,"",">sam",0,-1,[1146447615,1146447615],null,null,0,0,"0.3 0 0 "],[0,0,"1 0 2 ",2,"checkmark","[1](rank:key)",1,4,[1146447615,1146447615],[0,0],[3,3],0,0,"1 0.5 2 "]]"#
+        );
 
         // A longer label and a new name reach the mounted text and no other row.
         let tea_before = atoms(&scene, tea);

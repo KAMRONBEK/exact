@@ -100,6 +100,8 @@ pub use wall_clock::WallClockSample;
 
 /// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
 pub const BODY_CEILING: usize = 1_048_576;
+/// The canvas's code for a finished scroll, clear of the [`NativeEvent`] kinds.
+const SCROLL_ENDED: u32 = 255;
 
 /// Maximum scene depth traversed when tracking ancestors on the Android wire encoder,
 /// matching the Contract parser's 256-level nesting bound (`contract/syntax/src/parser.rs`).
@@ -985,6 +987,15 @@ impl Session {
         value: String,
         now_ms: u64,
     ) -> bool {
+        if wire_kind == SCROLL_ENDED {
+            // The movement's last report can have published a revision the canvas has not shown.
+            let h = self.snapshot.header;
+            let at = Target::new(h.revision, node, generation);
+            let (record, _) =
+                exact_engine_api::scroll_observation(h.session, h.generation, at, 0., 0., true);
+            let value = value.into_bytes();
+            return self.post_one(Event::Observed { record, value }, now_ms);
+        }
         #[cfg(exact_native)]
         {
             let target = Target::new(revision, node, generation);

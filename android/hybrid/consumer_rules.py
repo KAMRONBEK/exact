@@ -215,7 +215,7 @@ with (src / "consumer.pro").open("x") as out:
                 sys.exit(f"{group['source']}:{line}: {error}. Simplify the rule or choose another library.")
             if rules:
                 print(*rules, sep="\n", file=out)
-            else:
+            elif line:
                 print(f"Left out {group['source']}:{line}. It names no class of the library, "
                       "its dependencies or its users.")
     print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)

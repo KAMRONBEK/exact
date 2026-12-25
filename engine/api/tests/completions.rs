@@ -56,6 +56,16 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (node, mount, phase, offset, client);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::View(sent) => {
+            let exact_engine_api::ViewEvent {
+                node,
+                generation,
+                event,
+                payload,
+            } = sent;
+            let _ = (node, generation, event, payload);
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Key { node, key } => {
             let _ = (node, key);
         }

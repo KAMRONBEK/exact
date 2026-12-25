@@ -124,6 +124,8 @@ pub(super) fn expected() -> Vec<(&'static RecordLayout, Vec<Getter>)> {
         "the selected table and Rust must publish the same records"
     );
     rust.values()
+        // Android never builds the fields that hold this record.
+        .filter(|record| record.name != "GradientLayer")
         .map(|&record| {
             let mut getters = Vec::new();
             leaves(&rust, &declared, native, record, 0, &mut Vec::new(), &mut getters);
@@ -298,6 +300,7 @@ fn kotlin_layout_matches_rust_and_refuses_omitted_getter_offset_and_stride() {
     let (source, _) = kotlin();
     assert!(!source.contains("SceneAudioPlayback"));
     assert!(!source.contains("AUDIO_PLAYBACK"));
+    assert!(!source.contains("GradientLayer"));
     check(&source).unwrap();
     let missing = "    fun generation(range: SceneReader.Range<SceneNode>, index: Int): UInt =\n        range.bytes.getInt(rowOffset(index, STRIDE, SceneNode.OFFSET_GENERATION)).toUInt()\n";
     let mutant = seed(&source, missing, "");

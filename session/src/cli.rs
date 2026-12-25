@@ -24,7 +24,7 @@ mod answers;
 mod frames;
 mod selection;
 mod unsaved;
-mod web_test;
+pub mod web_test;
 pub use answers::{answer, requests, wait};
 pub use selection::{deselect, select};
 pub(crate) use unsaved::not_saved;
@@ -114,11 +114,15 @@ fn offline_images() -> bool {
     std::env::var_os("EXACT_TEST_OFFLINE_IMAGES").is_some_and(|v| v == "1")
 }
 
-pub fn web_test(request: &Request, hosts: crate::Hosts) -> Outcome {
-    run_tests(request, None, Some(hosts))
+pub fn web_test(request: &Request, publish: &web_test::Publish) -> Outcome {
+    run_tests(request, None, Some(publish))
 }
 
-fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Hosts>) -> Outcome {
+fn run_tests(
+    request: &Request,
+    build: Option<AppBuilder>,
+    web: Option<&web_test::Publish>,
+) -> Outcome {
     use crate::test_driver::{self, messages};
     let mut file = PathBuf::from(request.target.as_deref().unwrap_or("app.test.contract"));
     if request.cwd.join(&file).is_dir() {
@@ -197,15 +201,15 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
+    let mut browser = web.map(|publish| web_test::run(publish, &app, &text, &tests));
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
         let (mut result, mut said) = (test_driver::TestResult::default(), vec![]);
-        if let Some(hosts) = &web {
-            if let Err((span, why)) =
-                web_test::run(hosts, &app, &text, test, &mut inputs, &mut result)
-            {
-                result.unknown = Some((span, format!("{}:{span}: {why}", file.display())));
+        if let Some(rows) = &mut browser {
+            (result, inputs) = rows.next().expect("one browser result per test");
+            if let Some((span, why)) = &mut result.unknown {
+                *why = format!("{}:{span}: {why}", file.display());
             }
         } else if let Some(reason) = test_driver::host_requirement_at(test) {
             result.unknown = Some(reason);

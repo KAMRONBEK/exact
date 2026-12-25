@@ -29,13 +29,12 @@ function extractRouteQ() {
 }
 
 function extractRouteWinKey() {
-  const m = routeWindowRs.match(/function routeWinKey\([\s\S]*?return routeWinOrigin\?[^\\]+/);
+  const m = routeWindowRs.match(/const IDENTITY_KEY: &str = "(.*)";/);
   expect(m).not.toBeNull();
-  const body = m[0].replaceAll('{{', '{').replaceAll('}}', '}');
   return new Function(
     'routeWinIdQ',
     'routeWinOrigin',
-    `${routeUrlInputJs}\n${routeUrlEncodeJs}\n${body}\nreturn routeWinKey;`
+    `${routeUrlInputJs}\n${routeUrlEncodeJs}\n${m[1]}\nreturn routeWinKey;`
   );
 }
 

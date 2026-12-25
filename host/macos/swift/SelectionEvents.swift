@@ -142,7 +142,7 @@ import AppKit
     let range = editor?.selectedRange() ?? saved ?? NSRange()
     guard range.location != NSNotFound, NSMaxRange(range) <= value.utf16.count else { return }
     let notify = changed && !marked
-    var offsets = range
+    var offsets = atomOffsets(owner, range)
     let source = (editor as? MacSelectionSource)?.sourceForSelection(&offsets) ?? value
     // The worker can have published the controlled echo before AppKit takes it.
     if notify, macCoreOffMain, node.flags & SceneFlag.fieldInput != 0, !macEditsSettled(host),
@@ -169,7 +169,9 @@ import AppKit
     }
     record += "\n"
     if !secure && !marked {
-      record += paragraph ? (value as NSString).substring(with: range) : source
+      record +=
+        paragraph
+        ? atomWords(owner, range, (value as NSString).substring(with: range)) : source
     } else if marked {
       record = "0 0 none measure\n"
     }
@@ -214,3 +216,7 @@ import AppKit
     return valid ? rects : []
   }
 }
+
+// An app with inline atoms links the concrete overloads.
+@inline(__always) private func atomOffsets<T>(_: T, _ range: NSRange) -> NSRange { range }
+@inline(__always) private func atomWords<T>(_: T, _: NSRange, _ text: String) -> String { text }

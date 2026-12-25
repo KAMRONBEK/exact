@@ -1,0 +1,25 @@
+source save(id: string) -> string:
+  url "https://save.example/{id}"
+  method "POST"
+component App:
+  state both = true
+  action toggle:
+    both = !both
+  view:
+    column:
+      button "Toggle" press=toggle
+      for id in (both ? ["one", "two"] : ["one"]) key=id:
+        Editor(id=id)
+component Editor(id: string):
+  state note = ""
+  mutation saved as shape string then done
+    on failed(e):
+      note = "retry"
+  action done:
+    note = id
+  action commit:
+    send saved = save(id)
+  view:
+    column:
+      button "Save" press=commit testId=id
+      text `${pending(saved)}|${failed(saved)}|${match saved { case some(v) => v, case none => "" }}|${note}` testId=`status-${id}`

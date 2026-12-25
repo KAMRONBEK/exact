@@ -96,6 +96,17 @@ pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
 
+const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
+
+/// The sound table and its commands need a player, which only the Apple hosts link (LLP 1096).
+pub(crate) fn sound(key: &str) -> bool {
+    SOUND_ROWS
+        && (key == "table.sounds"
+            || key
+                .strip_prefix("command.")
+                .is_some_and(|name| exact_plan::SOUND_COMMANDS.contains(&name)))
+}
+
 /// Each screen property needs a reader on this host (LLP 1172.008.001).
 pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option<Lower> {
     use crate::{vocab::PropId, AdmissionHost::*};
@@ -163,7 +174,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
-        "prop.atomFaces" if INLINE_ATOMS && host == crate::AdmissionHost::UIKit => {
+        "prop.atomFaces" if INLINE_ATOMS && apple => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
@@ -198,6 +209,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         #[cfg(any(not(exact_core_product), exact_vectors))]
         "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
+        "style.fit" if host == crate::AdmissionHost::Gtk => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"

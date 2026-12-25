@@ -56,8 +56,8 @@ type SelectedEngine = CoreEngine<
 
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).expect("supply the delivered plan")).unwrap();
-    let plan =
-        exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&bytes).unwrap();
+    const TABLES: u128 = exact_plan::table_id::BASE_MASK | exact_plan::table_id::DEFAULT_MASK;
+    let plan = exact_plan::Plan::decode_admitted::<TABLES>(&bytes).unwrap();
     let host = HostInputs {
         viewport: DEFAULT_VIEWPORT,
         platform: Box::new(Fixed),

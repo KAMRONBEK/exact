@@ -35,6 +35,30 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
 }
 
 #[test]
+fn native_targets_shrink_one_line_of_plain_text() {
+    let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    for host in ["ios", "android", "macos"] {
+        let check = |source: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        let out = check(&line);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let out = check(&title);
+        let error = finding(&out, "value.style.fit").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
+        let repair = error.expected.as_deref().unwrap();
+        assert!(repair.contains("title of a `button`"), "{host}: {repair}");
+    }
+}
+
+#[test]
 fn two_finger_world_refusal_points_to_the_undeclared_entry() {
     let manifest = br#"{
       "app": {"id":"org.exact.game","name":"Game"},
@@ -773,7 +797,7 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
 }
 
 #[test]
-fn markdown_block_moves_need_a_web_entry() {
+fn markdown_block_moves_need_a_web_or_apple_entry() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -790,6 +814,10 @@ fn markdown_block_moves_need_a_web_entry() {
     for host in ["ios", "macos", "android", "linux"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         let key = "command.format";
+        if matches!(host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+            continue;
+        }
         assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
         assert_eq!(
             finding_sites(&out, key),
@@ -798,7 +826,30 @@ fn markdown_block_moves_need_a_web_entry() {
             out.findings
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web") && hint.contains("Remove"));
+        assert!(hint.contains("web, iOS or macOS") && hint.contains("Remove"));
+    }
+}
+
+#[test]
+fn block_handles_need_a_host_that_offers_the_moves() {
+    let source = br#"component App:
+  state body = "top"
+  view:
+    textarea aria-label="Draft" markup="markdown" bind=body -exact-block-handles=true
+"#;
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", &source[..])],
+        );
+        let refused = (out.findings.iter()).any(|f| f.message.contains("-exact-block-handles"));
+        assert_eq!(refused, !matches!(host, "ios" | "macos"), "{host}");
+        assert_eq!(
+            refused,
+            !out.findings.is_empty(),
+            "{host} {:?}",
+            out.findings
+        );
     }
 }
 

@@ -1042,9 +1042,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           let cover = readCover()
           // UIKit resizes the window before the scene gets its new placement.
           // Clipping the old full-size root would mix the two displays' axes.
-          let prior = rotatingFrom ?? (usesOwnerViewport(self) ? viewport : nil)
-          if parent === self, frame.origin == .zero, frame.size == prior,
-            frame.size != bounds.size
+          if usesOwnerViewport(self), parent === self, frame.origin == .zero,
+            frame.size == placedViewport, frame.size != bounds.size
           {
             frame = bounds
           }
@@ -1125,12 +1124,16 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           target.addSubview(nav.view)
         #endif
       }
-      nav.view.frame = convert(frame, to: target)
       #if APPEARANCE
         let outletZ = snapshot.map { mountedRank(outlet, $0) } ?? 0
         if nav.view.layer.zPosition != outletZ { nav.view.layer.zPosition = outletZ }
       #endif
-      nav.view.layoutIfNeeded()
+      let placedFrame = convert(frame, to: target)
+      let place = {
+        if nav.view.frame != placedFrame { nav.view.frame = placedFrame }
+        nav.view.layoutIfNeeded()
+      }
+      if !inserting, nav.view.frame != placedFrame { joinLayout(self, place) } else { place() }
     }
     if containersOnly { return }
     if tabbedDelta && orderParents.isEmpty { return }
@@ -1227,17 +1230,15 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           } ?? false
         }
       if !standing, let p = l.presentation() {
-        if p.opacity != l.opacity || !CATransform3DEqualToTransform(p.transform, l.transform) {
-          return true
-        }
-        // UIKit can animate a presenting bar’s frame during a display change.
-        // Its geometry must not hold the front sheet at the previous inset.
-        if (p.position != l.position || p.bounds != l.bounds)
-          && (!ignoringPushes || nav.transitionCoordinator != nil
-            || (!keys.isEmpty && !modals.resizingSheet))
+        // A window resize also animates the bar’s geometry, without a transition coordinator.
+        // Only a fade or a transform then shows that an item is still leaving.
+        let changing = !ignoringPushes || nav.transitionCoordinator != nil
+        if changing || !keys.isEmpty,
+          p.opacity != l.opacity || !CATransform3DEqualToTransform(p.transform, l.transform)
         {
           return true
         }
+        if changing, p.position != l.position || p.bounds != l.bounds { return true }
       }
       return l.sublayers?.contains { moving($0, in: nav) } ?? false
     }
@@ -1427,8 +1428,8 @@ private func inspectorGuardsDetail(_: some UIView, _: UINavigationController) ->
 private func mountedInspector(_: some UIView) -> UInt64? { nil }
 private func syncInspector(_: some UIView, _: [ExactSceneEntry]) -> UInt64? { nil }
 
-// A fixed root can exactly fill the old display. If the resize publishes no
-// new scene, its existing placement still determines the page to measure.
+// A fixed root can exactly fill the old display. Once the mounted scene fits
+// the new window, reapply its placement if the scene left it at the old size.
 @MainActor func settleWindowPlacement(_ host: SessionView, from previous: CGSize) {
   guard usesOwnerViewport(host) else { return }
   for outlet in host.navigation.keys where host.entryByNode[outlet] == nil {
@@ -1441,6 +1442,7 @@ private func syncInspector(_: some UIView, _: [ExactSceneEntry]) -> UInt64? { ni
 }
 
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func searchCoversSelection(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
 func searchDetailBase(_: (some UIViewController)?) -> UInt64? { nil }
 @MainActor private func makeRoutePage(_: some UIView) -> UIViewController { UIViewController() }

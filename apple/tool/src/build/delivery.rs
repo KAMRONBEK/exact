@@ -375,6 +375,7 @@ pub(super) struct AccountArchive<'a> {
     pub press_detail: bool,
     pub context_events: bool,
     pub popover_side: bool,
+    pub background_layers: bool,
     pub live_options: bool,
 }
 
@@ -406,6 +407,10 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
+        (
+            account.is_some_and(|a| a.background_layers),
+            "-background-layers",
+        ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
             account.is_some_and(|a| a.archive.system_spacing),
@@ -438,6 +443,7 @@ pub(super) fn archive_command(
             (account.press_detail, "exact_press_detail"),
             (account.context_events, "exact_context_events"),
             (account.popover_side, "exact_popover_side"),
+            (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
             (
@@ -462,6 +468,7 @@ pub(super) fn archive_command(
         flags.extend_from_slice(release_size_flags(target, development));
     }
     push_rustflags(&mut args, &flags);
+    super::push_own_std(&mut args, target, development);
     args.push("--message-format=json".into());
     let mut cargo = catalogue::device_cargo(&root, &target_dir, &mut args)?;
     if let Some(account) = account {

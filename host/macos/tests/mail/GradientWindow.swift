@@ -29,7 +29,16 @@ extension ExactMacAppDelegate {
       guard gradient is CAGradientLayer, gradient?.frame == layer.bounds else {
         fatalError("missing fitted gradient at radius \(radius)")
       }
-      if radius == 20 { precondition(background is CAShapeLayer && gradient?.mask != nil) }
+      if radius == 20 {
+        precondition(background is CAShapeLayer && gradient?.mask != nil)
+        guard let above = gradient?.sublayers as? [CAGradientLayer], above.count == 1,
+          above[0].type == .radial, above[0].frame == layer.bounds
+        else { fatalError("missing radial layer") }
+        // The circle reaches the farthest corner of the 64 by 80 box.
+        let reach = (above[0].endPoint.x - 0.5) * 64
+        precondition(abs(reach - hypot(32, 40)) < 0.01)
+        precondition(abs((above[0].endPoint.y - 0.5) * 80 - reach) < 0.01)
+      }
       guard background.zPosition < child.zPosition else {
         fatalError("gradient covered a negative child at radius \(radius)")
       }

@@ -2,8 +2,9 @@
 # from a reopened gate. Its gates read no other resources.
 # Fixed GETs carry only URLs. The connected mount check, redirect and
 # credential policy, 64 MiB streaming bound and HTTP refusal decoder apply.
+# A gate that turns false puts the empty value back (LLP 1161.002 D2).
 [feed]
-raw = 8310
-brotli = 2635
-script = 7221
+raw = 8317
+brotli = 2643
+script = 7227
 script_brotli = 2380

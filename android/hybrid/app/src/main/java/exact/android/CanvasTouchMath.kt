@@ -637,13 +637,34 @@ internal fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
 internal fun shouldWakeForScroll(y: Float, quietLo: Float, quietHi: Float, force: Boolean): Boolean =
     !isUnboundedQuiet(quietLo, quietHi) && (force || y < quietLo || y > quietHi)
 
-internal class CanvasScrollReports(private val scene: SceneState, private val onScrollReport: (Int, Float) -> Unit) {
+// The canvas's own code, clear of the engine's native event kinds.
+internal const val SCROLL_ENDED = 255
+
+internal class CanvasScrollReports(
+    private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
+    private val onScrollReport: (Int, Float) -> Unit,
+) {
+    private val moved = ArrayList<ScrollOwner>(1)
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
     private var lastReportedOffset = -1f
     private var scrollReportInFlight = false
     private var writesQueuedAt = -1L
+
+    /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
+    fun moved(node: SceneNode): Boolean = node.reportsScrollEnd &&
+        !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+        moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+
+    /** The movement came to rest: `scrollend` runs once, however many frames it took. */
+    fun end() {
+        val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
+        moved.clear()
+        for (node in rested) {
+            onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
+        }
+    }
 
     fun discardAuthored(root: Int = 0, captured: Int = 0) {
         fun lost(owner: ScrollOwner) = scene.nodes[owner.id]?.let {

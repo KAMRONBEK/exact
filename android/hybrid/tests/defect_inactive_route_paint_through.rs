@@ -662,7 +662,7 @@ fn build_seeded_paint_through_apk(root: &Path, stage: &Path, unseeded_apk: &Path
     let canvas_src_path =
         root.join("android/hybrid/app/src/main/java/exact/android/ExactCanvasView.kt");
     let canvas_src = fs::read_to_string(&canvas_src_path).expect("read ExactCanvasView.kt");
-    let anchor = "if (node.isCovered || (node.isDialogRoot && !allowDialogRoot)";
+    let anchor = "if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot)";
     assert_eq!(
         canvas_src.matches(anchor).count(),
         1,

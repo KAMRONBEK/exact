@@ -1119,6 +1119,26 @@ fn scroll_coalesce_refused_time_keeps_the_last_accepted_sample() {
     );
 }
 
+/// A change of layout can follow a step of the reader before the worker reads either.
+#[test]
+fn scroll_coalesce_keeps_the_cause_of_a_step() {
+    let (worker, release, log) = held_clock_worker(2, [10., 11.].into_iter());
+    let caused = |mut event: Event| {
+        if let Event::Observed { record, .. } = &mut event {
+            record.interaction = 1;
+        }
+        event
+    };
+    let step = worker.post_scroll_or_wake(caused(motion(1, 1, 10.)));
+    assert_eq!(worker.post_scroll_or_wake(motion(1, 2, 20.)), step);
+    release.send(()).unwrap();
+    barrier(&worker);
+    assert_eq!(
+        log.try_iter().collect::<Vec<_>>(),
+        [format!("11 {:?}", caused(motion(1, 2, 20.)))]
+    );
+}
+
 #[test]
 fn scroll_coalesce_merges_only_contiguous_tail_and_reserves_settlement() {
     let h = harness(7, true, Seed::None);

@@ -253,6 +253,10 @@ impl Active {
         node: &exact_plan::NodesRow,
         binding: &exact_plan::BindingsRow,
     ) -> Result<Option<(PropId, Expr)>, String> {
+        // Each occurrence already shows the value that it keeps.
+        if crate::bindings::settled(plan, binding.expr, node.arm) {
+            return Ok(None);
+        }
         // The runner can render fixed inputs even when scalar lowering cannot.
         let body = match lower(plan, binding.expr) {
             Ok(body) => body,
@@ -458,7 +462,7 @@ impl Active {
             .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
             .filter(|_| buttons.next().is_none());
         if single.is_none() {
-            js.push_str(&cold.activation());
+            js.push_str(&cold.replay(plan));
         }
         let compact_form = form(plan);
         let control_hooks = (!self.controls.is_empty()).then(|| {
@@ -1088,7 +1092,9 @@ pub(crate) fn changing_regions(plan: &Plan) -> bool {
         .regions
         .iter()
         .filter(|r| plan.baked_path(r.arm))
-        .flat_map(|r| [r.subject, r.key])
+        .flat_map(|r| [r.subject, r.key].map(|code| (code, r.arm)))
+        .filter(|&(code, arm)| !crate::bindings::settled(plan, code, arm))
+        .map(|(code, _)| code)
         .collect();
     let mut changes = false;
     visit_bodies(plan, roots, |ops, _, pending| {

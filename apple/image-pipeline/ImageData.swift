@@ -3,7 +3,9 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // Only ordinary asset names fall through to bundle lookup. Keep the payload out of errors.
-func imageDataURL(_ name: String, limit: Int) throws -> CGImageSource? {
+func imageDataURL(_ name: String, limit: Int, capture: (Data) -> Void = { _ in }) throws
+  -> CGImageSource?
+{
   let bytes = name.utf8.drop(while: { $0 == UInt8(ascii: " ") })
   let header = String(decoding: bytes.prefix(ImagePixels.headerLimit), as: UTF8.self).lowercased()
   guard header.hasPrefix("data:") else { return nil }
@@ -22,5 +24,6 @@ func imageDataURL(_ name: String, limit: Int) throws -> CGImageSource? {
   guard let source = ImagePixels.source(data), let type = CGImageSourceGetType(source),
     UTType(mimeType: mime)?.identifier == type as String
   else { throw URLError(.cannotDecodeContentData) }
+  capture(data)
   return source
 }

@@ -143,15 +143,12 @@ fn removing_owed_seed_is_refused_while_engine_is_interim() {
 }
 
 /// Crates the Rust distribution links into a product; `Cargo.lock` names none of them.
+/// A shipping build compiles `std` without its symbolizer, so those crates are not here (LLP 1190 C8).
 const DISTRIBUTED: &[&str] = &[
     "___rust",
-    "addr2line",
     "alloc",
     "compiler_builtins",
     "core",
-    "gimli",
-    "object",
-    "rustc_demangle",
     "std",
     "std_detect",
 ];

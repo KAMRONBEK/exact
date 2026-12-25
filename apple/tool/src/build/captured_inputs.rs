@@ -328,6 +328,8 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");
+        sources.swift(self.field_atoms, "fonts/FieldAtoms");
+        sources.swift(self.field_atoms, "selection/AtomTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");

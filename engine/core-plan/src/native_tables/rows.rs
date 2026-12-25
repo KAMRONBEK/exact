@@ -207,8 +207,8 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     }
     row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
         let data = read(PropId::Dataset)?.unwrap_or_default();
-        let paragraphs = string_property(&data, "markdown-paragraphs");
-        1 + u32::from(paragraphs.as_deref() == Some("true"))
+        let on = |key| u32::from(string_property(&data, key).as_deref() == Some("true"));
+        1 + on("markdown-paragraphs") + 4 * on("exact-block-handles")
     } else {
         0
     };

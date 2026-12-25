@@ -39,7 +39,7 @@ open class ExactActivity : AudioActivity() {
         if (!activityDestroyed) results.beforeDraw()
     }
 
-    private fun checkInputFrame() {
+    internal fun checkInputFrame() {
         if (framePending || activityDestroyed || !::canvasView.isInitialized) return
         framePending = true
         canvasView.postOnAnimation(presentInput)
@@ -49,37 +49,37 @@ open class ExactActivity : AudioActivity() {
         results.post(action)
     }
 
-    private val owner = OwnerGate("ExactOwner")
+    internal val owner = OwnerGate("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
     private var lastIssuedFlightSeq: Long = 0L
     private var consecutiveDecodeFailures: Int = 0
-    @Volatile private var activityDestroyed: Boolean = false
+    @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     private lateinit var httpCoordinator: OwnerHttpCoordinator
     private lateinit var keptStore: ExactKeptStore
     private lateinit var preloadCache: ExactPreloadCache
-    private val quietScratch = FloatArray(2)
+    internal val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
 
     private lateinit var rootLayout: FrameLayout
-    private lateinit var canvasView: ExactCanvasView
+    internal lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
     private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
-    private lateinit var dialogHost: ExactDialogHost
+    internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
     private lateinit var images: ImageStore
-    private val scene = SceneState()
-    private val externalLink = ExactExternalLink()
+    internal val scene = SceneState()
+    internal val externalLink = ExactExternalLink()
 
-    @Volatile private var sessionHandle: Long = 0L
-    @Volatile private var appHandle: Long = 0L
-    @Volatile private var scrollWakeCount: Int = 0
+    @Volatile internal var sessionHandle: Long = 0L
+    @Volatile internal var appHandle: Long = 0L
+    @Volatile internal var scrollWakeCount: Int = 0
     private var windowSessionId: Long = 0L
     private var isPrimaryWindow: Boolean = true
     private var isRootedWindow: Boolean = false
@@ -93,7 +93,7 @@ open class ExactActivity : AudioActivity() {
     private var bootStartMs: Long = 0L
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
-    private var darkMode = false
+    internal var darkMode = false
     private var activityResumed = false
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
@@ -307,7 +307,7 @@ open class ExactActivity : AudioActivity() {
             scene = scene,
             measurer = measurer,
             images = images, vectors = vectors, themeState = themeState,
-            onPress = ::dispatchPressOnOwner,
+            onPress = this::dispatchPressOnOwner,
             onScrollReport = { nodeId, offset -> dispatchScrollReportOnOwner(canvasView, nodeId, offset) },
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
@@ -427,9 +427,9 @@ open class ExactActivity : AudioActivity() {
             handleProvider = { sessionHandle },
             nowMsProvider = ::nowMs,
             onDrainOwner = { drainOwner() },
-            onPress = ::dispatchPressOnOwner,
-            onScrollReport = ::dispatchScrollReportOnOwner,
-            onGestureCommit = ::dispatchGestureCommitOnOwner,
+            onPress = this::dispatchPressOnOwner,
+            onScrollReport = this::dispatchScrollReportOnOwner,
+            onGestureCommit = this::dispatchGestureCommitOnOwner,
             onCreateSheetFieldHost = ::createFieldHost,
             onCreateSheetNativeViewHost = if (EXACT_NATIVE_VIEWS_ENABLED) {
                 nativeViewHost?.let { host ->
@@ -494,7 +494,7 @@ open class ExactActivity : AudioActivity() {
                 view.isClickable = false
             }
         }
-        if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, ::dispatchPressOnOwner)
+        if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, this::dispatchPressOnOwner)
         setContentView(if (NATIVE_CONTROLS) scene.controls ?: rootLayout else rootLayout)
         canvasView.requestFocus()
         if (HAPTIC_COMMANDS) bindHaptics(owner)
@@ -580,83 +580,6 @@ open class ExactActivity : AudioActivity() {
             owner.post(task)
         }, { sessionHandle }, ::nowMs, ::settleField)
         return host
-    }
-
-    private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
-        checkInputFrame()
-        if (DATE_PICKERS || SELECT_MENUS) {
-            val commit = { value: String ->
-                checkInputFrame()
-                owner.execute {
-                    val h = sessionHandle
-                    if (h == 0L) return@execute
-                    Native.text(h, rev, node, gen, value, false, nowMs())
-                    drainOwner()
-                }
-            }
-            if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return
-            if (SELECT_MENUS) {
-                val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
-                if (scene.showMenu(this, node, gen, darkMode, canvas, commit)) return
-            }
-        }
-        owner.execute {
-            val h = sessionHandle; if (h == 0L) return@execute
-            externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())
-            drainOwner()
-        }
-    }
-
-    private fun dispatchScrollReportOnOwner(targetCanvas: ExactCanvasView, nodeId: Int, offset: Float) {
-        owner.post {
-            val h = sessionHandle
-            if (h == 0L) return@post
-            scrollWakeCount += 1
-            Native.scroll(h, nodeId, offset, nowMs())
-            val outcome = drainOwner()
-            val hadDelta = outcome != DrainOutcome.IDLE
-            val lo: Float
-            val hi: Float
-            if (!hadDelta && Native.quietInterval(h, nodeId, quietScratch)) {
-                lo = quietScratch[0]
-                hi = quietScratch[1]
-            } else {
-                lo = Float.POSITIVE_INFINITY
-                hi = Float.NEGATIVE_INFINITY
-            }
-            postOwnerResult {
-                if (!activityDestroyed) targetCanvas.onScrollReportComplete(nodeId, hadDelta, lo, hi)
-            }
-        }
-    }
-
-    private fun dispatchGestureCommitOnOwner(
-        targetCanvas: ExactCanvasView,
-        rev: Long,
-        node: Int,
-        gen: Int,
-        wireKind: Int,
-        payload: String,
-    ) {
-        val settled = targetCanvas.releaseSettlement(node, wireKind)
-        checkInputFrame()
-        owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
-                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
-                    drainOwner()
-                    return@execute
-                }
-                val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
-                if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
-                if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
-                    drainOwnerAndNotifyUi(settled)
-                } else {
-                    drainOwner()
-                }
-            }
-        }
     }
 
     override fun onStart() {
@@ -1057,7 +980,7 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    private fun drainOwnerAndNotifyUi(onUiSettled: () -> Unit) {
+    internal fun drainOwnerAndNotifyUi(onUiSettled: () -> Unit) {
         val h = sessionHandle
         val outcome = if (h != 0L) drainOwner() else DrainOutcome.IDLE
         val curInFlight = if (h != 0L) Native.inFlightSeq(h) else 0L
@@ -1072,7 +995,7 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
+    internal fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
@@ -1226,16 +1149,17 @@ open class ExactActivity : AudioActivity() {
                         },
                         applyCommands = {
                             if ((LIST_REVEALS || FIELD_COMMANDS) && commands != null) {
-                                // A sheet without a canvas yet drops its reveals rather than move the covered page.
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
-                                val canvas = if (sheet) dialogHost.topCanvas() else canvasView
+                                val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
-                                    commands.applyFieldCommands({ run, last -> canvas?.revealRows(run, last) }) { id, blur ->
+                                    commands.applyFieldCommands({ run, last ->
+                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
+                                    }) { id, blur ->
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
                                         fields?.applyFieldCommand(id, blur)
                                     }
                                 } else {
-                                    canvas?.revealRows(commands, true)
+                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
                                 }
                             }
                         },
@@ -1397,7 +1321,7 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
+    internal fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
         splashExit.finish()

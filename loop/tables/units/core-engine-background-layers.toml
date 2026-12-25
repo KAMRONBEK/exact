@@ -1,0 +1,13 @@
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_background_layers' cargo test -p exact-core-engine --test all background_layers::"
+gate = false
+platform = "linux"
+package = "exact-core-engine"
+paths = [
+    "engine/core-engine",
+    "engine/core-link",
+    "engine/core-plan",
+    "kernel/schema",
+    "kernel/style",
+    "scene",
+]
+reason = "Check the row a native host gets for radial and layered backgrounds, through a resize and back to one linear gradient."

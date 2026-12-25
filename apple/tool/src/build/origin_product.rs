@@ -53,6 +53,12 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
+/// Preferences belong to the app. A collection of a signed-in account would show one account's
+/// values to the next, so it gets none.
+fn keeps_settings(plan: &CoreArchivePlan) -> bool {
+    plan.root_settings && plan.piece != "account-origin"
+}
+
 pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
@@ -74,9 +80,11 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         ),
         (plan.list_selection, "exact_list_selection"),
         (plan.localized, "exact_localized"),
+        (keeps_settings(plan), "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
+        (plan.background_layers, "exact_background_layers"),
         (plan.interest, "exact_invokers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.button_hints, "exact_advisory"),
@@ -111,9 +119,11 @@ pub fn build_target_origin_archive_with_options(
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),
+            (keeps_settings(plan), "-settings"),
             (plan.system_spacing || plan.development, "-spacing"),
             (plan.interest, "-interest"),
             (plan.popover_side, "-popover-side"),
+            (plan.background_layers, "-background-layers"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
             (plan.press_detail, "-press-detail"),
@@ -146,6 +156,7 @@ pub fn build_target_origin_archive_with_options(
     }
     flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, &plan.target, plan.development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     select_code(&mut cargo, selected);
@@ -188,17 +199,24 @@ pub(super) fn product_archive(
                 press_detail: hooks.press_detail,
                 context_events: hooks.context_events,
                 popover_side: hooks.popover_side,
+                background_layers: hooks.background_layers,
                 live_options: hooks.live_options,
             }),
             development,
         ),
-        None => archive(out, target, catalogue, piece, (probe, selected, hooks)),
+        None => archive(
+            out,
+            (target, development),
+            catalogue,
+            piece,
+            (probe, selected, hooks),
+        ),
     }
 }
 
 pub(super) fn archive(
     out: &Path,
-    target: &str,
+    target: (&str, bool),
     catalogue: &str,
     piece: &str,
     selection: (bool, OriginArchive, &swift_hooks::SwiftHooks),
@@ -209,7 +227,7 @@ pub(super) fn archive(
 
 pub(super) fn command(
     out: &Path,
-    target: &str,
+    (target, development): (&str, bool),
     (catalogue, piece): (&str, &str),
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
@@ -237,6 +255,9 @@ pub(super) fn command(
     );
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
+    }
+    if hooks.background_layers {
+        directory.as_mut_os_string().push("-background-layers");
     }
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
@@ -268,12 +289,14 @@ pub(super) fn command(
     }
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
+        (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
         (selected.localized, "exact_localized"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),
     ]));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
     select_code(&mut cargo, selected);

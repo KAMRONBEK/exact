@@ -73,7 +73,7 @@ final class KeyWindow: NSWindow {
           host, host.session!, target, host.snapshot!, event, composing: editor.marked))
       host.editorData.delivered = event
       if event.characters == "↓", !editor.marked,
-        host.shortcutInput.holdEditorAction(host, event, editor, target)
+        host.shortcutInput.holdDefaultAction(host, event, editor, target)
       {
         return
       }

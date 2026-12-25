@@ -73,6 +73,11 @@ macro_rules! core_entries {
             exact_session_wakelock(raw: *const $crate::Session, out: *mut $crate::WakeRecord) -> bool
                 => "wakelock";
             /// # Safety
+            /// The session is live and exclusive. The receiver must not reenter it.
+            #[cfg(exact_sounds)]
+            exact_session_take_sounds(raw: *mut $crate::Session, context: *mut c_void, emit: $crate::sounds::SoundEmit)
+                => "take_sounds";
+            /// # Safety
             /// The session is live and exclusive and `out` is writable.
             #[cfg(exact_orientationlock)]
             exact_session_orientationlock(

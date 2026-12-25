@@ -17,6 +17,12 @@ mod control_emission;
 #[allow(dead_code)]
 #[path = "../src/events.rs"]
 mod events;
+/// No plan here scrolls its page.
+mod page_scroll {
+    pub(crate) fn events(_: &exact_plan::Plan) -> String {
+        String::new()
+    }
+}
 #[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;

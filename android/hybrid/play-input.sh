@@ -4,7 +4,8 @@ play_output=$play_input
 play_input=$stage/play
 
 # Generate FULL debug metadata on the NDK-equipped builder. Keep the
-# unstripped ELF for the publisher's code and build-ID checks.
+# unstripped ELF for the publisher's code and build-ID checks. The libraries of
+# Android archives have neither.
 play_debug_metadata() {
     objcopy="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-objcopy"
     if [ ! -x "$objcopy" ]; then
@@ -14,6 +15,7 @@ play_debug_metadata() {
     mkdir -p "$play_input/debug/arm64-v8a"
     for lib in "$stage/lib/arm64-v8a/"*.so; do
         name=$(basename "$lib")
+        [ -f "$stage/unstripped/$name" ] || continue
         "$objcopy" --only-keep-debug "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
     done
 }

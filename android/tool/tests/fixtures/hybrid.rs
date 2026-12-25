@@ -1,3 +1,27 @@
+/// An arm64 library whose second loadable segment has this alignment.
+pub(crate) fn elf(alignment: u64) -> Vec<u8> {
+    let mut bytes = vec![0; 177];
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&183u16.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[32..40].copy_from_slice(&64u64.to_le_bytes());
+    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&2u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
+    bytes[96..104].copy_from_slice(&176u64.to_le_bytes());
+    bytes[104..112].copy_from_slice(&176u64.to_le_bytes());
+    bytes[112..120].copy_from_slice(&16384u64.to_le_bytes());
+    bytes[120..124].copy_from_slice(&1u32.to_le_bytes());
+    bytes[128..136].copy_from_slice(&176u64.to_le_bytes());
+    bytes[136..144].copy_from_slice(&16560u64.to_le_bytes());
+    bytes[152..160].copy_from_slice(&1u64.to_le_bytes());
+    bytes[160..168].copy_from_slice(&1u64.to_le_bytes());
+    bytes[168..176].copy_from_slice(&alignment.to_le_bytes());
+    bytes
+}
+
 /// A ZIP of `stored` entries, each with its method, with signature framing when `signed`
 /// and a data descriptor after the entry named `descriptor`.
 pub(crate) fn zip(

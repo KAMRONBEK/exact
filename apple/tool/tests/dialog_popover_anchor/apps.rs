@@ -112,6 +112,59 @@ final class Observe: XCTestCase {{
     super::ui::run_xctest(&device, "testPositionArea", &test)
 }
 
+#[test]
+#[ignore = "drives two linked release apps on the iOS simulator"]
+fn a_dialog_that_fills_the_page_starts_where_the_page_does() -> Result<()> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let device = Simulator::named_for_automation(&format!("dialog-fills-{}", std::process::id()))?;
+    let mut apps = Vec::new();
+    for (name, fit) in [
+        ("dialog-auto", ""),
+        ("dialog-cover", r#" viewport-fit="cover""#),
+    ] {
+        let source = format!(
+            r##"component App:
+  view:
+    main{fit} width="100%" height="100%":
+      text "Page"
+      button "Open" commandfor="settings" command="show-modal" margin-top=200
+      dialog id="settings" aria-label="Settings" position="absolute" inset=0 width="100%" height="100%" max-width="100%" max-height="100%" background-color="#ffeecc":
+        button "Done" commandfor="settings" command="close"
+"##
+        );
+        let path = dir.path().join(format!("{name}.contract"));
+        fs::write(&path, source).map_err(|e| e.to_string())?;
+        let options = build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        let app = build::build_app_core_from(options, name, &path)?;
+        device.install(&app)?;
+        apps.push(format!("{:?}", app.identifier));
+    }
+    let test = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testDialogTop() {{
+    for id in [{}] {{
+      let app = XCUIApplication(bundleIdentifier: id)
+      app.launch()
+      XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 10))
+      let top = app.staticTexts["Page"].frame.minY
+      app.buttons["Open"].tap()
+      let done = app.buttons["Done"]
+      XCTAssertTrue(done.waitForExistence(timeout: 10))
+      let level = NSPredicate {{ _, _ in abs(done.frame.minY - top) < 1 }}
+      wait(for: [expectation(for: level, evaluatedWith: nil)], timeout: 5)
+    }}
+  }}
+}}"#,
+        apps.join(", ")
+    );
+    super::ui::run_xctest(&device, "testDialogTop", &test)
+}
+
 /// Hold the app's request for rows until the UI test names a change.
 fn serve_rows(listener: TcpListener) -> std::io::Result<()> {
     let (mut held, mut answer) = (None, None);

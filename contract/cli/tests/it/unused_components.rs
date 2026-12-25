@@ -29,3 +29,35 @@ fn a_used_component_is_refused_once() {
     let e = contract::compile(src).expect_err("refused");
     assert_eq!(e.id, "lower-attr-value", "{}", e.message);
 }
+
+#[test]
+fn a_custom_property_read_in_a_component_nothing_uses_builds() {
+    // Its value comes from the element around the component's use.
+    let src = r#"component App
+  view
+    column
+      Cropper(dragging=false)
+        text "Hi"
+
+component Cropper
+  props
+    dragging: bool
+  slot
+  view
+    column --cropper-line=(dragging ? "1px" : "0px")
+      children
+
+component Grid
+  view
+    for line in [33.333, 66.667] key=line
+      box left=`${line}%` width="var(--cropper-line)" height="var(--cropper-line, 2px)"
+"#;
+    contract::compile(src).expect("builds");
+    contract::compile(&src.replace("text \"Hi\"", "Grid()")).expect("builds");
+    let outside = src.replace("text \"Hi\"\n", "text \"Hi\"\n      Grid()\n");
+    let e = contract::compile(&outside).expect_err("nothing declares it there");
+    assert_eq!(e.id, "forma-unknown-token", "{}", e.message);
+    // Beside another error, the read adds none of its own.
+    let file = contract_syntax::parse(src).unwrap();
+    assert!(contract_lower::lint(&file).is_empty());
+}

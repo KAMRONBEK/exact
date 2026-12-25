@@ -7,7 +7,7 @@
 //! matching `location::canonical_entity_key`, and `BroadcastChannel` in-place reuse navigation
 //! with ACK fallback.
 
-use crate::control_emission::{pick, when};
+use crate::control_emission::{choose, optional, pick, when};
 use crate::plan::Plan;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -56,6 +56,10 @@ pub(crate) fn has_link_window(plan: &Plan) -> bool {
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some() && (crate::commands::selected(plan).open_window || has_link_window(plan))
 }
+
+/// The name of a reused window: its route, or the page's address with its identity queries.
+const IDENTITY_KEY: &str = "function routeWinKey(d,p){if(p===2)return 'exact:route:'+d.row.name;const u=d.url.split('#',1)[0],qi=u.indexOf('?'),path=qi<0?u:u.slice(0,qi),qs=qi<0?'':u.slice(qi+1),defs=routeWinIdQ[d.row.name];let q='';if(defs&&qs){const map=new Map();for(const pair of qs.split('&')){const eq=pair.indexOf('=');if(eq>=0)try{map.set(urlDecode(pair.slice(0,eq)),urlDecode(pair.slice(eq+1)));}catch{}}const kept=[];for(const [k,def]of [...defs].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)){const v=map.get(k);if(v!==undefined&&v!==def)kept.push(urlEncode(k)+'='+urlEncode(v));}if(kept.length)q='?'+kept.join('&');}return routeWinOrigin?routeWinOrigin+path+q:'exact:entity:'+d.row.name+':'+path+q;}";
+const PATH_KEY: &str = "function routeWinKey(d,p){if(p===2)return 'exact:route:'+d.row.name;const path=d.url.split(/[?#]/,1)[0];return routeWinOrigin?routeWinOrigin+path:'exact:entity:'+d.row.name+':'+path;}";
 
 /// Returns `true` when a window's identity reads the query, which needs `urlDecode` in its scope.
 pub(crate) fn decodes(plan: &Plan) -> bool {
@@ -113,10 +117,10 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census, commands: boo
     let link_click = pick(has_link_window(plan), "r.addEventListener('click',e=>{if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=(e.composedPath?e.composedPath():[e.target]).find(n=>n&&n.nodeType===1&&n.tagName==='A'&&n.dataset&&n.dataset.routeWindow);if(!a)return;const m=a.dataset.routeWindow,h=a.getAttribute('href');if(!h)return;/*external*/e.preventDefault();routeOpenWindow(h,m==='reuse'?true:m==='new'?false:undefined);});");
     let link_click = link_click.replace("/*external*/", &crate::routes::external_guard(plan, "a"));
     format!(
-        "const routeWinPolicies={policies},routeWinIdQ={id_q},routeWinOrigin={origin_js},routeWins=new Map(),routeWinAcks=new Map();\
+        "const routeWinPolicies={policies}{id_q},routeWinOrigin={origin_js},routeWins=new Map(),routeWinAcks=new Map();\
 const routeWinEnc=typeof TextEncoder==='function'?new TextEncoder():null;\
 function routeWinHash(s){{let h=0xcbf29ce484222325n;const b=routeWinEnc?routeWinEnc.encode(s):Array.from(s,c=>c.charCodeAt(0)&255);for(let i=0;i<b.length;i++){{h^=BigInt(b[i]);h=(h*0x100000001b3n)&0xffffffffffffffffn;}}return 'exact_'+h.toString(16).padStart(16,'0');}}\
-function routeWinKey(d,p){{if(p===2)return 'exact:route:'+d.row.name;const u=d.url.split('#',1)[0],qi=u.indexOf('?'),path=qi<0?u:u.slice(0,qi),qs=qi<0?'':u.slice(qi+1),defs=routeWinIdQ[d.row.name];let q='';if(defs&&qs){{const map=new Map();for(const pair of qs.split('&')){{const eq=pair.indexOf('=');if(eq>=0)try{{map.set(urlDecode(pair.slice(0,eq)),urlDecode(pair.slice(eq+1)));}}catch{{}}}}const kept=[];for(const [k,def]of [...defs].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)){{const v=map.get(k);if(v!==undefined&&v!==def)kept.push(urlEncode(k)+'='+urlEncode(v));}}if(kept.length)q='?'+kept.join('&');}}return routeWinOrigin?routeWinOrigin+path+q:'exact:entity:'+d.row.name+':'+path+q;}}\
+{key}\
 function routeWinOpenBc(){{try{{const c=new BroadcastChannel('exact:win:{app_key}');c.unref?.();c.onmessage=e=>{{const m=e.data;if(!m||!m.key)return;if(m.type==='ack'&&m.reqId){{const fn=routeWinAcks.get(m.reqId);if(fn){{routeWinAcks.delete(m.reqId);fn();}}return;}}if(window.name!==m.key)return;if(m.type==='focus')try{{window.focus();}}catch{{}}else if(m.type==='nav'&&typeof m.url==='string'){{{check_auth}try{{let nd=routeURL(m.url,false);if(typeof turn==='function'){{const top=routeTop();const op=top&&top[1]===nd.row.name?'replace':'open';turn(()=>{{nav=routeMove(op,nav,nd.url+(nd.fragment?'#'+nd.fragment:''),nd);}});}}try{{window.focus();}}catch{{}}if(m.reqId)c.postMessage({{type:'ack',key:m.key,reqId:m.reqId}});}}catch{{}}}}}};return c;}}catch{{return null;}}}}\
 let routeWinBc=routeWinOpenBc();\
 if(typeof addEventListener==='function'){{addEventListener('pagehide',()=>{{try{{routeWinBc?.close();}}catch{{}}routeWinBc=null;}});addEventListener('pageshow',e=>{{if(e.persisted&&!routeWinBc)routeWinBc=routeWinOpenBc();}});}}\
@@ -124,9 +128,14 @@ function routeOpenWindow(raw,reuseOpt){{for(const [k,v]of routeWins){{let dead=t
         policies = crate::sanitize::escape_inline_script(
             &serde_json::Value::Object(policies).to_string()
         ),
-        id_q = crate::sanitize::escape_inline_script(
-            &serde_json::Value::Object(id_queries).to_string()
-        ),
+        id_q = optional(decodes(plan), || {
+            let queries = serde_json::Value::Object(id_queries).to_string();
+            format!(
+                ",routeWinIdQ={}",
+                crate::sanitize::escape_inline_script(&queries)
+            )
+        }),
+        key = choose(decodes(plan), IDENTITY_KEY, PATH_KEY),
         origin_js = crate::resource::quote(origin),
     )
 }

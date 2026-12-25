@@ -73,17 +73,17 @@ component App:
         column width=(7 + ends) height=120 hover=hoverDivider pointerdown=start pointermove=move pointerup=finish cursor="col-resize" touch-action="none" testId="divider"
         column width=200 height=120:
           column width=200 height=30 flex-shrink=0 cursor=(replaced ? "grab" : "pointer") testId="box"
-          text "Messages" href="https://example.test/" testId="link"
+          text "Messages" href="https://example.test/" tabindex=0 testId="link"
           text testId="paragraph":
             text (replaced ? "Read " : "")
-            text "More details" href="https://example.test/details" title=(replaced ? "Read them" : "All details") testId="inline"
+            text "More details" href="https://example.test/details" title=(replaced ? "Read them" : "All details") tabindex=0 testId="inline"
             text " available"
           text width=75 testId="wrapped":
             text "Messages Today" href="https://example.test/today" title=(replaced ? "This day" : "")
           text width=100 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" testId="cut":
             text (replaced ? "Open up " : "Open ")
-            text "a long message" href="https://example.test/long" title="A long message"
-            text " or another one" href="https://example.test/other" title="Another one"
+            text (detail == "" || replaced ? "a long message" : "a") href="https://example.test/long" title="A long message"
+            text " or another one" href="https://example.test/other" tabindex=0 testId="hiddenLink" title="Another one"
           text width=100 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" white-space="pre-line" testId="broken":
             text "Read\n" href="https://example.test/read" title="Read it"
             text "and more"
@@ -95,6 +95,10 @@ component App:
           column inert=(!replaced):
             text testId="held":
               text "Later" href="https://example.test/later" title="Not yet"
+        scroll width=160 height=30 testId="linkPort":
+          text width=(replaced ? 156 : 150) white-space="pre-line" text-align="right":
+            text "One\nTwo\nThree\n"
+            text "Last line" href="https://example.test/last" tabindex=0 testId="lastLine"
       text testId="story":
         text "Read the "
         text "next chapter" role="link" press=place testId="chapter"

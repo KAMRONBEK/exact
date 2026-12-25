@@ -9,6 +9,7 @@ pub(crate) fn cold_doors(
     cold: ColdControls,
     media: &crate::media::Early,
     unread: &[u32],
+    pressed: &str,
     active: bool,
     module: bool,
     retain_focus: bool,
@@ -22,7 +23,7 @@ pub(crate) fn cold_doors(
     }
     let recording = cold.media;
     if active && (cold.actions() || cold.reader || recording) {
-        (cold.actions() || cold.reader).then(admission::writer);
+        ((cold.actions() || cold.reader) && !cold.queued).then(admission::writer);
         // With only button clicks to hold, replay can check trust. There are no
         // fields whose history restoration needs the recorder's place in the tree.
         if cold.press
@@ -139,7 +140,7 @@ pub(crate) fn cold_doors(
             script.push_str("const watch=r._watch=new AbortController();for(const type of ['beforeinput','pointerdown','keydown','compositionstart'])r.addEventListener(type,r._sample,{capture:true,signal:watch.signal});");
             script.push_if(!cold.fragment, "const input=r.oninput;r.oninput=null;addEventListener('input',e=>{if(e.target instanceof Node&&r.contains(e.target))input(e);},{capture:true,signal:watch.signal});");
         }
-        if cold.actions() && !unread.is_empty() {
+        if cold.actions() && !cold.queued && !unread.is_empty() {
             let sites = crate::resource::comma(unread.iter().map(|id| format!("'n{id}'")));
             script.push_str(&format!("const unread=new Set([{sites}]);"));
             script.push_script(include_str!("early-unread.js"));
@@ -147,13 +148,22 @@ pub(crate) fn cold_doors(
         let event = if cold.gesture_values {
             script.push_script(include_str!("early-gesture.js"));
             "freeze(e)"
+        } else if cold.queued {
+            // The start can give the element to another button.
+            let sites = format!(" data-{}=", crate::projection::props::ACTIVE_SITE_WORD);
+            choose(
+                html.contains(&sites),
+                "e,(n=>n?.dataset.k??n?.dataset.x)(e.target.closest('button'))",
+                "e,e.target.closest('button')?.dataset.k",
+            )
         } else {
             "e"
         };
-        if cold.press {
+        if cold.press || cold.queued {
             let extra = pick(cold.control_press, ",[data-control-press]:enabled");
             let (open, close) = pick(choices, ("mark(", ")"));
-            let button = format!("{open}e.target.closest('button:enabled{extra}'){close}");
+            let pressed = choose(cold.queued, pressed, "button:enabled");
+            let button = format!("{open}e.target.closest('{pressed}{extra}'){close}");
             script.push_script(
                 &include_str!("early-press.js")
                     .replace(
@@ -164,6 +174,15 @@ pub(crate) fn cold_doors(
                     .replace("/*control.event*/", event)
                     .replace("/*control.sample*/", pick(cold.ordered(), "sample(),")),
             );
+        }
+        if cold.queued {
+            // The script delivers an edit before the presses, so the first edit ends the queue. A
+            // restored visit differs from the page, so it keeps none.
+            script.push_str("r.oninput=()=>{q.off=1;r.onclick=r.oninput=null;};");
+            script.push_if(cold.routed, "if((globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router)r.oninput();");
+            // The script has run by the end of the parse. If it did not reach its drain, or if the
+            // person stopped the load, the presses are lost.
+            script.push_str("document.addEventListener('readystatechange',()=>{if(r._log)r._log=r.onclick=r.oninput=null;},{once:true});");
         }
         if cold.submit {
             let held = pick(recording && module, crate::media::HELD_SUBMIT);

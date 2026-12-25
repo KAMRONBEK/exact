@@ -98,6 +98,22 @@ fn replacements_keep_live_and_explicit_ranges_separate() {
 }
 
 #[test]
+fn a_markdown_command_travels_as_the_text_of_a_replacement() {
+    let words = ["link".to_owned(), "é".to_owned()];
+    let command = HostCommand::Format(9, Box::new(words));
+    assert!(host_command_wire(command).into_iter().eq([
+        (61, 9),
+        (64, 'l' as u32),
+        (64, 'i' as u32),
+        (64, 'n' as u32),
+        (64, 'k' as u32),
+        (64, '\n' as u32),
+        (64, 'é' as u32),
+        (65, 4),
+    ]));
+}
+
+#[test]
 fn selection_and_document_clear_leave_replacement_words_to_both_apple_hosts() {
     use exact_core_engine::{RangeMode, TextRange};
     let range = TextRange {

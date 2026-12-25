@@ -28,7 +28,7 @@ const PAGE: &str = page!();
 // A plain box or the body stacks as a column does, so that a short page fills the window.
 const CSS: &str = concat!(
     "html{scrollbar-gutter:stable}",
-    "@layer{body{background-color:Canvas}body :has(", page!(), "),:has(>", page!(), ")>header{background-color:inherit}:has(>", page!(), "):not([hidden]){display:flex;flex-direction:column}}",
+    "@layer{body{background-color:Canvas}body :has(", page!(), "),:has(>", page!(), ")>header{background-color:inherit}:has(>", page!(), "):not([hidden]){display:flex;flex-direction:column}body:has(>", page!(), "){min-height:100dvh}}",
     page!(), "{overflow:clip visible!important;z-index:auto!important;height:auto!important;max-height:none!important;flex:1 0 auto!important;isolation:isolate}",
     "body :has(", page!(), "){position:relative!important;inset:auto!important;width:100%!important;height:auto!important;min-height:100dvh!important;flex:1 0 auto!important;box-sizing:border-box!important;isolation:isolate}",
     "html:has(", page!(), ") :is([data-route-pane=\"\"][inert],[role=tabpanel]:not([data-exact-scroll-document] *)):not(:has(", page!(), ")){max-height:100dvh!important}",
@@ -61,7 +61,7 @@ const HEADER_SCRIPT: &str = include_str!("page-header.js");
 /// A document with a session can add a page or a header.
 const ADDED: &str = "new MutationObserver(later).observe(document.currentScript.parentElement,{childList:true,subtree:true});";
 
-fn sites<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, NodesRow)> + 'a {
+fn sites<'a>(plan: &'a exact_plan::Plan) -> impl Iterator<Item = (usize, NodesRow)> + 'a {
     plan.nodes.iter().enumerate().filter(move |(_, node)| {
         first_prop(plan, node, PropId::ScrollDocument)
             .is_some_and(|b| scalar_literal(plan, b.expr) == Some(Value::Bool(true)))
@@ -144,6 +144,15 @@ fn says_header(plan: &Plan, node: &NodesRow) -> bool {
     plan_element(plan, node).is_ok_and(|(tag, _)| tag == "header")
 }
 
+/// The listener of a plan whose page has a `scroll` or `scrollend` handler.
+pub(crate) fn events(plan: &exact_plan::Plan) -> String {
+    let heard = sites(plan).any(|(_, node)| {
+        let hears = |kind| crate::events::handles(plan, &node, kind);
+        hears(EventKind::Scroll) || hears(EventKind::Scrollend)
+    });
+    pick(heard, include_str!("page-events.js")).replace("$page", PAGE)
+}
+
 fn is_header(plan: &Plan, node: &NodesRow) -> bool {
     !pinned(plan, node) && says_header(plan, node)
 }
@@ -205,6 +214,9 @@ fn compared(plan: &Plan, arm: ArmsId) -> Option<((Option<ArmsId>, Vec<Instructio
 const BESIDE: &str = "a box beside the page's scroller would scroll away: move it into a `header` before the scroller, or into the scroller, where `position=\"sticky\"` and `bottom=0` pin it";
 
 pub(crate) fn admit(plan: &Plan, census: &mut Census, standalone: bool, snapshot: bool) {
+    if !standalone && crate::commands::selected(plan).scrolls_window {
+        census.refuse("plan:script", "scrollBy(x, y): the window belongs to the page that embeds this app: name a scroller of the app, `scrollBy(\"id\", x, y)`");
+    }
     for (site, node) in plan.nodes.iter().enumerate() {
         let Some(word) = first_prop(plan, &node, PropId::ScrollDocument) else {
             continue;
@@ -412,14 +424,8 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
     if wide(&["auto", "100%"]) || wide(&["auto"]) && around || loose {
         return refuse(site, "the page could be wider than the window: write `max-width` for a narrower page, and `width=\"100%\"` for one that is centred or aligned, with `box-sizing=\"border-box\"` and no side margins but `auto`");
     }
-    for event in plan.events(node) {
-        let name = match event {
-            EventKind::Scroll => "scroll",
-            EventKind::Scrollend => "scrollend",
-            EventKind::Refresh => "refresh",
-            _ => continue,
-        };
-        return Err((site, format!("the window scrolls the page, so the box reports no `{name}`: write `document=false` to keep the box")));
+    if plan.events(node).any(|event| event == EventKind::Refresh) {
+        return refuse(site, "the browser owns the pull at the top of a page, so the box reports no `refresh`: write `document=false` to keep the box");
     }
     if crate::routes::split::selected(plan) || crate::routes::split::sheet_selector(plan).is_some()
     {

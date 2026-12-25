@@ -354,6 +354,33 @@ fn seeded_editor_commands_bring_their_sources() {
 }
 
 #[test]
+fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
+    let bindings = host_without("").emit(&plan(ALERT)).unwrap();
+    let path = crate::root().join("apple/swift/AlertUpdate.swift");
+    assert!(bindings.required_sources.contains(&path));
+}
+
+#[test]
+fn a_format_command_needs_the_markdown_editor_of_the_product_builder() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      textarea id="note" aria-label="Note" markup="markdown" bind=draft
+      button "Bold" press=bold
+"#,
+    )
+    .unwrap();
+    let refused = host_without("").emit(&plan).err().unwrap();
+    assert!(refused
+        .to_string()
+        .contains("command.format requires the product builder"));
+}
+
+#[test]
 fn seeded_gesture_commits_link_a_bridge_even_before_the_first_handler() {
     let linked = Host::default()
         .appearance()

@@ -369,6 +369,8 @@ pub fn value_in(
         (P::WHITE_SPACE, Literal::Str(s)) => {
             keyword(s, &["normal", "pre-wrap", "nowrap", "pre-line", "pre"])
         }
+        #[cfg(exact_text_fit)]
+        (P::TEXT_FIT, Literal::Str(s)) => text_fit(s),
         (P::TEXT_OVERFLOW, Literal::Str(s)) => keyword(s, &["clip", "ellipsis"]),
         (P::TEXT_DECORATION_LINE, Literal::Str(s)) => match s {
             "none" => Some(V::Keyword(0)),
@@ -526,6 +528,22 @@ fn ratio_bits(w: f64, h: f64) -> [u32; 2] {
         }
     }
     original.map(f32::to_bits)
+}
+
+/// `text-fit`: `none`, or `shrink` and the smallest size to draw at, in percent.
+#[cfg(exact_text_fit)]
+fn text_fit(css: &str) -> Option<V> {
+    let mut words = css.split_ascii_whitespace();
+    match (words.next()?, words.next(), words.next()) {
+        (none, None, None) if none.eq_ignore_ascii_case("none") => {
+            Some(V::Factor(100_f32.to_bits()))
+        }
+        (shrink, Some(limit), None) if shrink.eq_ignore_ascii_case("shrink") => {
+            let limit: f32 = limit.strip_suffix('%')?.parse().ok()?;
+            (limit > 0. && limit <= 100.).then(|| V::Factor(limit.to_bits()))
+        }
+        _ => None,
+    }
 }
 
 /// CSS Box Sizing 4 `aspect-ratio`: `auto || <ratio>`.

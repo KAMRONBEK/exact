@@ -120,9 +120,7 @@ pub struct MusicBridge {
     music_bus_gain: f32,
     master_gain: f32,
     scratch_sfx: Vec<f32>,
-    music_fifo: Vec<f32>,
-    music_head: usize,
-    next_tick: u64,
+    scratch_music: Vec<f32>,
 }
 
 #[cfg(feature = "music")]
@@ -137,9 +135,7 @@ impl MusicBridge {
             music_bus_gain,
             master_gain,
             scratch_sfx: Vec::new(),
-            music_fifo: Vec::new(),
-            music_head: 0,
-            next_tick: 0,
+            scratch_music: Vec::new(),
         }
     }
 
@@ -155,6 +151,9 @@ impl MusicBridge {
     /// Renders `frames` stereo frames from `player`, advances the `EXM1` music
     /// scheduler across exact tick boundaries, and combines both through
     /// [`exact_game_music::mix_pre_clamp`]. Returns clipped sample count.
+    ///
+    /// When the player pauses or refuses, music fades out with its effects and holds
+    /// its place; it continues, faded in, when the player resumes.
     pub fn render_mixed(
         &mut self,
         player: &mut Player,
@@ -162,39 +161,31 @@ impl MusicBridge {
         mut make_queue: impl FnMut(usize) -> exact_game_music::StreamQueue,
         out_clamped: &mut Vec<f32>,
     ) -> u64 {
-        player.mix(frames);
-        player.interleave(frames, &mut self.scratch_sfx);
-        let needed = frames * 2;
-        if self.music_head > 0 && self.music_head >= self.music_fifo.len() {
-            self.music_fifo.clear();
-            self.music_head = 0;
-        }
-        while self.music_fifo.len() - self.music_head < needed {
-            let tick = exact_game_core::Tick(self.next_tick);
-            self.next_tick = self.next_tick.saturating_add(1);
-            self.scheduler
-                .render_tick(tick, &mut self.music_fifo, &mut make_queue);
-        }
-        let music_slice = &self.music_fifo[self.music_head..self.music_head + needed];
+        let [sfx, music] = [&mut self.scratch_sfx, &mut self.scratch_music].map(|scratch| {
+            scratch.clear();
+            scratch.reserve(frames * 2);
+            scratch
+        });
+        player.unclamped = true;
+        player.mix_with(frames, |level, effects| {
+            sfx.extend(effects);
+            let frame = match level == 0.0 {
+                true => [0.0; 2],
+                false => self.scheduler.next_frame(&mut make_queue),
+            };
+            music.extend(frame.map(|x| x * level));
+        });
+        player.unclamped = false;
         let clipped = exact_game_music::mix_pre_clamp(
             &self.scratch_sfx,
-            music_slice,
+            &self.scratch_music,
             self.music_bus_gain,
             self.master_gain,
             out_clamped,
         );
-        for frame in out_clamped.chunks_exact_mut(2) {
+        for frame in out_clamped.as_chunks_mut::<2>().0 {
             let gain = player.gain();
-            frame[0] *= gain;
-            frame[1] *= gain;
-        }
-        self.music_head += needed;
-        if self.music_head >= self.music_fifo.len() {
-            self.music_fifo.clear();
-            self.music_head = 0;
-        } else if self.music_head > 4096 {
-            self.music_fifo.drain(..self.music_head);
-            self.music_head = 0;
+            *frame = frame.map(|x| x * gain);
         }
         clipped
     }

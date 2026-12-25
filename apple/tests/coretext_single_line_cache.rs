@@ -2,6 +2,7 @@
 //! Compare the worker with fresh Core Text measurements across width changes.
 //! Count misses at the Mac label hook and exercise the default worker when it declines.
 //! Hold both Mac measurers and that default to one table of narrowest widths.
+//! An app with inline atoms measures each as one item off the main thread too.
 
 use std::{fs, path::PathBuf, process::Command};
 
@@ -120,6 +121,59 @@ func bitsEq(_ a: ExactSceneMetrics, _ b: ExactSceneMetrics) -> Bool {
 
 let cached = WorkerCoreTextMeasurer()
 
+// Stand-ins for an app's pills: a run that starts with an object replacement character is an
+// item 40 points wide.
+let pillText = "\u{FFFC}"
+func holdsAtom(
+  _ runs: UnsafeBufferPointer<ExactSceneMeasureRun>, _ bytes: UnsafeBufferPointer<UInt8>
+) -> Bool {
+  runs.count == 1 && bytes.dropFirst(Int(runs[0].text_offset)).starts(with: pillText.utf8)
+}
+func atomRun(_ run: NSAttributedString) -> NSAttributedString {
+  guard run.string.hasPrefix(pillText) else { return run }
+  return NSAttributedString(string: pillText, attributes: run.attributes(at: 0, effectiveRange: nil))
+}
+func atomAdvances(_ paragraph: NSAttributedString) -> NSAttributedString {
+  let result = NSMutableAttributedString(attributedString: paragraph)
+  var calls = CTRunDelegateCallbacks(
+    version: kCTRunDelegateCurrentVersion, dealloc: { _ in }, getAscent: { _ in 10 },
+    getDescent: { _ in 3 }, getWidth: { _ in 40 })
+  for (at, unit) in paragraph.string.utf16.enumerated() where unit == 0xFFFC {
+    result.addAttribute(
+      NSAttributedString.Key(kCTRunDelegateAttributeName as String),
+      value: CTRunDelegateCreate(&calls, nil)!, range: NSRange(location: at, length: 1))
+  }
+  return result
+}
+func pillFaults() -> [String] {
+  let pill = pillText + "6 10 4 A label longer than its item"
+  func width(_ texts: [String], _ offer: Float) -> Float {
+    var bytes: [UInt8] = []
+    let runs = texts.map { text in
+      var run = ExactSceneMeasureRun()
+      run.style.size = 14
+      run.text_offset = UInt32(bytes.count)
+      run.text_count = UInt32(text.utf8.count)
+      bytes += Array(text.utf8)
+      return run
+    }
+    return runs.withUnsafeBufferPointer { runs in
+      bytes.withUnsafeBufferPointer {
+        WorkerCoreTextMeasurer().measure(runs, ExactSceneMeasureParagraph(), $0, offer).width
+      }
+    }
+  }
+  let food = width(["Food ", "x"], .infinity) - width(["x"], .infinity)
+  let cases: [(String, [String], Float, Float)] = [
+    ("a pill", [pill], .infinity, 40), ("text and a pill", ["Food ", pill], .infinity, food + 40),
+    ("the longest piece", ["a ", pill], -0.0, 40),
+  ]
+  return cases.compactMap { name, texts, offer, answer in
+    let found = width(texts, offer)
+    return abs(found - answer) <= 1 ? nil : "off-main: \(name) measured \(found), not \(answer)"
+  }
+}
+
 func narrowestFaults() -> [String] {
   let main = narrowestWidthFaults("main thread") { runs, p, bytes, offer in
     var (p, out) = (p, ExactSceneMetrics())
@@ -132,7 +186,7 @@ func narrowestFaults() -> [String] {
   defer { macHooks = true }
   return main + mac + narrowestWidthFaults("default worker", WorkerCoreTextMeasurer().measure)
 }
-let faults = narrowestFaults()
+let faults = narrowestFaults() + pillFaults()
 if !faults.isEmpty {
   fputs(faults.joined(separator: "\n") + "\n", stderr)
   exit(1)
@@ -406,7 +460,8 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
     };
     let passed = run();
 
-    // Without the shared rule, no measurer passes the table.
+    // Without the shared rule, no measurer passes the table. Without its hooks, the worker
+    // measures a pill's record as text.
     let seed = |file: &str, find: &str, replace: &str| {
         let source = fs::read_to_string(dir.join(file)).unwrap();
         assert!(source.contains(find), "{file}: {find}");
@@ -422,6 +477,16 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
         "fittingWidth(offer, label, p.wrap, &breaks)",
         "offer",
     );
+    seed(
+        "CoreTextMeasure.swift",
+        "!holdsAtom(runs, bytes) && runs.count == 1",
+        "runs.count == 1",
+    );
+    seed(
+        "CoreTextMeasure.swift",
+        "let part = atomRun(",
+        "let part = (",
+    );
     let refused = run();
     let _ = fs::remove_dir_all(&dir);
     assert!(
@@ -436,6 +501,10 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
             let fault = format!("{measurer}: {case} measured");
             assert!(faults.contains(&fault), "missed {fault}:\n{faults}");
         }
+    }
+    for case in ["a pill", "text and a pill", "the longest piece"] {
+        let fault = format!("off-main: {case} measured");
+        assert!(faults.contains(&fault), "missed {fault}:\n{faults}");
     }
     print!("{}", String::from_utf8_lossy(&passed.stdout));
 }

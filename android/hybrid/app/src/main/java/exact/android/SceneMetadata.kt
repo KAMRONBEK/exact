@@ -113,6 +113,8 @@ class SceneNode(var id: Int) : ControlNode() {
     var contentHeight: Float = 0f
     @JvmField internal var scrollFlags: Byte = 0
     val reportsScrollX: Boolean get() = scrollFlags.toInt() and 2 != 0
+    // The bit asks a field for focus and a scroller for `scrollend`.
+    val reportsScrollEnd: Boolean get() = scrollFlags.toInt() and 16 != 0 && isScrollable
     val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
     var quietLo: Float = Float.POSITIVE_INFINITY
     var quietHi: Float = Float.NEGATIVE_INFINITY

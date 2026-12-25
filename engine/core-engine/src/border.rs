@@ -311,6 +311,7 @@ pub(super) fn project_vector_paint(
                         style.height
                     } {
                         StyleValue::Length(n) => Some(n as f32 / 64.),
+                        StyleValue::Points(bits) => Some(f32::from_bits(bits)),
                         _ => None,
                     }
                 })

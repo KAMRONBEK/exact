@@ -15,6 +15,7 @@ final class SceneSwitch: UISwitch {
   convenience init() {
     self.init(frame: .zero)
     addTarget(self, action: #selector(toggled), for: .valueChanged)
+    addSurround()
   }
 
   // UIKit can draw the switch wider than intrinsicContentSize.
@@ -26,6 +27,10 @@ final class SceneSwitch: UISwitch {
         x: newValue.midX - size.width / 2, y: newValue.midY - size.height / 2,
         width: size.width, height: size.height)
     }
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    super.point(inside: point, with: event) || takesBeside(point, with: event)
   }
 
   /// UIKit's own switch traits read the state as on or off, and dimmed while disabled.

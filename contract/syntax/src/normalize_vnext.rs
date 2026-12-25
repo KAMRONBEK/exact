@@ -848,7 +848,12 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
             out.push(a.clone());
         }
     }
-    out.extend(overrides.iter().cloned());
+    out.extend(overrides.iter().cloned().map(|mut row| {
+        if let Some(under) = base.iter().rfind(|a| a.name == row.name) {
+            crate::media::over(&mut row.value, &under.value);
+        }
+        row
+    }));
     out
 }
 

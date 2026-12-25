@@ -12,27 +12,45 @@ pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
     let (module, mut any_send, mut app_send) = (&plan.facts.app_module, false, false);
     for action in &plan.actions {
-        let mut sent = BTreeSet::new();
-        let mut written = BTreeSet::new();
+        // What each path has done with each result slot. Branches that exclude each other
+        // may each do one of the two. Jumps only go forward.
+        let (mut done, mut joins) = (BTreeSet::new(), BTreeMap::<_, BTreeSet<_>>::new());
         for step in instructions(plan.code(action.body)) {
             let op = step.map_err(|error| format!("{error:?}"))?;
+            done.append(&mut joins.remove(&op.pc).unwrap_or_default());
+            let mut used = None;
             if op.op == Opcode::Send {
                 any_send = true;
                 let Some(mutation) = plan.mutations.get(op.args[0] as usize) else {
                     return Err("unknown mutation".into());
                 };
-                sent.insert(mutation.slot);
+                used = Some(mutation.slot);
                 app_send |=
                     module.enabled() && module.has_source(plan.str(StrId(op.args[1] as u32)));
             } else if op.op == Opcode::StoreSlot && !plan.mutations.is_empty() {
-                written.insert(SlotsId(op.args[0] as u32));
+                used = Some(SlotsId(op.args[0] as u32));
             }
-        }
-        if let Some(slot) = sent.intersection(&written).next() {
-            let name = plan.str(plan.slot(*slot).name);
-            return Err(format!(
-                "An action cannot send and assign the same mutation (`{name}`). Move the assignment to a separate action."
-            ));
+            if let Some(slot) = used {
+                let sends = op.op == Opcode::Send;
+                if done.contains(&(slot, !sends)) {
+                    let name = plan.str(plan.slot(slot).name);
+                    return Err(format!(
+                        "An action cannot send and assign the same mutation (`{name}`) in one run, and an action it calls is part of that run. Put the send and the assignment in branches that exclude each other, or start them from separate events."
+                    ));
+                }
+                done.insert((slot, sends));
+            }
+            match op.op {
+                Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                    joins.entry(op.args[0] as usize).or_default().extend(&done);
+                }
+                Opcode::Jump => joins
+                    .entry(op.args[0] as usize)
+                    .or_default()
+                    .append(&mut done),
+                Opcode::Return => done.clear(),
+                _ => {}
+            }
         }
     }
     Ok((any_send, app_send))
@@ -148,7 +166,12 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         !plan.keyed_fills().is_empty(),
     );
     runtime.push_str(&select_template(&mount, "component-frames", components));
-    runtime.push_str(&host_reply(include_str!("host-dev-end.js"), reply_cause)?);
+    let end = select_template(
+        include_str!("host-dev-end.js"),
+        "instances",
+        plan.repeated_mutations(),
+    );
+    runtime.push_str(&host_reply(&end, reply_cause)?);
     runtime.push_if(
         census.session_selection,
         include_str!("host-dev-selection.js"),
@@ -291,6 +314,7 @@ pub(super) fn page_request_template(
     let writes = delivery && !sources::read_only(plan);
     let handlers = delivery && !plan.mutation_failures.is_empty();
     let owners = !plan.conditional_mutations().is_empty();
+    let instances = plan.repeated_mutations();
     let newest = delivery && crate::tx_opt::newest_only_no_resources(plan, development);
     let numeric = plan.fetches.iter().any(|f| {
         let params = &plan.sources[f.source.0 as usize].params;
@@ -309,6 +333,7 @@ pub(super) fn page_request_template(
         "decode-scalar" => decodes(&plan.facts.scalar_decoder),
         "decode-array" => decodes(&plan.facts.array_decoder),
         "resources" => !bare,
+        "instances" => instances,
         "owners" => owners,
         "handlers" => handlers,
         "preparation" => delivery && preparation,
@@ -338,6 +363,7 @@ pub(super) fn page_request_template(
     // that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
     if delivery && (handlers || preparation) {
         let choices = [
+            ("instances", instances),
             ("handlers", handlers),
             ("refresh", !plan.resources.is_empty()),
             ("owners", owners),
@@ -348,8 +374,16 @@ pub(super) fn page_request_template(
     // Detached sends keep their transport tickets and refresh obligations. Only
     // sends from the current mount can publish a result, run a handler or be cancelled.
     if owners {
-        let owners = include_str!("mutation-owners.js");
-        template.push_str(&crate::events::compact_script(owners));
+        let owners = select_template(include_str!("mutation-owners.js"), "instances", instances);
+        template.push_str(&crate::events::compact_script(&owners));
+    }
+    if instances {
+        let script = select_template(
+            include_str!("mutation-instances.js"),
+            "refresh",
+            crate::tx_opt::cancellation_refreshes(plan),
+        );
+        template.push_str(&crate::events::compact_script(&script));
     }
     template
 }
@@ -357,6 +391,7 @@ pub(super) fn page_request_template(
 /// Selects the forms that `needs` names. A choice stands before each one that contains it.
 fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
     let choices = [
+        "instances",
         "hydrate",
         "trace",
         "finite-args",
@@ -381,7 +416,7 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
 /// The transaction with every record and queue, for a page that sends writes or only reads.
 fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
-        "draft" | "hydrate" | "live" | "owners" | "handlers" | "preparation" => false,
+        "draft" | "hydrate" | "live" | "instances" | "owners" | "handlers" | "preparation" => false,
         "mixed" | "scheduled" | "writes" => writes,
         _ => true,
     })

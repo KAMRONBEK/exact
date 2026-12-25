@@ -46,6 +46,13 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn link_background_layers(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.background_layers {
+            *bridge += "#define EXACT_BACKGROUND_LAYERS 1\n";
+            sources.swift(!self.canvas, "gradient/BackgroundLayers");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
         if self.video || self.playback.audio {
@@ -192,7 +199,9 @@ pub(super) fn text_sources(
         sources.push(root().join("apple/swift/Typography.swift"));
         sources.swift(markdown, "scene/MarkdownWire");
         sources.swift(markdown, "fonts/MarkdownText");
-        sources.swift(exact_core_plan::atom_faces(plan), "fonts/AtomText");
+        if exact_core_plan::atom_faces(plan) {
+            sources.group("fonts", &["AtomPill", "AtomText"]);
+        }
         sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
         sources.swift(trim, "swift/TextBox");
     }
@@ -344,6 +353,7 @@ pub(super) fn select_opt_in_hosts(
         video,
         playback: own.config.playback,
         popover_side: own.config.popover_side,
+        background_layers: own.config.background_layers,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -370,6 +380,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.slider, "swift/Slider");
     hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
+    sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
         hooks.file_picker || hooks.date_picker.any(),
         "swift/PickerButton",
@@ -638,6 +649,7 @@ pub(super) fn compile_and_link(
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
     hooks.link_popover_side(&mut bridge, &mut sources);
+    hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -1193,7 +1205,7 @@ fn link_and_finalize(
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
-        hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
+        hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];

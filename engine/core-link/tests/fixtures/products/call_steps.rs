@@ -61,6 +61,7 @@ fn selections() -> Vec<(String, Step)> {
                         | ElementFromPoint
                         | ElementsFromPoint
                         | QuerySelectorAll
+                        | ScrollMetrics
                 ),
                 "missing call step for {f:?}"
             );

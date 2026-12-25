@@ -253,7 +253,7 @@ fn reading_desk_builds_linked_providers_first_and_keeps_sibling_order() {
     let app = temp.path();
     let browser = local::webview::PACKAGE_ID;
     let manifest = serde_json::json!({
-        "app": {"id": "dev.exact.reader"},
+        "app": {"id": "dev.exact.reader", "name": "Reader"},
         "packages": [browser, "local/zine", "local/notes"]
     });
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();

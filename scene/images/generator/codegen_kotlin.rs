@@ -270,7 +270,11 @@ fn fingerprint(table: &Value, layouts: &[Layout<'_>], codes: &str) -> u64 {
 }
 
 pub(super) fn generate(table: &Value, kernel: &Value) -> (String, String) {
-    let rows = list(&table["records"]).iter().chain(list(&table["tables"]));
+    // Android never builds the fields that hold this record.
+    let rows = list(&table["records"])
+        .iter()
+        .filter(|r| s(r) != "GradientLayer")
+        .chain(list(&table["tables"]));
     let native = list(&table["tables"]).iter().any(|r| r["feature"] == "native");
     let focus = list(&table["focus_extension"]["records"]);
     let layouts = codegen_layout::records(rows.chain(focus), native);

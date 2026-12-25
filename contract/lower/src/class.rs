@@ -183,7 +183,11 @@ pub(crate) fn rows_mapped<'s>(
     let Some(c) = attrs.iter().find(|a| a.name == "class") else {
         return Ok(None);
     };
-    let own = |name: &str| attrs.iter().any(|a| a.name == name);
+    // A row the node sets only in a media query still needs the class's value under it.
+    let own = |name: &str| {
+        let mut rows = attrs.iter().filter(|a| a.name == name);
+        rows.any(|a| !contract_syntax::media::unset(&a.value))
+    };
     let style = |name: &str, span| -> Result<&'s [Attr], LowerError> {
         if name == NONE {
             return Ok(&[]);
@@ -424,7 +428,7 @@ fn by_row(style: &[Attr], all: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<A
 /// where a row has no longhand, for `font` (whose shorthand also marks the
 /// node), and for a computed value of a box shorthand, which only its own
 /// lowering splits (`shorthands::computed_list`).
-fn longhands(a: &Attr) -> Option<Vec<Attr>> {
+pub(crate) fn longhands(a: &Attr) -> Option<Vec<Attr>> {
     fn literal(e: &Expr) -> bool {
         match e {
             Expr::Str(..) | Expr::Number(..) | Expr::None(_) => true,

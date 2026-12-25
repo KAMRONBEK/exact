@@ -20,7 +20,7 @@ fn calls() -> (
     (mail, move |store, name, args| {
         store.call(name, &args, Answer::to(1, inbox.clone()));
         recv.recv_timeout(Duration::from_secs(5)).unwrap();
-        let Mail::Called(1, result) = inbox.take().pop().unwrap() else {
+        let Mail::Called(1, result) = inbox.take(true).pop().unwrap() else {
             panic!()
         };
         result

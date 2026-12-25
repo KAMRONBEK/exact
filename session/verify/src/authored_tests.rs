@@ -306,6 +306,23 @@ fn a_mapped_tap_records_its_handler_for_request_assertions() {
 }
 
 #[test]
+fn an_event_from_a_view_that_does_not_listen_is_false() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/handwriting");
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    exact_session::copy_app(&root, &dir.0).unwrap();
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    // Before the test runs, a computed ID could name any view.
+    let source = source.replace("testId=\"pad\"", "testId=`pad-${request}`");
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    let tests = contract::tests("test \"count\"\n  emit \"count\" strokes with 3\n").unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::False { .. }), "{claim}");
+}
+
+#[test]
 fn a_failed_expectation_after_deferred_fetches_is_false_and_a_failed_step_unknown() {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/late-replies");

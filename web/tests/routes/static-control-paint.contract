@@ -2,6 +2,12 @@ style Card:
   padding=16
   :hover:
     background-color="#eeeeee"
+    border-color="#336699"
+
+style Notice:
+  padding=16
+  :hover:
+    background-color="#ddeeff"
 
 routes nav:
   home "/" render=build activate=never
@@ -16,5 +22,7 @@ component App:
           text "Link 1"
         link href="/" class=Card:
           text "Link 2"
+        link href="/" class=Notice:
+          text "Link 3"
       else:
         text "No links here"

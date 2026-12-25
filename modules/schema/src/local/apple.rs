@@ -8,6 +8,8 @@ pub struct AppleAccess {
     pub schemes: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub background_modes: BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub live_activities: bool,
 }
 
 #[derive(Debug)]
@@ -27,6 +29,7 @@ impl From<String> for AppleAccessError {
 
 pub(super) const CALLS: &str = "device.calls";
 pub(super) const PUSH: &str = "device.calls-push";
+const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
@@ -257,6 +260,10 @@ pub fn apple_access(
                 result
                     .background_modes
                     .extend(device("calls").ios_modes.iter().copied().map(String::from));
+                continue;
+            }
+            LIVE_ACTIVITIES => {
+                result.live_activities = target == Target::Ios;
                 continue;
             }
             RECORDING => {

@@ -687,24 +687,7 @@ fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) ->
         delimiters,
         atoms: found_atoms
             .into_iter()
-            .map(|a| {
-                let text = &source[a.range.clone()];
-                let label = match atoms
-                    .face(text)
-                    .map(|f| f.label.as_str())
-                    .filter(|l| !l.is_empty())
-                {
-                    Some(l) => l.to_string(),
-                    None => a.default,
-                };
-                Atom {
-                    range: offsets.range16(&a.range),
-                    kind: a.kind,
-                    source: text.to_string(),
-                    href: a.href,
-                    label,
-                }
-            })
+            .map(|a| atoms.named(source, &offsets, a))
             .collect(),
     }
 }

@@ -721,6 +721,28 @@ fn android_permission_approval_names_are_unique_and_literal() {
             "{errors:?}"
         );
     }
+    manifest["android"] = json!({"contributions": {
+        "org.example:map:1.0": ["jni/arm64-v8a/libmap.so"],
+        "android/meter.aar": ["jni/arm64-v8a/libc++_shared.so"],
+    }});
+    app.manifest(&manifest);
+    app.run(PREFLIGHT, 0);
+    for invalid in [
+        json!(["jni/arm64-v8a/libmap.so"]),
+        json!({"org.example:map:1.0": "jni/arm64-v8a/libmap.so"}),
+        json!({"org.example:map:1.0": ["jni/x86_64/libmap.so"]}),
+        json!({"org.example:map:1.0": ["jni/arm64-v8a/*.so"]}),
+    ] {
+        manifest["android"]["contributions"] = invalid;
+        app.manifest(&manifest);
+        let errors = app.run(PREFLIGHT, 1);
+        assert!(
+            errors.iter().any(|e| e["pointer"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("/android/contributions"))),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

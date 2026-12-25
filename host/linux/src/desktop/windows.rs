@@ -124,6 +124,8 @@ pub(super) struct Port {
     url: String,
     pub page: bool,
     pub workspace: Option<api::workspace::Workspace>,
+    #[cfg(feature = "facts")]
+    installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
     updates: UnboundedSender<Event>,
 }
 
@@ -139,6 +141,8 @@ pub(super) fn start<'a>(
 ) {
     let (id, url) = port.map_or((1, entry), |p| (p.id, p.url.as_str()));
     let page = port.is_some_and(|p| p.page);
+    #[cfg(feature = "facts")]
+    let installed = port.and_then(|p| p.installed.clone());
     let wake = port
         .and_then(|p| p.ticket.0.as_ref())
         .map(|w| (w.group.app.clone(), input.clone()));
@@ -152,10 +156,36 @@ pub(super) fn start<'a>(
         if page {
             engine.set_window_focus(focused);
         }
+        #[cfg(feature = "facts")]
+        if let Some(facts) = installed {
+            engine.set_delivery(facts);
+        }
     })
 }
 
 impl Port {
+    /// Window `id` of `app` at `url`, which `updates` hears of.
+    fn new(
+        app: &api::App,
+        plan: &Plan,
+        (id, url): (u64, String),
+        ticket: Ticket,
+        updates: UnboundedSender<Event>,
+    ) -> Self {
+        Self {
+            files: Arc::default(),
+            reported: ticket.epoch(),
+            ticket,
+            id,
+            url,
+            page: api::reads_page(plan),
+            workspace: app.workspace.clone(),
+            #[cfg(feature = "facts")]
+            installed: api::delivery::installed(app).map(|v| v.facts()),
+            updates,
+        }
+    }
+
     pub fn report(&mut self, url: String, mut intents: Vec<WindowIntent>) {
         let epoch = self.ticket.epoch();
         let reset = self.reported != epoch;
@@ -330,20 +360,14 @@ where
                 }
                 next += 1;
                 let id = next;
+                let ticket = group.as_ref();
+                let ticket = ticket.map(|g| g.ticket(id, epoch, updates.clone()));
+                let ticket = ticket.unwrap_or_default();
                 let (entry, member) = Entry::new(
                     &app.name,
                     Port {
                         files: files.clone(),
-                        ticket: group
-                            .as_ref()
-                            .map(|g| g.ticket(id, epoch, updates.clone()))
-                            .unwrap_or_default(),
-                        reported: epoch,
-                        id,
-                        url,
-                        page: api::reads_page(&plan),
-                        workspace: app.workspace.clone(),
-                        updates: updates.clone(),
+                        ..Port::new(&app, &plan, (id, url), ticket, updates.clone())
                     },
                 );
                 let mut options = Options {

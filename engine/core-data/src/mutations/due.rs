@@ -1,7 +1,7 @@
 //! One leaf per mutation. Each parent keeps the earlier of its two children, so
 //! arming or withdrawing a row needs no allocation after the book opens.
 use super::Due;
-use alloc::{boxed::Box, vec};
+use alloc::{boxed::Box, collections::TryReserveError, vec, vec::Vec};
 
 type Key = (u64, Due);
 
@@ -15,6 +15,26 @@ impl Deadlines {
         Self {
             tree: vec![None; rows * 2].into_boxed_slice(),
         }
+    }
+
+    pub(crate) fn grow(&mut self, index: usize) -> Result<(), TryReserveError> {
+        let n = self.tree.len() / 2;
+        if n == 0 || index < n {
+            return Ok(());
+        }
+        let mut tree = Vec::new();
+        tree.try_reserve_exact(n * 4)?;
+        tree.resize(n * 4, None);
+        let mut next = Self {
+            tree: tree.into_boxed_slice(),
+        };
+        for (i, &key) in self.tree[n..].iter().enumerate() {
+            if key.is_some() {
+                next.set(i, key)
+            }
+        }
+        *self = next;
+        Ok(())
     }
 
     pub(crate) fn first(&self) -> Option<Key> {

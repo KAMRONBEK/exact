@@ -60,7 +60,7 @@ fn signed_in_notebook_compiles_and_round_trips_account_envelope() {
         .find(|row| inner.str(row.name) == "profile")
         .unwrap();
     assert_eq!(inner.str(profile.source), "whoAmI");
-    assert_eq!(profile.gate.len, 1);
+    assert_eq!(profile.gate.len, 2);
     assert!(profile.placeholder.is_none());
     use exact_plan::Value;
     let fallback = Value::from_bytes(inner.bytes(profile.placeholder_value)).unwrap();

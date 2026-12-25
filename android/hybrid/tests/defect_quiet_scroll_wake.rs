@@ -7,7 +7,7 @@
 //! (`ExactSession: scrollWakes=...`), asserting zero wakes during and after a quiet scroll.
 //!
 //! It also verifies bounded virtualized-list quiet intervals via `Session::quiet_interval`, then
-//! repackages an out-of-band seeded APK whose temporary `ExactCanvasView.kt` copy bypasses quiet
+//! repackages an out-of-band seeded APK whose temporary `CanvasTouchMath.kt` copy bypasses quiet
 //! scroll suppression, runs the exact same live touch swipe on the emulator, and asserts the
 //! counted-wake check refuses the spurious engine wakes.
 
@@ -508,7 +508,7 @@ fn android_quiet_scroll_wake_and_seeded_regression() {
     drive_quiet_scroll_journey(&serial, &unseeded_apk)
         .expect("unseeded Android APK must emit 0 engine wakes during and after a quiet scroll");
 
-    // 3. Repackage an out-of-band seeded APK whose temporary ExactCanvasView.kt copy drops the
+    // 3. Repackage an out-of-band seeded APK whose temporary CanvasTouchMath.kt copy drops the
     //    quiet-scroll wake guard, reusing the exact native library and resources.
     let seeded_apk = stage.path().join("scroll-probe-seeded.apk");
     build_seeded_quiet_wake_apk(&root, stage.path(), &unseeded_apk, &seeded_apk);
@@ -684,20 +684,20 @@ fn build_seeded_quiet_wake_apk(root: &Path, stage: &Path, unseeded_apk: &Path, o
     fs::create_dir_all(&seed_classes).expect("mkdir seed classes");
     fs::create_dir_all(&seed_dex).expect("mkdir seed dex");
 
-    // Mutate only a temporary out-of-band copy of ExactCanvasView.kt to ignore quiet intervals.
+    // Mutate only a temporary out-of-band copy of CanvasTouchMath.kt to ignore quiet intervals.
     let java_dir = root.join("android/hybrid/app/src/main/java/exact/android");
-    let orig_canvas =
-        fs::read_to_string(java_dir.join("ExactCanvasView.kt")).expect("read ExactCanvasView.kt");
-    let seeded_canvas = orig_canvas.replace(
+    let original =
+        fs::read_to_string(java_dir.join("CanvasTouchMath.kt")).expect("read CanvasTouchMath.kt");
+    let seeded = original.replace(
         "quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY",
         "false // seeded: ignore unbounded quiet interval",
     );
     assert_ne!(
-        orig_canvas, seeded_canvas,
-        "out-of-band seed must mutate ExactCanvasView.kt quiet-scroll suppression"
+        original, seeded,
+        "out-of-band seed must mutate CanvasTouchMath.kt quiet-scroll suppression"
     );
-    let seeded_kt = seed_work.join("ExactCanvasView.kt");
-    fs::write(&seeded_kt, seeded_canvas).expect("write seeded ExactCanvasView.kt");
+    let seeded_kt = seed_work.join("CanvasTouchMath.kt");
+    fs::write(&seeded_kt, seeded).expect("write seeded CanvasTouchMath.kt");
 
     let mut kt_sources: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(&java_dir).expect("read exact/android dir") {
@@ -706,7 +706,7 @@ fn build_seeded_quiet_wake_apk(root: &Path, stage: &Path, unseeded_apk: &Path, o
             continue;
         }
         let base = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if matches!(base, "ExactCanvasView.kt" | "Tier2Shaper.kt") {
+        if matches!(base, "CanvasTouchMath.kt" | "Tier2Shaper.kt") {
             continue;
         }
         kt_sources.push(p);

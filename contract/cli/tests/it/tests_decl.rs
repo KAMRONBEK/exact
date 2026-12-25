@@ -1073,6 +1073,56 @@ fn typed_failure_words_parse_and_print_by_name() {
 }
 
 #[test]
+fn call_error_codes_round_trip_and_match_the_engine_bounds() {
+    let parse = |code: &str| {
+        let line = format!("fail call \"pay\" as error {code:?} times 2");
+        let result = contract::tests(&format!("test \"fault\"\n  {line}\n"));
+        if let Ok(tests) = &result {
+            assert_eq!(tests[0].steps[0].failure_line().unwrap(), line);
+            let json: serde_json::Value =
+                serde_json::from_str(&contract::tests_json(tests)).unwrap();
+            let step = &json[0]["steps"][0];
+            assert_eq!(step["kind"], "error");
+            assert_eq!(step["code"], code);
+            assert_eq!(step["times"], 2);
+        }
+        result
+    };
+    for code in [
+        "",
+        "!",
+        "\"\\~",
+        "a\tb",
+        "a\nb",
+        "é",
+        &"x".repeat(64),
+        &"x".repeat(65),
+    ] {
+        assert_eq!(
+            parse(code).is_ok(),
+            exact_engine_api::valid_call_failure_code(code).is_some(),
+            "{code:?}"
+        );
+    }
+    let why = parse("clipboard busy").unwrap_err().to_string();
+    assert!(
+        why.contains("clipboard_busy") && why.contains("space"),
+        "{why}"
+    );
+    for code in ["carte refusée", "a\tb c", &"x ".repeat(33)] {
+        let why = parse(code).unwrap_err().to_string();
+        assert!(why.contains("1 to 64") && !why.contains("Try"), "{why}");
+    }
+    let why = contract::tests("test \"fault\"\n  fail call \"pay\" as error times 1\n")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains("code") && why.contains("unknown-source, bad-arguments, unavailable"),
+        "{why}"
+    );
+}
+
+#[test]
 fn failure_kind_refusals_list_the_words_of_the_requested_family() {
     for (family, allowed) in [
         ("fetch", "timeout, refused, status, decode"),
@@ -1108,7 +1158,10 @@ fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
         assert!(json.contains(step), "{json}");
     }
     for (step, why) in [
-        ("defer call \"a\"", "`defer` takes `send` or `fetch`"),
+        (
+            "defer call \"a\"",
+            "`defer` takes `send`, `fetch` or `emit`",
+        ),
         (
             "release fetch \"/a\" times 0",
             "takes a positive whole number",
@@ -1117,6 +1170,39 @@ fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
     ] {
         let error = contract::tests(&format!("test \"t\"\n  {step}\n")).unwrap_err();
         assert!(error.to_string().contains(why), "{error}");
+    }
+}
+
+#[test]
+fn view_events_print_their_payload_and_name() {
+    let tests = contract::tests(
+        r#"test "pad"
+  emit "pad" done with {"text": "Hi"} expect refusal
+  defer emit "pad" cleared as wipe
+  release emit wipe
+"#,
+    )
+    .unwrap();
+    let json = contract::tests_json(&tests);
+    for step in [
+        r#"{"op":"emit","target":"pad","event":"done","payload":"{\"text\":\"Hi\"}","expectRefusal":true,"line":2}"#,
+        r#"{"op":"defer-emit","target":"pad","event":"cleared","as":"wipe","line":3}"#,
+        r#"{"op":"release-emit","as":"wipe","line":4}"#,
+    ] {
+        assert!(json.contains(step), "{json}");
+    }
+    for step in [
+        "emit \"pad\"",
+        "emit \"\" done",
+        "emit \"pad\" done as wipe",
+        "defer emit \"pad\" done",
+        "defer emit \"pad\" done as wipe expect refusal",
+        "release emit",
+    ] {
+        assert!(
+            contract::tests(&format!("test \"t\"\n  {step}\n")).is_err(),
+            "{step}"
+        );
     }
 }
 

@@ -86,7 +86,7 @@ unsafe fn open(hwnd: HWND) {
 }
 
 #[test]
-#[ignore = "requires an exclusive unlocked en-US Windows 11 desktop with the emoji picker"]
+#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
 fn windows_emoji_picker_replaces_a_selection() -> Result<()> {
     exercise(4)?;
     exercise(3)

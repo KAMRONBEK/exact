@@ -1,11 +1,5 @@
 import AppKit
 
-final class SceneLinkTextView: NSView { let textView = NSView() }
-func zoomMacPresentations(_ host: SessionView) {}
-extension SessionView {
-  func presentRefusal(_ reason: String) { preconditionFailure(reason) }
-}
-
 // A local guide can extend beyond a scroll view. AppKit clips its automatic allowance there.
 MainActor.assumeIsolated {
   let frame = NSMakeRect(0, 0, 400, 300)

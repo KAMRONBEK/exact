@@ -38,11 +38,11 @@ formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min eas
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
-s.includes(x) -> bool  (text or list)
+s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
-s.length -> number  (text or list)
+s.length -> number  (text|list)
 log(x) -> number
 xs.map(x => U) -> U[]
 max(a, b) -> number
@@ -61,6 +61,7 @@ replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
+scrollMetrics(id) -> ScrollMetrics?
 searchParam(entry, name) -> string
 select(router, tab) -> Router
 sharedFiles(entry, name) -> SharedFiles
@@ -134,7 +135,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   no host: checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
-a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
+a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
       edit "/edit"
@@ -159,7 +160,7 @@ a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
+a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
   state n = 1
   action remove:
     n = 0
@@ -167,21 +168,21 @@ a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit 
   dialog#remove(role="alertdialog", aria-label="Delete it?"):
     button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
     button("Cancel", commandfor="remove", command="close")
-a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
   state now = 0
   task tick mount:
     every(1000, step)
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
+keeping a value: Root `state` ≤16 KB (number, string, bool, option or list). Store records in a source (`files-and-grants`).
   state units = "C" persist
-colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
+colour: Keep default accents and controls. Prefer roles over hex: `label`, `secondary-fill`.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` needs a reply. `added is Pending` guards retries.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -194,26 +195,25 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
   action save:
     send added = store.add("Milk")
   column:
-    match items:
-      Ok(xs):
-        text(xs.join(", "))
-      Pending:
-        text("Loading…")
-      Failed(e):
-        text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+    if failed(added):
+      button("Retry", press=save)
+    if current(items):
+      text(items.join(", "))
+    if failed(items):
+      text("Failed")
+a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
-a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
+a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
   test "a pick stays":
     tap "pick"
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. In empty lists, indent a `button` under `EmptyState:`.
+composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
   use SummaryCard from "exact:content"
   column(gap=16, padding=16):
     SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
@@ -221,7 +221,7 @@ composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type=
 
 rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers can take an `InputEvent` after text.
+- Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
 component App:
@@ -237,9 +237,9 @@ component App:
       input(type="checkbox", checked=on, change=setOn, aria-label="On")
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
-- Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
+- A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
-- Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
+- `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
 idioms (vocab <name>): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag

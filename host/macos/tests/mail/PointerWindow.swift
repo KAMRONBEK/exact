@@ -1,4 +1,5 @@
 @MainActor private var toolTips: [(view: NSView, tag: NSView.ToolTipTag, rect: NSRect)] = []
+@MainActor private var ringUpdates: [(link: NSView, mask: NSRect)] = []
 
 extension NSView {
   @objc fileprivate dynamic func recordToolTip(
@@ -13,6 +14,11 @@ extension NSView {
     forgetToolTip(tag)
     toolTips.removeAll { $0.view === self && $0.tag == tag }
   }
+
+  @objc fileprivate dynamic func recordRingUpdate() {
+    if self is SceneLinkTextView { ringUpdates.append((self, focusRingMaskBounds)) }
+    recordRingUpdate()
+  }
 }
 
 extension ExactMacAppDelegate {
@@ -20,6 +26,7 @@ extension ExactMacAppDelegate {
     for (original, recording) in [
       (#selector(NSView.addToolTip(_:owner:userData:)), #selector(NSView.recordToolTip)),
       (#selector(NSView.removeToolTip(_:)), #selector(NSView.forgetToolTip)),
+      (#selector(NSView.noteFocusRingMaskChanged), #selector(NSView.recordRingUpdate)),
     ] {
       method_exchangeImplementations(
         class_getInstanceMethod(NSView.self, original)!,
@@ -189,10 +196,63 @@ extension ExactMacAppDelegate {
         "inline link accessibility: \(String(describing: labels())), \(link.accessibilityFrame()), \(opened)"
       )
     }
+    let beforeLink = host.views[find("link")!]!
+    let hidden = host.views[find("hiddenLink")!]!
+    guard window.makeFirstResponder(beforeLink) else { fatalError("focus the standalone link") }
+    func key(_ code: UInt16, _ characters: String, shift: Bool = false) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: characters,
+        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+    beforeLink.keyDown(with: key(48, "\t"))
+    guard window.firstResponder === link,
+      link.convert(link.focusRingMaskBounds, to: nil).contains(overLink),
+      !link.convert(link.focusRingMaskBounds, to: nil).contains(besideLink),
+      hidden.focusRingMaskBounds.isEmpty, hidden.nextKeyView == nil
+    else { fatalError("Tab should put the ring on the inline link") }
+    func ring(_ link: NSView, in paragraph: NSView, x: Int, y: Int) -> Bool {
+      let mask = macDrawBitmap(paragraph.bounds.size, 1) { context in
+        let origin = link.convert(NSPoint.zero, to: paragraph)
+        context.translateBy(x: origin.x, y: origin.y)
+        link.drawFocusRingMask()
+      }!
+      // The mask was drawn from the bottom up.
+      let row = Int(paragraph.bounds.height.rounded(.up)) - 1 - y
+      return NSBitmapImageRep(cgImage: mask).colorAt(x: x, y: row)!.alphaComponent > 0
+    }
+    guard ring(link, in: paragraph, x: 8, y: 8), !ring(link, in: paragraph, x: 95, y: 8)
+    else { fatalError("the ring covers the words beside its link") }
+    // "Messages" stands above "Today", which ends first.
+    let wrapped = host.views[find("wrapped")!]!
+    let long = wrapped.subviews.first { $0 is SceneLinkTextView }!
+    guard long.convert(long.focusRingMaskBounds, to: wrapped).contains(NSPoint(x: 50, y: 24)),
+      ring(long, in: wrapped, x: 50, y: 8), ring(long, in: wrapped, x: 8, y: 24),
+      !ring(long, in: wrapped, x: 50, y: 24)
+    else { fatalError("the ring of a wrapped link should follow both of its lines") }
+    let rebuilds = host.keyLoopRebuildCount
+    link.keyDown(with: key(36, "\r"))
+    link.keyDown(with: key(48, "\t", shift: true))
+    guard opened == Array(repeating: "https://example.test/details", count: 3),
+      window.firstResponder === beforeLink, host.keyLoopRebuildCount == rebuilds
+    else { fatalError("Return and reverse Tab on an inline link") }
+    let port = host.views[find("linkPort")!]! as! NSScrollView
+    let lastLine = host.views[find("lastLine")!]!
+    let clip = port.contentView
+    func inView() -> Bool {
+      clip.bounds.intersects(lastLine.convert(lastLine.focusRingMaskBounds, to: clip))
+    }
+    precondition(!inView())
+    window.selectKeyView(following: lastLine.previousKeyView!)
+    guard window.firstResponder === lastLine, inView() else { fatalError("reveal the last line") }
     hit.mouseDown(with: edge(.leftMouseDown))
     hit.mouseUp(with: edge(.leftMouseUp, flags: [.command, .shift, .option]))
     until("modified press at release") {
       text("detail") == "pickSAM/\(Int(x))/\(Int(yPick))/2"
+    }
+    host.rebuildKeyViewLoopIfNeeded()
+    guard !hidden.focusRingMaskBounds.isEmpty, hidden.nextKeyView != nil else {
+      fatalError("a shorter line must uncover the second link in the Tab order")
     }
     precondition(host.performAccessiblePress(find("pick")!))
     until("accessibility clears the mouse record") { text("detail") == "pick/0/0/0" }
@@ -330,8 +390,15 @@ extension ExactMacAppDelegate {
     until("pan before replacement") {
       text("edges") == "DHUDMUDM/1" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
+    guard window.makeFirstResponder(lastLine) else { fatalError("focus the last line") }
+    let narrow = lastLine.focusRingMaskBounds
+    ringUpdates = []
     _ = host.performAccessiblePress(find("replace")!)
     until("replacement") { find("other") != nil }
+    let wide = lastLine.focusRingMaskBounds
+    guard wide.minX > narrow.minX, let update = ringUpdates.last, update.link === lastLine,
+      update.mask == wide
+    else { fatalError("the ring stays where its link was: \(narrow) \(wide) \(ringUpdates)") }
     send(.leftMouseUp, center.x, y: center.y)
     _ = host.performAccessiblePress(find("other")!)
     until("only the explicit press and no stale release") {

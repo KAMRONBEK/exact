@@ -1,20 +1,47 @@
 //! The date, zone and locale an authored test launches with.
-use contract_syntax::Step;
+use super::save;
+use contract_syntax::{Span, Step};
 use exact_origin_state::time::WallTime;
+use exact_plan::Plan;
+use exact_plan_observe::{decode, PERSIST_LIMIT};
 
-pub(super) fn time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
+pub fn stored(plan: &Plan, name: &str, value: &str, at: &str) -> Result<String, String> {
+    let row = plan
+        .slots
+        .iter()
+        .find(|s| s.persist && s.owner.is_none() && plan.str(s.name) == name)
+        .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
+    let Some(decoded) = decode(plan, row.ty, value.as_bytes()) else {
+        let ty = plan.str(plan.type_(row.ty).name);
+        return Err(format!("{at} needs a value of type {ty}"));
+    };
+    if !decoded.conforms(plan, row.ty) {
+        let why = exact_plan::mismatch(plan, &decoded, row.ty);
+        return Err(format!("{at}: {why}"));
+    }
+    save(plan, row.ty, &decoded).ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))
+}
+
+pub(crate) fn time(launch: &[Step]) -> Result<Option<(WallTime, String)>, (Span, String)> {
     use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
     let (mut epoch, mut zone) = (None, None);
+    let (mut epoch_at, mut zone_at) = (None, None);
     for step in launch {
         match step {
-            Step::Epoch { value, .. } => epoch = Some(value.as_str()),
-            Step::TimeZone { zone: name, .. } => zone = Some(name.as_str()),
+            Step::Epoch { value, span } => {
+                epoch = Some(value.as_str());
+                epoch_at = Some(*span);
+            }
+            Step::TimeZone { zone: name, span } => {
+                zone = Some(name.as_str());
+                zone_at = Some(*span);
+            }
             _ => {}
         }
     }
-    if epoch.is_none() && zone.is_none() {
+    let (Some(at), Some(zone_at)) = (epoch_at.or(zone_at), zone_at.or(epoch_at)) else {
         return Ok(None);
-    }
+    };
     let value = epoch.unwrap_or("0");
     let instant = match value {
         "now" => Some(DateTime::<Utc>::from(std::time::SystemTime::now())),
@@ -26,15 +53,17 @@ pub(super) fn time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String
         _ => value.parse().ok().and_then(DateTime::from_timestamp_millis),
     }
     .filter(|t| t.timestamp_millis() >= 0)
-    .ok_or_else(|| format!("invalid test epoch {value:?}"))?;
-    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC")).map(Some)
+    .ok_or_else(|| (at, format!("invalid test epoch {value:?}")))?;
+    wall_time(instant.timestamp_millis() as f64, zone.unwrap_or("UTC"))
+        .map(Some)
+        .map_err(|why| (zone_at, why))
 }
 
 /// Admit the BCP 47 shape a device host accepts. The app resolves the tag to its own tables.
-pub(super) fn locale(launch: &[Step]) -> Result<Option<String>, String> {
+pub(crate) fn locale(launch: &[Step]) -> Result<Option<String>, (Span, String)> {
     let mut locale = None;
     for step in launch {
-        let Step::Locale { tag, .. } = step else {
+        let Step::Locale { tag, span } = step else {
             continue;
         };
         let (language, _) = tag.split_once('-').unwrap_or((tag, ""));
@@ -45,8 +74,9 @@ pub(super) fn locale(launch: &[Step]) -> Result<Option<String>, String> {
                 (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
             });
         if !valid {
-            return Err(format!(
-                "invalid locale {tag:?}. Use a BCP 47 tag, as \"fr-FR\""
+            return Err((
+                *span,
+                format!("invalid locale {tag:?}. Use a BCP 47 tag, as \"fr-FR\""),
             ));
         }
         locale = Some(tag.clone());

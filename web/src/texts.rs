@@ -386,15 +386,25 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         if slots(plan).count() > 1 {
             stale = format!("({stale})");
         }
+        // A browser test installs the language before the opening turn.
+        let staged = if plan.facts.test_hooks {
+            let set: String = slots(plan).map(|i| format!("s{i}=l;")).collect();
+            format!("if(globalThis.__exactTest?.staging){{{set}}}else ")
+        } else {
+            String::new()
+        };
         let (stale, apply) = if clock {
             (
                 "$textsReady!==l".to_owned(),
                 "$textsReady=l;platformSample(true);".to_owned(),
             )
         } else if picker {
-            (stale, format!("turn(()=>{{if($wanted===l){write};}});"))
+            (
+                stale,
+                format!("{staged}turn(()=>{{if($wanted===l){write};}});"),
+            )
         } else {
-            (stale, format!("turn(()=>{write});"))
+            (stale, format!("{staged}turn(()=>{write});"))
         };
         // A catalog is always an object. A null entry marks its pending
         // fetch until it completes or a failure makes the tag retryable.

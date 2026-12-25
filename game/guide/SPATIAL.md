@@ -1288,7 +1288,15 @@ Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Ident
 
 On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
 
-A null duration has a `status`. `unsupported` means the device ran without timestamp queries, `unavailable` means it returned no usable duration, and `missing` means the reply had not arrived by capture. When all eight wgpu timing slots are busy, the next draw continues with `unavailable` durations.
+On wgpu, each frame records the timing pool just before submission. `busy_slots` counts slots still held for sampling or readback. `slot_capacity` starts at eight and falls if a failed resolve or map retires a slot. `completed_submission` is the highest timed submission in this generation that a poll has confirmed complete, or `null` before the first confirmation. This lower bound can lag the GPU. On Metal, a completed draw can still hold a slot while its counters resolve. Executors without pool diagnostics omit these fields.
+
+A null duration has a `status`.
+
+- `unsupported` means the device ran without timestamp queries.
+- `missing` means the reply had not arrived by capture.
+- `unavailable` carries a `reason`. With `slots_exhausted`, the draw continued without a free slot. With `unusable_result`, the reply supplied no usable duration, for example after a counter error or a failed readback.
+
+A full pool explains a skipped sample. It cannot tell you what caused a slow host frame.
 
 The host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
 

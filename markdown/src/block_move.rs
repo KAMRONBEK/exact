@@ -98,6 +98,68 @@ impl BlockMove {
             selection: Range::new(carry(selection.start), carry(selection.end)),
         })
     }
+
+    /// What a screen reader says about the move: the block it passed, or why nothing moves.
+    pub fn announcement(self, source: &str, selection: Range) -> String {
+        let sel = Offsets::new(source).range8(selection);
+        let (blocks, unclosed) = top_level(source);
+        let Some(index) = blocks
+            .iter()
+            .position(|b| b.start <= sel.start && sel.end <= b.end)
+        else {
+            return "Select text in one block to move it".into();
+        };
+        let (passed, down) = match self {
+            Self::Up => (index.checked_sub(1), false),
+            Self::Down => (Some(index + 1), true),
+            Self::ToGap(n) if n > index => (n.checked_sub(1).filter(|&n| n > index), true),
+            Self::ToGap(n) => (Some(n).filter(|&n| n < index), false),
+        };
+        let Some(passed) = passed.and_then(|n| blocks.get(n)) else {
+            return match self {
+                Self::Up => "Block is already first",
+                Self::Down => "Block is already last",
+                Self::ToGap(_) => "Block stays in place",
+            }
+            .into();
+        };
+        if self.edit(source, selection).is_none() {
+            // Two equal blocks trade places without a change.
+            return if unclosed {
+                "Close the code block before moving it"
+            } else {
+                "Block stays in place"
+            }
+            .into();
+        }
+        let (toward, label) = (if down { "below" } else { "above" }, label(source, passed));
+        if label.is_empty() {
+            return format!("Block moved {}", if down { "down" } else { "up" });
+        }
+        format!("Moved {toward} {label}")
+    }
+}
+
+/// The first line of `block` as the reader draws it, cut to 80 characters.
+fn label(source: &str, block: &B) -> String {
+    let text = &source[block.clone()];
+    let styled = crate::style(text, None);
+    let offsets = Offsets::new(text);
+    let hidden: Vec<B> = (styled.hidden.iter())
+        .chain(styled.replaced.iter().map(|r| &r.range))
+        .map(|&r| offsets.range8(r))
+        .collect();
+    let shown = |at: usize| !hidden.iter().any(|r| r.contains(&at));
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let kept = line.char_indices().filter(|(i, _)| shown(at + i));
+        let words = kept.map(|(_, c)| c).collect::<String>();
+        if !words.trim().is_empty() {
+            return words.trim().chars().take(80).collect();
+        }
+        at += line.len();
+    }
+    String::new()
 }
 
 // The scanner emits one group per fence, one record per list item and

@@ -752,3 +752,65 @@ fn uikit_does_not_refill_a_retained_end_early() {
         assert_eq!(s.window_quiet_interval(id), Some(expected));
     }
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn a_row_that_returns_before_publication_uses_its_new_height() {
+    let (mut s, id) = uikit_list(
+        r#"component App:
+  state away = false
+  state header = 1500
+  action move:
+    away = !away
+    header = 40
+  view:
+    list virtualized=true listStyle="none" height=640 width=120 estimated-item-height=40 testId="window":
+      for i in range(100) key=(away ? 99 - i : i):
+        view height=((away ? 99 - i : i) == 0 ? header : 40) testId=`item-${away ? 99 - i : i}`
+"#,
+        640,
+    );
+    settle(&mut s, id, 0.);
+    let height = |s: &Session| s.list(id).unwrap().index.borrow().total_height();
+    assert_eq!(height(&s), 5460.);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert!(s.target("item-0").is_none());
+    s.action(ActionsId(0), &[]).unwrap();
+    assert!(s.target("item-0").is_some());
+    if let Some((at, target)) = s.window_preparation(id) {
+        s.measure_window(id, at, target).unwrap();
+    }
+    assert_eq!(height(&s), 4000.);
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn a_returning_row_measured_at_the_estimate_uses_its_new_height() {
+    // Each item is its key plus its height, so only the changed row is invalidated.
+    let (mut s, id) = uikit_list(
+        r#"component App:
+  state away = false
+  state first = 40
+  derive rows = range(100).map(i => away ? 99 - i : i).map(i => i * 1000 + (i == 0 ? first : 40))
+  action move:
+    away = !away
+    first = 100
+  view:
+    list virtualized=true listStyle="none" height=640 width=120 estimated-item-height=40 testId="window":
+      for row in rows key=(row - row % 1000):
+        view height=(row % 1000) testId=`item-${row - row % 1000}`
+"#,
+        640,
+    );
+    settle(&mut s, id, 0.);
+    let height = |s: &Session| s.list(id).unwrap().index.borrow().total_height();
+    assert_eq!(height(&s), 4000.);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert!(s.target("item-0").is_none());
+    s.action(ActionsId(0), &[]).unwrap();
+    assert!(s.target("item-0").is_some());
+    if let Some((at, target)) = s.window_preparation(id) {
+        s.measure_window(id, at, target).unwrap();
+    }
+    assert_eq!(height(&s), 4060.);
+}

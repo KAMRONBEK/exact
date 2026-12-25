@@ -965,11 +965,15 @@ fn canonical_format_keeps_a_json_answer_on_its_line() {
         "test \"it loads\":\n",
         "  request POST \"/items\" {\"title\":\"Milk\"} as grace expect 201\n",
         "  tap \"reload\"\n",
+        "  defer emit \"pad\" done with {\"text\":\"Hi\"} as first\n",
+        "  emit \"pad\" done with {\"text\":\"Hi\"} expect refusal\n",
+        "  release emit first\n",
     );
     let canonical = format_canonical(source).unwrap();
     assert_eq!(
         canonical,
         source
+            .replace("{\"text\":\"Hi\"}", "{ \"text\": \"Hi\" }")
             .replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
             .replace("{\"ok\":true}", "{ \"ok\": true }")
             .replace("{\"count\":1}", "{ \"count\": 1 }")
@@ -989,6 +993,13 @@ fn canonical_format_keeps_a_json_answer_on_its_line() {
         formatted_route.contains("answer \"/a\":"),
         "{formatted_route}"
     );
+}
+
+#[test]
+fn a_route_named_like_a_test_step_gets_its_colon() {
+    let route = "routes nav\n  emit \"/a with b\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
+    let canonical = format_canonical(route).unwrap();
+    assert!(canonical.contains("emit \"/a with b\":\n"), "{canonical}");
 }
 
 #[test]

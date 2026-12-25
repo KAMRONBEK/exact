@@ -9,7 +9,7 @@ private final class UIKitPlacement: AppliedPlacement {
   var translation: CGFloat = 0
   var incoming: UInt32 = 0
   var origin: CGFloat?
-  var visible: [(id: UInt32, generation: UInt32, top: Float)] = []
+  var visible = ShownRows()
   var resolved: (sequence: UInt32, shift: Double)?
   /// Core's outstanding shift before the edit, for a reader shown at the start.
   var start: Double?
@@ -19,7 +19,7 @@ private final class UIKitPlacement: AppliedPlacement {
   func resolve(_ snapshot: Snapshot, _ row: ListPlacementRow?) {
     guard incoming != 0 else { return }
     defer {
-      visible.removeAll(keepingCapacity: true)
+      visible.clear()
       incoming = 0
       start = nil
     }
@@ -30,19 +30,8 @@ private final class UIKitPlacement: AppliedPlacement {
       resolved = (row.sequence, Double(translation))
       return
     }
-    guard !visible.isEmpty else { return }
-    var votes = [Float: Int]()
-    var first: Float?
-    var count = 0
-    for old in visible {
-      guard let node = snapshot.node(old.id), node.generation == old.generation else { continue }
-      let shift = ((node.y - old.top) * 64).rounded() / 64
-      first = first ?? shift
-      votes[shift, default: 0] += 1
-      count += 1
-    }
-    let shift = votes.first { $0.value > count / 2 }?.key ?? first ?? 0
-    resolved = (row.sequence, Double(translation) + Double(shift))
+    guard let shift = visible.movement(snapshot) else { return }
+    resolved = (row.sequence, Double(translation) + shift)
   }
 
   func shift(_ row: ListPlacementRow) -> Double {
@@ -172,7 +161,6 @@ extension SessionView {
     else { return }
     state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
-    state.visible.removeAll(keepingCapacity: true)
     let inset = scroll.adjustedContentInset
     let start = Float(scroll.contentOffset.y + inset.top + state.translation)
     // An answered request and a trip to the end hold no shift on screen.
@@ -181,12 +169,7 @@ extension SessionView {
     }
     state.start = start <= 0 ? held ?? 0 : nil
     let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
-    for child in snapshot.children(id) {
-      guard let node = snapshot.node(child), node.height > 0,
-        node.y < end, node.y + node.height > start, !snapshot.children(child).isEmpty
-      else { continue }
-      state.visible.append((child, node.generation, node.y))
-    }
+    state.visible.capture(snapshot, id, from: start, to: end)
   }
 
   /// Track the lists whose placement rows a revision upserted or removed.

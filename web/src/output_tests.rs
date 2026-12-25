@@ -89,6 +89,31 @@ fn only_unnamed_symbols_in_controls_are_decorative_by_default() {
 }
 
 #[test]
+fn a_symbol_alias_in_data_draws_its_role() {
+    let source = r#"component App:
+  derive icons = ["symbol:mic", "symbol:heart"]
+  view:
+    column:
+      for i in icons key=i:
+        image i alt=""
+"#;
+    let drawn = |source: &str| -> Vec<String> {
+        let html = crate::expr_tests::build(source).unwrap();
+        let markup = html.split("<script").next().unwrap();
+        let svgs = markup.split("<svg ").skip(1);
+        svgs.map(|svg| svg.split_once("</svg>").unwrap().0.into())
+            .collect()
+    };
+    let alias = drawn(source);
+    assert_eq!(alias.len(), 2);
+    assert!(alias.iter().all(|svg| svg.contains("<path d=")));
+    assert_eq!(
+        alias,
+        drawn(&source.replace("symbol:mic", "symbol:microphone"))
+    );
+}
+
+#[test]
 fn symbol_needs_a_named_widget_to_hide() {
     use crate::projection::props::artwork::{symbol_control, SymbolControl};
     let raw = contract::compile(

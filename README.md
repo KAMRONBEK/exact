@@ -144,7 +144,7 @@ Exact is developed alongside Expo and is designed to work with Expo's cloud serv
 
 ## Building
 
-The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh).
+The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh). When an update changes that file, the first `cargo` command downloads what it adds, such as `rust-src`, so run one `cargo` command to its end before you start several at once; otherwise all but one can fail with a download error.
 
 ```sh
 bun install --frozen-lockfile

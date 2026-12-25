@@ -27,6 +27,13 @@ pub(super) struct Approvals {
     pub(super) protocols: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
+    /// The slug of the local module whose manifest is read.
+    pub(super) module: String,
+}
+
+/// Whether a component is a service in the Kotlin of a local module.
+pub(super) fn module_service(c: &Component) -> bool {
+    c.element == "service" && c.name.starts_with("exact.local.")
 }
 
 pub(super) fn playback_permission(item: &BundleContribution) -> bool {
@@ -72,7 +79,9 @@ impl Approvals {
         for (key, (element, sources)) in std::mem::take(&mut self.unapproved) {
             let sources = Vec::from_iter(sources).join(", ");
             let xml = element.xml().replace("><", ">\n<");
-            errors.push(format!("Approve {key} from {sources} with this element in {APP}, or use a library without it:\n{xml}"));
+            errors.push(format!(
+                "Approve {key} from {sources} with this element in {APP}, or do without it:\n{xml}"
+            ));
         }
         let mut activities = BTreeSet::new();
         let mut aliases = Vec::new();
@@ -175,7 +184,7 @@ impl Approvals {
                 | ("queries/", "action" | "package")
         );
         let unsupported = || {
-            let remedy = if removable && !app {
+            let remedy = if removable && archive.is_some() {
                 format!("Drop it with tools:node=\"remove\" in the app's {APP}")
             } else {
                 "Remove this element".into()
@@ -495,6 +504,12 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             (ANDROID, "permission") => identifier(value) && value.contains('.'),
             (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
                 matches!(value, "true" | "false")
+            }
+            (ANDROID, "stopWithTask") if tag == "service" => matches!(value, "true" | "false"),
+            // aapt2 refuses a type that Android does not have.
+            (ANDROID, "foregroundServiceType") if tag == "service" => {
+                let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+                value.split('|').all(word)
             }
             (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
             (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",

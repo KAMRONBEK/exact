@@ -8,7 +8,7 @@ pub(crate) const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     grid: Some(grid::LINK),
     math: Some(style::math::attach),
     font_math: Some(style::math::resolve_font),
-    typography: Some(exact_core_layout::with_typography),
+    typography: Some(exact_core_layout::with_text_fit),
     insets: Some(exact_core::layout_seam::enable_insets),
     named: Some(exact_core::style_ir::named::WITH_LENGTHS),
     metric: Some(style::metric),
@@ -92,7 +92,13 @@ pub const DYNAMIC: Links = Links {
         colour: style::theme_colour_value,
         ..THEME
     })),
+    #[cfg(not(all(exact_core_dynamic, exact_inline_atoms)))]
     columns: Some(&exact_core_plan::TAB_COLUMNS),
+    #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
+    columns: Some(&exact_core_plan::ColumnLink {
+        atoms: crate::atoms::OPENED,
+        ..exact_core_plan::TAB_COLUMNS
+    }),
     native: Some(&NativeTables::DYNAMIC),
 };
 

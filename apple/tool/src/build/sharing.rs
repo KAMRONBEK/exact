@@ -23,11 +23,12 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
-    let [mut select_text, mut replace_text, mut range] = [captured; 3];
+    let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
     let mut directed = false;
     let unsupported_reply = exact_core_plan::any_command(plan, |name, n| {
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
+        format |= name == "format";
         range |= name == "setSelectionRange" && n == 3;
         directed |= name == "setSelectionRange" && n == 4;
         name == "openURL" && n == 2
@@ -59,6 +60,7 @@ pub(super) fn select(
     for (used, refusal) in [
         (select_text, captured_only!("selectText")),
         (replace_text, captured_only!("setRangeText")),
+        (format, captured_only!("format")),
         (range, captured_only!("setSelectionRange")),
     ] {
         reject_if!(used && limited => refusal);
@@ -71,7 +73,7 @@ pub(super) fn select(
         captured_only!("share"));
     reject_if!(limited && open_url => captured_only!("openURL"));
     let mut editor_sources = Vec::new();
-    if replace_text {
+    if replace_text || format {
         editor_sources.push("apple/selection/TextReplacement.swift");
         editor_sources.push("apple/swift/ReplaceText.swift");
     }

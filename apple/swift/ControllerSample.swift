@@ -1,9 +1,9 @@
 import UIKit
 
 extension SessionView {
-  private func ownerKeyboardDepth(_ content: UIView) -> CGFloat {
+  func ownerKeyboardDepth(_ content: UIView) -> CGFloat {
     // Test docking against the window host before intersecting a narrow pane.
-    guard let window = content.window else { return 0 }
+    guard usesOwnerKeyboard(self), let window = content.window else { return 0 }
     let host = superview.flatMap { $0.window === window ? $0 : nil } ?? window
     guard let rect = dockedKeyboardFrame(in: host) else { return 0 }
     return content.bounds.intersection(content.convert(rect, from: host)).height

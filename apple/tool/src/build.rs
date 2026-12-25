@@ -145,13 +145,15 @@ use swift_flags::*;
 pub(crate) use swift_hooks::bridge_events;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
-    emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, standalone_search_hooks,
-    text_input_hints, GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
-    TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
+    emit_image_loader_hooks, emit_row_raster_list_links, frame_layer_hook, scene_catalogue,
+    standalone_search_hooks, text_input_hints, GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION,
+    TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK,
+    WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
+pub mod sounds;
 mod vectors;
 pub mod wakelock;
 
@@ -499,6 +501,8 @@ fn build_at(
             simulator && app == "field-decorations" && hooks.field_decorations;
         hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
         sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
+        hooks.field_atom_checks = simulator && app == "field-atoms" && hooks.field_atoms;
+        sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -592,6 +596,7 @@ fn build_at(
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");
+        sources.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.dialog_access_fixture =
             hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
         sources.swift(hooks.alerts_acceptance, "tool/tests/alerts/Checks");
@@ -704,7 +709,8 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
-        swift_hooks::link_markdown(markdown, &mut sources, &mut header);
+        let moves = reloadable || crate::selection::block_moves(&plan);
+        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }
@@ -1111,6 +1117,14 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
+        own.link_sounds(
+            prefix,
+            &plan,
+            &manifest.json,
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
@@ -1161,6 +1175,7 @@ fn build_at(
             images
                 || canvas
                 || media
+                || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || selection::drag_assets(&plan),
         )?;

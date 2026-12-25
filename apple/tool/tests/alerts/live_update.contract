@@ -1,0 +1,66 @@
+component Updates:
+  state chosen = "none"
+  state closes = 0
+  state label = "Keep"
+  state more = false
+  state extra = false
+  state ways = ["Mail", "Link"]
+  state draft = "Practice"
+
+  action rename:
+    label = "Keep both"
+
+  action restore:
+    label = "Keep"
+
+  action move:
+    ways = ["Link", "Mail"]
+
+  action drop:
+    ways = ["Link"]
+
+  action add:
+    more = true
+
+  action addToPrompt:
+    extra = true
+
+  action keep:
+    chosen = "keep"
+
+  action share:
+    chosen = "share"
+
+  action closed:
+    closes = closes + 1
+
+  view:
+    column:
+      text `${chosen}|${closes}` testId="state"
+      button "Choose" command="show-modal" commandfor="choice"
+      button "Options" command="show-modal" commandfor="options"
+      button "Name" command="show-modal" commandfor="name"
+      button "Rename action" press=rename
+      button "Restore action" press=restore
+      button "Move action" press=move
+      button "Remove action" press=drop
+      button "Add action" press=add
+      button "Add prompt action" press=addToPrompt
+      dialog id="choice" role="alertdialog" aria-label="Keep the copy?" close=closed:
+        text "The original stays."
+        button "Cancel" command="close" commandfor="choice"
+        button label press=keep command="close" commandfor="choice"
+        if more:
+          button "Share" press=share command="close" commandfor="choice"
+      dialog id="options" role="alertdialog" aria-label="Options" close=closed:
+        button `${label} here` press=keep command="close" commandfor="options"
+        for way in ways key=way:
+          button way press=share command="close" commandfor="options"
+        button "Close options" command="close" commandfor="options"
+      dialog id="name" role="alertdialog" aria-label="Name the copy" close=closed:
+        text "It is shown in the list."
+        input bind=draft aria-label="Name"
+        button "Close name" command="close" commandfor="name"
+        button `${label} name` press=keep command="close" commandfor="name"
+        if extra:
+          button "Share name" press=share command="close" commandfor="name"

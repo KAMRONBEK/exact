@@ -489,6 +489,12 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             parts.push((65, edit.selection as u32));
             (61, node)
         }
+        HostCommand::Format(node, words) => {
+            let text = words[0].chars().chain(['\n']).chain(words[1].chars());
+            parts.extend(text.map(|c| (64, u32::from(c))));
+            parts.push((65, 4));
+            (61, node)
+        }
         HostCommand::Blur => (3, 0),
         #[cfg(any(exact_modal_blur, not(exact_core_product)))]
         HostCommand::BlurBeforeModal(node) => (3, node),

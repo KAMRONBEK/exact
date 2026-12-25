@@ -627,9 +627,9 @@ fn gated_route_reads_use_the_selected_source() {
         .replace("read(\"home\") as", "read(\"home\") when askedA as");
     let request = |html: &str| {
         let start = html.find("const sources=[").unwrap();
-        let (tables, _) = html[start..].split_once("];").unwrap();
+        let (tables, _) = html[start..].split_once("},];").unwrap();
         observe_script(&format!(
-            "const urlEncode=encodeURIComponent;{tables}];console.log(JSON.stringify(resources[0].request().url));"
+            "const urlEncode=encodeURIComponent;{tables}}},];console.log(JSON.stringify(resources[0].request().url));"
         ))
     };
     for development in [false, true] {

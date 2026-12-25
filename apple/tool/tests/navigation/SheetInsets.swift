@@ -53,6 +53,8 @@ extension FoldHostProbeMain {
 
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
+    host.scheduleViewportUpdate()
+    host.publishPendingViewport()
     let controller = SheetPage()
     let page = SceneContent(frame: .zero)
     page.tag = 7
@@ -122,16 +124,12 @@ extension FoldHostProbeMain {
     host.top = 12
     page.safeAreaInsetsDidChange()
     check(probe_owner_calls() == before, "sheet reported insets against the old bounds")
-    var immediate = false
-    host.nextTake = { immediate = flushOwnerLayout(host, Revision()) }
     page.bounds.size.height += 60
     page.setNeedsLayout()
     page.layoutIfNeeded()
     check(probe_owner_calls() == before + 1, "sheet resize waited for the next turn")
     check(probe_owner().height == Float(page.bounds.height), "sheet resize kept its old height")
     check(probe_owner().safe_area.top == 12, "sheet resize lost the new inset")
-    check(immediate, "sheet acknowledgement waited for the run loop")
-    check(!flushOwnerLayout(host, Revision()), "sheet resize escaped layout")
 
     // Folding the display can resize a sheet with only the default large stop.
     nav.sheet?.detents = [.large()]
@@ -168,15 +166,14 @@ extension FoldHostProbeMain {
     page.setNeedsLayout()
     page.layoutIfNeeded()
     check(probe_owner_calls() == settled, "unchanged sheet layout reentered the session")
+    // The sheet's previous revision can still wait for its frame.
     host.acknowledgement = pendingObserver()
+    host.acknowledgeViewport = { _, _ in host.acknowledgement = nil }
     page.bounds.size.width -= 10
     page.setNeedsLayout()
     page.layoutIfNeeded()
-    check(probe_owner_calls() == settled, "sheet resize crossed a pending acknowledgement")
-    host.acknowledgement = nil
-    page.setNeedsLayout()
-    page.layoutIfNeeded()
-    check(probe_owner_calls() == settled + 1, "sheet resize lost after acknowledgement")
+    check(probe_owner_calls() == settled + 1, "a waiting revision held the sheet back")
+    setViewportAck(host, nil)
     probe_contain()
 
     // A viewport sample can intervene between two layouts of the same sheet.
@@ -186,12 +183,11 @@ extension FoldHostProbeMain {
     let parent = FakeFoldHostView(frame: host.bounds)
     presenter.view = parent
     host.addSubview(parent)
-    func publish(_ edge: CGFloat? = nil, resize: Bool = true) -> Bool {
+    func publish(_ edge: CGFloat? = nil, resize: Bool = true) {
       let prior = probe_owner_calls()
       if resize { host.frame.size.width += 1 } else { host.font = 0 }
       if let edge { parent.overrideSafeAreaInsets.right = edge }
       let takes = host.takes
-      var immediate = false
       host.nextTake = {
         if let edge {
           check(probe_owner_calls() == prior + 1, "viewport missed the front sheet sample")
@@ -202,22 +198,19 @@ extension FoldHostProbeMain {
         } else {
           check(probe_owner_calls() == prior, "viewport sampled an inactive or unchanged sheet")
         }
-        immediate = flushOwnerLayout(host, Revision())
       }
       host.scheduleViewportUpdate()
       host.publishPendingViewport()
       check(host.takes == takes + 1, "viewport and sheet did not publish together")
-      return immediate
     }
-    check(!publish(76), "unrelated viewport forced a sheet acknowledgement")
-    check(!publish(resize: false), "fixed viewport forced a sheet acknowledgement")
-    host.modals.boundsUpdatePending = true
-    check(publish(84), "viewport blocked the next sheet layout")
+    publish(76)
+    publish(resize: false)
+    publish(84)
     host.entryByNode[7]?.modal_group = 2
-    check(!publish(), "retired page forced a viewport acknowledgement")
+    publish()
     host.entryByNode[7]?.modal_group = 1
     presenter.presented = nil
-    check(!publish(), "detached sheet forced a viewport acknowledgement")
+    publish()
     presenter.presented = nav
     let beforeLayout = probe_owner_calls()
     page.extraRight = 4
@@ -229,7 +222,6 @@ extension FoldHostProbeMain {
     check(probe_owner_calls() == beforeLayout + 1, "viewport swallowed the next sheet layout")
 
     // The presenter can change while the child and window stay still.
-    host.modals.boundsUpdatePending = false
     parent.frame.size.width = 220
     let prior = probe_owner_calls()
     let takes = host.takes
@@ -253,33 +245,6 @@ extension FoldHostProbeMain {
       sibling, rect: sibling.bounds, node: 8, generation: 2, session: host.session!)
     check(host.takes == takes + 2, "missing unrelated owner update")
     check(probe_owner_calls() == prior + 1, "unrelated owner resampled the sheet")
-
-    // The next page layout can arrive while a previous revision is still held.
-    drainOwnerReports()
-    host.acknowledgement = pendingObserver()
-    sample()
-    host.acknowledgement = nil
-    check(!consumeSheetLayout(host), "unchanged sheet requested another update")
-    func heldResize() {
-      host.acknowledgement = pendingObserver()
-      let before = probe_owner_calls()
-      page.bounds.size.width += 10
-      page.setNeedsLayout()
-      page.layoutIfNeeded()
-      drainOwnerReports()
-      check(
-        probe_owner_calls() > before && probe_owner().width == Float(page.bounds.width),
-        "sheet lost the size measured during acknowledgement")
-      host.acknowledgement = nil
-    }
-    heldResize()
-    check(consumeSheetLayout(host), "acknowledgement postponed the measured sheet")
-    check(!consumeSheetLayout(host), "sheet reused the same measurement twice")
-    heldResize()
-    presenter.presented = nil
-    check(!consumeSheetLayout(host), "acknowledgement accepted a detached sheet")
-    presenter.presented = nav
-    check(!consumeSheetLayout(host), "sheet reused the retired measurement")
     host.modals.navigation.removeAll()
     page.host = nil
   }

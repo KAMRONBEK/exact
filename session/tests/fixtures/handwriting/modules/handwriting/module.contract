@@ -1,0 +1,7 @@
+type Reading = { request: number, text: string }
+module:
+  view handwriting-pad:
+    prop request: number
+    event strokes(count: number)
+    event recognized(result: Reading)
+    event cleared()
