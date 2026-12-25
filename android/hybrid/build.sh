@@ -293,6 +293,7 @@ provider_flag() {
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
+has_image_data=$(provider_flag image_data)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 tap_positions=$(provider_flag tap_positions)
@@ -658,6 +659,7 @@ fi
 if [ "$profile" = host-dev ]; then
     field_length=1
     tap_positions=1
+    has_image_data=1
 elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
@@ -940,6 +942,9 @@ if [ "$has_images" = "1" ]; then
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
         fi
+        if [ "$has_image_data" = 0 ] && [ "${imf##*/}" = ImageData.kt ]; then
+            imf="$host_dir/images/stubs/ImageDataStub.kt"
+        fi
         if [ "$has_image_events" != "1" ]; then
             case "${imf##*/}" in
                 ImageEvents.kt) continue ;;
@@ -1123,7 +1128,7 @@ compile_host() {
     # These hold only constants, inlined functions or type aliases: no DEX needs them.
     (
         cd "$stage/classes/exact/android"
-        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
             HapticsStubKt.class \

@@ -1298,28 +1298,42 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
 }
 
 fn can_hold_focus(plan: &Plan) -> bool {
-    use NodeType::*;
     // Navigation can give a pane, heading or fragment target a tab index.
-    plan.router.is_some()
-        || plan
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| crate::regions::emitted_node(plan, n))
-            .any(|(site, node)| {
-                matches!(
-                    NodeType::from_wire(node.node_type),
-                    Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
-                ) || crate::plan::bindings(plan, &node).any(|b| {
-                    b.kind == BindingKind::Prop
-                        && match PropId::from_wire(b.id) {
-                            Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
-                            Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
-                            _ => false,
-                        }
-                }) || crate::projection::props::dialog(plan, &node)
-            })
+    plan.router.is_some() || takes_focus(plan)
+}
+
+pub(crate) fn takes_focus(plan: &Plan) -> bool {
+    use NodeType::*;
+    plan.nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| crate::regions::emitted_node(plan, n))
+        .any(|(site, node)| {
+            matches!(
+                NodeType::from_wire(node.node_type),
+                Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
+            ) || crate::plan::bindings(plan, &node).any(|b| {
+                b.kind == BindingKind::Prop
+                    && match PropId::from_wire(b.id) {
+                        Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
+                        Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
+                        _ => false,
+                    }
+            }) || crate::projection::props::dialog(plan, &node)
+                || crate::press_keys::widget(plan, &node)
+        })
         || crate::route_scroll::scrolls(plan)
+}
+
+/// Gives the patcher of a page whose lists change the walk that leaves a focused row in place.
+pub(crate) fn keep_focused_row(plan: &Plan, patch: &mut String) -> Result<(), String> {
+    use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
+    if focus_placement(plan) {
+        patch.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
+        patch.after("let node=old.get(row.key);", "const fresh=!node;")?;
+        patch.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
+    }
+    Ok(())
 }
 
 /// A new key can replace a row even when the list itself is constant.

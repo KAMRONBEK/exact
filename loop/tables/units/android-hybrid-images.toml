@@ -14,6 +14,7 @@ paths = [
     "engine/core-engine/src/border.rs",
     "engine/core-engine/src/forms.rs",
     "engine/core-engine/src/publication.rs",
+    "engine/core-engine/src/publication/update.rs",
     "engine/core-engine/src/publication_helpers.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
     "engine/core-link/src/predicates.rs",

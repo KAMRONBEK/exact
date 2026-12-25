@@ -246,7 +246,7 @@ fn seeded_binding_hooks_require_each_anchor_once() {
     let placement = crate::control_emission::ROW_PLACEMENT;
     assert!(dom(&source, true, pins, true, placement).is_ok());
     for from in [
-        "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+        crate::control_emission::CLAIM,
         "function patch(parent,rows){",
         "for(const row of rows){let node=",
         "old.delete(row.key);if(!node)",

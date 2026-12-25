@@ -35,10 +35,7 @@ fn run() -> Result<()> {
                 Some("play") => true,
                 _ => return Err(USAGE.into()),
             };
-            println!(
-                "{}",
-                exact_android_tool::hybrid_settings(Path::new(app), play)?
-            );
+            println!("{}", host::hybrid_settings(Path::new(app), play)?);
         }
         [command, app, res] if command == "stage-icon" => {
             exact_android_tool::stage_icon(Path::new(app), Path::new(res))?;
@@ -102,6 +99,7 @@ fn run() -> Result<()> {
             flag("field_length", limited);
             flag("keyboard", host::uses_ime(&plan));
             flag("child_order", host::needs_child_order(&plan));
+            flag("image_data", contract::uses_image_data(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));
             flag("gestures", host::needs_gestures(&plan));
             flag("tap_positions", plan.uses_tap_positions());

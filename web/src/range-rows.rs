@@ -859,9 +859,13 @@ pub(crate) fn ordered_dom(
     js: &mut String,
     mut source: String,
     plain: bool,
+    hooks: &crate::control_emission::RowHooks,
 ) -> Result<String, String> {
-    let remaining = include_str!("remaining-rows.js");
-    js.extend(remaining.lines().map(str::trim_start));
+    crate::control_emission::replace_claim(&mut source, |remove| {
+        let remaining = include_str!("remaining-rows.js").replace("/*rows.remove*/", remove);
+        js.extend(remaining.lines().map(str::trim_start));
+        "let old;".into()
+    })?;
     if plain {
         // Fresh text has no listeners or attributes to reconcile. Later edits
         // still use the same descriptor and the normal lazy text-node writer.
@@ -876,19 +880,13 @@ pub(crate) fn ordered_dom(
     let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
-            "const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);",
-            "let old;",
-        ),
-        (
             "let node=old.get(row.key);const fresh=!node;old.delete(row.key);",
-            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{old??=remainingRows(parent,node);node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
-        ),
-        (
-            "for(const node of old.values())",
-            "if(cursor)old??=remainingRows(parent,cursor,true);if(old)for(const node of old.values())",
+            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
         ),
         ATTRIBUTE_KEYS,
     ])?;
+    let end = hooks.walk_end(&source)?;
+    source.insert_str(end, "if(cursor&&!old)remainingRows(parent,cursor);");
     if plan.facts.fixed_text_range.get() {
         let attrs = ATTRIBUTE_KEYS.1;
         source.patch(
@@ -899,18 +897,15 @@ pub(crate) fn ordered_dom(
     Ok(source)
 }
 
-// Without binding records, index the existing siblings directly. The last
-// occurrence of a duplicate still wins, as in the general map constructor.
+// Without binding records, index the existing siblings directly.
 pub(crate) fn unbound_dom(plan: &Plan, mut source: String) -> Checked<String> {
     if !single_read(plan) || plan.facts.binding_graph.get() || crate::list_window::enabled(plan) {
         return Ok(source);
     }
-    source.patch_all(&[
-        ("const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-         "const old=new Map();for(let n=parent.firstElementChild;n;n=n.nextElementSibling)old.set(n.getAttribute('data-k')??undefined,n);"),
-        ATTRIBUTE_KEYS,
-        WRITE_KEY,
-    ])?;
+    crate::control_emission::replace_claim(&mut source, |remove| {
+        format!("const old=new Map(rows.map(row=>[row.key,0]));for(let node=parent.firstElementChild,next;node;node=next){{next=node.nextElementSibling;const key=node.getAttribute('data-k');if(old.get(key)===0)old.set(key,node);else {remove}}}")
+    })?;
+    source.patch_all(&[ATTRIBUTE_KEYS, WRITE_KEY])?;
     // Other door templates can install input or component listeners even
     // when the row has no press action.
     let door = format!("if(!node._door){{{PRESS}}}");
@@ -961,6 +956,18 @@ pub(crate) fn dom(mut source: String) -> Result<String, String> {
 mod tests {
     use super::*;
     const SOURCE: &str = include_str!("../tests/workloads/board.contract");
+
+    #[test]
+    fn a_page_with_one_request_and_many_elements_is_published() {
+        let request = include_str!("../../apps/web-fixture/requests/scalar.contract");
+        for lines in [0, 50] {
+            let lines: String = (0..lines)
+                .map(|i| format!("      text \"{i}\"\n"))
+                .collect();
+            let (_temp, build) = crate::regressions_tests::fixture(&format!("{request}{lines}"));
+            crate::tests::publish(&build.app, &build.out);
+        }
+    }
 
     #[test]
     fn only_undecorated_button_labels_in_compared_rows_share_the_button() {

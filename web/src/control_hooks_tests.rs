@@ -1321,6 +1321,7 @@ fn focus_placement_skips_display_only_pages() {
             "scroll scroll-restoration=\"manual\"",
             "button \"Keep\"",
             "link href=\"https://example.org/\":\n        text \"Home\"",
+            "text \"[Home](https://example.org/)\" markup=\"markdown\"",
         ] {
             let page = source.replace(
                 "      column:\n        text \"Content\" testId=\"content\"",
@@ -1329,4 +1330,23 @@ fn focus_placement_skips_display_only_pages() {
             assert!(keeps_focus(&page, dev), "{target}");
         }
     }
+}
+
+#[test]
+fn a_page_that_only_its_address_changes_keeps_focus_where_something_takes_it() {
+    let source = r#"routes nav:
+  tab home "/"
+
+component App:
+  derive order = fragment(top(nav)) == "turned" ? ["b", "a"] : ["a", "b"]
+  view:
+    column:
+      for name in order key=name:
+        column:
+          text name
+"#;
+    assert!(!keeps_focus(source, false));
+    let row = "        column:";
+    let target = source.replace(row, "        column tabindex=0:");
+    assert!(keeps_focus(&target, false));
 }

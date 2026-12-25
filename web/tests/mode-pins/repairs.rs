@@ -14,7 +14,7 @@ fn covered_pin_publications() {
 component App
   state on = false
   action flip
-    on = not on
+    on = !on
   action pick(name: string)
     nav = select(nav, name)
   view
@@ -125,7 +125,7 @@ fn fragment_sheet_publications() {
     let app = temp.path().join("guest");
     fixture(
         &app,
-        &format!("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"guest\"\n"),
+        &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"guest\"\n"),
     );
     for dev in [false, true] {
         std::fs::write(app.join("app.forma"), DESIGN).unwrap();
@@ -153,7 +153,7 @@ fn sibling_pin_publications() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("siblings");
     for size in [8, 512] {
-        let mut source = format!("component App\n  state on = false\n  state quiet = false\n  state edited = false\n  action flip\n    on = not on\n  action idle\n    quiet = not quiet\n  action touch\n    edited = not edited\n  view\n    column\n{FLIP}      button \"Quiet\" press=idle testId=\"quiet\"\n      button \"Edit Child\" press=touch testId=\"touch\"\n      column {PIN} opacity=(quiet ? 0.5 : 1) testId=\"outer\"\n");
+        let mut source = format!("component App\n  state on = false\n  state quiet = false\n  state edited = false\n  action flip\n    on = !on\n  action idle\n    quiet = !quiet\n  action touch\n    edited = !edited\n  view\n    column\n{FLIP}      button \"Quiet\" press=idle testId=\"quiet\"\n      button \"Edit Child\" press=touch testId=\"touch\"\n      column {PIN} opacity=(quiet ? 0.5 : 1) testId=\"outer\"\n");
         for id in 0..size {
             let attr = if id == 0 {
                 " opacity=(edited ? 0.5 : 1)"
@@ -204,7 +204,7 @@ fn fragment_token_edit_publications() {
     let app = temp.path().join("guest");
     fixture(
         &app,
-        &format!("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n      column gap=\"spare\" testId=\"spare\"\n"),
+        &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n      column gap=\"spare\" testId=\"spare\"\n"),
     );
     let design = format!("{DESIGN}  spare = 2px\n");
     let path = app.join("app.forma");

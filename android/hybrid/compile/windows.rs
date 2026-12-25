@@ -22,6 +22,7 @@ pub(crate) struct Features {
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
+    image_data: bool,
     paragraphs: bool,
     inline_controls: bool,
     link_role: bool,
@@ -98,6 +99,7 @@ impl Features {
             tap_positions: plan.uses_tap_positions(),
             images,
             image_sizes,
+            image_data: images && contract::uses_image_data(plan),
             tier2,
             gradients: link::plan_uses_gradient(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
@@ -183,6 +185,11 @@ impl Features {
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (self.link_role, "links", "LinkRole"),
+            (self.images, "images", "AppFiles"),
+            (self.images, "images", "AppImages"),
+            (self.images, "images", "ImageDiskCache"),
+            (self.images, "images", "ImageStore"),
+            (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
@@ -207,17 +214,10 @@ impl Features {
             sources.push(font);
         }
         if self.images {
-            sources.retain(|p| {
-                !p.ends_with("ExactSymbolStub.kt") && !p.ends_with("ImageStoreStub.kt")
-            });
+            sources.retain(|p| !p.ends_with("ExactSymbolStub.kt"));
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
-            for name in [
-                "AppFiles.kt",
-                "AppImages.kt",
-                "ImageDiskCache.kt",
-                "ImageStore.kt",
-            ] {
-                sources.push(src.join("images").join(name));
+            if !self.image_data {
+                sources.push(src.join("images/stubs/ImageDataStub.kt"));
             }
             let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
             sources.push(sdk::tool_path(&hybrid.join("compile/ImageResultsStub.kt"))?);

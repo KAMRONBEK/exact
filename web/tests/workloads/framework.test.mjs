@@ -1074,14 +1074,14 @@ test('infinite canvas pans and pinches a 4096-object board and hits the displaye
           return {scans, clones, touched: touched.size};
         };
         const last = tiles.length - 1;
-        return [read(last, true), read(0), read(last), read(last)];
+        return [read(last, true), read(0), read(last - 1), read(last), read(last)];
       })()`);
       const bounded = ({scans, touched}) => scans === 0 && touched <= 2;
       expect(bounded(selection[0])).toBe(false);
       expect(selection[0].clones).toBeGreaterThan(0);
-      expect(selection.slice(1).map(read => read.clones)).toEqual([0, 0, 0]);
+      expect(selection.slice(1).map(read => read.clones)).toEqual([0, 0, 0, 0]);
       expect(selection.slice(1).every(bounded)).toBe(true);
-      expect(selection[3].touched).toBe(0);
+      expect(selection.at(-1).touched).toBe(0);
       return selection.slice(1);
     };
     const large = await measure(4096);

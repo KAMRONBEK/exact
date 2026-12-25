@@ -565,5 +565,8 @@ fn changed_paint(
 }
 
 #[cfg(test)]
+#[path = "../tests/paint_edits.rs"]
+mod edits;
+#[cfg(test)]
 #[path = "../tests/paint_edits/proof_plans.rs"]
 mod tests;

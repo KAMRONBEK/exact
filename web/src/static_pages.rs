@@ -324,3 +324,7 @@ fn matches_declared_redirect(plan: &Plan, canonical_url: &str) -> bool {
 pub(crate) fn refuse_external_pages(pattern: &str, message: &str, fix: &str) -> Box<Diagnostic> {
     unsupported(format!("Route {pattern} {message}"), fix)
 }
+
+#[cfg(test)]
+#[path = "../tests/static_data_pages.rs"]
+mod tests;

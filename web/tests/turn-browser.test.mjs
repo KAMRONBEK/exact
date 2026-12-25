@@ -150,12 +150,11 @@ test('removing the own-history guard restores the repeated native turn',async()=
 },30000);
 
 test('cold adoption refuses a map that discards duplicate server keys',async()=>{
-  const from='const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);';
   for (const source of [html, releaseHTML]) {
     const [row] = source.match(/<div data-k="[^"]+" data-testid="count">0<\/div>/) ?? [];
     expect(row, 'server renders the counter row').toBeDefined();
     const duplicate = once(source, row, row + row);
-    const mutated = once(duplicate, from, 'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));');
+    const mutated = once(duplicate, 'old.get(node.dataset.k)===0', 'old.has(node.dataset.k)');
     expect(await run(0, () => duplicate, {cold:true})).toEqual(['0']);
     expect(await run(0, () => mutated, {cold:true})).toEqual(['0','0']);
   }
@@ -221,6 +220,7 @@ import './control-slice-browser.test.mjs';
 
 import "./covered-members-browser.test.mjs";
 import './keyed-stack-browser.test.mjs';
+import './row-moves-browser.test.mjs';
 
 import "./turn-push-browser.test.mjs";
 import './turn-reply-browser.test.mjs';

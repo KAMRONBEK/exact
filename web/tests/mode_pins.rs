@@ -168,11 +168,11 @@ fn window_modes_publish_engine_readings() {
                     }
                 }
                 if placement == "viewport" {
-                    let root = "component App\n";
+                    let root = "component App:\n";
                     assert_eq!(source.matches(root).count(), 1);
                     source = source.replacen(
                         root,
-                        "type Window = { width: number }\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+                        "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
                         1,
                     );
                     source.push_str("      text `${viewport.width}`\n");
@@ -198,7 +198,7 @@ fn window_modes_publish_engine_readings() {
                 };
                 for index in 0..size - 1 - usize::from(scroll) {
                     let text = if index == 0 {
-                        "for(const node of old.values())node.remove();".into()
+                        "if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();".into()
                     } else {
                         index.to_string()
                     };
@@ -265,14 +265,14 @@ fn changing_mode_count_fixtures_publish() {
                     "component App:\n  state on = false\n  state quiet = false\n  action flip:\n    on = !on\n  action idle:\n    quiet = !quiet\n  view:\n    column\n",
                 );
                 if placement == "nested-wide" {
-                    let view = "  view\n";
+                    let view = "  view:\n";
                     assert_eq!(source.matches(view).count(), 1);
-                    source = source.replacen(view, "  state limit = 1\n  action reject\n    on = not on\n    limit = -1\n  view\n", 1);
+                    source = source.replacen(view, "  state limit = 1\n  action reject:\n    on = !on\n    limit = -1\n  view:\n", 1);
                 }
                 if placement == "leaf" {
                     let unread = "  state quiet = false\n";
                     assert_eq!(source.matches(unread).count(), 1);
-                    let edit = "quiet = not quiet";
+                    let edit = "quiet = !quiet";
                     assert_eq!(source.matches(edit).count(), 1);
                     source = source
                         .replacen(unread, "  state note = \"before\"\n", 1)
@@ -300,14 +300,14 @@ fn changing_mode_count_fixtures_publish() {
                         "routes nav\n  tab home \"/\"\n  tab other \"/other\"\n\n",
                     );
 
-                    let view = "  view\n";
+                    let view = "  view:\n";
                     assert_eq!(source.matches(view).count(), 1);
-                    source = source.replacen(view, "  action home\n    nav = select(nav, \"home\")\n  action other\n    nav = select(nav, \"other\")\n  view\n", 1);
-                    let root = "  view\n    column\n";
+                    source = source.replacen(view, "  action home:\n    nav = select(nav, \"home\")\n  action other:\n    nav = select(nav, \"other\")\n  view:\n", 1);
+                    let root = "  view:\n    column\n";
                     assert_eq!(source.matches(root).count(), 1);
                     source = source.replacen(
                         root,
-                        "  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"back\" color=\"ink\"\n",
+                        "  view:\n    main navigationKey=`${top(nav).id}` navigationBack=\"back\" color=\"ink\"\n",
                         1,
                     );
                     source.push_str("      button \"Home\" press=home testId=\"show-home\"\n      button \"Other\" press=other testId=\"show-other\"\n      for tab in nav.tabs key=tab.name\n        for entry in tab.stack key=entry.id\n          column navigationKey=`${entry.id}`\n            if entry.name == \"home\"\n");
@@ -834,7 +834,7 @@ fn folded_pin_trace_publications() {
     fixture(
         &app,
         &format!(
-            "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column -exact-mode=\"density=roomy\"\n        column gap=\"space\" testId=\"folded\"\n      column gap=\"space\" testId=\"default\"\n      column {PIN} gap=\"space\" testId=\"changing\"\n"
+            "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column -exact-mode=\"density=roomy\"\n        column gap=\"space\" testId=\"folded\"\n      column gap=\"space\" testId=\"default\"\n      column {PIN} gap=\"space\" testId=\"changing\"\n"
         ),
     );
     let expected = readings(&app, &["folded", "default", "changing"]);
@@ -853,7 +853,7 @@ fn changing_pin_token_edit_publications() {
     fixture(
         &app,
         &format!(
-            "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n      column gap=\"spare\" testId=\"spare\"\n"
+            "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n      column gap=\"spare\" testId=\"spare\"\n"
         ),
     );
     let design = format!("{DESIGN}  spare = 2px\n");
@@ -917,7 +917,7 @@ fn two_app_mode_publications() {
     let guest = temp.path().join("guest");
     let source = |id| {
         format!(
-            "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {pin} gap=\"space\" testId=\"{id}\"\n"
+            "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {pin} gap=\"space\" testId=\"{id}\"\n"
         )
     };
     fixture(&host, &source("host"));
@@ -1100,7 +1100,7 @@ fn pinned_ink_publications() {
         } else {
             let on = starting == "on";
             format!(
-                "component App\n  state on = {on}\n  action flip\n    on = not on\n{}{FLIP}",
+                "component App\n  state on = {on}\n  action flip\n    on = !on\n{}{FLIP}",
                 view(PIN, "(on ? \"#123456\" : \"#456789\")")
             )
         };
@@ -1356,7 +1356,7 @@ fn pin_cascade_publications() {
         ("no-boundary", "", "color=\"ink\""),
     ] {
         fixture(&app, &format!(
-            "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      column {pin} gap=\"space\" testId=\"space\"\n      column\n        text \"Label\" {labels} testId=\"label\"\n"
+            "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      column {pin} gap=\"space\" testId=\"space\"\n      column\n        text \"Label\" {labels} testId=\"label\"\n"
         ));
         std::fs::write(app.join("app.forma"), format!("{DESIGN}  ink = #aa5522\n")).unwrap();
         for dev in [false, true] {
@@ -1368,7 +1368,7 @@ fn pin_cascade_publications() {
             r##"component App
   state on = false
   action flip
-    on = not on
+    on = !on
   view
     column color-scheme="light"
       button "Flip" press=flip testId="flip"

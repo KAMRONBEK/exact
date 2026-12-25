@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick, select_template};
+use crate::control_emission::{choose, pick, select_template, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -1173,25 +1173,18 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    let guard = if sheet {
+    if sheet {
         skip_sheet(&mut source)?;
-        "if(n!==modeSheet)"
-    } else {
-        ""
-    };
-    let (open, close) = if scans {
-        ("{$work.domScans++;", "}")
-    } else {
-        ("", "")
-    };
-    let old = format!(
-        "const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}"
-    );
+        source.before(CLAIM, "if(node!==modeSheet)")?;
+    }
+    if scans {
+        source.after(
+            "for(const node of [...parent.children])",
+            "{$work.domScans++;",
+        )?;
+        source.before("let cursor=parent.firstElementChild", "}")?;
+    }
     source.patch_all(&[
-        (
-            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-            old.as_str(),
-        ),
         (
             "function patch(parent,rows){",
             "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;",

@@ -64,7 +64,7 @@ function forbidCoveredPaneRuntime(html) {
 }
 
 const publicationFixtures = ['editor-input', 'editor-select', 'editor-checkbox-input', 'editor-cold-route'];
-const headMarker = 'for(const node of old.values())node.remove();';
+const headMarker = 'if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();';
 const editorSchedules = [
   {id:'editor-change', name:'late activation leaves the pending change available',
     steps:['letter','activate','Tab'],

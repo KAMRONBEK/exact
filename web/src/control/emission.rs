@@ -42,12 +42,42 @@ pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
 }
 
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
+/// Keeps the elements whose key a row has. The others leave before the first row is placed, so
+/// the cursor never stands on one, and the elements after it need no move. A key maps to 0
+/// until an element claims it, so of two elements with one key the second leaves.
+/// `RowHooks::remove` completes the statement.
+pub(crate) const CLAIM_ROWS: &str = "const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else ";
+/// The test in `CLAIM_ROWS`, for a condition that leaves an element alone.
+pub(crate) const CLAIM: &str = "if(old.get(node.dataset.k)===0)";
+/// Gives a patcher another way to claim its old elements. The new one gets the statement that
+/// removes an element.
+pub(crate) fn replace_claim(
+    source: &mut String,
+    claim: impl FnOnce(&str) -> String,
+) -> Result<(), String> {
+    let old = crate::events::unique_hook(source, CLAIM_ROWS)?;
+    let length = source[old.end..]
+        .find("let cursor=")
+        .ok_or("patch cursor")?;
+    let end = old.end + length;
+    let claim = claim(&source[old.end..end]);
+    source.replace_range(old.start..end, &claim);
+    Ok(())
+}
+
+pub(crate) fn walk_end(source: &str, placement: &str, after_patch: &str) -> Result<usize, String> {
+    let place = source.rfind(placement).ok_or("patch placement")?;
+    let end = source[place..].find(&format!("}}{after_patch}}}"));
+    Ok(place + end.ok_or("patch end")? + 1)
+}
+
+/// If the element after the cursor is next, the one at the cursor is the one that moves.
 pub(crate) const ROW_PLACEMENT: &str =
-    "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;";
+    "if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
 /// A browser drops focus from a node that is moved. Leave the row that holds focus in
 /// place and move the others around it.
 pub(crate) const FOCUSED_PLACEMENT: &str =
-    "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+    "if(node===cursor||!fresh&&node.contains(focus??=document.activeElement)||node===cursor?.nextElementSibling&&!cursor.contains(focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
 pub(crate) const FOCUSED_CURSOR: &str = "let cursor=parent.firstElementChild,focus;";
 pub(crate) const PAYLOAD: &str = if AUDIT {
     "e.target./*control*/value"
@@ -173,13 +203,15 @@ impl RowHooks {
 
     pub(crate) fn remove(&self) -> String {
         if self.retire.is_empty() {
-            "for(const node of old.values())node.remove();".into()
+            "node.remove();".into()
         } else {
-            format!(
-                "for(const node of old.values()){{{}node.remove();}}",
-                self.retire
-            )
+            format!("{{{}node.remove();}}", self.retire)
         }
+    }
+
+    /// Where the patcher's walk over its rows ends.
+    pub(crate) fn walk_end(&self, source: &str) -> Result<usize, String> {
+        walk_end(source, self.placement(), self.after_patch)
     }
 
     pub(crate) fn runtime(&self, input: &str, click: &str, inert: &str) -> Result<String, String> {

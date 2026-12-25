@@ -283,7 +283,6 @@ pub(crate) fn region(
 // A full patch installs the new slot map before removing anything
 // from the old one. The ordered path keeps its map and skips removal.
 const DOM_HOOKS:&[(&str,&str)]=&[
-        ("const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);", "const old=viewportOld(parent),next=new Map();parent._slots=next;"),
         ("let cursor=parent.firstElementChild", "let cursor=viewportCursor(parent,parent.firstChild)"),
         ("for(const row of rows){", "for(const row of rows){if(row.group){let unit=old.get(row.key);const fresh=!unit;old.delete(row.key);if(!unit)unit=viewportRange(parent,row,old,cursor);next.set(row.key,unit);patch(unit,row.children);if(!fresh&&unit.start!==cursor)viewportMove(parent,unit,cursor);cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"),
         ("let node=old.get(row.key);", "let node=old.get(row.key);if(node)next.set(row.key,node);"),
@@ -294,17 +293,16 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         return Ok(source);
     }
     let hook = crate::active::events::replace_once;
+    crate::control_emission::replace_claim(&mut source, |_| {
+        "const old=viewportOld(parent),next=new Map();parent._slots=next;".into()
+    })?;
     source.patch_all(DOM_HOOKS)?;
     let focused = source.contains("parent.firstChild),focus;");
-    let placed = choose(focused, "node", "cursor");
-    let anchor = format!("cursor={placed}.nextElementSibling");
-    if source.matches(&anchor).count() != 2 {
+    let anchor = "cursor=node.nextElementSibling";
+    if source.matches(anchor).count() != 2 {
         return Err("viewport list needs both DOM cursor advances".into());
     }
-    source = source.replace(
-        &anchor,
-        &format!("cursor=viewportCursor(parent,{placed}.nextSibling)"),
-    );
+    source = source.replace(anchor, "cursor=viewportCursor(parent,node.nextSibling)");
     // Only a range directly inside a repeated row can change places with another.
     let nested =
         (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
@@ -312,7 +310,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     if moved {
         source.patch(
             "unit.start!==cursor)",
-            "unit.start!==cursor&&!viewportHolds(unit,focus===undefined?focus=document.activeElement:focus))",
+            "unit.start!==cursor&&!viewportHolds(unit,focus??=document.activeElement))",
         )?;
     }
     let mut runtime = if plan.facts.flat_view.get() {
@@ -436,52 +434,32 @@ pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
     Ok(())
 }
 
-pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
-    let platforms = crate::resource::sources::platforms(plan);
-    // Retire the old branch before placing its siblings. Otherwise the cursor
-    // still points at it and every editor before the focused one moves.
-    let reuse = !plan.facts.compared_rows.borrow().is_empty();
-    let prune = platforms
-        || reuse
-        || plan.facts.adoption.get().is_some_and(|a| a.structural)
-            && source.contains(crate::control_emission::FOCUSED_CURSOR);
-    if !prune && !window {
+pub(crate) fn preserve(plan: &Plan, source: String, retire: &str) -> Checked<String> {
+    if !enabled(plan) {
         return Ok(source);
     }
-    // A patcher that leaves a focused row in place declares its focus after this.
-    let anchor = if enabled(plan) {
-        "let cursor=viewportCursor(parent,parent.firstChild)"
-    } else {
-        "let cursor=parent.firstElementChild"
-    };
-    let wanted = if enabled(plan) {
-        concat!(
-            "const wanted=new Set();",
-            "for(const item of rows){",
-            "wanted.add(item.key);",
-            "if(item.group&&!old.has(item.key))",
-            "for(const child of viewportFlatten(item.children))wanted.add(child.key);",
-            "}"
-        )
-    } else {
-        "const wanted=new Set(rows.map(row=>row.key));"
-    };
+    let platforms = crate::resource::sources::platforms(plan);
+    // As in `CLAIM_ROWS`, elements without a row leave before the first row is placed.
+    let anchor = "let cursor=viewportCursor(parent,parent.firstChild)";
+    let wanted = concat!(
+        "const wanted=new Set();",
+        "for(const item of rows){",
+        "wanted.add(item.key);",
+        "if(item.group&&!old.has(item.key))",
+        "for(const child of viewportFlatten(item.children))wanted.add(child.key);",
+        "}"
+    );
     let count = pick(
         plan.facts.development && platforms,
         "$work.patchRows+=rows.length;$work.domScans+=old.size;",
     );
-    let (open, close) = if reuse {
-        ("if(!ordered&&old.size){", "}")
-    } else if prune {
-        ("", "")
-    } else {
-        ("if(parent._windowRail){", "}")
-    };
+    let reuse = !plan.facts.compared_rows.borrow().is_empty();
+    let open = choose(reuse, "if(!ordered&&old.size){", "if(old.size){");
     let source = crate::active::events::replace_once(
         &source,
         anchor,
         &format!(
-            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}{close}{anchor}"
+            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}}}{anchor}"
         ),
     )?;
     if reuse {
@@ -524,17 +502,10 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
         "const fresh=!node;if(!ordered&&node){old.delete(row.key);next.set(row.key,node);}",
     ),
     ("}next.set(row.key,node);", "next.set(row.key,node);}"),
-    (
-        "for(const node of old.values())",
-        "if(!ordered)for(const node of old.values())",
-    ),
 ];
 fn ordered(mut source: String) -> Checked<String> {
     source.patch_all(ORDERED_HOOKS)?;
-    let place = ["if(node!==cursor)", "if(node===cursor||"]
-        .into_iter()
-        .find(|place| source.contains(place))
-        .unwrap_or_default();
+    let place = "if(node===cursor||";
     if source.matches(place).count() != 2 {
         return Err("ordered viewport rows need both placement hooks".into());
     }
@@ -854,16 +825,15 @@ component App:
             for &(anchor, _) in DOM_HOOKS {
                 check_anchor(&source, anchor, render);
             }
-            let place = if stable_focus {
-                "if(node===cursor||"
-            } else {
-                "if(node!==cursor)"
-            };
-            for anchor in ORDERED_HOOKS.iter().map(|h| h.0).chain([place]) {
+            for anchor in ORDERED_HOOKS
+                .iter()
+                .map(|h| h.0)
+                .chain(["if(node===cursor||"])
+            {
                 check_anchor(&generated, anchor, ordered);
             }
             let cursor = "let cursor=viewportCursor(parent,parent.firstChild)";
-            check_anchor(&generated, cursor, |s| preserve(&plan, s, "", false));
+            check_anchor(&generated, cursor, |s| preserve(&plan, s, ""));
         }
         for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
             check_anchor(source, "/*control.adoption*/", |s| {
@@ -931,7 +901,7 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     fn viewport_retains_keys_without_staging_row_arrays() {
         let compiled = contained_plan();
         let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
-        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "", false).unwrap();
+        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "").unwrap();
         let fixture = r#"
 const parent={firstChild:null},removed=[];
 const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));

@@ -16,6 +16,7 @@ paths = [
     "apps/shop",
     "scene/tables/scene.json",
     "contract/reference/docs/recipes/long-lists.md",
+    "contract/types/src/url.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
 ]
 

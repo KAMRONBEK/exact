@@ -538,6 +538,7 @@ grow = [
   [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
   [55, "Move blocks out of six web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [8, "Run three web suites in the library's test program. The gate linked four test programs of the web publisher for most changes: the library's own and one each for the data pages, the paint edits and the request states."],
 ]
 
 [[piece]]
@@ -2793,6 +2794,7 @@ grow = [
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
   [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [13, "Move blocks out of three more engine files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]

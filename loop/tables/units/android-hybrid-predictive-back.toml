@@ -29,6 +29,7 @@ paths = [
     "engine/core-engine/src/lib.rs",
     "engine/core-engine/src/origin_hooks.rs",
     "engine/core-engine/src/routing.rs",
+    "engine/core-engine/src/taken.rs",
     "engine/core-link/src/bin/exact-core-link.rs",
     "engine/core-plan/src/queries.rs",
     "engine/core-route/src/lib.rs",

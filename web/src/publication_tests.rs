@@ -1062,7 +1062,7 @@ fn only_a_design_with_an_accent_writes_one() {
     for part in [
         "<style data-exact-mode-sheet>",
         ":scope{accent-color:var(--exact-accent)}",
-        "if(n!==modeSheet)",
+        "if(node!==modeSheet)",
     ] {
         assert!(html.contains(part), "{part}\n{html}");
     }

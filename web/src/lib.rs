@@ -1,6 +1,10 @@
 //! The static web tier: settled Contract trees become documents (LLP 1172.011 E1, E14).
 #![forbid(unsafe_code)]
 
+// Suites of `tests/` that are also modules here name the crate as they do outside.
+#[cfg(test)]
+extern crate self as exact_static_web;
+
 mod activation_cache;
 pub(crate) mod active;
 pub(crate) use active::events;

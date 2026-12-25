@@ -7,11 +7,15 @@ import exact.android.images.ImageCacheKey
 import exact.android.images.ImageRequest
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
+import exact.android.images.imageDataBytes
+import exact.android.images.imageDataHeader
 import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
@@ -37,6 +41,12 @@ internal object ImageEventsTest {
         failures.transport(small.url, 422, 25002)
         check(!failures.suppressed(large, 30002)) { "A successful fetch resets transport backoff" }
         failures.transport(small.url, 404, 30002)
+        val inline = small.copy(url = "data:image/png;base64,%%%%")
+        failures.decoded(inline, loaded = false, asset = true, now = 0)
+        failures.pruneInline(setOf(inline.url))
+        check(failures.suppressed(inline, 1_000_000))
+        failures.pruneInline(emptySet())
+        check(!failures.suppressed(inline, 1_000_000))
         check(failures.suppressed(large, 1_000_000))
     }
 
@@ -72,7 +82,10 @@ internal object ImageEventsTest {
         }
         val assets = File(root, "app_assets").apply { mkdir() }
         File(assets, "broken.png").writeText("broken")
-        ImageIO.write(BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), "png", File(assets, "good.png"))
+        val color = 0xff25834c.toInt()
+        val image = BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB)
+        image.setRGB(0, 0, color)
+        ImageIO.write(image, "png", File(assets, "good.png"))
         val replies = LinkedBlockingQueue<(HttpReply) -> Unit>()
         val transport = HttpTransport(object : HttpBackend {
             override fun execute(
@@ -115,7 +128,7 @@ internal object ImageEventsTest {
                 width: Float = 32f,
                 fit: Int = FIT_FILL,
             ) {
-                val buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+                val buf = ByteBuffer.allocate(512 + nodes.sumOf { it.second.length }).order(ByteOrder.LITTLE_ENDIAN)
                 buf.putLong(scene.revision + 1).putInt(1).put(1)
                 buf.putInt(nodes.size)
                 for ((id, _) in nodes) buf.putInt(id)
@@ -138,9 +151,9 @@ internal object ImageEventsTest {
                 }
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
             }
-            fun drain() {
+            fun drain(): List<String> {
                 check(ready.poll(5, TimeUnit.SECONDS) != null) { "no terminal image result at revision ${scene.revision}" }
-                store.drainReadyUrls(ArrayList())
+                return ArrayList<String>().also(store::drainReadyUrls)
             }
             fun expect(expected: String, retry: Boolean = false) {
                 check(delivered.singleOrNull() == expected) { "expected $expected, got $delivered" }
@@ -338,6 +351,83 @@ internal object ImageEventsTest {
             show(1 to ":exact-vec:missing")
             drain()
             expect("47/1/1/$IMAGE_ERROR")
+
+            val bytes = png.readBytes()
+            val body = Base64.getEncoder().encodeToString(bytes)
+            val inline = "data:image/png;base64,$body"
+            check(imageDataBytes(inline, bytes.size).contentEquals(bytes))
+            check(imageDataBytes(inline, 1) == null)
+            check(imageDataBytes("data:image/png;base64,AAAB", 1) == null)
+            // ImageIO has no WebP reader. Check the lossless bytes passed to Android.
+            val webp = "data:image/webp;base64,"
+            val lossless = Base64.getDecoder().decode(
+                "UklGRjoAAABXRUJQVlA4TC0AAAAvJ8AEABcgEEjaH3qN+RcQFPk/2vwHXwrUtG0ElWR7D7qbA/bmiP6HdABrfw8A",
+            )
+            val webpUrl = webp + Base64.getEncoder().encodeToString(lossless)
+            check(imageDataHeader(webpUrl) == webp)
+            check(imageDataBytes(webpUrl, IMAGE_BODY_CEILING_BYTES).contentEquals(lossless))
+
+            val cache = ImageStore::class.java.getDeclaredField("cache").apply { isAccessible = true }
+                .get(store) as android.util.LruCache<*, *>
+            cache.evictAll()
+            val maxSize = cache.maxSize()
+            cache.resize(inline.length + 8)
+            show(1 to inline)
+            check(drain().single() == inline)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val bitmap = checkNotNull(store.getOrFetch(inline, 32, 32, FIT_FILL))
+            check(bitmap.width == 2 && bitmap.height == 1 && bitmap.getPixel(0, 0) == color)
+            check(store.getOrFetch(inline, 32, 32, FIT_FILL) === bitmap)
+            check(cache.size() == inline.length + bitmap.allocationByteCount) { "inline charge ${cache.size()}" }
+
+            // A larger key is held only while the scene already owns the source.
+            val larger = " DATA:IMAGE/PNG;BASE64,$body "
+            cache.evictAll()
+            show(good)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val neighbor = checkNotNull(store.getOrFetch(good.second, 32, 32, FIT_FILL))
+            show(1 to larger)
+            check(drain().single() == larger)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            check(store.getOrFetch(larger, 32, 32, FIT_FILL)?.getPixel(0, 0) == color)
+            check(store.getOrFetch(good.second, 32, 32, FIT_FILL) === neighbor) { "inline key evicted its neighbor" }
+            check(cache.size() == bitmap.allocationByteCount + neighbor.allocationByteCount)
+            show()
+            check(cache.size() == neighbor.allocationByteCount) { "oversized key outlived its view" }
+            show(1 to larger)
+            check(drain().single() == larger)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            cache.evictAll()
+            check(cache.size() == 0)
+            cache.resize(maxSize)
+
+            for (format in listOf("jpeg", "gif")) {
+                val encoded = ByteArrayOutputStream()
+                check(ImageIO.write(BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB), format, encoded))
+                val url = "data:image/$format;base64," + Base64.getEncoder().encodeToString(encoded.toByteArray())
+                show(1 to url)
+                check(drain().single() == url)
+                expect("${scene.revision}/1/1/$IMAGE_LOAD")
+                check(store.getOrFetch(url, 32, 32, FIT_FILL)?.width == 2)
+            }
+            for (source in listOf(
+                "data:image/png;base64,",
+                "data:image/png;base64,%%%%",
+                "data:İmage/png;base64,$body",
+                "data:image/jpeg;base64,$body",
+                "data:image/svg+xml;base64,$body",
+            )) {
+                show(1 to source)
+                check(drain().isEmpty())
+                expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            }
+            // The PNG reader accepts trailing bytes. Only the store's body limit rejects this image.
+            val oversized = bytes.copyOf(16 * 1024 * 1024 + 1)
+            show(1 to "data:image/png;base64," + Base64.getEncoder().encodeToString(oversized))
+            check(drain().isEmpty()) { "decoded more than 16 MiB" }
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            check(replies.isEmpty()) { "data URL reached HTTP" }
 
             val blue = 0xff0078e6.toInt()
             val orange = 0xffee700f.toInt()

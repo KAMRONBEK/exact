@@ -67,7 +67,7 @@ export function contract(f, state = {}) {
     : kind === 'range' ? `type="range" min="${edge[1]}" max="${edge[2]}" step="${edge[3]}"` : '';
   const start = kind === 'range' ? edge[4] : initial[kind];
   const write = kind === 'range' ? edge[5] : written[kind];
-  const headMarker = 'for(const node of old.values())node.remove();';
+  const headMarker = 'if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();';
   const type = mark ? 'bool' : kind === 'range' ? 'number' : 'string';
   const input = reader === 'both' || reader === 'input';
   const change = reader === 'both' || reader === 'change';

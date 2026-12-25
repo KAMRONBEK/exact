@@ -768,16 +768,18 @@ component App
 
     #[test]
     fn seeded_tx_wire_cold_patch_removes_doomed_before_place_and_aligns_heads() {
-        let dom = "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);const fresh=!node;old.delete(row.key);if(node&&node._row===row){if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;continue;}if(!node){node=document.createElement(row.tag);node.dataset.k=row.key;}if(!node._door){node._door=e=>e;}for(const [name,value]of Object.entries(row.attrs)){if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}if(row.text!==undefined){node.textContent=row.text;}else patch(node,row.children);node._row=row;node._press=row.press;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;}for(const node of old.values()){controlDrop(node);node.remove();}if(parent===r)documentHead();}";
+        use crate::control_emission::{CLAIM_ROWS, ROW_PLACEMENT};
+        let remove = "{controlDrop(node);node.remove();}";
+        let dom = format!("function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;{CLAIM_ROWS}{remove}let cursor=parent.firstElementChild;for(const row of rows){{let node=old.get(row.key);const fresh=!node;old.delete(row.key);if(node&&node._row===row){{{ROW_PLACEMENT}continue;}}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{node._door=e=>e;}}for(const [name,value]of Object.entries(row.attrs)){{if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}if(row.text!==undefined){{node.textContent=row.text;}}else patch(node,row.children);node._row=row;node._press=row.press;{ROW_PLACEMENT}}}if(parent===r)documentHead();}}");
         let wired = crate::tx_patch::wire_cold_patch(
-            dom.to_owned(),
+            dom,
             true,
             None,
             false,
             None,
             "",
-            "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;",
-            "for(const node of old.values()){controlDrop(node);node.remove();}",
+            ROW_PLACEMENT,
+            remove,
             "if(parent===r)documentHead();",
         )
         .unwrap();

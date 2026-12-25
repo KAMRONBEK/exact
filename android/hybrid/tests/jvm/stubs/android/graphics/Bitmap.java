@@ -21,6 +21,10 @@ public class Bitmap {
 
     public void prepareToDraw() {}
 
+    public int getAllocationByteCount() {
+        return pixels.length * Integer.BYTES;
+    }
+
     public int getWidth() {
         return width;
     }

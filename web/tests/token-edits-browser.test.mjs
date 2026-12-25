@@ -1253,8 +1253,8 @@ test('hiding a subtree does not visit its style readers', async () => {
       },cold);
     }
   }
-  await expect(hideSubtree(64, html=>once(html,'for(const node of old.values())node.remove();',
-    'for(const node of old.values()){node.querySelectorAll("[data-site]");node.remove();}')))
+  await expect(hideSubtree(64, html=>once(html,'old.set(node.dataset.k,node);else node.remove();',
+    'old.set(node.dataset.k,node);else{node.querySelectorAll("[data-site]");node.remove();}')))
     .rejects.toThrow('hiding visits no removed style descendants');
 }, 30000);
 

@@ -146,12 +146,12 @@ fn window_lifecycle_publications() {
     let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
-    let view = "  view\n    column gap=\"space\" testId=\"reader\"\n";
+    let view = "  view:\n    column gap=\"space\" testId=\"reader\":\n";
     assert_eq!(WINDOW_LIFECYCLE.matches(view).count(), 1);
-    let routed = r#"  action next
+    let routed = r#"  action next:
     nav = push(nav, "/detail")
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back" gap="space" testId="reader"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" gap="space" testId="reader":
       button "Next" press=next testId="next"
       for tab in nav.tabs key=tab.name
         for entry in tab.stack key=entry.id

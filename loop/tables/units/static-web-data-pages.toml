@@ -1,7 +1,7 @@
-check = "cargo test --locked -p exact-static-web --test static_data_pages"
-measured_ms = 1152
-budget_ms = 2400
-readings_ms = [1152, 1051, 978, 1012, 1094]
+check = "cargo test --locked -p exact-static-web --lib -- static_pages::tests::"
+measured_ms = 716
+budget_ms = 1500
+readings_ms = [663, 716, 660, 696, 688]
 
 gate = true
 

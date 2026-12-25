@@ -240,6 +240,15 @@ The listener comparison measures both complete scripts, including the
 selection display, and retains per-row listeners when they cost fewer bytes.
 The repeated-handler path keeps its existing emitted bytes.
 
+The patcher removes the elements without a row before it places a row, so a
+removal moves no other element. If one element changes places, only that one
+moves, unless it holds the focus. A range in a viewport list moves with all its
+elements. A moved element loses state that no row describes: an open popover, a
+scroll position, a loaded frame. `CLAIM_ROWS` and the placements in
+`control/emission.rs` hold the rule; a form with its own claim (viewport lists,
+ordered ranges, large pages, pages with one request) must keep it.
+`web/tests/row-moves-browser.test.mjs` counts the moves in each.
+
 ## Generated resource cases
 
 The widened resource product crosses four key patterns (distinct, adjacent

@@ -349,9 +349,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             let mut sub = Vec::new();
             collect_files(&p, "kt", None, &mut sub);
             stub_kt.extend(sub.into_iter().filter(|f| {
-                f.file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.ends_with("Stub.kt") && n != "ExactVideoControlsStub.kt")
+                f.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
+                    n.ends_with("Stub.kt")
+                        && !matches!(n, "ExactVideoControlsStub.kt" | "ImageDataStub.kt")
+                })
             }));
         }
     }
@@ -802,6 +803,7 @@ object PlainStubParityTest {
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
     image_kt.push(java.join("images/ImageStore.kt"));
+    image_kt.push(java.join("images/stubs/ImageDataStub.kt"));
     image_kt.push(java.join("images/ImageDiskCache.kt"));
     image_kt.push(root.join("android/hybrid/compile/ImageResultsStub.kt"));
     image_kt.push(root.join("android/hybrid/tests/jvm/ImageSizesTest.kt"));
@@ -814,7 +816,9 @@ object PlainStubParityTest {
             .arg(&image_classes),
         "kotlinc images without handlers",
     );
-    fs::remove_file(image_classes.join("exact/android/images/ImageResultsStubKt.class")).unwrap();
+    for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
+        fs::remove_file(image_classes.join(format!("exact/android/images/{stub}.class"))).unwrap();
+    }
     let clock = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
@@ -884,6 +888,9 @@ object PlainStubParityTest {
             for absent in [
                 "ImageEventsStubKt",
                 "ImageResultsStubKt",
+                "ImageDataStubKt",
+                "ImageDataKt",
+                "data:image/png;base64,",
                 "ImageResults",
                 "ImageRequest",
                 "bindImageEvents",

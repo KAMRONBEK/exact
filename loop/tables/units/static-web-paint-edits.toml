@@ -1,7 +1,7 @@
-check = "cargo test -p exact-static-web --test paint_edits"
-measured_ms = 1654
-budget_ms = 3400
-readings_ms = [1302, 1449, 1627, 1654, 1438]
+check = "cargo test -p exact-static-web --lib -- paint_edit::edits::"
+measured_ms = 1715
+budget_ms = 3500
+readings_ms = [1715, 1537, 1558, 1554, 1534]
 
 gate = true
 
