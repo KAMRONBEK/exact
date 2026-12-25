@@ -578,6 +578,7 @@ grow = [
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
   [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
   [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
+  [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
 ]
 
 [[piece]]
@@ -2916,6 +2917,7 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
 ]
 
 [[piece]]

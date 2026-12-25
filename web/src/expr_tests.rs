@@ -54,7 +54,7 @@ fn lexical_concat_checks_at_most_one_pass_over_the_operands() {
     use super::expr::{Helper, Helpers};
     let helper = Helpers::default()
         .with(Helper::CheckedConcat)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     let script = r#"
 const check = (validate, size) => {
@@ -1441,7 +1441,9 @@ if (check((n, f) => [f(0, 0)])) throw Error('accepted a skipped check');
 if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
 "#;
     for helpers in [limited.union(mapped), mapped.union(limited)] {
-        let source = helpers.definitions(false, false).unwrap();
+        let source = helpers
+            .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
+            .unwrap();
         assert!(std::process::Command::new("bun")
             .args(["-e", &format!("{source}{probe}")])
             .status()

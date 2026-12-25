@@ -254,11 +254,15 @@ than the beta still needs that reason answered.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
+- **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
+  2026-12-23 covers month and weekday names in the selected format locale
+  for calendar menus and column headings.
+
 - **Live number styles on the web** (LLP 1172.011 E1 and E10). The owner
   waiver of 2026-12-23 covers live `formatNumber` calls in the default
   `en-US` locale with currency, compact, decimal and percent styles.
   Decimal and percent accept a literal fraction digit count.
-  Other format locales remain deferred. The contributor reports a shipping
+  Other number format locales remain deferred. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)

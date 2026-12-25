@@ -19,6 +19,8 @@ pub(crate) enum Site {
     Passed(u32, usize),
     /// A store, by its action's body and position.
     Store(Code, usize),
+    /// The record, list or option of a derive.
+    Derive(u32),
 }
 
 #[derive(Default)]
@@ -86,8 +88,7 @@ impl Graph {
         }
         let value = self.value(sources(op, args).iter().copied());
         let right = right.filter(|_| args.last() == Some(&self.clean));
-        let sum = op.op == Opcode::Call && op.args[0] == Stdlib::Sum as u64;
-        let origin = sum || crate::derive::arithmetic(op) && !stays_finite(op.op, right);
+        let origin = crate::derive::arithmetic(op) && !stays_finite(op.op, right);
         if let Some(numbers) = self.numbers.as_mut().filter(|_| origin) {
             numbers.results.push(value);
         }
@@ -166,7 +167,7 @@ fn holds_number(plan: &Plan, ty: TypesId) -> bool {
 fn known(plan: &Plan, ty: TypesId, site: Site) -> bool {
     let code = match site {
         Site::Argument(code) => Some(code),
-        Site::Store(..) => None,
+        Site::Store(..) | Site::Derive(_) => None,
         Site::Passed(..) => return false,
     };
     crate::active::numeric(plan, ty) && crate::resource::guarded(plan, code)
@@ -210,6 +211,32 @@ pub(crate) fn store_checked(plan: &Plan, ty: TypesId, site: Site) -> bool {
 /// The function that checks a value before its action stores it.
 pub(crate) fn store_check(plan: &Plan, ty: TypesId, site: Site) -> Option<&'static str> {
     store_checked(plan, ty, site).then(|| function(plan, ty))
+}
+
+/// Check the result and count the evaluation whether the derive is inlined or cached.
+pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: bool) -> bool {
+    let row = &plan.derives[id as usize];
+    let name = plan.str(row.name);
+    let guarded = !crate::expr::capture_thunk(plan, row) && crate::resource::guarded(plan, None);
+    // The runner checks a component value read on demand when an action receives or stores it.
+    let parts = guarded
+        && !row.unsettled
+        && !name.starts_with('@')
+        && arrives(plan, row.ty, Site::Derive(id));
+    let checked = guarded && (cached || crate::active::numeric(plan, row.ty) || parts);
+    if checked {
+        let check = if parts {
+            function(plan, row.ty)
+        } else {
+            plan.facts.expr_finite.set(true);
+            "finite"
+        };
+        *body = format!("{check}({body},{})", crate::resource::quote(name));
+    }
+    if plan.facts.development {
+        *body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
+    }
+    checked
 }
 
 #[cfg(test)]

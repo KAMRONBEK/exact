@@ -403,6 +403,19 @@ component App:
     assert!(validates(&plan, 3));
     assert!(validates(&plan, 4));
     assert!(!validates(&plan, 5));
+
+    // Without a cache, the field and length reads inline the record and list.
+    for (reader, name) in [(1, "quote"), (5, "prices")] {
+        let body = crate::expr::expr(&plan, plan.derives[reader].body).unwrap();
+        assert!(execute(&format!(
+            r#"{}{}
+let s0=0;
+try {{ {body}; throw Error("accepted"); }}
+catch(error) {{ if(!error.message.includes('NonFiniteValue') || !error.message.includes('{name}')) throw error; }}"#,
+            prelude(&plan),
+            crate::expr::Helper::FiniteParts.source(),
+        )));
+    }
 }
 
 #[test]

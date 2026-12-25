@@ -18,7 +18,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `exp(x)` · `log(x)` · `pow(x, y)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal"|"percent", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
-  `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow")` ·
+  `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short")` ·
   `formatTime(ms, offset, "short"|"2-digit")` ·
   `formatDay(then, now, offset, "day"|"list"|…)` ·
   `calendarAdd(day, n, "days"|"months"|"years") -> string?` ·

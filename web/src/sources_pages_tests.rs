@@ -681,6 +681,11 @@ refuseAgain=rejectRecovery;
 log.length=0;
 settle();
 if(log.includes('commit')===rejectRecovery)throw Error('recovery commit');
+refuseAgain=false;
+if(rejectRecovery){
+  if(wakeQueue)throw Error('a refused recovery sent the next write');
+  turn(()=>{});
+}
 if(!wakeQueue||!Number.isFinite(mutations[0].next))throw Error('stranded write, refused='+rejectRecovery);
 "#;
         let cases = format!(

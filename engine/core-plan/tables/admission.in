@@ -73,6 +73,7 @@ admission! {
         // What `t` reads: the resolved locale the launch place writes, and the tables.
         ("header.locale", Metadata),
         ("table.locales", Metadata),
+        ("table.date_styles", Metadata),
         ("table.texts", Metadata),
         ("table.routes", Metadata),
         ("table.query_params", Metadata),

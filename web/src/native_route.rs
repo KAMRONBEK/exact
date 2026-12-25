@@ -324,9 +324,7 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
         let persisted = persist_tainted_slots(plan);
         let boot_actions = plan.external_actions().map(|a| a.0);
         let mut written = Written::default();
-        if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
-            written.slots.insert(locale.0);
-        }
+        written.slots.extend(crate::texts::writes(plan));
         let boot = extend_written(plan, &persisted, written, boot_actions);
         let resources = plan.all_resource_inputs();
         let timers = plan.timers.indices().flat_map(|i| plan.timer_inputs(i));

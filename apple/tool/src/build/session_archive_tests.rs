@@ -39,6 +39,20 @@ fn only_a_press_with_an_event_selects_the_click_count_reader() {
 }
 
 #[test]
+fn a_calendar_selects_its_session_reader() {
+    for (style, selected) in [("medium", false), ("month", true)] {
+        let dates = contract::compile(&format!(
+            "component App:\n  view:\n    text formatDate(0, 0, \"{style}\")\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            SessionArchive::for_plan(&dates, false, None).is_some(),
+            selected
+        );
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -100,7 +114,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..131072 {
+    for mask in 1..262144 {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -109,6 +123,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             system_spacing: mask & 128 != 0,
             rereads: mask & 32768 != 0,
             timeouts: mask & 16384 != 0,
+            date_styles: mask & 131072 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -166,6 +181,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);
         assert_eq!(flags.contains("exact_no_timeouts"), !selected.timeouts);
+        assert_eq!(
+            flags.contains("exact_no_date_styles"),
+            !selected.date_styles
+        );
         for flag in [
             "exact_vectors",
             "exact_typography",

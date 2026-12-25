@@ -598,6 +598,10 @@ fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Res
             "flat+scalars",
         ),
         (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
+        (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
         ),

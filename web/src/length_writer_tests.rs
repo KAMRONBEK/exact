@@ -29,9 +29,10 @@ fn asynchronous_writers_keep_length_choices_live() {
             );
 
             let plan = Plan::new(runner.plan());
+            let handlers = active::handler_roots(&plan, |_| true);
             plan.facts
                 .changing_slots
-                .set(active::writable(&plan).clone())
+                .set(active::stores(&plan, handlers, false))
                 .expect("seed the handler-only writer inventory");
             let mut census = Census::default();
             census.development = development;
