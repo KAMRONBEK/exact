@@ -249,13 +249,36 @@ pub struct Outline {
 
 pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
 
+/// A gradient that replaces the one paint of its shape node.
+///
+/// Colours are interpolated in sRGB without premultiplying them by alpha, SVG 2
+/// §14.2's default. The end colours fill the rest of the outline.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gradient {
+    pub node: u16,
+    /// From the centre of the unit circle to its edge; otherwise from (0, 0) to (1, 0).
+    pub radial: bool,
+    /// The map from that circle or line to the shape's user space.
+    pub matrix: [f32; 6],
+    /// At least two, their offsets never decreasing.
+    pub stops: Vec<Stop>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Stop {
+    pub offset: f32,
+    pub opacity: f32,
+    pub paint: Paint,
+}
+
 /// The binary form a host reads: little-endian, no padding.
 ///
 /// ```text
 /// record  := flags:u8 align:u8 nodes:u16 rows:u16 [viewBox:4f32] [label:u16 len, utf8]
-///            node* row* [clipCount:u16 clip*]
+///            node* row* [clipCount:u16 clip*] [gradientCount:u16 gradient*]
 /// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
-/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips (UIKit catalogue only)
+/// gradient := target:u16 radial:u8 stops:u16 matrix:6f32 (offset:f32 opacity:f32 paint)*
+/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients (8 and 16 UIKit catalogue only)
 /// align   := 0 none | 1 + x + 3y (x, y in 0..3)
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
@@ -458,6 +481,24 @@ pub(crate) fn append_clips(o: &mut Vec<u8>, clips: &Clips) -> Result<(), String>
                 o.push(shape.even_odd as u8);
                 push_f32s(o, &shape.transform);
                 shape.geometry.write(o);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn append_gradients(o: &mut Vec<u8>, gradients: &[Gradient]) -> Result<(), String> {
+    if !gradients.is_empty() {
+        o[0] |= 16;
+        o.extend(u16::try_from(gradients.len()).map_err(|_| "too many gradients")?.to_le_bytes());
+        for g in gradients {
+            o.extend(g.node.to_le_bytes());
+            o.push(g.radial as u8);
+            o.extend(u16::try_from(g.stops.len()).map_err(|_| "too many gradient stops")?.to_le_bytes());
+            push_f32s(o, &g.matrix);
+            for stop in &g.stops {
+                push_f32s(o, &[stop.offset, stop.opacity]);
+                paint(o, stop.paint);
             }
         }
     }

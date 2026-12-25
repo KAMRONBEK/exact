@@ -21,11 +21,11 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await page.waitForURL('**/docs/agents');
     expect(await page.getByTestId('toc').isVisible()).toBe(true);
     await page.getByTestId('page-previous').click();
-    await page.waitForURL('**/docs/learn/porting-from-mobile');
+    await page.waitForURL('**/docs/examples/caltrain');
     await page.getByTestId('page-previous').click();
-    await page.waitForURL('**/docs/migrate');
+    await page.waitForURL('**/docs/examples/badge');
     await page.getByTestId('page-next').click();
-    await page.waitForURL('**/docs/learn/porting-from-mobile');
+    await page.waitForURL('**/docs/examples/caltrain');
     await page.getByTestId('page-next').click();
     await page.waitForURL('**/docs/agents');
     await page.getByTestId('page-next').click();
@@ -33,6 +33,21 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     expect(await page.getByTestId('page-next').count()).toBe(0);
     await page.getByTestId('page-previous').click();
     await page.waitForURL('**/docs/agents');
+  }));
+
+  test('the Recipes sidebar group starts collapsed in Home and expands on click or on a recipe page', () => withPage({}, async page => {
+    await visit(page, '/docs/start');
+    const toggle = page.getByTestId('nav-toggle-recipes');
+    const tabsLink = page.getByTestId('nav-recipeTabs');
+    expect(await toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(await tabsLink.isVisible()).toBe(false);
+    await toggle.click();
+    expect(await toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(await tabsLink.isVisible()).toBe(true);
+    await tabsLink.click();
+    await page.waitForURL('**/docs/recipes/tabs');
+    expect(await page.getByTestId('nav-toggle-recipes').getAttribute('aria-expanded')).toBe('true');
+    expect(await page.getByTestId('nav-recipeTabs').getAttribute('aria-current')).toBe('page');
   }));
 
   test('a chapter opens its guide group and its breadcrumb leads back to the overview', () => withPage({}, async page => {

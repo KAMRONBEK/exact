@@ -60,10 +60,17 @@ test "cleared rule":
   pass fetch "{env:TEST_ADDRESS_BASE}/login"
   tap "sign-in"
   expect text "idle" == "Idle"
+
+test "deferral":
+  defer fetch "{env:TEST_ADDRESS_BASE}/login"
+  tap "sign-in"
+  expect text "idle" == "Idle"
+  release fetch "{env:TEST_ADDRESS_BASE}/login"
+  expect text "who" == "Ada"
 "#;
     std::fs::write(dir.0.join("app.test.contract"), source).unwrap();
     let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "4 tests, 0 failed", "{:?}", outcome.findings);
+    assert_eq!(outcome.text, "5 tests, 0 failed", "{:?}", outcome.findings);
 
     let read = parse(&dir.0, source, CompileMode::Verification).unwrap();
     let literal = source.replace("{env:TEST_ADDRESS_BASE}", "https://api.example/v1");

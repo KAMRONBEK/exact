@@ -81,6 +81,7 @@ pub(super) fn lower(
             if p == P::SHRINK
                 || p == P::FLEX_GROW
                 || p == P::OPACITY
+                || p == P::ORDER
                 || (p.border_width_side().is_some()
                     && exact_core::layout_seam::point_units(n as f32).is_ok()) =>
         {

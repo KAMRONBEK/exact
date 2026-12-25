@@ -1,0 +1,23 @@
+// A hint reveals a word from its start. A voicing mark or a joined emoji stays whole.
+component App:
+  state word = "か\u{3099}く"
+  state shown = 1
+  derive hint = firstGraphemes(word, shown)
+  action more:
+    shown = shown + 1
+  view:
+    column:
+      input bind=word aria-label="Word" testId="word"
+      text hint testId="hint"
+      button "Show more" press=more testId="more"
+
+test "the hint keeps the spelling of each edit":
+  expect text "hint" == "か\u{3099}"
+  type "word" "がく"
+  expect text "hint" == "が"
+  type "word" "👩‍💻A"
+  expect text "hint" == "👩‍💻"
+  tap "more"
+  expect text "hint" == "👩‍💻A"
+  type "word" ""
+  expect text "hint" == ""

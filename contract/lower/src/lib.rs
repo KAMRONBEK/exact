@@ -100,6 +100,7 @@ mod origin;
 mod overflow;
 mod pages;
 pub mod params;
+mod plurals;
 mod popover_surface;
 mod region_nodes;
 mod resource_args;
@@ -806,6 +807,13 @@ fn lower_body<'a>(
             contract_syntax::MutationMode::Parallel => exact_plan::MutationMode::Parallel,
         };
         l.b.set_mutation_mode(l.mutations[i], mode);
+        if let Some(key) = root_types.send_keys.get(&i) {
+            let ty = l.ty_id(key)?;
+            l.b.send_key(l.mutations[i], ty);
+            if let Some(sites) = &mut l.sites {
+                sites.send_key.get_or_insert(m.span);
+            }
+        }
         if let Some((name, _)) = &m.then {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_then(l.mutations[i], action);

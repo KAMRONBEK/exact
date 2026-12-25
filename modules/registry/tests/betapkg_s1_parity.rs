@@ -303,6 +303,7 @@ fn wifi() -> exact_pkg_device::NetworkSnapshot {
         is_internet_reachable: Some(true),
         save_data: false,
         expensive: false,
+        revision: 1,
     }
 }
 

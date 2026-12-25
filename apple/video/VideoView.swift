@@ -32,10 +32,14 @@ final class SceneVideoView: UIView {
   private var requested = CMTime.invalid
   /// A video that had ended was moved. As in HTML, it waits there for the next Play.
   private var waitsForPlay = false
+  /// Play was asked for at the end. AVPlayer stays stopped if a second seek replaces the rewind
+  /// while it plays, so playback starts when the last seek is done.
+  private var playsAfterSeek = false
   /// A looper can supply its first item later. Once issued, a seek belongs to that pass alone.
   private var pendingSeek: (time: CMTime, item: AVPlayerItem?)?
   private var seekID: UInt64 = 0
-  private var resumeAt: CMTime? {
+  /// Where a seek that still runs will arrive.
+  var resumeAt: CMTime? {
     guard let pendingSeek, pendingSeek.item == nil || pendingSeek.item === player?.currentItem
     else { return nil }
     return pendingSeek.time
@@ -170,13 +174,14 @@ final class SceneVideoView: UIView {
       // The system transport can start playback again without an authored Play.
       if player.rate != 0 {
         waitsForPlay = false
-      } else if seeks && isAtEnd() {
+      } else if seeks && isAtEnd() && !playsAfterSeek {
         waitsForPlay = true
       }
       if seeks { seek(player, to: requested) }
       if pausedChanged {
         audioSessionActivated = false
         waitsForPlay = false
+        playsAfterSeek = false
         if paused {
           player.pause()
         } else {
@@ -185,9 +190,11 @@ final class SceneVideoView: UIView {
             let item = player.currentItem,
             requested >= item.duration || (resumeAt == nil && item.currentTime() != requested)
           {
-            player.seek(to: .zero)
+            playsAfterSeek = true
+            seek(player, to: .zero)
+          } else {
+            player.play()
           }
-          player.play()
         }
       }
       updatePlayback(player, layoutChanged: layoutChanged)
@@ -197,7 +204,7 @@ final class SceneVideoView: UIView {
   /// Moves the player each time it is asked. A paused or a finished video waits there for Play.
   func seek(to seconds: Double) {
     guard let player else { return }
-    if player.rate == 0 && isAtEnd() { waitsForPlay = true }
+    if player.rate == 0 && isAtEnd() && !playsAfterSeek { waitsForPlay = true }
     requested = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
     seek(player, to: requested)
   }
@@ -206,7 +213,10 @@ final class SceneVideoView: UIView {
     let continues = continuesInBackground && !player.isMuted && player.volume > 0
     let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
       continues ? .continuesIfPossible : .pauses
-    if !continues && scene == .background && player.rate != 0 { player.pause() }
+    if !continues && scene == .background {
+      playsAfterSeek = false
+      if player.rate != 0 { player.pause() }
+    }
     story.follow(continues ? player : nil)
     guard player.audiovisualBackgroundPlaybackPolicy != policy else { return false }
     player.audiovisualBackgroundPlaybackPolicy = policy
@@ -282,6 +292,11 @@ final class SceneVideoView: UIView {
   }
 
   func stop(keepingDisplay: Bool = false) {
+    unwatchVideo(self)
+    unload(keepingDisplay: keepingDisplay)
+  }
+
+  private func unload(keepingDisplay: Bool = false) {
     story.follow(nil)
     transportObservers = []
     if let obs = foregroundObserver {
@@ -292,6 +307,7 @@ final class SceneVideoView: UIView {
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     player?.pause()
+    playsAfterSeek = false
     // Tearing down the looper can remove the frame UIKit still shows during dismissal.
     if keepingDisplay {
       isPaused = true
@@ -436,8 +452,8 @@ final class SceneVideoView: UIView {
   }
 
   private func rebuildPlayer(seekTo: CMTime?) {
-    stop()
-    guard let url = resolveURL() else { return }
+    unload()
+    guard let url = resolveURL() else { return watchVideo(self, nil, source, nil) }
     installPlayer(url, seekTo: seekTo)
   }
 
@@ -451,6 +467,7 @@ final class SceneVideoView: UIView {
     seekID &+= 1
     let item = player.currentItem
     pendingSeek = (time, item)
+    videoMoves(self, arrived: false)
     guard let item else { return }
     guard item.status == .readyToPlay else {
       // It reports the new time at once, and AVFoundation takes no completion handler yet.
@@ -464,6 +481,11 @@ final class SceneVideoView: UIView {
         // Clearing currentTime lets the app ask for the same time again.
         guard let self, self.seekID == seekID else { return }
         self.pendingSeek = nil
+        videoMoves(self, arrived: true)
+        guard self.playsAfterSeek, !self.isPaused else { return }
+        self.playsAfterSeek = false
+        self.player?.play()
+        self.ensurePlaybackAudioSessionIfAudible()
       }
     }
   }
@@ -483,6 +505,7 @@ final class SceneVideoView: UIView {
       queuePlayer.insert(item, after: nil)
     }
     player = queuePlayer
+    watchVideo(self, queuePlayer, source, looper)
     updatePlayback(queuePlayer, layoutChanged: true)
     currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] player, _ in
@@ -520,7 +543,15 @@ private func presentVideoControls<T: UIView>(
   _ host: T, _ current: UIViewController?, _ player: AVPlayer?, _ picture: AVPlayerLayer
 ) -> UIViewController? { nil }
 
+// VideoReports.swift replaces these in an app that handles a playback event of a video.
+@MainActor
+private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLooper?) {}
+@MainActor private func unwatchVideo<T: UIView>(_: T) {}
+@MainActor private func videoMoves<T: UIView>(_: T, arrived: Bool) {}
+
 extension SessionView {
+  @inline(__always) private func reportVideo<T>(_: T, _: UInt32) {}
+
   func syncVideoFace(_ id: UInt32) {
     guard let snapshot = snapshot,
       let view = views[id] as? SceneVideoView
@@ -532,6 +563,7 @@ extension SessionView {
       : stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
       }
+    reportVideo(view, id)
     view.configure(
       source: source,
       flags: row?.flags ?? 1,

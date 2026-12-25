@@ -261,9 +261,11 @@ fn collect_stmts(
                     collect_expr(arg, bound, called);
                 }
             }
-            Stmt::Send { source, args, .. } => {
+            Stmt::Send {
+                source, args, key, ..
+            } => {
                 sources.insert(source.clone());
-                for arg in args {
+                for arg in args.iter().chain(key) {
                     collect_expr(arg, bound, called);
                 }
             }

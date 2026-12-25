@@ -23,6 +23,7 @@ mod gen_bidi;
 mod gen_grapheme;
 mod gen_lb;
 mod gen_script;
+pub mod grapheme;
 
 pub use gen_bidi::BidiClass;
 pub use gen_grapheme::{GraphemeBreakClass, IndicConjunctBreak};

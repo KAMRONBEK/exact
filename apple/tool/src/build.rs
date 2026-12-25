@@ -177,6 +177,9 @@ enum BuildAction<'a> {
         out: &'a Path,
         edit: &'a origin_product_tests::LinkEdit<'a>,
     },
+    /// Report the Swift that a build would compile, and stop there.
+    #[cfg(test)]
+    ListSwift(core_product::Own, &'a mut prebuilt_reader_tests::Linked),
     LinkImageFieldProbe,
     LinkScrollOnlyAutomationSeed,
     RecordSwift {
@@ -246,7 +249,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
-        share_bytecode,
+        share_code,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -312,6 +315,7 @@ fn build_at(
     #[cfg(test)]
     let out = match &action {
         BuildAction::OriginLinkSeed { out, .. } => out.to_path_buf(),
+        BuildAction::ListSwift(_, linked) => linked.out.path().to_path_buf(),
         _ => out,
     };
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
@@ -339,18 +343,18 @@ fn build_at(
     );
     let resident = resident.map(|(_, _, recipe)| recipe);
     let is_resident = resident.is_some();
-    let shared_inputs = is_resident || own.module_host;
+    let dynamic_core = own.is_dynamic_core();
+    let reloadable = own.links_every_reader(is_resident);
     let mut flags = swift_link::SwiftFlags {
         scene_admission: is_resident,
-        landmarks: shared_inputs,
+        landmarks: reloadable,
         nav_chrome: is_resident,
         ..Default::default()
     };
     let (mut delivery_json, mut auth) = (None, None);
-    let dynamic_core = own.is_dynamic_core();
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
-    let mut typography = is_resident || dynamic_core;
+    let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
     let mut selected_inputs = None;
@@ -425,7 +429,6 @@ fn build_at(
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
-        let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
@@ -457,10 +460,8 @@ fn build_at(
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {
             sources.push(root().join("apple/fold/FoldHost.swift"));
-            sources.swift(
-                selection::viewport_preferences(&plan),
-                "swift/ViewportPreferences",
-            );
+            let preferences = enabled(selection::viewport_preferences);
+            sources.swift(preferences, "swift/ViewportPreferences");
             sources.push(fold_sdk_source(&sdk)?);
         }
         sources.swift(flags.nav_chrome, "swift/Chrome");
@@ -480,7 +481,7 @@ fn build_at(
         let companion =
             !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
         let dialogs =
-            captured_inputs::DialogEntries::for_plan(&plan, canvas, shared_inputs, companion);
+            captured_inputs::DialogEntries::for_plan(&plan, canvas, reloadable, companion);
         (flags.dialog_commands, flags.back_guards) =
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
@@ -492,6 +493,7 @@ fn build_at(
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
+        hooks.spaced_fields = hooks.field && enabled(selection::spaced_field);
         let textarea = hooks.field && enabled(selection::textarea);
         hooks.field_decorations = own.config.field_decorations;
         hooks.decoration_checks =
@@ -509,7 +511,7 @@ fn build_at(
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         own.config.field_length = origin.is_none() && enabled(selection::field_length);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
-        let shared_submit = shared_inputs && !canvas;
+        let shared_submit = reloadable && !canvas;
         let field_submit;
         if let Some(canvas) = canvas_config {
             flags.accessibility_hidden = canvas.accessibility_hidden;
@@ -522,13 +524,12 @@ fn build_at(
             hooks.hover = canvas.hover;
         } else {
             flags.accessibility_hidden = dynamic_core || selection::accessibility_hidden(&plan);
-            flags.status_announcements = own.module_host || selection::status_announcements(&plan);
-            flags.authored_inert = own.module_host || prebuilt::authored_inert(&plan);
+            flags.status_announcements = dynamic_core || selection::status_announcements(&plan);
+            flags.authored_inert = dynamic_core || prebuilt::authored_inert(&plan);
             flags.prompt_fields =
-                hooks.alerts && hooks.field && (own.module_host || selection::prompt_fields(&plan));
+                hooks.alerts && hooks.field && (dynamic_core || selection::prompt_fields(&plan));
             field_submit = shared_submit || selection::field_submit(&plan);
-            flags.field_change =
-                shared_inputs || selection::field_handles(&plan, EventKind::Change);
+            flags.field_change = reloadable || selection::field_handles(&plan, EventKind::Change);
         }
         let limited = reloadable || own.config.field_length;
         let field_input = limited || selection::field_handles(&plan, EventKind::Input);
@@ -564,6 +565,7 @@ fn build_at(
                 || hooks.native_views
                 || image_events.any()
                 || own.config.playback.audio_reports
+                || own.config.playback.video_reports
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
@@ -959,13 +961,13 @@ fn build_at(
                     prompt_return: hooks.alerts
                         && hooks.alert_default
                         && (reloadable || flags.prompt_fields),
-                    completion: selection::field_completion(&plan),
+                    completion: enabled(selection::field_completion),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),
                     commands: commands.field_drain,
                     autofocus: enabled(selection::autofocus),
                     secure: canvas_config.map_or_else(
-                        || shared_inputs || selection::secure_field_text(&plan),
+                        || reloadable || selection::secure_field_text(&plan),
                         |product| product.secure_field,
                     ),
                     shown: captured_inputs.is_some_and(|s| s.shown) || canvas_field_events,
@@ -989,12 +991,12 @@ fn build_at(
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
-        let character = shared_inputs || plan.names_character();
+        let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        sources.swift(hooks.group_opacity, "swift/GroupOpacity");
+        sources.swift(hooks.group_opacity, "shadow/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
@@ -1197,6 +1199,13 @@ fn build_at(
             cache = out.parent().map(Path::to_owned);
             jobs = own.packages.simulator_jobs(&out, &manifest.id)?;
         }
+        #[cfg(test)]
+        if let BuildAction::ListSwift(_, linked) = action {
+            hooks.attach_window_sources(&mut sources);
+            own.mark(&mut sources);
+            linked.record(&sources, &hooks, &flags, &own)?;
+            return Ok(None);
+        }
         if launch_transport {
             let carrier_prefix = if worker_engine {
                 Some("exact_worker_")
@@ -1233,7 +1242,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
-            share_bytecode: share_bytecode.as_deref(),
+            share_code: share_code.as_ref(),
             flags,
             shared_host,
             manifest: &manifest,
@@ -1301,3 +1310,6 @@ mod origin_tests;
 
 #[cfg(test)]
 mod origin_product_tests;
+
+#[cfg(test)]
+mod prebuilt_reader_tests;

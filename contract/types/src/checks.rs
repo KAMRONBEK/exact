@@ -383,6 +383,7 @@ pub(super) fn infer_owned_state_initializers(
     // settles: copying the names for each state is quadratic in a large root.
     let mut base = Scope {
         paginated: crate::pages::indices(c),
+        send_keys: ct.send_keys.clone(),
         ..Scope::default()
     };
     base.push(settled);

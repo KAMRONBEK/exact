@@ -1099,6 +1099,18 @@ component App:
 }
 
 #[test]
+fn only_a_named_picture_links_the_artwork_of_the_system_controls() {
+    for (artwork, linked) in [("\"\"", false), ("\"assets/a.png\"", true), ("cover", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state cover = \"\"\n  view:\n    audio \"assets/a.mp3\" metadata=MediaMetadata(title=\"One\", artist=\"\", album=\"\", artwork={artwork})\n"
+        ))
+        .unwrap();
+        let uses = exact_core_link::plan_uses_media_artwork(&plan);
+        assert_eq!(uses, linked, "{artwork}");
+    }
+}
+
+#[test]
 fn an_audio_takes_the_android_playback_service_from_the_playback_session() {
     use exact_core_link::android_background_playback;
     let audio = "component App:\n  view:\n    audio \"assets/chapter.mp3\"\n";

@@ -37,6 +37,7 @@ plan_answers \
     --has-list-placement \
     --has-list-reveals \
     --has-markdown \
+    --has-media-artwork \
     --has-page \
     --has-pan \
     --has-paragraphs \
@@ -104,6 +105,7 @@ read -r \
     has_placement \
     has_list_reveals \
     has_markdown \
+    has_media_artwork \
     has_page \
     has_pan \
     has_paragraphs \

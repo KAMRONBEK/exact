@@ -598,7 +598,9 @@ impl Cx<'_, '_> {
                     let call = Expr::Call(name.clone(), args.clone(), *span);
                     self.expr(&call, &held);
                 }
-                Stmt::Send { args, .. } => args.iter().for_each(|a| self.expr(a, &held)),
+                Stmt::Send { args, key, .. } => {
+                    args.iter().chain(key).for_each(|a| self.expr(a, &held))
+                }
                 Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {
                     cond,

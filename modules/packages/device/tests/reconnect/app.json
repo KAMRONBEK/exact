@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.reconnect", "name": "Reconnect"},
+  "packages": ["@exact/device"],
+  "permissions": {"android.permission.ACCESS_NETWORK_STATE": "Checks an edit again when the connection returns."}
+}

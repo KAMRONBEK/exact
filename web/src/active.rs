@@ -1313,28 +1313,29 @@ pub(crate) fn takes_focus(plan: &Plan) -> bool {
     any_focusable(plan, |_| true)
 }
 
+pub(crate) fn focusable(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use NodeType::*;
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
+    ) || crate::plan::bindings(plan, node).any(|b| {
+        b.kind == BindingKind::Prop
+            && match PropId::from_wire(b.id) {
+                Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
+                Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
+                _ => false,
+            }
+    }) || crate::projection::props::dialog(plan, node)
+        || crate::press_keys::can_stop(plan, site)
+}
+
 /// Whether an element that can hold focus also passes `test`.
 fn any_focusable(plan: &Plan, test: impl Fn(&exact_plan::NodesRow) -> bool) -> bool {
-    use NodeType::*;
     plan.nodes
         .iter()
         .enumerate()
         .filter(|(_, n)| crate::regions::emitted_node(plan, n))
-        .any(|(site, node)| {
-            let holds = matches!(
-                NodeType::from_wire(node.node_type),
-                Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
-            ) || crate::plan::bindings(plan, &node).any(|b| {
-                b.kind == BindingKind::Prop
-                    && match PropId::from_wire(b.id) {
-                        Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
-                        Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
-                        _ => false,
-                    }
-            }) || crate::projection::props::dialog(plan, &node)
-                || crate::press_keys::can_stop(plan, site);
-            holds && test(&node)
-        })
+        .any(|(site, node)| focusable(plan, site, &node) && test(&node))
 }
 
 /// Whether an update can move an element that can hold focus. Placement compares siblings from

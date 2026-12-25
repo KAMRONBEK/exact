@@ -48,9 +48,9 @@ plan	notes	app	0	0
 plan	notes/document	app	0	0
 plan	plant-life	app	0	0
 portable	default	plan	player	app	8	18	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1
-portable	appkit	plan	player	app	7	17	command.fastSeek=6 handlers.error-target=2 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1
+portable	appkit	plan	player	app	6	11	handlers.error-target=2 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1
 native	default	plan	player	app	10	20	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1 node.Head=1 prop.headTitle=1
-native	appkit	plan	player	app	9	19	command.fastSeek=6 handlers.error-target=2 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1 node.Head=1 prop.headTitle=1
+native	appkit	plan	player	app	8	13	handlers.error-target=2 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1 node.Head=1 prop.headTitle=1
 plan	process-identity	app	0	0
 plan	product-tabs	app	0	0
 plan	reading-room	app	0	0
@@ -718,7 +718,7 @@ default	missing	command.setRangeText	2	3
 default	missing	handlers.event.error	2	3
 missing	handlers.event.beforeunload	2	2
 native	missing	value.prop.href	2	2
-missing	command.fastSeek	1	6
+default	missing	command.fastSeek	1	6
 appkit	missing	handlers.error-target	1	2
 missing	handlers.event.durationchange	1	2
 missing	handlers.event.ended	1	2

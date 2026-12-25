@@ -345,6 +345,17 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
+impl Picture {
+    /// The picture's shape filled with `ink`.
+    pub(crate) fn tinted(&self, ink: u32) -> Self {
+        let fill = |rgba| (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255);
+        Self {
+            pixels: self.pixels.iter().copied().map(fill).collect(),
+            ..*self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) enum Sampling {
     #[default]

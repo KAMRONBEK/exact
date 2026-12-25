@@ -227,7 +227,8 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
         } else {
             "manifest-type"
         };
-        issues.add(code, at, format!("Write a value of type {}.", node["type"]));
+        let message = format!("Write a value of type {}.", node["type"]);
+        issues.add(code, at, node["x-hint"].as_str().unwrap_or(&message));
         return;
     }
     if let Some(allowed) = node.get("enum") {

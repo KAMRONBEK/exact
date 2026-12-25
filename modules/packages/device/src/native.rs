@@ -292,6 +292,7 @@ impl<E: DeviceEdge> DeviceNativeHost<E> {
                 is_internet_reachable: Some(true),
                 save_data: false,
                 expensive: false,
+                revision: 0,
             },
         );
         self.advance_clock(26);
@@ -364,5 +365,6 @@ pub fn network_state_json(snapshot: &NetworkSnapshot) -> Json {
         "connection": conn,
         "isInternetReachable": snapshot.is_internet_reachable,
         "saveData": snapshot.save_data,
+        "revision": snapshot.revision,
     })
 }

@@ -784,6 +784,8 @@ pub struct Effect<'a> {
     pub span: Span,
     /// `send`, not an assignment.
     pub send: bool,
+    /// Whether this send supplies a local key.
+    pub keyed: bool,
     /// The outermost call it is made through (the callee, the call's
     /// span), when a called action makes it (LLP 1089 D5).
     pub call: Option<(&'a str, Span)>,
@@ -804,12 +806,14 @@ impl Action {
                         target,
                         span: *span,
                         send: false,
+                        keyed: false,
                         call,
                     }),
                     Stmt::Send { target, span, .. } => out.push(Effect {
                         target,
                         span: *span,
                         send: true,
+                        keyed: stmt.send_key().is_some(),
                         call,
                     }),
                     Stmt::If {
@@ -882,6 +886,8 @@ pub enum Stmt {
         source: String,
         /// Arguments.
         args: Vec<Expr>,
+        /// Local identity for a parallel send, separate from the request.
+        key: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -983,6 +989,14 @@ impl Stmt {
             _ => {}
         }
         result
+    }
+
+    /// The local expression evaluated after the source arguments.
+    pub fn send_key(&self) -> Option<&Expr> {
+        match self {
+            Self::Send { key, .. } => key.as_ref(),
+            _ => None,
+        }
     }
 
     /// The statement's span.

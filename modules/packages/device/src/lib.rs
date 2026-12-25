@@ -16,7 +16,15 @@ use exact_module_schema::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub const PACKAGE_ID: &str = "@exact/device";
+pub use exact_module_schema::local::device::*;
+/// The Android provider's sources, by staged file name.
+pub const ANDROID_SOURCES: [(&str, &str); 2] = [
+    ("ExactDevice.kt", include_str!("../android/ExactDevice.kt")),
+    (
+        "DeviceProvider.kt",
+        include_str!("../android/DeviceProvider.kt"),
+    ),
+];
 /// Longest a network read waits for the monitor's first callback (fixes the Apple hang).
 pub const NETWORK_SETTLE_BOUND_MS: u64 = 500;
 
@@ -36,6 +44,9 @@ pub struct NetworkSnapshot {
     pub is_internet_reachable: Option<bool>,
     pub save_data: bool,
     pub expensive: bool,
+    /// Set by the monitor: it grows with each change, so a value that reads the same
+    /// after a drop is still a new one.
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,16 +111,18 @@ impl DeviceMonitorSession {
                 is_internet_reachable: None,
                 save_data: false,
                 expensive: false,
+                revision: 0,
             },
             network_stream: LatestValueStream::new(mode, 16),
             battery_stream: LatestValueStream::new(mode, 16),
         }
     }
 
-    pub fn push_network(&mut self, now_ms: u64, snapshot: NetworkSnapshot) {
+    pub fn push_network(&mut self, now_ms: u64, mut snapshot: NetworkSnapshot) {
         if self.destroyed {
             return;
         }
+        snapshot.revision = self.current_network.revision + 1;
         self.settled = true;
         self.current_network = snapshot.clone();
         self.network_stream.push(now_ms, snapshot);
@@ -130,18 +143,8 @@ impl DeviceMonitorSession {
     /// waits; at `NETWORK_SETTLE_BOUND_MS` without one it answers `unknown` with
     /// reachability `None`: the monitor has not said, and the read does not claim offline.
     pub fn settled_network(&self, now_ms: u64) -> Option<NetworkSnapshot> {
-        if self.settled {
-            return Some(self.current_network.clone());
-        }
-        if now_ms.saturating_sub(self.started_at_ms) >= NETWORK_SETTLE_BOUND_MS {
-            return Some(NetworkSnapshot {
-                connection: ConnectionKind::Unknown,
-                is_internet_reachable: None,
-                save_data: false,
-                expensive: false,
-            });
-        }
-        None
+        let due = now_ms.saturating_sub(self.started_at_ms) >= NETWORK_SETTLE_BOUND_MS;
+        (self.settled || due).then(|| self.current_network.clone())
     }
 
     pub fn is_settled(&self) -> bool {
@@ -172,6 +175,43 @@ impl DeviceMonitorSession {
 }
 
 pub fn schema() -> ModuleSchema {
+    let mut supported = Vec::new();
+    // `ConnectivityManager` network callbacks need it on Android.
+    let mut contributions = vec![BundleContribution::AndroidPermission {
+        name: "android.permission.ACCESS_NETWORK_STATE".into(),
+    }];
+    let targets = Target::ALL
+        .into_iter()
+        .map(|target| {
+            let adapter: &[&str] = match target {
+                Target::Ios | Target::Macos => {
+                    &["swift/ExactDevice.swift", "swift/DeviceProvider.swift"]
+                }
+                Target::Android => &["android/ExactDevice.kt", "android/DeviceProvider.kt"],
+                Target::Web => &["web/device.mjs"],
+                Target::Linux | Target::Windows | Target::Tvos => &[],
+            };
+            let served = !adapter.is_empty();
+            if served {
+                supported.push(target);
+                contributions.push(BundleContribution::AdapterSources {
+                    target,
+                    paths: adapter.iter().map(|&path| path.into()).collect(),
+                });
+            }
+            TargetSupport {
+                target,
+                supported: served,
+                min_os: None,
+                refusal_reason: (!served).then(|| {
+                    "Read the device and its network on iOS, Android, macOS or the web.".into()
+                }),
+                binding: served.then(|| format!("device_{}", target.as_str())),
+                predicates: vec![],
+                receipt_class: ReceiptClass::Unattended,
+            }
+        })
+        .collect();
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -236,6 +276,16 @@ pub fn schema() -> ModuleSchema {
                         optional: false,
                         doc: "Low-data / metered constraint.".into(),
                     },
+                    FieldDecl {
+                        name: "revision".into(),
+                        ty: TypeRef::Int {
+                            min: Some(0),
+                            max: None,
+                        },
+                        optional: false,
+                        doc: "Grows with each change, even if the other fields read the same."
+                            .into(),
+                    },
                 ],
                 doc: "Current network state.".into(),
             },
@@ -252,33 +302,19 @@ pub fn schema() -> ModuleSchema {
             doc: "Network transport category.".into(),
         }],
         slices: vec![SliceDecl {
-            name: "core".into(),
+            name: CORE.into(),
             link_unit: "exact_device_core".into(),
             shared_rust_core: Some("exact_pkg_device".into()),
             host_services: vec![],
             grants: vec![],
-            // `ConnectivityManager` network callbacks need it on Android.
-            contributions: vec![BundleContribution::AndroidPermission {
-                name: "android.permission.ACCESS_NETWORK_STATE".into(),
-            }],
+            contributions,
             required_config_keys: vec![],
             doc: "Device info, battery, and network monitor.".into(),
         }],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: Target::ALL.to_vec(),
-            targets: Target::ALL
-                .into_iter()
-                .map(|t| TargetSupport {
-                    target: t,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some(format!("device_{}", t.as_str())),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                })
-                .collect(),
+            default_for_targets: supported,
+            targets,
             contributions: vec![],
             required_config_keys: vec![],
         }],
@@ -330,7 +366,7 @@ pub fn schema() -> ModuleSchema {
         ],
         published_values: vec![],
         streams: vec![StreamDecl {
-            name: "networkChanges".into(),
+            name: CHANGES.into(),
             slice: "core".into(),
             args: vec![],
             item: TypeRef::Named {
@@ -354,7 +390,8 @@ impl L1Reducer for DeviceReducer {
             session: json!({
                 "connection": "wifi",
                 "isInternetReachable": true,
-                "saveData": false
+                "saveData": false,
+                "revision": 1
             }),
             durable: json!({}),
         }

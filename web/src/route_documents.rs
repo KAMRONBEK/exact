@@ -290,14 +290,13 @@ pub(crate) fn project(
                     && shared.routed
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && (!options.development || all_tabs.script.is_some())
+                    && !options.development
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
-                let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
-                census.native = native && !options.development;
+                census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_plan = without_drawing.filter(|_| independent && !route_draws);
@@ -315,7 +314,7 @@ pub(crate) fn project(
                 let grouped = grouped::selected(document_plan);
                 let can_change_route = (all_tabs.script.is_some() || grouped)
                     && plan.router.is_some()
-                    && !native
+                    && !census.native
                     && publishes_runtime
                     && base_live
                     && (regions::guarded_page(plan, &runner)

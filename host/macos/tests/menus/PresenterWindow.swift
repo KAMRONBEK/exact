@@ -18,6 +18,21 @@ extension ExactMacAppDelegate {
     guard let presenter = loaded, let menus = host.menuHostStorage as? MacMenuHost,
       let select = host.views[find("select")] as? SceneSelectView
     else { fatalError("missing module or controls") }
+    // The offsets count the visible text, whatever VoiceOver says for it.
+    let headline = host.views[find("headline")]!
+    guard let label = headline as? any ExactTextMark,
+      let words = headline.accessibilityValue() as? String
+    else { fatalError("the shaped label takes no mark") }
+    func drawn() -> Data {
+      let bitmap = headline.bitmapImageRepForCachingDisplay(in: headline.bounds)!
+      headline.cacheDisplay(in: headline.bounds, to: bitmap)
+      return bitmap.tiffRepresentation!
+    }
+    let plain = drawn()
+    label.markText((words as NSString).range(of: "headline"))
+    precondition(drawn() != plain, "the mark is missing")
+    label.markText((words as NSString).range(of: "missing"))
+    precondition(drawn() == plain, "the mark stayed")
     let button = select.popup
     let items = button.itemArray
     button.performClick(nil)

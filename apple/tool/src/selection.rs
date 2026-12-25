@@ -323,7 +323,6 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// UIKit also reads the accent mask, reports marked text and paints field decorations.
 pub fn native_hints(plan: &Plan) -> bool {
     uikit_native_hints(plan, true)
 }
@@ -331,6 +330,7 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
         || marked_input(plan)
@@ -528,7 +528,8 @@ pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
     alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
-    header_default, markdown_editor, password_field, prompt_fields, search_field, textarea,
+    header_default, markdown_editor, password_field, prompt_fields, search_field, spaced_field,
+    textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,

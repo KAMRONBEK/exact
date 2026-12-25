@@ -428,7 +428,6 @@ fn run_installed(module: &str, fixture: &str) {
     run_provider(fixture, &provider);
 }
 
-#[cfg(target_os = "macos")]
 fn run_provider(fixture: &str, provider: &str) {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("Provider.swift");
@@ -501,14 +500,27 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
     assert!(Command::new(program).status().unwrap().success());
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn live_video_reads_fragmented_jpegs() {
-    let frames = root().join("apps/live-video/modules/live-video/macos/Frames.swift");
-    run_provider(
-        include_str!("../../../tests/LiveVideoReader.swift"),
-        &fs::read_to_string(frames).unwrap(),
-    );
+    let viewer = root().join("apps/live-video");
+    let load = |target| local::load(&viewer, "local/live-video", target);
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
+        let reason = load(target).unwrap_err();
+        let path = format!("modules/live-video/{}/", target.as_str());
+        assert!(reason.contains(&path), "{reason}");
+    }
+    let module = load(Target::Macos).unwrap();
+    let sources = module.slices[0].adapter_sources(Target::Macos).unwrap();
+    let frames = "macos/Frames.swift";
+    assert!(sources.iter().any(|s| s == frames), "{sources:?}");
+    let reader = fs::read_to_string(viewer.join("modules/live-video").join(frames)).unwrap();
+    // The reader imports ImageIO and VideoToolbox, so only a Mac can run it.
+    if cfg!(target_os = "macos") {
+        run_provider(
+            include_str!("../../../tests/LiveVideoReader.swift"),
+            &reader,
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -518,11 +530,6 @@ fn live_video_plays_generated_frames() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
-    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
-        let reason = local::load(&viewer, "local/live-video", target).unwrap_err();
-        let path = format!("modules/live-video/{}/", target.as_str());
-        assert!(reason.contains(&path), "{reason}");
-    }
     let entry = viewer.join("app.contract");
     let contract::PortCompiled::Ordinary(plan, _) =
         contract::compile_path_ported_for_target(&entry, "macos").unwrap()

@@ -24,7 +24,7 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
-build refuse, and so can a removed one. The build also needs the hidden
+build refuse and name it. Move the file elsewhere and build again. The build also needs the hidden
 `.exact-build-*.json` record left beside the directory by that build. It names
 the source files and the published files with their SHA-256, and holds no source
 text and no absolute path. The text is kept in the app's `.exact/web-sources`,
@@ -483,7 +483,7 @@ path and query, `Limits` and a fetch function to `request::render_compiled` for 
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Request documents contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
 ### URL snapshots

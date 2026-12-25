@@ -49,7 +49,7 @@ class FieldBatchTest {
 
     private fun edit(id: Int) = fields.bindings.getValue(id).view
 
-    private fun mount(first: Int) {
+    private fun mount(first: Int, second: Int = 0) {
         val box = SceneNode(1)
         box.kind = KIND_BOX
         box.width = 200f
@@ -57,7 +57,7 @@ class FieldBatchTest {
         scene.nodes[1] = box
         scene.roots = intArrayOf(1)
         field(2, first)
-        field(3)
+        field(3, second)
         field(4)
         box.children = intArrayOf(2, 3, 4)
         page.addView(canvas)
@@ -71,9 +71,13 @@ class FieldBatchTest {
         assertTrue(edit(2).requestFocus())
     }
 
-    private fun release(id: Int, pressed: Long) = edit(id).dispatchKeyEvent(
-        KeyEvent(pressed, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0),
+    private fun enter(id: Int, action: Int, pressed: Long, repeat: Int = 0) = edit(id).dispatchKeyEvent(
+        KeyEvent(pressed, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_ENTER, repeat),
     )
+
+    private fun press(id: Int, pressed: Long, repeat: Int = 0) = enter(id, KeyEvent.ACTION_DOWN, pressed, repeat)
+
+    private fun release(id: Int, pressed: Long) = enter(id, KeyEvent.ACTION_UP, pressed)
 
     @After fun close() {
         images.shutdown()
@@ -102,14 +106,45 @@ class FieldBatchTest {
     @Test fun aReleaseOfEnterLeavesTheFocusToSubmit() {
         mount(FLAG_FIELD_SUBMIT)
         val pressed = SystemClock.uptimeMillis()
-        SystemClock.setCurrentTimeMillis(pressed + 10)
-        release(2, SystemClock.uptimeMillis())
+        press(2, pressed)
+        release(2, pressed)
         assertTrue("The release moved the focus before the submit", edit(2).isFocused)
-        SystemClock.setCurrentTimeMillis(pressed + 20)
         assertTrue(edit(3).requestFocus())
+        press(3, pressed, repeat = 1)
         release(3, pressed)
         assertTrue("A press in another field moved the focus on", edit(3).isFocused)
-        release(3, SystemClock.uptimeMillis())
+        press(3, pressed + 1)
+        release(3, pressed + 1)
         assertTrue("Enter goes on from a field without a submit", edit(4).isFocused)
+    }
+
+    @Test fun aReleaseBeforeItsPressMovesTheFocusOnceAndSubmitsNothing() {
+        mount(0, FLAG_FIELD_SUBMIT)
+        val keyboard = edit(2).onCreateInputConnection(EditorInfo())!!
+        keyboard.commitText("bella", 1)
+        val pressed = SystemClock.uptimeMillis()
+        keyboard.beginBatchEdit()
+        release(2, pressed)
+        keyboard.setComposingRegion(0, 5)
+        keyboard.commitText("Bella", 1)
+        keyboard.endBatchEdit()
+        // The keyboard passes the press on to the field that has the focus.
+        press(listOf(2, 3, 4).first { edit(it).isFocused }, pressed)
+        assertEquals("One Enter submitted the next field too", listOf("2=bella", "2=Bella"), sent)
+        assertTrue("The press did not move the focus", edit(3).isFocused)
+        press(3, pressed + 1)
+        assertEquals("3 submits null", sent.last())
+    }
+
+    @Test fun aKeyboardThatSendsItsOwnEnterMovesTheFocusOnce() {
+        mount(0, FLAG_FIELD_SUBMIT)
+        val pressed = SystemClock.uptimeMillis()
+        release(2, pressed)
+        press(2, pressed + 1)
+        release(2, pressed + 1)
+        assertTrue(edit(3).isFocused)
+        release(3, pressed)
+        assertTrue(edit(3).isFocused)
+        assertEquals(emptyList<String>(), sent)
     }
 }

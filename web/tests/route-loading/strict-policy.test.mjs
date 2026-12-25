@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {get as httpGet} from 'node:http';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, refusesUnrecordedBoot,
+import {checkAppHead, checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, refusesUnrecordedBoot,
   withPublicationHost, withStaticHandler} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
@@ -1467,5 +1467,22 @@ for (const [name, [publish, steps, selected]] of Object.entries(selections)) {
           [steps.length + 1, '1'], 'the walk stays in one document and keeps its state');
       }, {served});
     }, 120000);
+  }
+}
+
+for (const engine of ['chromium', 'firefox']) {
+  for (const [name, source, split] of [
+    ['head', 'component App:\n  view:\n    text "Home"\n', null],
+    ['head-routes', contract, true],
+    ['head-store', readFileSync(join(fixture, '../fixtures/storefront/app.contract'), 'utf8'), null],
+  ]) {
+    test(`${engine} runs site head entries under the recorded policy on ${name}`, async () => {
+      const browser = await suiteBrowser(engine, engines[engine]);
+      try {
+        await checkAppHead(browser, web => publishSite(engine + name, source, true, false, split, {host: {web}}));
+      } finally {
+        await browser.close();
+      }
+    }, 30000);
   }
 }

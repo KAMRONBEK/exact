@@ -83,8 +83,9 @@ rows stay visible. Retry sends only the GET.
 
 The example offers Retry after a failed first load too. To tell a failed
 refresh of a one-shot read from a failed first load, use `current`. On the
-web it cannot read a resource with `for`. Suppose a query loads `cards`
-for a selected deck. Add this action to the component.
+web it cannot read a resource with `for`. There, compare a field of each
+answer with what the row asks for. Suppose a query loads `cards` for a
+selected deck. Add this action to the component.
 
 ```text
 action retry:

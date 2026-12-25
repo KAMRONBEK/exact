@@ -325,6 +325,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
         ("mutation_failures", "mutation action"),
+        ("send_keys", "mutation ty"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
         ("fetch_parts", "name value"),

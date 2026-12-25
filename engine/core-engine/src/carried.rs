@@ -197,7 +197,12 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
     if src.contains('\0') || column_text(set, PropId::MediaTitle).is_none() {
         return Ok(0);
     }
-    for id in [PropId::MediaTitle, PropId::MediaArtist, PropId::MediaAlbum] {
+    for id in [
+        PropId::MediaTitle,
+        PropId::MediaArtist,
+        PropId::MediaAlbum,
+        PropId::MediaArtwork,
+    ] {
         src.push('\0');
         if let Some(text) = column_text(set, id) {
             src.push_str(&text.try_string()?.replace('\0', "�"));
@@ -463,18 +468,29 @@ pub(super) fn button_face_row(
     Some(face)
 }
 
-/// All visible outer & `inset` `box-shadow` layers (1..=8) encoded via schema-generated `EXSH`
-/// wire payload (`Table::BoxShadow`, `LLP 1258.003` D2, `P11`).
+/// Box layers and the view’s alpha shadow share one record (LLP 1258.003 D2).
 #[cfg(exact_native)]
 pub(super) fn box_shadow_row(
     node: u32,
+    row: &exact_core::scene_delta::TextNode,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Option<(exact_scene::BoxShadow, String)> {
-    let layers = paint?.shadows;
+    let paint = paint?;
     let mut out = Vec::new();
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-    for layer in layers.iter().take(exact_scene::shadow::SHADOW_MAX_LAYERS) {
+    for (layer, glyph) in paint
+        .shadows
+        .iter()
+        .map(|l| (l, false))
+        .chain(paint.text_shadow.map(|l| (l, true)))
+        .chain(paint.drop_shadows.iter().map(|l| (l, false)))
+    {
         let [light_rgba, dark_rgba] = match layer.colour {
+            // UIKit resolves text roles to light and dark ink before scene publication.
+            exact_core_plan::paint::ShadowColour::Current => row
+                .layout
+                .filter(|l| l.text.colour() && !l.text.role_ink())
+                .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark)),
             exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
             exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
         };
@@ -484,6 +500,8 @@ pub(super) fn box_shadow_row(
         let [x, y, blur, spread] = layer.geometry.map(f32::from_bits);
         out.push(exact_scene::shadow::ShadowLayer {
             inset: layer.inset,
+            drop: layer.drop,
+            glyph,
             offset_x: finite(x),
             offset_y: finite(y),
             blur: finite(blur).max(0.0),
@@ -970,9 +988,9 @@ pub(super) fn pointer_target(
     plan: &exact_plan::Plan,
     site: exact_core_plan::Site,
     node: u32,
+    cursor: exact_schema::Cursor,
     sides: &mut exact_scene::Sides,
 ) {
-    use exact_core_plan::BindingKey;
     use exact_plan::{EventKind, NodesId};
     if site.declaration == exact_core_plan::lists::VIEW {
         return;
@@ -993,10 +1011,10 @@ pub(super) fn pointer_target(
             _ => {}
         }
     }
-    let cursor = exact_core_plan::node_bindings(plan, &item)
-        .filter(|b| b.is_style(exact_schema::StyleId::Cursor))
-        .find_map(|b| b.direct_text(plan))
-        .unwrap_or("");
+    let cursor = match cursor {
+        exact_schema::Cursor::Auto => "",
+        _ => cursor.name(),
+    };
     let [down, motion, up, wheel, history] = flags;
     if down | motion | up | wheel | history != 0 || !cursor.is_empty() {
         let row = exact_scene::PointerTarget::new(node, down, motion, up, wheel, 0, 0);
@@ -1232,6 +1250,8 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+#[cfg(test)]
+mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
@@ -1270,10 +1290,7 @@ pub(super) fn display_fields(
     )?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
-    #[cfg(any(
-        not(exact_core_product),
-        all(exact_select_control, not(exact_host_appkit))
-    ))]
+    #[cfg(any(not(exact_core_product), exact_select_control))]
     if kind == Kind::Select && fields.text.is_none() {
         fields.text = row.properties.owned(StringProperty::Value)?;
     }
@@ -1295,8 +1312,10 @@ pub(super) fn display_fields(
             }
         }
     }
+    // The label row of an option carries its value, which an accessible name cannot replace.
+    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && fields.label.is_none()
+        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
         && row
             .properties
             .string(StringProperty::SemanticTag)

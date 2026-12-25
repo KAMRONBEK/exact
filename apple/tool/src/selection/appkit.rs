@@ -4,8 +4,8 @@ pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
 use exact_core_plan::BindingKey;
-use exact_core_plan::{literal_value, presentation};
-use exact_plan::{Plan, Value};
+use exact_core_plan::{literal_value, presentation, ComponentCache, Mounts};
+use exact_plan::{NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
 pub fn single_list_reorder(plan: &Plan) -> bool {
@@ -32,6 +32,18 @@ pub fn plan_uses_form_controls(plan: &Plan) -> bool {
                     .and_then(|b| super::literal_string(plan, b.expr)),
                 Some("button" | "progress")
             )
+    })
+}
+
+/// Whether a run inside a paragraph has a background.
+pub fn inline_pills(plan: &Plan) -> bool {
+    let text = |node: &NodesRow| node.node_type == NodeType::Text as u8;
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        text(&node)
+            && node_styles(plan, &node).any(|b| b.is_style(StyleId::BackgroundColor))
+            && (mounts.ancestors(&node).iter()).any(|&id| text(&plan.node(id)))
     })
 }
 

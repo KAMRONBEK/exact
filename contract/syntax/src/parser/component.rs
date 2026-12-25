@@ -236,7 +236,9 @@ impl Parser<'_> {
                                     continue;
                                 }
                                 c.unnamed_slot = true;
-                                if !self.at_punct(":") && !matches!(self.peek2(), TokenKind::Indent)
+                                if !self.at_punct(":")
+                                    && !self.at_punct("{")
+                                    && !matches!(self.peek2(), TokenKind::Indent)
                                 {
                                     self.newline()?;
                                     continue;

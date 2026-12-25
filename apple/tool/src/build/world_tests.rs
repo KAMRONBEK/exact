@@ -528,6 +528,7 @@ fn ld_r_isolation_command_and_symbol_audit_enforce_world_only_exports() {
     let args = ld_r_args(
         Path::new("/tmp/libw.a"),
         Path::new("/tmp/world.o"),
+        &["-exported_symbol", "_exact_world_*", "-force_load"],
         "arm64",
         "ios-simulator",
         "16.0",

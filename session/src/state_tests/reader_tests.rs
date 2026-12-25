@@ -227,6 +227,11 @@ component App:
             slot: "saved".into(),
             defer: true,
         },
+        Op::TestDeferFetch(("https://example.org/".into(), None)),
+        Op::TestReleaseFetch {
+            selector: ("https://example.org/".into(), None),
+            times: None,
+        },
         Op::TestViewport(size, None, false, None, Default::default()),
     ] {
         assert_eq!(wired_verdict(&mut state, op), Verdict::AppRefused);

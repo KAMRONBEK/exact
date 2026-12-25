@@ -427,6 +427,7 @@ fn inspect(
         classify::unlinked_audio(plan),
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
+        classify::unlinked_video_events(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),

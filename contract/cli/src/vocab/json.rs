@@ -224,7 +224,7 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
             doc["props"] = json!(vocab::TRANSFER_FIELDS.map(|(_, p)| p.name()));
         }
         AttrTarget::RequiredLayout => {
-            doc["type"] = "\"value-row\"".into();
+            doc["type"] = "\"value-row\" | \"navigation-bar\"".into();
             doc["note"] = REQUIRES.into();
         }
         AttrTarget::MediaMetadata => {

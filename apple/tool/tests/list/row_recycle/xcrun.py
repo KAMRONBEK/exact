@@ -157,11 +157,11 @@ edit(
     ],
 )
 
+reset_tail = "\n    scroll.delegate = delegate\n    reports.retire(id)"
 reports_edits = [
     (
-        "    reports.pending.removeValue(forKey: id)",
-        "    reports.pending.removeValue(forKey: id)\n"
-        "    rowRecycleChecks?.recordAfterScrollReset(scroll)",
+        reset_tail,
+        reset_tail + "\n    rowRecycleChecks?.recordAfterScrollReset(scroll)",
     ),
     (
         "    let (header, axis) = (snapshot.header, mainAxis(scroll))",

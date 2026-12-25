@@ -353,6 +353,7 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func refreshButtonMenus(_ host: SessionView) {}
+@MainActor func syncListSelection(_: SessionView, _: Set<UInt32>, _: Set<UInt32>) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
 @MainActor func resizingWindowOwner(_ host: SessionView) -> Bool { false }

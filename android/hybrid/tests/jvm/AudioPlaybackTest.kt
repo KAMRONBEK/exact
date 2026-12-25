@@ -1,12 +1,20 @@
 package exact.android
 
 import android.content.Intent
+import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
+import com.sun.net.httpserver.HttpServer
 import exact.android.VideoPlaybackTest.Clip
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import kotlin.math.roundToInt
 
 /** Leaves the screen with sounds that share the system controls with each other and with a video. */
 internal object AudioPlaybackTest {
@@ -75,6 +83,8 @@ internal object AudioPlaybackTest {
         besideAVideo()
         withoutFocus()
         withoutService()
+        picture()
+        remotePicture()
         println("AudioPlaybackTest passed")
     }
 
@@ -110,6 +120,90 @@ internal object AudioPlaybackTest {
         next.told("start", "return with a new source")
         room.onDestroy()
         check(next.released && room.manager.focus == null)
+    }
+
+    /** The system's controls show the picture of the last address, and only once it is decoded. */
+    private fun picture() {
+        fun row(cover: String, volume: Float = 1f) =
+            Row(1, volume = volume, payload = "$SONG\u0000Chapter one\u0000\u0000\u0000$cover")
+        fun answer(found: Boolean) {
+            val loaders = Thread.getAllStackTraces().keys.filter { it.name == "media-artwork" }
+            ImageDecoder.answers.put(found)
+            loaders.forEach(Thread::join)
+            Handler.settle()
+        }
+        val room = Room()
+        room.open(row("assets/one.png"))
+        room.connect()
+        val service = room.service
+        check(ImageDecoder.asked.take() == "app_assets/one.png")
+        check(service.notification.picture == null && service.notification.title == "Chapter one")
+        answer(true)
+        val side = 320f * room.resources.displayMetrics.density
+        val first = service.notification.picture!!
+        check(first.width == side.roundToInt() && first.height == (side / 2).roundToInt())
+        val updates = service.updates
+        for (step in 1..5) room.send(row("assets/one.png", step / 10f))
+        check(service.updates == updates && ImageDecoder.asked.isEmpty()) { "a new volume loaded the picture again" }
+
+        for (step in 1..2) room.send(row("app:/missing/two.png", step / 10f))
+        check(service.notification.picture == null) { "the next sound kept the picture" }
+        room.send(row("assets/three.png"))
+        check(ImageDecoder.asked.take() == "app_assets/three.png")
+        room.send(row(""))
+        answer(true)
+        check(service.notification.picture == null) { "a late picture came back" }
+        room.send(row("assets/four.png"))
+        check(ImageDecoder.asked.take() == "app_assets/four.png")
+        answer(false)
+        val shown = service.notification
+        check(shown.picture == null && shown.title == "Chapter one") { "a broken picture: ${shown.title}, ${shown.picture?.width}" }
+        room.onDestroy()
+    }
+
+    private fun remotePicture() {
+        val limit = 16L * 1024 * 1024
+        val artwork = MediaArtwork()
+        val room = Room()
+        var loaded = 0
+        for (path in listOf("cover", "large", "old")) {
+            val begun = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val sent = CompletableFuture<Long>()
+            val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+            server.createContext("/") { exchange ->
+                val part = ByteArray(64 * 1024)
+                var count = 0L
+                try {
+                    exchange.sendResponseHeaders(200, 0)
+                    exchange.responseBody.write(part)
+                    begun.countDown()
+                    go.await()
+                    while (path != "cover" && count < 4 * limit) {
+                        exchange.responseBody.write(part)
+                        count += part.size
+                    }
+                    exchange.close()
+                } catch (_: IOException) {}
+                sent.complete(count)
+            }
+            server.start()
+            check(artwork.at(room, "http://127.0.0.1:${server.address.port}/$path") { loaded++ } == null)
+            begun.await()
+            if (path == "old") artwork.clear()
+            val loaders = Thread.getAllStackTraces().keys.filter { it.name == "media-artwork" }
+            go.countDown()
+            // A loader that goes on by mistake gets an answer too, so that the checks below run.
+            ImageDecoder.answers.put(path == "cover")
+            loaders.forEach(Thread::join)
+            Handler.settle()
+            val count = sent.get()
+            server.stop(0)
+            ImageDecoder.answers.clear()
+            if (path == "large") check(count in limit until 4 * limit) { "a file over the limit goes on: $count" }
+            if (path == "old") check(count < limit) { "the old picture goes on loading: $count" }
+            check(loaded == 1 && ImageDecoder.asked.poll() == if (path == "cover") "bytes" else null)
+        }
     }
 
     private fun playAfterTheAppPaused() {

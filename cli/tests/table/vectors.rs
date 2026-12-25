@@ -270,3 +270,26 @@ theme
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
     }
 }
+
+#[test]
+fn strict_preview_names_each_filter_primitive_at_its_uses() {
+    let source = br#"component App:
+  view:
+    svg width=10 height=10:
+      filter id="f":
+        feFlood flood-color="red" result="a"
+        feBlend in="a" in2="SourceGraphic"
+        feFlood flood-color="blue"
+"#;
+    let (out, _) = run("exact check --strict", &[("app.contract", source)]);
+    for tag in ["feFlood", "feBlend"] {
+        let issue = finding(&out, &format!("node.{tag}")).unwrap_or_else(|| panic!("{out:?}"));
+        assert!(issue.message.contains(tag));
+    }
+    assert_eq!(
+        finding_sites(&out, "node.feFlood"),
+        [("app.contract", 5), ("app.contract", 7)]
+    );
+    assert_eq!(finding_sites(&out, "node.feBlend"), [("app.contract", 6)]);
+    assert!(finding(&out, "node.SvgFe").is_none());
+}

@@ -1,7 +1,8 @@
 //! Anonymous request documents through CoreEngine (LLP 1153.004).
 //! Prepare once alongside the static publication. A `None` answer leaves the
 //! request with the static host, including guards that need browser state.
-use crate::{census::Census, output, plan::Plan, projection, route_documents, snapshot};
+use crate::{census::Census, native_route, output, plan::Plan, projection, route_documents};
+use crate::{control_emission::pick, snapshot};
 use exact_core_engine::{style_snapshot::RequestPlan, Capability, CoreEngine};
 use exact_core_route::{RouteTables, Routes};
 use exact_diag::Diagnostic;
@@ -70,6 +71,8 @@ pub struct Server {
     request: Option<RequestPlan>,
     routes: Arc<RouteTables>,
     policies: BTreeMap<usize, Policy>,
+    /// The rendered routes that a page with a script can open in place.
+    opened: BTreeSet<usize>,
     documents: Vec<(String, String)>,
     missing: String,
     title: String,
@@ -129,6 +132,7 @@ impl Server {
         census: &Census,
         shared: &route_documents::Shared,
         files: &BTreeMap<String, Vec<u8>>,
+        openers: &native_route::Openers,
     ) -> Result<Self, Box<Diagnostic>> {
         let routing = plan.shared_routing();
         let routes = routing
@@ -153,15 +157,20 @@ impl Server {
                 }
             }
         }
-        let request = policies
-            .values()
-            .any(|p| matches!(p, Policy::Render(_)))
+        let rendered = policies
+            .iter()
+            .filter_map(|(&i, p)| matches!(p, Policy::Render(_)).then_some(i));
+        let rendered: BTreeSet<usize> = rendered.collect();
+        let opened = |&route: &usize| openers.open(plan, Some(route), &rendered);
+        let opened = rendered.iter().copied().filter(opened).collect();
+        let request = (!rendered.is_empty())
             .then(|| RequestPlan::new(routing.index, snapshot::host().column))
             .transpose()
             .map_err(projection::unsupported)?;
         Ok(Self {
             request,
             policies,
+            opened,
             routes,
             documents: shared.routes.to_vec(),
             missing,
@@ -223,14 +232,18 @@ impl Server {
                 .project(&engine)
                 .map_err(Answer::refused)?
                 .ok_or_else(|| Answer::error(502, "The view did not handle a failed resource"))?;
-            let document = self.document(&settled)?;
+            let document = self.document(&settled, self.opened.contains(&route))?;
             budget.check()?;
             Ok(document)
         })();
         Some(result.unwrap_or_else(|response| response))
     }
 
-    fn document(&self, settled: &exact_core_engine::DevStyleSnapshot) -> Result<Answer, Answer> {
+    fn document(
+        &self,
+        settled: &exact_core_engine::DevStyleSnapshot,
+        opened: bool,
+    ) -> Result<Answer, Answer> {
         let mut source = Plan::new(settled.plan());
         let _ = source.facts.view.page_scroll.set(self.page_scroll);
         source.facts.asset_dims = self.asset_dims.clone();
@@ -287,7 +300,7 @@ impl Server {
         );
         Ok(Answer::document(
             page.head.status.unwrap_or(200),
-            html + output::DOCUMENT_END,
+            html + pick(opened, native_route::RELOAD) + output::DOCUMENT_END,
         ))
     }
 }

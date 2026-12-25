@@ -108,11 +108,12 @@ fn body_text(html: &str) -> String {
 
 fn document(answer: Answer) -> (u16, String) {
     assert!(answer.refusal.is_none(), "{answer:?}");
+    let html = answer.html.replace(crate::native_route::RELOAD, "");
     assert!(
-        !answer.html.contains("<script"),
+        !html.contains("<script"),
         "activation would repeat the GETs"
     );
-    (answer.status, body_text(&answer.html))
+    (answer.status, body_text(&html))
 }
 
 #[test]
@@ -273,6 +274,22 @@ fn a_rendered_page_takes_the_accent_of_its_design() {
     }
 }
 
+/// Back after a reload changes the address of a page that a link opened in place, and loads nothing.
+#[test]
+fn a_rendered_page_that_another_page_opens_in_place_loads_the_page_that_back_leads_to() {
+    let rendered = edit(
+        "        button press=increment testId=\"increment\":\n          text `${count}`\n",
+        "",
+    )
+    .replace("render=build", "render=request");
+    for (source, opened) in [(FIXTURE, true), (&rendered, false)] {
+        let (answer, _) = serve(&server(source), DETAIL, LIMITS, answers);
+        let reloads = answer.html.matches(crate::native_route::RELOAD).count();
+        assert_eq!(reloads, usize::from(opened), "{source}\n{}", answer.html);
+        document(answer);
+    }
+}
+
 #[test]
 fn a_rendered_page_measures_its_own_header() {
     let source = edit("    main navigationKey", "    main height=\"100%\" navigationKey").replace(
@@ -281,8 +298,9 @@ fn a_rendered_page_measures_its_own_header() {
     );
     let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
     assert!(answer.refusal.is_none(), "{answer:?}");
-    assert_eq!(answer.html.matches("<script").count(), 1);
-    assert!(answer.html.contains("--exact-page-bar"), "{}", answer.html);
+    let html = answer.html.replace(crate::native_route::RELOAD, "");
+    assert_eq!(html.matches("<script").count(), 1);
+    assert!(html.contains("--exact-page-bar"), "{html}");
     // The session places a bound offset, so the published shell serves that page.
     let placed = source.replace("scroll document", "scroll document scrollTop=300");
     let placed = render_compiled(&server(&placed), DETAIL, LIMITS, |get| answers(get.url));

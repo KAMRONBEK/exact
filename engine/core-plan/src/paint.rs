@@ -136,6 +136,8 @@ pub type Gradient = alloc::sync::Arc<LinearFill>;
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
+    pub drop_shadows: &'a [ShadowLayer],
+    pub text_shadow: Option<&'a ShadowLayer>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -189,6 +191,7 @@ pub struct PaintInputs<'a> {
     pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
+    pub cursor: exact_schema::Cursor,
 }
 
 impl PaintInputs<'_> {
@@ -317,6 +320,10 @@ impl PaintOp {
     scalar!(popover_side, PositionArea, Fit, identity);
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
+    scalar!(cursor, Cursor, Fit, |n| exact_schema::Cursor::from_wire(
+        n as u8
+    )
+    .unwrap_or_default());
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
 
     pub fn z_index(value: Option<i32>) -> Self {
@@ -516,6 +523,8 @@ enum Op {
     ClearAnims(bool),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
+    #[cfg(not(exact_core_product))]
+    InvalidFilter,
     Empty,
 }
 #[derive(Clone, Copy)]
@@ -533,10 +542,13 @@ enum Source {
     Translate(u16, PaintField),
 }
 
-// Only preview can mount an open filter. A design edit rebuilds the paint
-// table, so its indices cannot identify a radius across two frames.
-fn preview_filter(ordinal: u16) -> bool {
-    cfg!(not(exact_core_product)) && ordinal == crate::vocab::StyleId::Filter as u16
+// A design edit preserves mounted filter choices, including choices in rows
+// that can no longer replay their item or caller scope.
+#[cfg(not(exact_core_product))]
+#[derive(Default)]
+struct PreviewFilters {
+    choices: RefCell<BTreeMap<Box<str>, u32>>,
+    ops: OpSlab,
 }
 
 pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
@@ -720,6 +732,8 @@ pub struct PaintRows {
     dynamic: bool,
     ops: OpSlab,
     dynamic_ops: OpSlab,
+    #[cfg(not(exact_core_product))]
+    filters: OnceCell<Box<PreviewFilters>>,
     cache: RefCell<PaintCache>,
     prepare_node: fn(&PaintRows, &Plan, &mut PaintCache, u32) -> u64,
     reads_body_cold: fn(&PaintRows, &Plan, u32, &mut BodyReads) -> bool,
@@ -922,12 +936,17 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                     .map(|bits| Rotation::Axis(IDENTITY_ROTATION.0, f32::from_bits(bits)));
                 continue;
             }
-            Source::Dynamic(o) if BOUND && preview_filter(o) => {
-                out.foreground_blur = props
-                    .style_choice(o)
-                    .filter(|&bits| bits != u32::MAX)
-                    .map(f32::from_bits);
-                continue;
+            #[cfg(not(exact_core_product))]
+            Source::Dynamic(o) if BOUND && o == crate::vocab::StyleId::Filter as u16 => {
+                let Some(index) = props.style_choice(o) else {
+                    continue;
+                };
+                out.foreground_blur = None;
+                out.drop_shadows = &[];
+                let Some(op) = rows.filters.get().and_then(|f| f.ops.get(index)) else {
+                    continue;
+                };
+                op
             }
             Source::Dynamic(o) if BOUND => {
                 let Some(op) = props.style_choice(o).and_then(|i| rows.dynamic_ops.get(i)) else {
@@ -963,6 +982,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Timeline(t) => t.apply(&mut out.timeline),
             Op::Anims(a) => out.animations[usize::from(a.is_exit())] = a.entries(),
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
+            #[cfg(not(exact_core_product))]
+            Op::InvalidFilter => return None,
             Op::Empty => {}
         }
     }
@@ -998,10 +1019,14 @@ fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
 
 fn dynamic_paint<const ROWS: u32>(p: &Plan, b: &BindingsRow) -> bool {
     use crate::support::Lower::{Paint, PlaceholderColour};
-    matches!(
-        crate::support::binding(b.kind, b.id),
-        Some(Paint(_) | PlaceholderColour)
-    ) && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
+    use crate::{vocab::StyleId, BindingKey};
+    // A build tool admits AppKit plans from a table that calls the cursor metadata.
+    (b.is_style(StyleId::Cursor)
+        || matches!(
+            crate::support::binding(b.kind, b.id),
+            Some(Paint(_) | PlaceholderColour)
+        ))
+        && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
 }
 
 fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
@@ -1104,6 +1129,8 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         dynamic: DYNAMIC,
         ops: OpSlab::default(),
         dynamic_ops: OpSlab::default(),
+        #[cfg(not(exact_core_product))]
+        filters: OnceCell::new(),
         cache: Default::default(),
         prepare_node: prepare_node::<BOUND, DYNAMIC, ROWS>,
         reads_body_cold: reads_body_cold::<BOUND, DYNAMIC, ROWS>,

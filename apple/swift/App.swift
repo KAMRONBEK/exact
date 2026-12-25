@@ -144,6 +144,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
     receiveSharedText(screen, foreground: true)
+    askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -226,6 +227,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
+@MainActor private func askForMicrophone(_: some UIViewController) {}
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()

@@ -263,6 +263,25 @@ pub(crate) fn images(
     }
 }
 
+fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_kernel_style::PropId;
+    let Some(material) = crate::plan::first_prop(plan, node, PropId::BackgroundMaterial) else {
+        return false;
+    };
+    if let Some(value) = crate::bindings::fixed_value(plan, material.expr) {
+        return value.as_str() == Some("progressive-blur");
+    }
+    let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+    scope.validate_only = true;
+    let mut blur = false;
+    // Leave an unbounded material to the material writer's own diagnostic.
+    let values = crate::expr::finite(plan, material.expr, &scope, &mut |value| {
+        blur |= value.as_str() == Some("progressive-blur");
+        Ok(String::new())
+    });
+    values.is_err() || blur
+}
+
 fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -320,7 +339,38 @@ fn authored_nodes(
                 ),
             );
         }
-        for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
+        for index in node.bindings.iter() {
+            let binding = plan.binding(index);
+            if crate::grouped::is_prop(&binding, PropId::Id)
+                && props::idref::reserved_alert_id(plan, site, binding.expr)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        format!(
+                            "An id beginning with `{}` is reserved for alert titles and messages",
+                            props::idref::ALERT_PREFIX
+                        ),
+                        "Choose a different prefix for the id and its references",
+                    ),
+                );
+            }
+            if crate::grouped::is_prop(&binding, PropId::ProgressiveBlurRadius)
+                && !can_paint_progressive_blur(plan, &node)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        r#"progressiveBlurRadius needs backgroundMaterial="progressive-blur" on the same box"#,
+                        "Set the material or remove progressiveBlurRadius",
+                    ),
+                );
+            }
+            if !props::hatch(&binding) {
+                continue;
+            }
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
                 Some(word) if plan.handles_hatch(word, "web") => {

@@ -173,21 +173,24 @@ fn seeded_only_the_current_picture_in_its_window_can_paint() {
         contract::compile(&format!(
             r#"component App:
   view:
-    image "{key}" width=13 height=11 background-color="white" aria-label="Picture"
+    column background-color="white"
+      image "{key}" width=13 height=11 aria-label="Picture"
+      image "{key}" width=13 height=11 aria-label="Mask" -exact-tint-color="red"
 "#
         ))
         .unwrap()
     };
     assert!(exact_windows::Program::admit(plan(&current), "/").is_err());
-    let pixel = |slot, key| {
+    let pixels = |slot, key| {
         let mut display =
             Display::with_calls(plan(key), Preview(slot), (24, 24), 96, || {}).unwrap();
         display.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
-        display.host.presented().unwrap().frame.pixel(0, 0).unwrap()
+        let frame = &display.host.presented().unwrap().frame;
+        [0, 11].map(|y| frame.pixel(0, y).unwrap())
     };
-    assert_eq!(pixel(PicturePreview::default(), &current), 0xffffffff);
-    assert_eq!(pixel(slot.clone(), &old), 0xffffffff);
-    assert_eq!(pixel(slot, &current), 0xff366ba0);
+    assert_eq!(pixels(PicturePreview::default(), &current), [0xffffffff; 2]);
+    assert_eq!(pixels(slot.clone(), &old), [0xffffffff; 2]);
+    assert_eq!(pixels(slot, &current), [0xff366ba0, 0xffff3636]);
 }
 
 #[test]

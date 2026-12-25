@@ -431,19 +431,19 @@
   },
   {
    "property": "mediaTitle",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtist",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaAlbum",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtwork",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "seekbackwardOffset",
@@ -647,7 +647,7 @@
   },
   {
    "property": "audiovisualBackgroundPlaybackPolicy",
-   "reason": "platform video player hints have no HTML attribute equivalent on the web"
+   "reason": "the media controller synchronizes live playback properties"
   }
  ],
  "View": {

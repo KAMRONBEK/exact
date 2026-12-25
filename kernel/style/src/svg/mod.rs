@@ -24,13 +24,18 @@ pub use shape::{circle, dash_scale, ellipse, geometry, view_box, view_box_transf
 pub use transform::{Affine, TransformList, TransformOrigin};
 
 /// CSS needs a single URL token. The wire reader takes the fragment literally.
-fn url_text(id: &str, mode: ColorText) -> String {
+pub(crate) fn url_text(id: &str, mode: ColorText) -> String {
     let mut out = String::with_capacity(6 + id.len());
     write_url_text(&mut out, id, mode);
     out
 }
 
 fn write_url_text(out: &mut String, id: &str, mode: ColorText) {
+    if mode == ColorText::Wire && id.contains(')') {
+        let quote = if id.contains('"') { '\'' } else { '"' };
+        let _ = write!(out, "url({quote}#{id}{quote})");
+        return;
+    }
     out.push_str("url(#");
     match mode {
         ColorText::Wire => out.push_str(id),
@@ -100,10 +105,7 @@ impl Paint {
     pub fn parse(css: &str) -> Option<Paint> {
         let t = css.trim();
         if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
-            let close = t.find(')')?;
-            let inner = t[4..close].trim().trim_matches(|c| c == '"' || c == '\'');
-            let id = inner.strip_prefix('#').filter(|id| !id.is_empty())?;
-            let rest = t[close + 1..].trim();
+            let (id, rest) = exact_svg_parse::color::paint_url(&t[4..])?;
             let fallback = if rest.is_empty() {
                 PaintFallback::Default
             } else {
@@ -408,7 +410,30 @@ mod tests {
     }
 
     #[test]
+    fn missing_components_share_one_css_spelling() {
+        for (raw, css) in [
+            ("RGB(255  none  51 / 1)", "color(srgb 1 none 0.2)"),
+            ("rgb(none 50% 255)", "color(srgb none 0.5 1)"),
+            (
+                "light-dark(red, hsl(NONE  30% 10%))",
+                "light-dark(#ff0000ff, hsl(none 30% 10%))",
+            ),
+        ] {
+            let paint = Paint::parse(raw).unwrap();
+            assert_eq!(paint.css(), css);
+            assert_eq!(Paint::parse(css), Some(paint));
+        }
+    }
+
+    #[test]
     fn a_paint_server_fragment_stays_one_css_url() {
+        let input = "url('#edge(ink)') rgb(10 20 30)";
+        let paint = Paint::parse(input).unwrap();
+        assert_eq!(Paint::parse(&paint.wire()), Some(paint));
+        assert_eq!(
+            exact_svg_parse::SvgPaint::parse(input),
+            Some(exact_svg_parse::SvgPaint::Url("edge(ink)".into()))
+        );
         for id in ["paint", "soft shade", "a(b", "it's"] {
             let paint = Paint::parse(&format!("url(\"#{id}\") none")).unwrap();
             let css = paint.css();

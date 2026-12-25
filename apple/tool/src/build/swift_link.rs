@@ -13,8 +13,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -23,6 +23,12 @@ struct StoryPlayback {
   func follow(_ player: AVPlayer?) {}
 }
 ";
+            self.now_playing() && self.artwork => [include_str!("../../../video/NowPlayingArtwork.swift")];
+            self.now_playing() && !self.artwork => ["import MediaPlayer
+struct NowPlayingArtwork {
+  func at(_ address: String, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
+}
+"];
         }
         out
     }
@@ -258,7 +264,11 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
-        dialogs || self.native_views || self.playback.audio_reports || self.context_events
+        dialogs
+            || self.native_views
+            || self.playback.audio_reports
+            || self.playback.video_reports
+            || self.context_events
     }
 
     /// Presenters on the main thread read rows of the native scene catalogue.
@@ -319,6 +329,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
+    sources.swift(own.config.playback.video_reports, "video/VideoReports");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -513,7 +524,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
-    pub share_bytecode: Option<&'a [u8]>,
+    pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,
@@ -799,7 +810,10 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.triple,
             development,
-            ctx.shared_host || ctx.own.config.vector_clips,
+            [
+                ctx.shared_host || ctx.own.config.vector_clips,
+                ctx.shared_host || ctx.own.config.vector_gradients,
+            ],
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
@@ -1292,7 +1306,8 @@ fn link_and_finalize(
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
-        hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
+        hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
+        hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
@@ -1366,7 +1381,12 @@ fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then_some((entitlements, ctx.manifest)),
+        (!simulator).then(|| {
+            let reads = ctx
+                .share_code
+                .is_some_and(share_target::ShareCode::reads_secrets);
+            (entitlements, ctx.manifest, reads)
+        }),
         exported_hooks,
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;

@@ -27,7 +27,7 @@
 //! Use boxes, ASCII text in the built-in bitmap font and images with explicit
 //! sizes. Supply decoded images with [Session::set_image]. The CPU painter
 //! rounds edges to whole pixels, scales the font in whole steps and applies
-//! opacity to each paint. Use `if` to omit a node. Dialogs, `display="none"`,
+//! opacity to each paint. Use `display="none"` to hide a subtree. Dialogs,
 //! scrolling, justified text and borders other than solid or none are unsupported.
 //! Keep state local to the session. It has no router, storage or running clock.
 //! Derive time and dimensions from the template or frame number. The session
@@ -64,7 +64,18 @@ pub struct Frame<'a> {
 impl Frame<'_> {
     /// Build this revision's accessibility tree only when requested.
     pub fn tree(&self) -> Result<Vec<Accessible>, String> {
-        exact_painted::read_accessibility(self.scene)
+        fn visible(scene: &exact_scene::Snapshot, nodes: &mut Vec<Accessible>) {
+            nodes.retain_mut(|node| {
+                if scene.display_none(node.node) {
+                    return false;
+                }
+                visible(scene, &mut node.children);
+                true
+            });
+        }
+        let mut tree = exact_painted::read_accessibility(self.scene)?;
+        visible(self.scene, &mut tree);
+        Ok(tree)
     }
 }
 
@@ -124,7 +135,7 @@ fn admit(plan: &Plan) -> Result<(), String> {
             BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft => {
                 allow(&["solid", "none"], "border-style")?
             }
-            Display => allow(&["block", "flex", "grid"], "display")?,
+            Display => allow(&["block", "flex", "grid", "none"], "display")?,
             TextAlign => allow(&["start", "end", "left", "center", "right"], "text-align")?,
             OverflowX | OverflowY => {
                 allow(&["visible", "hidden", "clip"], "overflow-x or overflow-y")?
@@ -228,12 +239,17 @@ impl Session {
         self.render()
     }
 
+    fn displayed(&self, node: u32) -> bool {
+        let scene = self.host.snapshot();
+        !std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| scene.display_none(n))
+    }
+
     fn sources(&self) -> impl Iterator<Item = &str> {
         self.host
             .companion
             .nodes
-            .values()
-            .filter_map(|m| m.image_source.as_deref())
+            .iter()
+            .filter_map(|(&id, m)| m.image_source.as_deref().filter(|_| self.displayed(id)))
     }
 
     fn validate_frame(&self) -> Result<(), String> {
@@ -248,6 +264,9 @@ impl Session {
         }
         let text = self.host.snapshot().rows::<exact_scene::Text>();
         for (row, label) in text.values() {
+            if !self.displayed(row.node) {
+                continue;
+            }
             let meta = self.host.companion.node(row.node);
             let (space, _) = font::ParagraphFacts::wrapping(meta);
             if let Some(c) = font::ParagraphFacts::lines(label, space).find_map(|line| {

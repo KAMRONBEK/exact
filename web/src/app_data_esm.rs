@@ -1130,6 +1130,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let current = pick(account, "seq.gen===accountGen&&");
     // A confirmation can still fail to commit. Defer even a loaded export until release.
     let confirmed = pick(account, "!accountSeenNow&&");
+    // The guards of this turn have been asked already. An answer after the commit starts a turn that
+    // asks them again.
+    let guarded = pick(
+        !crate::resource::sources::guard_sources(plan).is_empty(),
+        "!row.fenced&&",
+    );
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
     let (ready, loader, retire, owner) = if local {
@@ -1202,7 +1208,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
              const seq=row.seq={id},fnName=row.appEsm;\
-             if({confirmed}{ready}){{\
+             if({confirmed}{guarded}{ready}){{\
                try{{\
                  const fn=$appMod[fnName];\
                  if(typeof fn!=='function')throw Error('missing export '+fnName);\

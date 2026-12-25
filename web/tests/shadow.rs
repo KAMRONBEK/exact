@@ -123,7 +123,7 @@ fn shadow_free_hello_keeps_release_and_development_bytes() {
     }
 }
 
-fn document_identity(key: &str, baseline: &serde_json::Value, mode: &str, html: &[u8]) -> String {
+fn document_identity(key: &str, baseline: &serde_json::Value, mode: &str, html: &[u8]) {
     let digest = format!("{:x}", Sha256::digest(html));
     if mode == "development" && std::env::var("EXACT_SHADOW_IDENTITY_RECORD").as_deref() == Ok("1")
     {
@@ -138,7 +138,6 @@ fn document_identity(key: &str, baseline: &serde_json::Value, mode: &str, html: 
             html.len()
         );
     }
-    digest
 }
 #[test]
 fn shadow_publication() {
@@ -706,33 +705,21 @@ fn shadow_refused_turn_keeps_the_accepted_style() {
 
 #[test]
 fn shadow_free_static_route_keeps_its_bytes() {
+    const SCHEME: &str = "html{color-scheme:light dark}";
     let source = shadow_routes();
-    let baseline: serde_json::Value =
-        serde_json::from_str(include_str!("shadow-before/routes-home.json")).unwrap();
-    for (mode, development) in [("release", false), ("development", true)] {
-        let (shadow, result) = publish("routes", &source, development);
+    let plain = source.replace(&format!(" box-shadow=\"{FIRST}\""), "");
+    let home = |name: &str, source: &str, development: bool| {
+        let (temp, result) = publish(name, source, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = fs::read_to_string(shadow.path().join("site/index.html")).unwrap();
-        let expected = document_identity("routes-home", &baseline, mode, html.as_bytes());
+        let page = |path| fs::read_to_string(temp.path().join("site").join(path)).unwrap();
+        (page("index.html"), page("shadow/index.html"))
+    };
+    for development in [false, true] {
+        let (html, shadow) = home("routes", &source, development);
+        assert!(shadow.contains(SCHEME), "development={development}");
+        assert!(!html.contains(SCHEME), "development={development}");
         if !development {
-            let plain = source.replace(&format!(" box-shadow=\"{FIRST}\""), "");
-            let (control, result) = publish("routes-control", &plain, false);
-            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-            assert_eq!(
-                html,
-                fs::read_to_string(control.path().join("site/index.html")).unwrap()
-            );
+            assert_eq!(html, home("routes-control", &plain, false).0);
         }
-        let anchor = "body{margin:0;font:1rem system-ui,sans-serif}";
-        assert_eq!(html.matches(anchor).count(), 1);
-        let seed = html.replacen(
-            anchor,
-            &format!("html{{color-scheme:light dark}}{anchor}"),
-            1,
-        );
-        assert!(
-            format!("{:x}", Sha256::digest(&seed)) != expected,
-            "{mode} home identity refuses a leaked scheme"
-        );
     }
 }

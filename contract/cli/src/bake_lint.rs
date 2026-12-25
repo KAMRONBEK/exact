@@ -4,6 +4,15 @@ use crate::bake::BakedSession;
 use crate::BakeError;
 use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
 use exact_kernel_style::{Dimension, Display, NodeType, Overflow, PropId, PropValue};
+use exact_plan::NodesId;
+
+fn no_layout(site: Option<NodesId>, error: &str) -> BakeError {
+    BakeError::Lint {
+        site,
+        id: "bake-layout",
+        message: format!("the first frame does not lay out: {error}"),
+    }
+}
 
 /// Lay out the session's first frame at an explicit `(width, height)` viewport and run
 /// the layout lint (`bake-layout`, `bake-scroll-unbounded`, `bake-zero-size`).
@@ -18,11 +27,7 @@ pub(crate) fn lint_at(
         let site = runner.site_of(*root);
         runner
             .compute_layout(*root, w, h)
-            .map_err(|e| BakeError::Lint {
-                site,
-                id: "bake-layout",
-                message: format!("the first frame does not lay out: {e}"),
-            })?;
+            .map_err(|e| no_layout(site, &e))?;
     }
     let tree = runner.tree();
     for id in runner.preorder_ids() {
@@ -65,11 +70,14 @@ pub(crate) fn lint_at(
                         cf.y + cf.height - frame.y
                     })
                     .fold(0.0f32, f32::max);
-                let bottom_padding = match s.padding_bottom {
-                    Dimension::Points(p) => p,
-                    _ => 0.0,
-                };
-                if extent > 0.0 && (frame.height - (extent + bottom_padding)).abs() < 0.5 {
+                // A bounded scroll can be as tall as its children too, for example when one of
+                // them has a height of 100%.
+                if extent > 0.0
+                    && (frame.height - (extent + frame.padding_bottom)).abs() < 0.5
+                    && runner
+                        .unbounded(node.id, w, h)
+                        .map_err(|e| no_layout(runner.site_of(node.id), &e))?
+                {
                     return Err(BakeError::Lint {
                         site: runner.site_of(node.id),
                         id: "bake-scroll-unbounded",

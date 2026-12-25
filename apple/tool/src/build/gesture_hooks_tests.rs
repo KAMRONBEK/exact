@@ -497,3 +497,48 @@ fn a_gesture_on_an_unpainted_box_links_the_views_that_receive_it() {
         assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
     }
 }
+
+#[test]
+fn only_alpha_shadows_link_filter_layers() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (style, box_host, alpha) in [
+        (r#"filter="blur(4px)""#, false, false),
+        (r#"box-shadow="0 1px red""#, true, false),
+        (r#"text-shadow="0 1px red""#, true, true),
+        (r#"filter="drop-shadow(0 2px accent)""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "theme:\n  accent = \"#123456\"\ncomponent App:\n  view:\n    text \"7\" background-color=\"white\" {style}\n"
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        let own = Selected::of(&BuildAction::Link);
+        let mut hooks = select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        hooks.select_plan_readers(&plan, &own, false);
+        assert_eq!(hooks.group_opacity, alpha, "{style}");
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("struct AlphaShadow {"), box_host && !alpha);
+        hooks.select_foreground_blur(&plan, false, &mut links, &mut sources);
+        for (file, expected) in [
+            ("BoxShadowHost.swift", box_host),
+            ("ForegroundBlur.swift", style.contains("blur(")),
+            ("AlphaShadows.swift", alpha),
+        ] {
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with(file)),
+                expected,
+                "{style} {file}"
+            );
+        }
+    }
+}

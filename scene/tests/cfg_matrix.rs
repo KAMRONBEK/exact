@@ -12,8 +12,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// A folder inside the build folder of this run, which an hourly row has for itself.
 fn check_target_dir(name: &str) -> PathBuf {
-    repo_root().join("target").join("cfg-matrix").join(name)
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| repo_root().join("target"), |dir| repo_root().join(dir));
+    target.join("cfg-matrix").join(name)
 }
 
 #[test]

@@ -94,6 +94,32 @@ extension ExactMacAppDelegate {
     until("pause") { original.rate == 0 }
     checkEdges(0)
     guard layer(first)?.player === original else { fatalError("pause rebuilt the player") }
+    // The same command moves the paused player each time.
+    for _ in 1...2 {
+      press("sentence")
+      until("the start of the sentence") { abs(original.currentTime().seconds - 1) < 0.01 }
+      guard original.rate == 0 else { fatalError("the command started a paused video") }
+      press("toggle")
+      until("the sentence") { original.currentTime().seconds > 1.2 }
+      press("toggle")
+      until("the end of the sentence") { original.rate == 0 }
+    }
+    // Play starts a finished video over, or where the same action moves it.
+    for (play, start) in [("toggle", 0.0), ("replay", 1.0)] {
+      press("last")
+      until("the end") { original.rate == 0 && original.currentTime().seconds > 7.8 }
+      press("toggle")
+      // The worker may join two presses into one scene, which would change nothing.
+      until("the Play label") {
+        find("toggle").flatMap { host.views[$0] }?.accessibilityLabel() == "Play"
+      }
+      press(play)
+      until("\(play) after the end") {
+        original.rate > 0 && (start + 0.2..<7).contains(original.currentTime().seconds)
+      }
+      press("toggle")
+      until("the pause after \(play)") { original.rate == 0 }
+    }
     press("toggle")
     until("resume") { original.rate > 0 }
     guard scriptAppScroll(host, rows, 2400), scriptAppScrollSettle(host, rows) else {

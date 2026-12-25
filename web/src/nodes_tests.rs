@@ -602,13 +602,13 @@ fn seeded_viewport_metadata_refuses_conflicting_values() {
     let plan = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&plan);
     assert_eq!(
-        props::viewport_meta(&plan, false).unwrap(),
+        props::viewport_meta(&plan, false, None).unwrap(),
         ",viewport-fit=cover"
     );
     let plan =
         contract::compile(&format!("{source}      view viewport-fit=\"contain\"\n")).unwrap();
     let plan = crate::plan::Plan::new(&plan);
-    assert!(props::viewport_meta(&plan, false)
+    assert!(props::viewport_meta(&plan, false, None)
         .unwrap_err()
         .1
         .contains("conflicts"));
@@ -939,7 +939,7 @@ fn description_lists_and_spanning_cells_publish_without_script() {
     );
     assert!(!html.contains("<script"));
     for expected in [
-        ":where([data-exact-layout=d]){margin-block:1em}",
+        "[data-exact-layout=d]{margin-block:1em}",
         r#"<dl data-exact-layout="d" style="margin-top:revert-layer;margin-right:0px;margin-bottom:0px;margin-left:0px;"><dt>"#,
         r#"<dd style="margin-top:0px;margin-right:4px;margin-bottom:0px;margin-left:revert-layer;">"#,
         r#"<th colspan="2" rowspan="0""#,
@@ -1005,7 +1005,7 @@ fn mounted_description_lists_can_inherit_either_block_axis() {
             let output = std::str::from_utf8(&site.files[file]).unwrap();
             for part in [
                 "<dl data-exact-layout=",
-                "[data-exact-layout=d]){margin-block:1em}",
+                "[data-exact-layout=d]{margin-block:1em}",
             ] {
                 assert_eq!(output.contains(part), needs_rule, "{file} {margins} {part}");
             }

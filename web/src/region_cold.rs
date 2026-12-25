@@ -126,6 +126,7 @@ impl ColdScript {
         map: &Map,
         shared_url: Option<&str>,
         press: Option<&str>,
+        map_in_head: bool,
     ) {
         let press = press.map_or_else(String::new, |path| {
             format!("const {PRESS}={};", resource::quote(path))
@@ -143,7 +144,8 @@ impl ColdScript {
                     .chain(press.bytes())
                     .chain(VERIFY.bytes())
                     .chain(load.bytes())
-                    .chain("const regionScript=document.querySelector('body > script[data-exact-region-boot]');regionScript.previousElementSibling.remove();".bytes())
+                    .chain("const regionScript=document.querySelector('body > script[data-exact-region-boot]');".bytes())
+                    .chain(pick(!map_in_head, "regionScript.previousElementSibling.remove();").bytes())
                     .chain(self.code.bytes())
                     .chain(close.bytes()),
             );
@@ -454,6 +456,7 @@ pub(super) fn dynamic(
         )?
     };
     prelude.push_str(&crate::admission::clock::cold_origin(plan, timers));
+    let follows = reads_url && super::reads_entry_fragment(&cold_plan, lowered.clone());
     let reached = active::walk(&cold_plan, lowered)
         .into_iter()
         .filter(|i| matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot))
@@ -498,6 +501,11 @@ pub(super) fn dynamic(
         .collect::<String>();
     let texts = crate::texts::loads(&cold_plan) && !cold_plan.texts.is_empty();
     bridge.push_if(texts, "regionState.texts=$texts;");
+    // `routeTop` reads the fragment from the address. Kept rows and derives compare `nav`.
+    bridge.push_if(
+        follows,
+        "addEventListener('hashchange',()=>turn(()=>{nav=location.hash;}));",
+    );
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
         bridge.push_str(&crate::admission::clock::handoff(timers));

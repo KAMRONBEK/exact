@@ -1,6 +1,7 @@
 //! Child state lives with its row, arm or root instance. An inlined task
 //! needs root state. A keyed child runs its tasks in its own frame.
 
+mod constant_conditions;
 mod keyed;
 mod mutations;
 

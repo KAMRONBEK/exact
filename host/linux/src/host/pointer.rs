@@ -415,12 +415,21 @@ where
         hit.map(|c| c.node)
     }
 
+    /// The scrollers at a point that take input, from the back to the front.
+    pub(super) fn ports_at(
+        &self,
+        x: i32,
+        y: i32,
+    ) -> impl DoubleEndedIterator<Item = &crate::paint::Scroller> + Clone + '_ {
+        let ports = self.presented.iter().flat_map(|p| &p.scrollers);
+        ports.filter(move |s| s.port.contains(x, y) && !self.inert(s.node))
+    }
+
     /// The scroll target and whether it is the only port at the point. At an edge only
     /// an ancestor can take over. Otherwise keep the top port for a pan that reverses.
     fn scroll_target(&self, (x, y): (f32, f32), by: f32) -> Option<(u32, bool)> {
         let (x, y) = (x.floor() as i32, y.floor() as i32);
-        let ports = self.presented.as_ref()?.scrollers.iter().rev();
-        let mut hits = ports.filter(|s| s.port.contains(x, y)).peekable();
+        let mut hits = self.ports_at(x, y).rev().peekable();
         let top = hits.next()?.node;
         let single = hits.peek().is_none();
         if single || self.room(top, by) {

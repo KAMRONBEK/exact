@@ -45,9 +45,15 @@ pub fn documents(
         let Frame {
             messages,
             closes,
+            navigates,
             sandbox,
             src,
         } = frame(plan, node, handlers, &refuse)?;
+        if navigates && (sandbox != Some("") || messages || closes) {
+            return Err(refuse(
+                r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
+            ));
+        }
         match sandbox {
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
@@ -98,6 +104,7 @@ pub fn documents(
 struct Frame<'a> {
     messages: bool,
     closes: bool,
+    navigates: bool,
     sandbox: Option<&'a str>,
     src: Option<&'a str>,
 }
@@ -114,7 +121,7 @@ fn frame<'a>(
     };
     let mut messages = false;
     let mut closes = false;
-    let mut navigate = false;
+    let mut navigates = false;
     for id in node.handlers.iter() {
         let event = plan.handler(id).event;
         if !handlers.contains(&event) {
@@ -123,7 +130,7 @@ fn frame<'a>(
                 event.name()
             )));
         }
-        navigate |= event == Navigate;
+        navigates |= event == Navigate;
         messages |= event == Message;
         closes |= event == Close;
     }
@@ -156,14 +163,10 @@ fn frame<'a>(
             _ => {}
         }
     }
-    if navigate && (sandbox != Some("") || messages || closes) {
-        return Err(refuse(
-            r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
-        ));
-    }
     Ok(Frame {
         messages,
         closes,
+        navigates,
         sandbox,
         src: src.ok_or_else(|| refuse("requires a source"))?,
     })
@@ -215,9 +218,13 @@ fn html_data(src: &str) -> bool {
 }
 
 pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), String> {
-    use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
+    use exact_core_plan::{binding_closed_values, node_bindings, BindingKey, FRAME_EVENTS};
     let refuse = |reason: &str| format!("Android iframe {reason}.");
-    frame(plan, node, &[Load], refuse)?;
+    if frame(plan, node, &FRAME_EVENTS, refuse)?.navigates && vetoes(plan, node) {
+        return Err(refuse(
+            "follows a link after `navigate=` runs. Remove `preventDefault()` from its action",
+        ));
+    }
     for b in node_bindings(plan, &node) {
         if b.is_prop(PropId::Sandbox) && !matches!(b.direct_text(plan), Some("" | "allow-scripts"))
         {
@@ -239,6 +246,20 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+fn vetoes(plan: &Plan, node: exact_plan::NodesRow) -> bool {
+    node.handlers
+        .iter()
+        .map(|id| plan.handler(id))
+        .filter(|h| h.event == Navigate)
+        .flat_map(|h| {
+            exact_plan::bytecode::instructions_of(plan.code_at(plan.action(h.action).body))
+        })
+        .flatten()
+        .any(|op| {
+            op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == "preventDefault"
+        })
 }
 
 // Lowering appends a third argument to iframe posts and emits None for

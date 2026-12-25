@@ -82,18 +82,13 @@ impl Reading {
             return Ok(());
         }
         pass_over(session, cap, now())?;
-        let heard = if same {
-            Heard::Answer(self.body.as_deref(), false)
-        } else {
-            Heard::Retry
-        };
-        session.heard(self.target, heard);
+        self.settled(session, same);
         Err(Verdict::Accepted)
     }
 
     /// Schedule the next ask once the reply has settled.
     pub fn settled<const DATA: bool, const SELECT: u32>(
-        self,
+        &self,
         session: &mut Session<DATA, SELECT>,
         answered: bool,
     ) {

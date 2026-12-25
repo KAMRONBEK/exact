@@ -619,7 +619,7 @@ fn unpack(bytes: &[u8], package: Package<'_>) -> Result<(App, Plan), String> {
         programs.push((d, entry));
         owner = rest;
     }
-    let plan = Plan::decode(owner).map_err(|_| "The app plan is unreadable.")?;
+    let plan = Plan::decode_runtime(owner).map_err(|_| "The app plan is unreadable.")?;
     let mut placements = Vec::with_capacity(programs.len());
     for (d, entry) in programs {
         let activity = Plan::decode_snapshot(entry, &d.kind)

@@ -4,8 +4,9 @@ component App:
     column:
       svg width=24 height=24 viewBox="0 0 24 24" testId="g":
         defs:
-          linearGradient id="a":
+          linearGradient id="a" spreadMethod="reflect":
             stop offset="0"
+          rect width=1 height=1
         use href="#a"
         text "x"
         clipPath id="c"
@@ -16,7 +17,7 @@ component App:
         symbol id="s"
         svg viewBox="0 0 2 2"
         path d=(on ? "M0 0h2" : "M0 0v2")
-        path d="M0 0h2" fill="url(#a)" transform-origin="center"
+        path d="M0 0h2" fill="url(#p)" transform-origin="center"
         path d="M0 0 L 2 2 Q"
         circle r=(on ? 2 : 3) cx="50%"
         ellipse rx=(on ? 2 : 3) ry=2

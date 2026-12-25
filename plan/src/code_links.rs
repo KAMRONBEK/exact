@@ -27,6 +27,9 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// Per-send local keys for parallel mutations.
+pub const SEND_KEYS: &str = ".with_send_keys()";
+
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
@@ -143,3 +146,9 @@ pub const INLINE_SIDES: &str = "// logical inline sides\n";
 
 /// Fixed products only need the row cascade and resolver when a grid declares rows.
 pub const GRID_ROWS: &str = "// grid row templates\n";
+
+/// Fixed products only need the `order` cascade when a box declares one.
+pub const ITEM_ORDER: &str = "// flex and grid item order\n";
+
+/// The host reads the hours that a person chose only for a plan that writes or shows them.
+pub const FORMAT_HOURS: &str = "// format hours\n";

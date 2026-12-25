@@ -32,6 +32,47 @@ fn bake_refuses_a_scroll_that_only_a_row_could_have_bounded_and_did_not() {
 }
 
 #[test]
+fn a_scroll_is_bounded_when_more_content_leaves_its_height() {
+    let bake = |row: &str, scroll: &str, child: &str| {
+        let src = format!("component A\n  view\n    row width=200 {row}\n      scroll width=200 {scroll}\n        view {child}\n");
+        match contract::bake(contract::compile(&src).unwrap(), NoData) {
+            Ok(_) => None,
+            Err(BakeError::Lint { id, .. }) => Some(id),
+            Err(other) => panic!("{other:?}"),
+        }
+    };
+    // As tall as the scroll, which the row bounds.
+    for height in [
+        "height=\"100%\"",
+        "height=\"env(viewport-segment-height 1 0, 100%)\"",
+        "height=100",
+    ] {
+        assert_eq!(bake("height=100", "", height), None, "{height}");
+    }
+    // The row can still grow, but not without end.
+    assert_eq!(bake("max-height=100", "", "height=60"), None);
+    // A padding that is no plain number counts as well.
+    for padding in [
+        "10%",
+        "env(viewport-segment-height 1 0, 10%)",
+        "calc(4px + 5%)",
+    ] {
+        let padding = format!("padding-bottom=\"{padding}\"");
+        assert_eq!(
+            bake("align-items=\"flex-start\"", &padding, "height=40"),
+            Some("bake-scroll-unbounded"),
+            "{padding}"
+        );
+    }
+}
+
+#[test]
+fn an_owners_variable_without_a_fallback_bakes() {
+    let src = "component A\n  view\n    row width=\"var(--exact-safe-area-inset-start)\" height=\"var(--exact-safe-area-inset-end)\"\n      text \"one\"\n";
+    contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+}
+
+#[test]
 fn a_horizontal_scroll_can_grow_vertically_with_its_contents() {
     let src = "component A\n  view\n    column width=200\n      scroll width=200 overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\"\n        row width=400\n          box width=200 height=80 scroll-snap-align=\"start\"\n          box width=200 height=80\n";
     contract::bake(contract::compile(src).unwrap(), NoData).unwrap();

@@ -110,8 +110,8 @@ fn host_app(name: &str, host: &str) -> Copy {
 
 #[test]
 fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
-    let app = host_app("web-order", "web");
-    let source = "component App:\n  view:\n    text \"Notes\" order=1\n";
+    let app = host_app("web-break-inside", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" break-inside=\"avoid\"\n";
     std::fs::write(app.0.join("app.contract"), source).unwrap();
     assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
     let receipt = run(&app.0, &["verify"]);
@@ -120,7 +120,7 @@ fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
     assert!(receipt["findings"][0]["actual"]
         .as_str()
         .unwrap()
-        .contains("`order` (app.contract:3)"));
+        .contains("`break-inside` (app.contract:3)"));
     assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
     assert!(receipt["result"].get("claims").is_none());
 }

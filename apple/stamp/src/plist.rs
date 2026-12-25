@@ -902,6 +902,15 @@ impl Entitlements {
         }
     }
 
+    /// Lets an extension read what the app keeps. Its own group stays first, as its default.
+    pub fn read_keychain_of(&mut self, app: &Self) {
+        for id in [&self.application_identifier, &app.application_identifier] {
+            if !self.keychain_access_groups.contains(id) {
+                self.keychain_access_groups.push(id.clone());
+            }
+        }
+    }
+
     pub fn enable_push(&mut self, development: bool) {
         let environment = if development {
             "development"

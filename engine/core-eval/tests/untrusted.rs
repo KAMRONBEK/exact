@@ -10,6 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 fn before(op: Opcode) -> &'static [u8] {
     use Opcode::*;
     match op {
+        SendKey | PendingKey => &[Unit as u8],
         StoreSlot | Some | Field | Concat | Eq | Map | Send | Command => &[Unit as u8, Unit as u8],
         Number | Bool | Str | None | Unit | LoadSlot | LoadDerive | LoadResource | LoadParam
         | LoadItem | LoadBound | Record | List | Add | Sub | Mul | Div | Rem | Neg | Ne | Lt

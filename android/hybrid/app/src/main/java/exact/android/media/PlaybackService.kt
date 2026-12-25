@@ -20,12 +20,17 @@ import android.os.Looper
 
 internal const val BACKGROUND_PLAYBACK = true
 
+/** Names the picture in the session's metadata, so that the service sees a change. */
+private const val SHOWN_PICTURE = "exact.picture"
+
 /** One transport for the videos and sounds of a scene. Callbacks from a retired session cannot control a new player. */
 internal open class StoryHost {
     private var owner: MediaPlayer? = null
     private var session: MediaSession? = null
     private var abandon: (() -> Unit)? = null
     private var pauseOwner: (() -> Unit)? = null
+    private val artwork = MediaArtwork()
+    private var publishAgain: (() -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
     private var idle: Runnable? = null
@@ -101,7 +106,7 @@ internal open class StoryHost {
         idle?.let(main::post)
     }
 
-    /** `payload` is the source, and after it the title, artist and album that the app set. */
+    /** `payload` is the source, and after it the title, artist, album and artwork that the app set. */
     fun publish(context: Context, player: MediaPlayer, payload: String, rate: Float, playing: Boolean) {
         if (!owns(player)) return
         val media = session ?: return
@@ -109,10 +114,15 @@ internal open class StoryHost {
         val title = labels.getOrNull(1).orEmpty().ifEmpty {
             context.applicationInfo.loadLabel(context.packageManager).toString()
         }
+        publishAgain = { publish(context, player, payload, rate, playing) }
+        val cover = labels.getOrNull(4).orEmpty()
+        val picture = artwork.at(context, cover) { publishAgain?.invoke() }
         media.setMetadata(MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, labels.getOrNull(2))
             .putString(MediaMetadata.METADATA_KEY_ALBUM, labels.getOrNull(3))
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, picture)
+            .putString(SHOWN_PICTURE, cover.takeIf { picture != null })
             .putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong()).build())
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         media.setPlaybackState(PlaybackState.Builder()
@@ -130,6 +140,8 @@ internal open class StoryHost {
     fun releaseStory(player: MediaPlayer?) {
         if (!owns(player)) return
         rest()
+        artwork.clear()
+        publishAgain = null
         pauseOwner = null
         owner = null
         session?.release()
@@ -194,7 +206,8 @@ class PlaybackService : Service() {
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
         // Android drops notifications that follow each other closely, as a volume slider would send them.
-        val next = Triple(title, artist, playing)
+        val cover = metadata?.getString(SHOWN_PICTURE)
+        val next = listOf(title, artist, playing, cover)
         if (!starting && next == shown) return
         shown = next
         val action = if (playing) "pause" else "play"
@@ -206,6 +219,7 @@ class PlaybackService : Service() {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText(artist)
+            .setLargeIcon(metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
             .setStyle(Notification.MediaStyle().setMediaSession(current.sessionToken).setShowActionsInCompactView(0))
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(icon, action.replaceFirstChar { it.uppercase() }, press).build())

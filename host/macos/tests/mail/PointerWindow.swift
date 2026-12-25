@@ -82,6 +82,7 @@ extension ExactMacAppDelegate {
       }
       return p
     }
+    checkCursor("inbox", 8, .crosshair)
     checkCursor("box", 8, .pointingHand)
     checkCursor("link", 8, .pointingHand)
     let besideLink = checkCursor("paragraph", 95, .arrow)
@@ -336,6 +337,8 @@ extension ExactMacAppDelegate {
     until("only the explicit press and no stale release") {
       text("edges") == "DHUDMUDM/2" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
+    checkCursor("box", 8, .openHand)
+    precondition(host.pointerInput.cursor(inbox) == nil, "auto kept the old cursor")
     let prefix = checkCursor("paragraph", 8, .arrow)
     let moved = checkCursor("paragraph", 48, .pointingHand)
     let frame = link.accessibilityFrame()

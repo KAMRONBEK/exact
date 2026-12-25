@@ -35,7 +35,7 @@ fn select_checks_the_child_in_an_inactive_arm() {
                 && n.node_type == NodeType::Text as u8
         })
         .unwrap();
-    for host in [AppKit, AndroidCanvas, Gtk] {
+    for host in [AndroidCanvas, Gtk] {
         let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         assert_eq!(
             result.missing.get("select.options"),
@@ -44,23 +44,30 @@ fn select_checks_the_child_in_an_inactive_arm() {
             result.missing
         );
     }
-    let report = DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).unwrap();
+    for host in [UIKit, AppKit] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        if FIXED_ONLY {
+            assert_eq!(report.missing.get("select.options"), Some(&1));
+        } else {
+            assert!(report.missing.is_empty(), "{:?}", report.missing);
+        }
+    }
     if FIXED_ONLY {
-        assert_eq!(report.missing.get("select.options"), Some(&1));
         return;
     }
-    assert!(report.missing.is_empty(), "{:?}", report.missing);
     plan.regions[1].parent = Some(select);
-    let mut sites = Vec::new();
-    let admission = DYNAMIC
-        .admit_on(UIKit, &plan, |at, key| {
-            if key == "select.child" {
-                sites.push(at);
-            }
-        })
-        .unwrap();
-    assert_eq!(admission.missing.get("select.child"), Some(&1));
-    assert_eq!(sites, [AdmissionSite::Node(NodesId(outside as u32))]);
+    for host in [UIKit, AppKit] {
+        let mut sites = Vec::new();
+        let admission = DYNAMIC
+            .admit_on(host, &plan, |at, key| {
+                if key == "select.child" {
+                    sites.push(at);
+                }
+            })
+            .unwrap();
+        assert_eq!(admission.missing.get("select.child"), Some(&1));
+        assert_eq!(sites, [AdmissionSite::Node(NodesId(outside as u32))]);
+    }
 }
 
 #[test]
@@ -102,12 +109,12 @@ component Panel:
     };
     let select = bindings(control);
     let option = bindings(text);
-    for parent in [call, outlet] {
+    for (parent, host) in [call, outlet].map(|p| [(p, UIKit), (p, AppKit)]).concat() {
         let mut probe = plan.clone();
         let n = &mut probe.nodes.to_mut()[parent.0 as usize];
         n.node_type = control;
         n.bindings = select;
-        let result = DYNAMIC.admit_on(UIKit, &probe, |_, _| {}).unwrap();
+        let result = DYNAMIC.admit_on(host, &probe, |_, _| {}).unwrap();
         if FIXED_ONLY {
             assert_eq!(result.missing.get("select.options"), Some(&1));
             continue;
@@ -121,7 +128,7 @@ component Panel:
         {
             n.bindings = option;
         }
-        let result = DYNAMIC.admit_on(UIKit, &probe, |_, _| {}).unwrap();
+        let result = DYNAMIC.admit_on(host, &probe, |_, _| {}).unwrap();
         assert!(result.missing.is_empty(), "{:?}", result.missing);
     }
 }

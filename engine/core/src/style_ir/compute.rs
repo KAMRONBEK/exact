@@ -293,7 +293,7 @@ impl StyleSite {
             style.apply(StylePropId::TEXT_ALIGN, StyleValue::Keyword(2), 0.)?;
             implied |= ALIGN;
         }
-        style.finish_typography(parent)?;
+        style.finish_typography(parent, kind)?;
         if parent.and_then(ComputedStyle::interactive) == Some(false)
             && style.interactive().is_none()
         {
@@ -368,6 +368,14 @@ impl ComputedStyle {
         match self.extension(StylePropId::JUSTIFY_ITEMS) {
             Some(StyleValue::Keyword(code)) => Some(code),
             _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn order(&self) -> i32 {
+        match self.extension(StylePropId::ORDER) {
+            Some(StyleValue::Integer(bits)) if cfg!(exact_item_order) => bits as i32,
+            _ => 0,
         }
     }
 

@@ -18,7 +18,7 @@ pub enum Profile {
     Terminal,
 }
 
-const TYPES: &[&str] = &[
+pub(crate) const TYPES: &[&str] = &[
     "text", "email", "password", "search", "tel", "url", "number",
 ];
 

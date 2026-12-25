@@ -39,6 +39,7 @@ drums.contract: the built-in sampler, transport, MIDI and sequence playback are 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
 - **Unavailable in the beta.** Keep those parts on Exact 2 or remove them from the port. For example, no beta target plays a Contract `sequence` or accepts `exactTransport()` or `exactMIDI()`. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules take their place for short takes and for the notes of a keyboard. The beta has no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
+- **Sounds on the web.** The checklist prints the built-in sampler line for any file that declares a `sound`, even if you ship only the web. A web app can keep its `sound` declarations and its [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) calls. iOS, Android, macOS, Linux and Windows refuse both the declarations and the calls.
 
 ## Check Siri and Shortcuts metadata on iOS
 
@@ -82,6 +83,14 @@ type Note = {
 }
 ```
 
+The command keeps each [element custom property](styles.md#publish-a-value-to-a-web-stylesheet) and every `var(--name)` that reads it. Computed values such as ``--slider-progress=`${progress}%` `` stay as written.
+
+Only an element can declare a custom property. Migration stops at a declaration in a `style`, state or `@media` block and names its line. Write it on the element and choose its value there.
+
+Rename a property that starts with `--exact-` or `--x-`. `exact check` refuses these reserved names after the conversion. The four `--exact-safe-area-inset-*` rows are the exception and stay as they are.
+
+A property set to `var(--exact-safe-area-inset-top)` takes the inset of the element whose style row reads it. If an element in between changes the inset, write the padding on the element that declares the property.
+
 If migration stops, the file stays unchanged. Fix each reported problem and run the command again. With `--json`, each finding has a `range` in the original file. If an error appears only after conversion, the message gives the converted line and column and `range` is `null`.
 
 Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
@@ -97,6 +106,8 @@ Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-
 On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers and `worlds`.
 
 For a [live voice meter](../../@main/modules/PACKAGES.md#show-a-live-recording-level), import `audioLevel` from `@exact/media` and declare `resource level = audioLevel() as shape number`. The active recorder supplies a peak from 0 to 1 every 60 ms. The level returns to 0 on stop. Keep the history in the view and clear it when starting a new recording.
+
+To notice a reconnect, import `networkChanges` and `NetworkState` from [`@exact/device`](../../@main/modules/PACKAGES.md#send-again-after-a-reconnect) and declare `resource link = networkChanges() as shape NetworkState`. Compare `link.revision`, which grows even when the connection reads the same again. Then ask your server: a network path does not say whether it answers.
 
 For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules/PACKAGES.md#exactin-app-browser) to `packages` in `app.json`. Import `openBrowser` and `BrowserResult` from that package. Send `openBrowser(url=link)` to a mutation from a press. iOS presents Safari, Android presents a Custom Tab and the web opens a new tab. On macOS the default browser takes over and the call returns `dismissed: false`.
 
@@ -216,7 +227,7 @@ On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and single-window macOS account builds can fill a `{secret:name}` header from the data protection Keychain. macOS sign-in is unverified for distribution. Linux account requests are limited to the issuer's `GET /api/me`. [Android](sign-in.md#sign-in-on-android) can read the signed-in identity for this activity. It discards the token after UserInfo. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web supports [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream). The four native targets refuse `event_streams`. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
+| A live feed | The web supports [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can also send JSON messages. iOS, Android, macOS, Linux and Windows refuse `event_streams`, which both forms need. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS and Linux can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | Durable rows | macOS and Linux support local collections. iOS, Linux and single-window macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |

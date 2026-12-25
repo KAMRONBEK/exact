@@ -433,7 +433,7 @@ fn an_arm_is_named_for_an_unsupported_node_without_host_controls() {
     let arm = (0..plan.nodes.len() as u32)
         .find(|&i| plan.node(NodesId(i)).arm.is_some())
         .unwrap();
-    plan.nodes.to_mut()[arm as usize].node_type = NodeType::SvgStop as u8;
+    plan.nodes.to_mut()[arm as usize].node_type = NodeType::SvgFilter as u8;
     let mut links = exact_core_link::DYNAMIC;
     links.property_mask &= !(IMAGES | CONTROLS);
     let missing = links.admit(&plan).unwrap().missing;

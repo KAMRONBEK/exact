@@ -554,3 +554,83 @@ test "invalid header":
     assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
     assert!(!out.result.to_string().contains("fixture-canary"));
 }
+
+#[test]
+fn the_initial_test_window_is_main() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Page = { name: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.name testId="name"
+test "first window":
+  expect text "name" == "main"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn the_test_locale_reaches_initializers_and_survives_reload() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path: &str, body: &str| std::fs::write(dir.0.join(path), body).unwrap();
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.locale","name":"Locale"},"strings":{"base":"en"}}"#,
+    );
+    write("strings/en.json", r#"{"title":"Total"}"#);
+    write("strings/fr.json", r#"{"title":"Total"}"#);
+    write(
+        "app.contract",
+        r#"type Place = { locale: string, resolvedLocale: string }
+component App:
+  resource place = exactTime() as shape Place
+  state n = formatNumber(1.5, "decimal")
+  view:
+    column:
+      text n testId="number"
+      text `${place.locale} ${place.resolvedLocale}` testId="place"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "French":
+  locale "fr"
+  expect text "number" == "1,5"
+  reload
+  expect text "number" == "1,5"
+test "regional locale":
+  locale "fr-CA"
+  expect text "number" == "1,5"
+  expect text "place" == "fr-CA fr"
+test "locale without a table":
+  locale "de"
+  expect text "number" == "1.5"
+  expect text "place" == "de en"
+test "default":
+  expect text "number" == "1.5"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    for tag in ["f", "fr_FR", "fr--CA", "not a tag"] {
+        write(
+            "app.test.contract",
+            &format!(
+                "test \"invalid\":\n  locale \"{tag}\"\n  expect text \"number\" == \"1.5\"\n"
+            ),
+        );
+        let out = exact_test(&dir.0, "app.test.contract");
+        let expected = format!("invalid locale {tag:?}");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(&expected)),
+            "{tag:?}: {:?}",
+            out.findings
+        );
+    }
+}

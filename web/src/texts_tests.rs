@@ -34,6 +34,25 @@ fn unused_tables_leave_the_page_byte_identical() {
 }
 
 #[test]
+fn an_embedded_module_can_exclude_a_language_button() {
+    let source = r#"component App:
+  view:
+    Card(shown=false)
+component Card(shown: bool):
+  action choose:
+    setLocale("de")
+  view:
+    column:
+      if shown:
+        button "Deutsch" press=choose
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    install_tables(&request.app);
+    let result = crate::build_embed(&request, &Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}
+
+#[test]
 fn only_a_live_standalone_document_can_save_a_language() {
     let source = r#"routes nav:
   home "/" render=build

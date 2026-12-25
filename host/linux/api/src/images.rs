@@ -588,15 +588,27 @@ fn bake_photo(bytes: &[u8], format: ImageFormat) -> Result<Vec<u8>, String> {
 
 /// Decode static response bytes independently of URL suffix and metadata.
 pub fn raster(bytes: &[u8]) -> Result<Raster, String> {
-    if bytes.len() > 8 * MIB {
+    raster_of::<false>(bytes)
+}
+
+/// Decode a picture that the app's own code wrote. It can be a whole display. The caller
+/// limits the bytes.
+pub fn own_raster(bytes: &[u8]) -> Result<Raster, String> {
+    raster_of::<true>(bytes)
+}
+
+/// A constant for each kind of picture keeps the larger limits out of a program that
+/// shows no picture of its own.
+fn raster_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
+    if !OWN && bytes.len() > 8 * MIB {
         return Err("image exceeds 8 MiB".into());
     }
     let input = std::io::Cursor::new(bytes);
     match image::guess_format(bytes).ok() {
-        Some(ImageFormat::Png) => png(bytes),
-        Some(ImageFormat::Jpeg) if bytes.ends_with(&[0xff, 0xd9]) => {
-            photograph(image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?)
-        }
+        Some(ImageFormat::Png) => png_of::<OWN>(bytes),
+        Some(ImageFormat::Jpeg) if bytes.ends_with(&[0xff, 0xd9]) => photograph::<OWN>(
+            image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?,
+        ),
         Some(ImageFormat::WebP)
             if bytes.len() >= 12
                 && u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize
@@ -606,15 +618,17 @@ pub fn raster(bytes: &[u8]) -> Result<Raster, String> {
             if webp.has_animation() {
                 return Err("expected a static WebP".into());
             }
-            photograph(webp)
+            photograph::<OWN>(webp)
         }
         _ => Err("expected a complete PNG, JPEG or WebP".into()),
     }
 }
 
-fn photograph(mut decoder: impl ImageDecoder) -> Result<Raster, String> {
+fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster, String> {
     let (w, h) = decoder.dimensions();
-    if !valid_dimensions(w, h) {
+    if OWN {
+        own_dimensions(w, h)?;
+    } else if !valid_dimensions(w, h) {
         return Err("expected an image within 8192 pixels per side and 4 megapixels".into());
     }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
@@ -631,10 +645,24 @@ fn valid_dimensions(width: u32, height: u32) -> bool {
     (1..=8192).contains(&width) && (1..=8192).contains(&height) && width * height <= 4 * MIB as u32
 }
 
+fn own_dimensions(w: u32, h: u32) -> Result<(), String> {
+    let side = 1..=8192;
+    if side.contains(&w) && side.contains(&h) && w * h <= 16 * MIB as u32 {
+        return Ok(());
+    }
+    Err(format!(
+        "it has {w} by {h} pixels. The limit is 8192 on a side and 16 megapixels in all."
+    ))
+}
+
 type PngReader<'a> = png::Reader<std::io::Cursor<&'a [u8]>>;
 
 fn png_reader(bytes: &[u8]) -> Result<PngReader<'_>, String> {
-    if bytes.len() > 8 * MIB {
+    png_reader_of::<false>(bytes)
+}
+
+fn png_reader_of<const OWN: bool>(bytes: &[u8]) -> Result<PngReader<'_>, String> {
+    if !OWN && bytes.len() > 8 * MIB {
         return Err("PNG exceeds 8 MiB".into());
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
@@ -642,7 +670,13 @@ fn png_reader(bytes: &[u8]) -> Result<PngReader<'_>, String> {
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
-    if info.animation_control.is_some() || !valid_dimensions(info.width, info.height) {
+    let animated = info.animation_control.is_some();
+    if OWN {
+        own_dimensions(info.width, info.height)?;
+        if animated {
+            return Err("expected a static PNG".into());
+        }
+    } else if animated || !valid_dimensions(info.width, info.height) {
         return Err("expected a static PNG within 8192 pixels per side and 4 megapixels".into());
     }
     Ok(reader)
@@ -684,8 +718,13 @@ fn expand<const N: usize>(
 }
 
 pub fn png(bytes: &[u8]) -> Result<Raster, String> {
+    png_of::<false>(bytes)
+}
+
+fn png_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
+    let reader = png_reader_of::<OWN>(bytes)?;
     let (width, height, rgba) =
-        png_pixels(bytes, |[r, g, b]| [r, g, b, 255], std::convert::identity)?;
+        read_png(reader, |[r, g, b]| [r, g, b, 255], std::convert::identity)?;
     Ok(Raster {
         width,
         height,
@@ -700,8 +739,15 @@ pub fn png_pixels(
     opaque: impl Fn([u8; 3]) -> [u8; 4],
     alpha: impl FnOnce(Vec<u8>) -> Vec<u8>,
 ) -> Result<(u32, u32, Vec<u8>), String> {
+    read_png(png_reader(bytes)?, opaque, alpha)
+}
+
+fn read_png(
+    mut reader: PngReader<'_>,
+    opaque: impl Fn([u8; 3]) -> [u8; 4],
+    alpha: impl FnOnce(Vec<u8>) -> Vec<u8>,
+) -> Result<(u32, u32, Vec<u8>), String> {
     use png::ColorType::*;
-    let mut reader = png_reader(bytes)?;
     let pixels = match reader.output_color_type().0 {
         Rgba => alpha(frame(&mut reader)?),
         Rgb => expand(&mut reader, opaque)?,

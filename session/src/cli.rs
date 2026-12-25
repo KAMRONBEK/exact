@@ -136,6 +136,9 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     let root = match &text {
         Ok(text) => match contract::standalone_root(text) {
             Ok(root) => root,
+            Err(error) if error.pass == "syntax" => {
+                return Outcome::refused(vec![test_driver::syntax_finding(&file, text, &error)])
+            }
             Err(error) => return refused(error.to_string()),
         },
         Err(why) if request.target.is_some() => return refused(why.clone()),
@@ -637,8 +640,8 @@ pub fn open(request: &Request) -> Outcome {
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
-    let deferred = request.host.is_some_and(crate::is_web).then_some("web");
-    let connected = app(request).and_then(|app| start(&app, deferred));
+    let connected =
+        app(request).and_then(|app| start(&app, crate::startup::own_engine(request.host)));
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {

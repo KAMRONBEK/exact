@@ -205,6 +205,27 @@ component App:
     await heading(page, 'login');
   });
 
+published('a page opens after a reset if a function of app.ts answers its guard', 'guard-reset-local', `routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when who == "member" else redirect home
+component App:
+  resource who = role() as shape string else empty()
+  action restart:
+    nav = reset(nav, "/private")
+  view:
+    column:
+      h1 top(nav).name
+      text \`Visit \${top(nav).id}\` testId="visit"
+      button "Restart" press=restart
+`, '/private', async page => {
+  await heading(page, 'private');
+  const visit = await page.getByTestId('visit').textContent();
+  await page.getByRole('button', {name: 'Restart'}).click();
+  await page.waitForFunction(visit => document.querySelector('[data-testid="visit"]')?.textContent !== visit, visit);
+  await heading(page, 'private');
+}, [], {'app.ts': 'export function role() { return "member" }'});
+
 published('a page stays hidden while the guard of the page around it waits', 'guard-around', `type Session = {
   signedIn: bool,
 }

@@ -59,6 +59,8 @@ struct Table {
     #[serde(default)]
     failure_extension: bool,
     #[serde(default)]
+    send_key_extension: bool,
+    #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
     live_extension: bool,
@@ -348,6 +350,7 @@ fn validate(schema: &Schema) {
             usize::from(t.component_extension)
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
+                + usize::from(t.send_key_extension)
                 + usize::from(t.refusal_extension)
                 + usize::from(t.live_extension)
                 + usize::from(t.timeout_extension)
@@ -538,6 +541,7 @@ fn main() {
         timeouts,
         scalars,
         dates,
+        send_keys,
         ..
     } = product::selected(".");
     if flat {
@@ -597,6 +601,9 @@ fn main() {
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
+    }
+    if !send_keys {
+        schema.tables.retain(|t| !t.send_key_extension);
     }
     schema.opcodes.retain(|op| {
         op.format_extension
@@ -894,17 +901,31 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    if wire_count == schema.opcodes.len() {
-        let _ = writeln!(
-            w,
-            "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-        );
+    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { Self::from_wire_for::<true>(v) }\n");
+    w.push_str("    fn from_wire_for<const KEYS: bool>(v: u8) -> Option<Self> { ");
+    if send_keys {
+        w.push_str("match v {\n");
+        for op in &schema.opcodes {
+            let guard = if op.format_extension.as_deref() == Some("send_keys") {
+                " if KEYS"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                w,
+                "        {}{guard} => Some(Self::{}),",
+                op.wire_id, op.name
+            );
+        }
+        w.push_str("        _ => None } }\n");
+    } else if wire_count == schema.opcodes.len() {
+        let _ = writeln!(w, "Self::ALL.get(v as usize).copied() }}");
     } else {
         let mut by_byte = vec!["None".to_owned(); wire_count];
         for op in &schema.opcodes {
             by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
         }
-        let _ = writeln!(w, "    pub fn from_wire(v: u8) -> Option<Self> {{ const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
+        let _ = writeln!(w, "const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
     }
     let pages = schema
         .opcodes

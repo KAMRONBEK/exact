@@ -26,6 +26,9 @@ func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> HoverEffect? { nil }
   (view as? SceneScrollView)?.flippedDoc
 }
 func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
+func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?)
+  -> [NSAccessibilityElementProtocol]?
+{ sorted }
 @MainActor func macScrollIsLive(_ v: NSView) -> Bool {
   (v as? SceneScrollView)?.isLiveScrolling == true
 }

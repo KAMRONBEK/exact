@@ -449,7 +449,7 @@ fn scan_stmt_reads_and_sources(
             } => {
                 fp.mutations.insert(target.clone());
                 fp.sources.insert(source.clone());
-                for a in args {
+                for a in args.iter().chain(s.send_key()) {
                     scan_expr_effects(c, a, fp, &mut dummy, seen_derives);
                 }
             }

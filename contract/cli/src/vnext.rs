@@ -1080,7 +1080,7 @@ fn collect_action_footprint(
             }
             Stmt::Send { target, args, .. } => {
                 writes.insert(format!("mutation:{target}"));
-                for a in args {
+                for a in args.iter().chain(s.send_key()) {
                     reads.extend(collect_ident_refs(a));
                 }
             }

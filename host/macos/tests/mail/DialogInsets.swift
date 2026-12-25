@@ -30,8 +30,10 @@ extension ExactMacAppDelegate {
       return view("review")!.window!.contentView!
     }
     func check(_ pane: NSView, top: CGFloat, left: CGFloat) {
-      let expected = CGRect(
-        x: left, y: top, width: pane.bounds.width - 24, height: pane.bounds.height - 26)
+      // A sheet can still be taking the width of the insets.
+      var expected: CGRect {
+        CGRect(x: left, y: top, width: pane.bounds.width - 24, height: pane.bounds.height - 26)
+      }
       until("safe content \(expected)") {
         guard let body = find("body"), let root = view("review"), root.window === pane.window,
           let local = find("local")
@@ -150,6 +152,8 @@ extension ExactMacAppDelegate {
     until("finished") { window.attachedSheet == nil }
 
     // A percentage resolved against the opening document must not repeatedly halve the sheet.
+    // AppKit attaches a sheet only to a window on the screen.
+    window.orderFront(nil)
     press("present")
     until("standard sheet") { view("standard")?.window?.sheetParent === window }
     let standard = view("standard")!
@@ -178,6 +182,14 @@ extension ExactMacAppDelegate {
     }
     window.setContentSize(initialSize)
     until("half of the first window") { container.bounds.height == initial }
+    for width in [initialSize.width - 120, initialSize.width + 200, initialSize.width] {
+      window.setContentSize(CGSize(width: width, height: initialSize.height))
+      until("all of a window \(width) wide") {
+        container.bounds.size == CGSize(width: width, height: initial)
+          && standard.frame == container.bounds
+          && abs(standard.window!.frame.midX - window.frame.midX) < 1
+      }
+    }
     press("dismiss")
     until("standard closed") { window.attachedSheet == nil }
 
@@ -246,5 +258,14 @@ extension ExactMacAppDelegate {
     press("check")
     previewed("shorter") { $0 == resting }
     press("save")
+    press("present")
+    for width in [initialSize.width - 120, initialSize.width] {
+      window.setContentSize(CGSize(width: width, height: initialSize.height))
+      until("card in a window \(width) wide") {
+        let card = view("standard")?.superview?.frame
+        return card == CGRect(x: 0, y: initial / 2, width: width, height: initial)
+      }
+    }
+    press("dismiss")
   }
 }

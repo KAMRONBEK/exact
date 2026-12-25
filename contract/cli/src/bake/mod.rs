@@ -1005,6 +1005,19 @@ impl BakedSession {
         layout::compute_layout(&self.tree, root, width, height, &mut self.frames)
     }
 
+    /// Whether `id` is as tall as its content at this viewport, however tall that is.
+    pub(crate) fn unbounded(&self, id: ViewId, width: f32, height: f32) -> Result<bool, String> {
+        let up = |&at: &ViewId| self.tree.node(at)?.parent;
+        let root = std::iter::successors(Some(id), up)
+            .find(|at| self.roots.contains(at))
+            .ok_or("a view has no root")?;
+        const TALL: f32 = 1_000_000.0;
+        let mut frames = HashMap::new();
+        let more = Some((id, TALL));
+        layout::lay_out(&self.tree, root, (width, height), None, more, &mut frames)?;
+        Ok(frames.get(&id).is_some_and(|now| now.height >= TALL))
+    }
+
     pub(crate) fn frame(&self, id: ViewId) -> Frame {
         self.frames.get(&id).copied().unwrap_or_default()
     }

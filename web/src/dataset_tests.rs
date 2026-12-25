@@ -6,6 +6,7 @@ impl Helper {
             Helper::Equal => ("equal", r#"( [count] == [1] ? "one" : "many" )"#),
             Helper::CountScalars => ("$scalars", "Array.from(slug).length"),
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
+            Helper::FirstGraphemes => ("$graphemes", "firstGraphemes(slug, 1)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
             Helper::MsunNotice | Helper::Trig | Helper::High | Helper::ExpKernel => return None,

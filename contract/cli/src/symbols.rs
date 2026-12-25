@@ -19,7 +19,7 @@ mod hints;
 mod partial;
 mod types;
 use elements::Element;
-pub(crate) use hints::authored_action_hint;
+pub(crate) use hints::authored_action_hints;
 
 /// A component's members, in the namespace its expressions read.
 const MEMBERS: [&str; 7] = [
@@ -378,15 +378,9 @@ pub(crate) fn symbols_in(
     };
     let checked = strings.and_then(|strings| {
         let typed = sources::check_source_types(&file, strings).map_err(|all| {
-            all.into_iter()
-                .map(|e| {
-                    let error = if file.components.is_empty() {
-                        e.into()
-                    } else {
-                        authored_action_hint(&file, e.into())
-                    };
-                    sources.resolve(error)
-                })
+            authored_action_hints(&file, all)
+                .into_iter()
+                .map(|error| sources.resolve(error))
                 .collect::<Vec<_>>()
         });
         // A target without the port refuses the collection whatever else is refused.
@@ -1074,11 +1068,12 @@ impl<'a> Resolver<'a> {
                     target,
                     source,
                     args,
+                    key,
                     span,
                 } => {
                     self.target(&["mutation"], target, self.file.names.name(*span));
                     self.graph.source(source, self.file.names.sources[span]);
-                    for arg in args {
+                    for arg in args.iter().chain(key) {
                         self.expr(arg);
                     }
                 }

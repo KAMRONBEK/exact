@@ -3,6 +3,7 @@ package android.os;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /** Keeps delayed messages for a test to take and run. */
 public class Handler {
@@ -10,10 +11,10 @@ public class Handler {
 
     /** Runs what the app posted. */
     public static void settle() {
-        while (!posted.isEmpty()) posted.remove(0).run();
+        for (Runnable r = posted.poll(); r != null; r = posted.poll()) r.run();
     }
 
-    private static final ArrayList<Runnable> posted = new ArrayList<>();
+    private static final ConcurrentLinkedQueue<Runnable> posted = new ConcurrentLinkedQueue<>();
 
     public Handler(Looper looper) {}
 

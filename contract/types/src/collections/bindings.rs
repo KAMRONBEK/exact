@@ -169,7 +169,7 @@ fn statements(
             }
             Stmt::Assign { expr, .. } => expression(expr)?,
             Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-                for expr in args {
+                for expr in args.iter().chain(stmt.send_key()) {
                     expression(expr)?;
                 }
             }

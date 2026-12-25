@@ -582,27 +582,19 @@ fn a_view_that_two_routes_share_is_neither_routes_own() {
     assert_refusal(&result, "cannot tie");
 }
 
-/// The transactional split opens a route without a parent only in an app above its weight.
+/// A top-level page beside the first one leaves it like any other route.
 #[test]
-fn a_parentless_route_gets_no_waiver() {
+fn a_required_route_can_be_a_top_level_page() {
     let nested = "  home \"/\" render=build:\n    admin";
-    let follow = |source: String| {
-        let handler = "  action follow(url: string):\n    nav = go(nav, url)\n  action go:";
-        source.replacen("  action go:", handler, 1).replacen(
-            "    column:\n",
-            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
-            1,
-        )
-    };
     for flat in [
         "  tab home \"/\" render=build\n  admin",
         "  home \"/\" render=build\n  admin",
     ] {
-        let depth = "      text `depth ${depth(nav)}`\n";
-        let source = follow(app(OWN, "", 14) + depth).replacen(nested, flat, 1);
-        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
-        let why = refusal(&result);
-        assert!(why.contains("index.html carries its view"), "{flat}: {why}");
+        let source = app(OWN, "", 14).replacen(nested, flat, 1);
+        let (result, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(result.exit_code, 0, "{flat}: {:?}", result.findings);
+        assert!(!first_load(&temp, "index.html").contains("ADMIN-VIEW"));
+        assert!(first_load(&temp, "admin/index.html").contains("ADMIN-VIEW"));
     }
 }
 

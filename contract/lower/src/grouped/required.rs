@@ -1,4 +1,5 @@
-//! `requires="value-row"` keeps a row at the platform's title and value layout.
+//! `requires="value-row"` keeps a row at the platform's title and value layout. A `header`
+//! can require `navigation-bar` instead, which `warnings/required_header.rs` checks.
 //! The compiler checks it and the plan carries nothing.
 
 use super::cell::value_row;
@@ -21,7 +22,21 @@ impl Lowerer<'_> {
         let Some(required) = attrs.iter().find(|a| a.name == REQUIRES) else {
             return Ok(());
         };
-        if !matches!(&required.value, Expr::Str(layout, _) if layout == "value-row") {
+        let layout = match &required.value {
+            Expr::Str(layout, _) => layout.as_str(),
+            _ => "",
+        };
+        if matches!(row, Node::Element { tag, .. } if tag == "header") {
+            if layout == "navigation-bar" {
+                return Ok(());
+            }
+            return err(
+                "lower-route-bar",
+                "On a `header`, `requires` takes `\"navigation-bar\"`.",
+                required.span,
+            );
+        }
+        if layout != "value-row" {
             return err(
                 "lower-grouped-list",
                 "`requires` takes `\"value-row\"`, a title and a value as direct `text` children.",

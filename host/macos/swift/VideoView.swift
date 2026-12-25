@@ -24,6 +24,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
   /// A seek waits for the first item, then belongs to that pass until it completes.
   private var resumeAt: (time: CMTime, item: AVPlayerItem?)?
   private var seekID: UInt64 = 0
+  /// Play was asked for at the end. AVPlayer stays stopped if a second seek replaces the rewind
+  /// while it plays, so playback starts when the last seek is done.
+  private var playsAfterSeek = false
   private(set) var source = ""
   private struct Playback {
     var flags: UInt32 = 0b101  // paused, muted
@@ -110,6 +113,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     playerLayer.player = nil
     player = nil
     resumeAt = nil
+    playsAfterSeek = false
     snapshotStillLayer.contents = nil
   }
 
@@ -148,7 +152,17 @@ final class SceneVideoView: NSView, MacBorderSurface {
       seek(to: time, on: player.currentItem)
     }
     if sourceChanged || previous.paused != playback.paused {
-      playback.paused ? player.pause() : player.play()
+      playsAfterSeek = false
+      if playback.paused {
+        player.pause()
+      } else if resumeAt == nil, let item = player.currentItem, item.duration.isNumeric,
+        item.currentTime() >= item.duration
+      {
+        playsAfterSeek = true
+        seek(to: .zero, on: item)
+      } else {
+        player.play()
+      }
     }
   }
 
@@ -235,6 +249,12 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
   }
 
+  /// Moves the player each time it is asked.
+  func seek(to seconds: Double) {
+    guard let player else { return }
+    seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem)
+  }
+
   private func seek(to time: CMTime, on item: AVPlayerItem?) {
     seekID &+= 1
     resumeAt = (time, item)
@@ -243,6 +263,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
       DispatchQueue.main.async {
         guard let self, self.seekID == seekID else { return }
         self.resumeAt = nil
+        guard self.playsAfterSeek else { return }
+        self.playsAfterSeek = false
+        self.player?.play()
       }
     }
   }

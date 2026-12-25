@@ -191,6 +191,7 @@ component App:
         faults: Faults::default(),
         settings: None,
         clock: None,
+        locale: None,
     };
     let Started::New(handle) = crate::start_chosen(
         &socket.0,

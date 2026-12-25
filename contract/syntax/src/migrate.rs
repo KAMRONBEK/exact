@@ -4,7 +4,6 @@
 use crate::{Span, SyntaxError};
 
 mod press;
-pub use press::property as press_property;
 
 pub(crate) struct Edit {
     start: Span,
@@ -26,23 +25,6 @@ impl Edit {
 /// literal list projections and press paints moved into an active part. Other syntax errors refuse the migration
 /// without changing the source.
 pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
-    migrate_checked(src, |_| Ok(())).map(|(text, ())| text)
-}
-
-/// Check the converted file. On refusal, repeat the check before calls become methods
-/// and press rows move, so the parser can identify the original expressions.
-pub fn migrate_checked<T>(
-    src: &str,
-    check: impl Fn(&str) -> Result<T, Vec<SyntaxError>>,
-) -> Result<(String, T), Vec<SyntaxError>> {
-    migrate_with_format(src, |text, _| check(text))
-}
-
-/// Pass the original file's pre-Slate status to the check after conversion.
-pub fn migrate_with_format<T>(
-    src: &str,
-    check: impl Fn(&str, bool) -> Result<T, Vec<SyntaxError>>,
-) -> Result<(String, T), Vec<SyntaxError>> {
     let (mut parsed, mut edits) = crate::parser::parsed_with_edits(src, 0);
     let needs_slate = parsed
         .as_ref()
@@ -78,25 +60,12 @@ pub fn migrate_with_format<T>(
     // A press conflict names its declaration before canonical formatting moves it.
     let file = crate::parse(&corrected).map_err(|e| authored(vec![e]))?;
     let after = press::rewrite(&corrected, &file).map_err(authored)?;
-    let after = if needs_slate {
-        let shortened = crate::parser::shorten_optional_types(after);
-        crate::fmt::format(&shortened).map_err(|e| vec![converted(&shortened, e)])?
-    } else {
-        crate::parse(&after).map_err(|e| vec![converted(&after, e)])?;
-        after
-    };
-    let mut errors = match check(&after, needs_slate) {
-        Ok(result) => return Ok((after, result)),
-        Err(errors) if after == source => errors,
-        Err(errors) => match check(source, needs_slate) {
-            Err(original) => original,
-            Ok(_) => return Err(errors.into_iter().map(|e| converted(&after, e)).collect()),
-        },
-    };
     if needs_slate {
-        crate::fmt_slate::authored_errors(src, &mut errors);
+        let shortened = crate::parser::shorten_optional_types(after);
+        return crate::fmt::format(&shortened).map_err(|e| vec![converted(&shortened, e)]);
     }
-    Err(errors)
+    crate::parse(&after).map_err(|e| vec![converted(&after, e)])?;
+    Ok(after)
 }
 
 /// An error in converted text. The author has no file with that text, so the message names the

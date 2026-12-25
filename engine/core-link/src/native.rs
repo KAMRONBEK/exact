@@ -287,13 +287,20 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::*;
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
+    for marker in [
+        FAMILY_HEADINGS,
+        INLINE_SIDES,
+        GRID_ROWS,
+        ITEM_ORDER,
+        REREADS,
+        FORMAT_HOURS,
+    ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
@@ -725,7 +732,7 @@ impl ProductGaps {
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
-pub const UIKIT_FILTER_REPAIR: &str = r#"Choose none or a literal blur between 0px and 64px. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
+pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
 /// A grouped diagnostic can suggest a blur only if it covers filters alone.
 pub fn uikit_filter_repair<'a>(
@@ -1156,11 +1163,20 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         InitialColour,
         Range,
         PullToRefresh,
-        FrameNavigation,
         Frame(String),
+        FrameCommand(String),
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
+    if !super::reader::selected(p) {
+        // The build links the page host only for an `iframe`. Without one, `reload(id)` does nothing.
+        exact_core_plan::any_command(p, |name, n| {
+            if name != "reload" && exact_core_plan::frame_command(name, n as usize) {
+                gaps.entry(Gap::FrameCommand(name.into())).or_default();
+            }
+            false
+        });
+    }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for node in exact_core_plan::range_inputs(p) {
         record(Gap::Range, AdmissionSite::Node(node));
@@ -1175,13 +1191,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 continue;
             }
             let site = AdmissionSite::Node(NodesId(i as u32));
-            if node
-                .handlers
-                .iter()
-                .any(|id| p.handler(id).event == exact_plan::EventKind::Navigate)
-            {
-                record(Gap::FrameNavigation, site);
-            } else if let Err(error) = super::reader::android(p, node) {
+            if let Err(error) = super::reader::android(p, node) {
                 record(Gap::Frame(error), site);
             }
             if let Some(reason) = &command {
@@ -1294,15 +1304,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
             ),
+            Gap::FrameCommand(name) => (
+                format!("command.{name}"),
+                format!("`{name}` needs an `iframe`, and this app has none."),
+                "Add an `iframe` with that `id`, or remove the command.".into(),
+            ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),
                 message,
-                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts" and only a load handler."#.into(),
-            ),
-            Gap::FrameNavigation => (
-                "host.android.iframe-navigate".into(),
-                "Android cannot deliver `navigate=` on an `iframe`.".into(),
-                "Use a Contract link to open the destination.".into(),
+                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers."#.into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

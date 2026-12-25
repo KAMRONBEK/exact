@@ -9,7 +9,7 @@ internal val SceneState.frames: ExactFrameHost? get() = null
 @Suppress("UNUSED_PARAMETER")
 internal class ExactFrameHost(
     root: FrameLayout, scene: SceneState, canvas: ExactCanvasView,
-    loaded: (Long, Int, Int, String) -> Unit,
+    report: (Long, Int, Int, Int, String) -> Unit,
 ) : (ByteBuffer) -> Unit {
     override fun invoke(buf: ByteBuffer) {}
     fun clear(hard: Boolean) {}

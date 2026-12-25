@@ -160,6 +160,9 @@ extension SessionView {
     #else
       var revision = Revision(raw)
       let autofocus: [UInt32]
+      // This opens the run loop's own transaction. Without it, the first nested transaction to
+      // commit would show its part of the frame before the rest (LLP 1250.000 D2).
+      CATransaction.setDisableActions(CATransaction.disableActions())
     #endif
     seedCanvasRevision(&revision)
     let intersections = pendingIntersections(self, revision)

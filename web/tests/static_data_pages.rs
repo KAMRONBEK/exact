@@ -669,7 +669,7 @@ component App:
     let html = fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
         html.contains("data-exact-layout=\"r\"")
-            && html.contains(":where([data-exact-layout=r]){width:100%}"),
+            && html.contains("[data-exact-layout=r]{width:100%}"),
         "bare <hr> must emit LayoutDefaults rule r: {html}"
     );
     assert!(

@@ -167,3 +167,18 @@ component App:
         "merged reads must preserve Whole from scheme"
     );
 }
+
+#[test]
+fn a_page_answers_its_name_and_refuses_a_field_by_what_it_answers() {
+    let page = |field: &str, ty: &str, text: &str| {
+        crate::expr_tests::build(&format!(
+            "type Page = {{ platform: string, {field}: {ty} }}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${{page.platform}} ${{{text}}}`\n"
+        ))
+    };
+    assert!(page("name", "string", "page.name")
+        .unwrap()
+        .contains("window.name"));
+    let refused = page("persisted", "bool", "(page.persisted ? 1 : 0)").unwrap_err();
+    assert!(refused.contains("exactPage().persisted"), "{refused}");
+    assert!(refused.contains("It answers platform, "), "{refused}");
+}

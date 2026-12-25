@@ -213,10 +213,6 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                 .trim();
             let main = kind == "present";
             schema.operations.push(OperationDecl {
-                name: name.into(),
-                slice: "core".into(),
-                args,
-                result: result(ret)?,
                 affinity: if main {
                     ExecutionAffinity::Main
                 } else {
@@ -225,16 +221,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                 requires_foreground: main,
                 read_only: kind == "read",
                 requires_user_activation: main,
-                contention: ContentionPolicy::Busy,
-                sync_from_owner: false,
-                resources: vec![],
-                coordinators: vec![],
-                errors: vec![],
-                callbacks: vec![],
-                grants: vec![],
-                retain_lease_across_callbacks: false,
-                durable: None,
-                doc: String::new(),
+                ..OperationDecl::reading(name, "core", args, result(ret)?)
             });
             name
         }

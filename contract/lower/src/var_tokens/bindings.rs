@@ -300,6 +300,9 @@ fn view(nodes: &[Node], component: usize, bound: &mut Vec<String>, reads: &mut R
 // Include every write to a state, including those in a branch.
 fn statements(items: &mut [Stmt], f: &mut impl FnMut(Option<&str>, &mut Expr)) {
     for stmt in items {
+        if let Stmt::Send { key: Some(key), .. } = stmt {
+            f(None, key);
+        }
         match stmt {
             Stmt::Assign { target, expr, .. } => f(Some(target), expr),
             Stmt::Let { expr, .. } => f(None, expr),

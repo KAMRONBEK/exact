@@ -64,8 +64,9 @@ use lowered::{
     compile_path_warned_inline,
 };
 mod manifest;
-mod migrate_styles;
-pub use migrate_styles::{migrate_source, migration_refusals};
+mod migration;
+pub use contract_syntax::migrate::migrate as migrate_source;
+pub use migration::migration_refusals;
 mod preflight;
 pub use preflight::{module_findings, preflight, PreflightDiagnostic};
 /// Multi-file preview listing and hostless layout + a11y verification (`LLP 1223.003` D3).

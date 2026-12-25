@@ -295,6 +295,8 @@ pub struct AppleProvider {
     pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    /// What a provider written in Rust builds from. It has no Swift sources.
+    pub library: BTreeSet<PathBuf>,
     pub implementations: BTreeMap<String, String>,
 }
 
@@ -306,7 +308,8 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema, location_schema): (
+    (media_schema, notification_schema, browser_schema, device_schema, location_schema): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -315,7 +318,7 @@ pub fn apple_provider(
 ) -> Result<AppleProvider, AppleAccessError> {
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, sources) = if recording {
+    let (schema, folder, mut sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let control =
@@ -359,12 +362,16 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if provider_interface(id) == location::PACKAGE_ID {
-        let schema = location_provider(plan, id, location_schema())?;
-        let folder = root.join("modules/packages/location");
+    } else if let package @ (device::PACKAGE_ID | location::PACKAGE_ID) = provider_interface(id) {
+        let schema = match package {
+            device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            _ => location_provider(plan, id, location_schema()),
+        }?;
+        let name = &package["@exact/".len()..];
+        let folder = root.join("modules/packages").join(name);
         let paths = schema.slices[0]
             .adapter_sources(target)
-            .ok_or_else(|| format!("No location provider for {}", target.as_str()))?;
+            .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
@@ -485,6 +492,11 @@ pub fn apple_provider(
             );
         }
     }
+    let mut library = BTreeSet::new();
+    if rust::selected(&schema, target) {
+        library = rust::inputs(&folder)?;
+        sources.clear();
+    }
     let picked_files = target == Target::Ios
         && access
             .names
@@ -498,5 +510,6 @@ pub fn apple_provider(
         picked_files,
         directory: folder.join(target.as_str()),
         sources,
+        library,
     })
 }

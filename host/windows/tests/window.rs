@@ -953,6 +953,17 @@ mod entry {
         assert_eq!(display.host.field_text(face.field.node), "海🦊");
         let local = open(&SOURCE.replace("column height", "column color-scheme=\"dark\" height"));
         assert_eq!(local.input_face().unwrap().0.colors, dark.colors);
+        let source = SOURCE.replace("query = \"\"", "query = \"Tea\"").replace(
+            "input value",
+            r##"input appearance="none" background-color="#2468ac" border-width=0 color="white" value"##,
+        );
+        let bare = &open(&source).host;
+        let frame = &bare.presented().unwrap().frame;
+        assert_eq!(frame.pixel(0, 8), Some(0xff24_68ac));
+        assert!(
+            frame.pixels[..360 * 38].contains(&0xffff_ffff),
+            "white text"
+        );
         display.host.set_dark(false);
         display.dispatch(Tick, |f, _| Ok(f)).unwrap();
         assert_eq!(display.input_face().unwrap().0.colors, None);

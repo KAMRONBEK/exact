@@ -469,3 +469,128 @@ fn a_header_of_buttons_alone_is_the_bar_and_one_with_a_text_is_named() {
         warnings[0].message
     );
 }
+
+/// Two screens that share `Bar`, whose header requires the navigation bar.
+fn bars(screen: &str, header: &str) -> String {
+    format!(
+        "routes nav:\n  home \"/\" Home\n    viewer \"/viewer\" Viewer\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n  view:\n    column:\n      Bar(title=\"Home\")\n      text \"Body\"\n\ncomponent Viewer:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    {screen}\n\ncomponent Bar(title: string):\n  state on = false\n  action flip:\n    on = !on\n  view:\n    {header}\n"
+    )
+}
+
+const OFF: &str = "style Off:\n  display=\"none\"\n\n";
+
+/// A shared header states once that it is the bar, and each screen that holds it is checked.
+#[test]
+fn a_header_can_require_the_navigation_bar() {
+    let screen = "column:\n      Bar(title=\"Viewer\")\n      text \"Body\"";
+    let header = "header requires=\"navigation-bar\":\n      text title role=\"heading\"\n      if on:\n        button \"Done\" press=flip";
+    let compile = |screen: &str, header: &str| contract::compile(&bars(screen, header));
+    let required = compile(screen, header).unwrap();
+    let free = compile(screen, &header.replace(" requires=\"navigation-bar\"", "")).unwrap();
+    assert_eq!(required.encode(), free.encode());
+    let only_items = "header requires=\"navigation-bar\":\n      button title press=flip";
+    compile(screen, only_items).unwrap();
+    let chosen = "column:\n      let off = \"Off\"\n      if on:\n        Bar(title=\"On\")\n      else:\n        Bar(title=off)\n      text \"Body\"";
+    compile(chosen, header).unwrap();
+
+    for (screen, at, why) in [
+        (
+            "column:\n      let title = \"Viewer\"\n      view height=8\n      Bar(title=title)",
+            "view height=8",
+            "`view` comes before it",
+        ),
+        (
+            "column:\n      column:\n        Bar(title=\"Viewer\")",
+            "column:\n        Bar",
+            "`column` is around it",
+        ),
+        (
+            "column:\n      if on:\n        text \"Loading\"\n      Bar(title=\"Viewer\")",
+            "if on:\n        text",
+            "a condition or a loop comes before it",
+        ),
+    ] {
+        let source = bars(screen, header);
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-route-bar", "{screen}: {error}");
+        assert!(error.message.contains(why), "{screen}: {error}");
+        let line = source[..source.find(at).unwrap()].matches('\n').count() + 1;
+        assert_eq!(error.span.line as usize, line, "{screen}: {error}");
+    }
+    // A route that says `navigationBar` is one of an authored stack.
+    let first = "          header requires=\"navigation-bar\"\n            text \"Title\" role=\"heading\"\n          column\n";
+    for (bar, why) in [
+        ("navigationBar=\"transparent\"", ""),
+        ("navigationBar=\"none\"", "`navigationBar=\"none\"`"),
+        (
+            "navigationBar=(e.name == \"viewer\" ? \"none\" : \"auto\")",
+            "while the app runs",
+        ),
+    ] {
+        let source = stack("", bar, "").replace("          column \n", first);
+        match contract::compile(&source) {
+            Ok(_) => assert_eq!(why, "", "{bar}"),
+            Err(error) => assert!(
+                !why.is_empty() && error.message.contains(why),
+                "{bar}: {error}"
+            ),
+        }
+    }
+    let chrome = bars(screen, header)
+        .replace("main:", "main navigationKey=`${top(nav).id}`:")
+        .replace("Viewer:\n", "Viewer:\n  chrome:\n    bar = \"none\"\n");
+    let error = contract::compile(&chrome).unwrap_err();
+    assert!(error.message.contains("`navigationBar="), "{error}");
+    let wrapped = bars(screen, header).replace("      outlet", "      column:\n        outlet");
+    let error = contract::compile(&wrapped).unwrap_err();
+    assert!(error.message.contains("around the `outlet`"), "{error}");
+    let named = "header requires=\"navigation-bar\":\n      let shown = title\n      match shown:\n        \"\":\n          text \"None\" role=\"heading\"\n        _:\n          text shown role=\"heading\"";
+    compile(screen, named).unwrap();
+    for (body, why) in [
+        (
+            "text title role=\"heading\" class=Off",
+            "no `text role=\"heading\"`",
+        ),
+        ("button title disabled=on", "no `text role=\"heading\"`"),
+        ("text title", "no `text role=\"heading\"`"),
+        (
+            "text title role=\"heading\"\n      text \"B\" role=\"heading\"",
+            "2 headings",
+        ),
+        (
+            "if on:\n        text title role=\"heading\"",
+            "how many headings",
+        ),
+    ] {
+        let header = format!("header requires=\"navigation-bar\":\n      {body}");
+        let source = format!("{OFF}{}", bars(screen, &header));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-route-bar", "{body}: {error}");
+        assert!(error.message.contains(why), "{body}: {error}");
+    }
+    for (from, to, why) in [
+        ("navigation-bar", "value-row", "takes `\"navigation-bar\"`"),
+        (
+            "navigation-bar\"",
+            "navigation-bar\" appearance=\"none\"",
+            "`appearance`",
+        ),
+        (
+            "navigation-bar\"",
+            "navigation-bar\" class=Off",
+            "`appearance`",
+        ),
+        (
+            "navigation-bar\"",
+            "navigation-bar\" popover=\"auto\"",
+            "hidden",
+        ),
+    ] {
+        let source = format!("{OFF}{}", bars(screen, &header.replace(from, to)));
+        let error = contract::compile(&source).unwrap_err();
+        assert!(error.message.contains(why), "{to}: {error}");
+    }
+    let routeless = "component App:\n  view:\n    header requires=\"navigation-bar\":\n      text \"A\" role=\"heading\"\n";
+    let error = contract::compile(routeless).unwrap_err();
+    assert!(error.message.contains("no route holds it"), "{error}");
+}

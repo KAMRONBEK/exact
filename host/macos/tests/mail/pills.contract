@@ -1,0 +1,60 @@
+component App:
+  state on = false
+  action turn():
+    on = !on
+  view:
+    column width="100%" height="100%" background-color="#ffffff" color="#000000" font-size=14 line-height="22px":
+      text testId="left" width=190 flex-shrink=0:
+        text "Run "
+        Command(line="exact check")
+        text " and then "
+        Command(line="exact build macos --release")
+        text " now"
+      text testId="center" width=190 flex-shrink=0 text-align="center":
+        text "Run "
+        Command(line="exact check")
+        text " and then "
+        Command(line="exact build macos --release")
+        text " now"
+      text testId="short" width=190 flex-shrink=0 line-clamp=2 text-overflow="ellipsis" overflow="hidden":
+        text "Run "
+        Command(line="exact check")
+        text " and then "
+        Command(line="exact build macos --release")
+        text " now"
+      text testId="hidden" width=190 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" overflow="hidden":
+        text "A first line that is wider than its label "
+        Command(line="exact check")
+      text testId="reader" width=190 flex-shrink=0 user-select="text":
+        text "Run "
+        Command(line="exact check")
+        text " and then "
+        Command(line="exact build macos --release")
+        text " now"
+      text testId="space" width=110 flex-shrink=0:
+        Command(line="exact build macos")
+      text testId="trimmed" width=190 flex-shrink=0 user-select="text" text-box="trim-end text alphabetic":
+        text "Run "
+        text "exact HTTP" font-family="monospace" font-size=18 background-color="#ff0000"
+      text testId="mixed" width=190 flex-shrink=0:
+        text background-color="#ff0000":
+          text "small" font-size=9
+          text "tall" font-size=16
+      text testId="cut" width=190 flex-shrink=0 line-clamp=2 overflow="hidden":
+        text "Run "
+        Command(line="exact check")
+        text " and then "
+        Command(line="exact build macos --release")
+      text testId="nested" width=190 flex-shrink=0:
+        text background-color="#ff0000" font-family="monospace" font-size=13:
+          text "outer"
+          text "inner" background-color="#0000ff"
+      text testId="hebrew" width=110 flex-shrink=0 line-clamp=2 text-overflow="ellipsis" overflow="hidden":
+        Command(line="שלום עולם טוב מאוד")
+        text " ועוד מילים רבות שלא נכנסות בשורה הזאת"
+      text testId="turned" width=190 flex-shrink=0:
+        text "on" background-color=(on ? "#ff0000" : "transparent")
+      button "Turn" testId="turn" press=turn
+component Command(line: string):
+  view:
+    text line font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4

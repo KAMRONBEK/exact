@@ -762,7 +762,7 @@ final class SessionView: UIView {
   func nativeInput(_ id: UInt32, _ event: Event) { presses.append(id) }
   var aims: [UInt32] = []
   var glass: UIView?
-  func postNativeInput(_ id: UInt32, _ event: Event) -> Bool {
+  func postNativeInput(_ id: UInt32, _ event: Event, value: String) -> Bool {
     aims.append(id)
     return true
   }

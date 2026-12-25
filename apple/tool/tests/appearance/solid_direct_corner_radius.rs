@@ -274,7 +274,7 @@ fn opacity_composites_box_paint_and_contents_once() {
         &[
             &root().join("apple/swift/Style.swift"),
             &root().join("apple/swift/NativeAppearance.swift"),
-            &root().join("apple/swift/GroupOpacity.swift"),
+            &root().join("apple/shadow/GroupOpacity.swift"),
             &root().join("apple/swift/FitSheet.swift"),
             &root().join("apple/transform/TransitionTiming.swift"),
             &root().join("apple/transform/TransformHost.swift"),

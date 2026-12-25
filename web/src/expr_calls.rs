@@ -9,7 +9,6 @@ const ACTION: &str = "an action's parameter or effect, lowered into the page's t
 const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
 const INTL: &str =
     "the runner's format tables; the page's Intl output is not yet compared with them";
-const NATIVE: &str = "a native host's command or attributes, with no web carrier";
 
 pub(crate) fn scalar_math(f: Stdlib) -> bool {
     use Stdlib::*;
@@ -65,7 +64,8 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
-        O::NativeProps => Refused(NATIVE),
+        O::SendKey | O::PendingKey => Refused("Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
+        O::NativeProps => Refused("a native host's command or attributes, with no web carrier"),
     }
 }
 
@@ -90,6 +90,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Trim => Lowered("{0}.trim()"),
         F::ToLowerCase => Lowered("{0}.toLowerCase()"),
         F::ToUpperCase => Lowered("{0}.toUpperCase()"),
+        F::FirstGraphemes => Lowered("$graphemes({0},{1})"),
         F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
         F::Join => Lowered("{0}.join({1})"),
         F::Concat => Lowered("{0}.concat({1})"),
@@ -162,7 +163,8 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
         | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
-        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => Total,
+        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
+        | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

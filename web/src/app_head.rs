@@ -61,14 +61,260 @@ fn share_target(
     }))
 }
 
+#[derive(Default)]
+pub(crate) struct SiteHead {
+    module: bool,
+    map: Option<(String, SiteMap)>,
+    needs_policy: bool,
+}
+
+impl SiteHead {
+    pub fn moves_map(&self) -> bool {
+        self.module || self.map.is_some()
+    }
+
+    pub fn check_screens(&self) -> Result<(), String> {
+        if self.needs_policy {
+            return Err("Remove scripts and stylesheets from host.web.head and remove host.web.csp for server-driven screens".into());
+        }
+        Ok(())
+    }
+
+    // Firefox before 162 reads only one import map. Keep the site's position
+    // and attributes, and let the normal document scan hash the merged text.
+    pub fn combine(
+        &self,
+        bytes: &mut Vec<u8>,
+        range: std::ops::Range<usize>,
+        head: &str,
+    ) -> Result<(), String> {
+        let mut html = String::from_utf8(std::mem::take(bytes)).map_err(|e| e.to_string())?;
+        let markup: String = html.drain(range).collect();
+        let at = html.find(head).ok_or("Missing site head")?;
+        if let Some((tag, site)) = &self.map {
+            let body = markup
+                .strip_prefix(r#"<script type="importmap">"#)
+                .and_then(|s| s.strip_suffix("</script>"))
+                .ok_or("Missing route import map")?;
+            let mut map: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            map["imports"]
+                .as_object_mut()
+                .ok_or("Missing route imports")?
+                .extend(site.imports.clone());
+            if !site.scopes.is_empty() {
+                map["scopes"] = json!(site.scopes);
+            }
+            let start = at + head.find(tag).ok_or("Missing site import map")?;
+            let text = start + tag.find('>').unwrap() + 1;
+            html.replace_range(
+                text..start + tag.len() - "</script>".len(),
+                &map.to_string().replace('<', "\\u003C"),
+            );
+        } else {
+            html.insert_str(at, &markup);
+        }
+        *bytes = html.into_bytes();
+        Ok(())
+    }
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SiteMap {
+    imports: Map<String, Value>,
+    scopes: std::collections::BTreeMap<String, Map<String, Value>>,
+}
+
+impl SiteMap {
+    fn parse(text: &str) -> Result<Self, String> {
+        if !text.trim_start().starts_with('{') {
+            return Err("Use a JSON object for importmap text".into());
+        }
+        let map: Self = serde_json::from_str(text).map_err(|_| {
+            "Use an import map object with imports and scopes. Exact supplies module integrity"
+        })?;
+        for imports in std::iter::once(&map.imports).chain(map.scopes.values()) {
+            if let Some(key) = imports.keys().find(|k| k.starts_with("regions/")) {
+                return Err(format!(
+                    "Remove {key:?}. Exact reserves regions/ for route modules"
+                ));
+            }
+        }
+        Ok(map)
+    }
+}
+
+fn entry(
+    row: &Value,
+    site: &mut SiteHead,
+    sources: &mut crate::chunk_api::HeadSources,
+    mut asset: impl FnMut(&str, &[&str]) -> Result<String, String>,
+) -> Result<String, String> {
+    let (tag, values) = row
+        .as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.iter().next())
+        .ok_or("Use one tag per entry")?;
+    let tag = tag.as_str();
+    if !matches!(tag, "script" | "style" | "link" | "meta") {
+        return Err("Use script, style, link or meta".into());
+    }
+    let mut attrs = Map::new();
+    for (name, value) in values.as_object().ok_or("Use an object of attributes")? {
+        if name == "text" {
+            continue;
+        }
+        let key = name.to_ascii_lowercase();
+        if key.is_empty()
+            || !key.bytes().enumerate().all(|(i, b)| {
+                b.is_ascii_alphabetic()
+                    || b"_:".contains(&b)
+                    || i > 0 && (b.is_ascii_digit() || b".-".contains(&b))
+            })
+            || attrs.contains_key(&key)
+        {
+            return Err(format!("Use a valid, unique attribute name for {key:?}"));
+        }
+        if !value.is_string() && value != true {
+            return Err(format!("Use a string or true for {name}"));
+        }
+        attrs.insert(key, value.clone());
+    }
+    let folded = |key: &str| {
+        attrs
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase()
+    };
+    let kind = folded("type");
+    let rel = folded("rel");
+    let has = |word| rel.split_ascii_whitespace().any(|token| token == word);
+    let name = folded("name");
+    let property = folded("property");
+    let social = [&property, &name]
+        .iter()
+        .any(|s| s.starts_with("og:") || s.starts_with("twitter:"));
+    let reserved = attrs.contains_key("charset")
+        || matches!(name.as_str(), "charset" | "viewport")
+        || name.starts_with("exact-");
+    if tag == "meta" && attrs.contains_key("http-equiv") {
+        return Err("Remove meta http-equiv. Exact writes the policy and a second policy can only narrow it. Use host.web.csp".into());
+    }
+    let owner = match tag {
+        "meta" if reserved => Some("the web build"),
+        "meta" if name == "description" => Some("Contract head.description"),
+        "meta" if name == "robots" => Some("Contract head.robots"),
+        "meta" if name == "theme-color" => Some("app.json theme_color"),
+        "meta" if name == "color-scheme" => Some("app.json userInterfaceStyle"),
+        "meta" if social => Some("Contract head.title, head.description and head.image"),
+        "link" if has("canonical") => Some("Contract head.canonical"),
+        "link" if has("icon") => Some("app.json icons"),
+        "link" if has("manifest") => Some("app.json icons and start_url"),
+        "script" | "link" if kind.starts_with("application/vnd.exact.") => Some("the web build"),
+        _ => None,
+    };
+    if let Some(owner) = owner {
+        return Err(format!("Exact writes this {tag}. Leave it to {owner}"));
+    }
+    site.needs_policy |= matches!(tag, "script" | "style") || tag == "link" && has("stylesheet");
+    let text = values.get("text");
+    if tag == "script" {
+        if kind == "importmap" && (site.module || site.map.is_some() || attrs.contains_key("src")) {
+            return Err("Put one inline importmap with text before every module script".into());
+        }
+        site.module |= kind == "module";
+        if kind == "importmap" {
+            attrs.insert("type".into(), "importmap".into());
+        }
+        if text.is_some() && attrs.contains_key("src") {
+            return Err("Give a script either src or text".into());
+        }
+        if !matches!(kind.as_str(), "application/json" | "application/ld+json") {
+            sources.scripts();
+        }
+    }
+    let resource = match tag {
+        "script" => Some("src"),
+        "link" if has("stylesheet") => Some("href"),
+        _ => None,
+    };
+    if let Some(key) = resource {
+        if let Some(value) = attrs.get_mut(key) {
+            let path = value.as_str().unwrap_or_default();
+            if let Some((local, suffix)) = super::local_asset(path) {
+                let extensions: &[&str] = if tag == "script" {
+                    &[".js", ".mjs"]
+                } else {
+                    &[".css"]
+                };
+                *value = (asset(local, extensions)? + suffix).into();
+            } else {
+                let origin = url::Url::parse(path)
+                    .ok()
+                    .filter(|url| {
+                        matches!(url.scheme(), "http" | "https")
+                            && url.username().is_empty()
+                            && url.password().is_none()
+                    })
+                    .ok_or_else(|| {
+                        format!("Use an assets/ path or an absolute HTTP(S) URL for {key}")
+                    })?
+                    .origin()
+                    .ascii_serialization();
+                if tag == "script" {
+                    sources.add("script-src", &origin)?;
+                }
+            }
+        }
+    }
+    let mut html = format!("<{tag}");
+    for (key, value) in attrs {
+        html.push(' ');
+        html.push_str(&key);
+        if let Some(s) = value.as_str() {
+            html.push_str(&format!(r#"="{}""#, crate::sanitize::escape(s)));
+        }
+    }
+    html.push('>');
+    let start = html.len();
+    if let Some(value) = text {
+        match (tag, value) {
+            ("script", Value::Array(_) | Value::Object(_)) => {
+                html.push_str(&value.to_string().replace('<', "\\u003C"))
+            }
+            ("script" | "style", Value::String(s)) => {
+                let lower = s.to_ascii_lowercase();
+                if s.contains("<!--")
+                    || lower.contains("</script")
+                    || tag == "style" && lower.contains("</style")
+                    || s.contains('\0')
+                {
+                    return Err(format!("Escape the opening < of comments and closing tags in {tag}.text and remove null characters"));
+                }
+                html.push_str(&s.replace("\r\n", "\n").replace('\r', "\n"));
+            }
+            _ => return Err("Use text only for a script or style. Only script takes JSON".into()),
+        }
+    }
+    if matches!(tag, "script" | "style") {
+        html.push_str(&format!("</{tag}>"));
+    }
+    if tag == "script" && kind == "importmap" {
+        let map = SiteMap::parse(&html[start..html.len() - "</script>".len()])?;
+        site.map = Some((html.clone(), map));
+    }
+    Ok(html)
+}
+
 pub(super) fn emit(
     plan: &Plan,
     m: &Value,
     site: &mut Collected,
     mut add: impl FnMut(&mut Collected, &str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut url = |value: &Value, suffixes: &[&str]| {
-        let path = value.as_str().unwrap_or_default();
+    let mut url = |path: &str, suffixes: &[&str]| {
         let path = path.strip_prefix('/').unwrap_or(path);
         if !path.starts_with("assets/")
             || !path
@@ -84,35 +330,33 @@ pub(super) fn emit(
         add(site, path)?;
         Ok(format!("/{}", site.fingerprints[path].published_path))
     };
-    let mut html = String::new();
-    let rows: &[Value] = match m.pointer("/host/web/head") {
-        None => &[],
-        Some(Value::Array(rows)) => rows,
-        Some(_) => return Err("host.web.head needs an array".into()),
+    let web = &m["host"]["web"];
+    let mut sources = crate::chunk_api::HeadSources::default();
+    let mut config = SiteHead {
+        needs_policy: web.get("csp").is_some(),
+        ..Default::default()
     };
-    for row in rows {
-        if let Some(script) = row.get("script") {
-            if script["defer"] != true || script.as_object().is_none_or(|s| s.len() != 2) {
-                return Err("host.web.head script needs src and defer=true".into());
-            }
-            let src = url(&script["src"], &[".js"])?;
-            html.push_str(&format!(r#"<script defer src="{src}"></script>"#));
-        } else if let Some(link) = row.get("link") {
-            if link["rel"] != "stylesheet" || link.as_object().is_none_or(|s| s.len() != 2) {
-                return Err("host.web.head link needs href and rel=stylesheet".into());
-            }
-            let href = url(&link["href"], &[".css"])?;
-            html.push_str(&format!(r#"<link rel="stylesheet" href="{href}">"#));
-        } else {
-            return Err("host.web.head supports stylesheet links and deferred scripts".into());
-        }
-        if row.as_object().is_none_or(|r| r.len() != 1) {
-            return Err("host.web.head needs one tag per entry".into());
+    let mut entries = String::new();
+    if let Some(head) = web.get("head") {
+        for (i, row) in head
+            .as_array()
+            .ok_or("host.web.head needs an array")?
+            .iter()
+            .enumerate()
+        {
+            entries.push_str(
+                &entry(row, &mut config, &mut sources, &mut url)
+                    .map_err(|why| format!("host.web.head[{i}]: {why}"))?,
+            );
         }
     }
+    let mut html = String::new();
     let mut icons = Vec::new();
     for icon in m["icons"].as_array().into_iter().flatten() {
-        let src = url(&icon["src"], &[".png", ".svg", ".ico", ".webp"])?;
+        let src = url(
+            icon["src"].as_str().unwrap_or_default(),
+            &[".png", ".svg", ".ico", ".webp"],
+        )?;
         if icons.is_empty() {
             html.push_str(&format!(r#"<link rel="icon" href="{src}">"#));
         }
@@ -120,6 +364,9 @@ pub(super) fn emit(
         item.insert("src".into(), src.into());
         icons.push(Value::Object(item));
     }
+    sources.configure(web)?;
+    site.site_head = config;
+    site.head_sources = sources;
     site.head = html;
     let target = m.get("share_target");
     if m.pointer("/share_target/handle").is_some() {
@@ -129,6 +376,7 @@ pub(super) fn emit(
         );
     }
     let Some(start) = m["start_url"].as_str().filter(|_| !icons.is_empty()) else {
+        site.head.push_str(&entries);
         return match target {
             Some(_) => Err("To publish share_target, set start_url and supply icons".into()),
             None => Ok(()),
@@ -162,6 +410,7 @@ pub(super) fn emit(
     let path = hashed_path("assets/app.webmanifest", &digest);
     site.head
         .push_str(&format!(r#"<link rel="manifest" href="/{path}">"#));
+    site.head.push_str(&entries);
     site.files.insert(path, bytes);
     Ok(())
 }

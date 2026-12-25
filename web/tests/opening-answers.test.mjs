@@ -3,7 +3,10 @@
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
+import {mkdtempSync, rmSync} from 'node:fs';
 import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {brotliDecompressSync} from 'node:zlib';
 import {compressionCache, serveStatic} from '../serve/serve.mjs';
 import {LIMITS, openingAnswers} from '../serve/opening-answers.mjs';
@@ -197,6 +200,20 @@ test('the opening script takes each answer once, and none for a request it aband
   arrive();
   await Bun.sleep(0);
   assert.deepEqual(fetched.slice(1), [['/left', true]], 'an abandoned request ends as the browser ends it');
+});
+
+test('the server command says how to build when a site has no record', () => {
+  const site = mkdtempSync(join(tmpdir(), 'serve-record-'));
+  try {
+    const command = new URL('../serve/serve.mjs', import.meta.url).pathname;
+    const run = Bun.spawnSync([process.execPath, command, '--publication', site], {stderr: 'pipe'});
+    assert.equal(run.exitCode, 2);
+    const said = run.stderr.toString();
+    assert.ok(said.includes(`${site}.json is missing`), said);
+    assert.ok(said.includes(`exact --static-web build APP --out ${site} --json > ${site}.json`), said);
+  } finally {
+    rmSync(site, {recursive: true});
+  }
 });
 
 test('the server command takes the site as an origin', () => {

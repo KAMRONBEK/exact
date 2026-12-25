@@ -20,19 +20,45 @@ use windows_sys::Win32::{
     },
 };
 
+mod overlay;
+#[cfg(feature = "resident")]
+pub(super) use overlay::cover;
+
+#[derive(Clone, Copy)]
+pub enum WindowKind {
+    /// A frame that the person can move and resize, around content of a first and a
+    /// smallest size in layout units.
+    Framed {
+        size: (f64, f64),
+        minimum: (f64, f64),
+    },
+    /// No frame, above every other window and over all displays. The desktop shows where
+    /// the page paints nothing.
+    Overlay,
+}
+
+type Opened = Box<dyn FnOnce(Window) + Send + UnwindSafe>;
+
 pub struct Shell {
     /// Shown until the page's head names a title.
     pub title: String,
-    /// The content's first size and smallest size in layout units.
-    pub size: (f64, f64),
-    pub minimum: (f64, f64),
-    /// Where the window's last place is kept.
+    pub kind: WindowKind,
+    /// Where the last place of a framed window is kept.
     pub place: Option<std::path::PathBuf>,
     /// Hide the window where another app's would close.
     #[cfg(feature = "resident")]
     pub keep: bool,
     /// Runs on the engine thread after the first frame is on the display.
-    pub opened: Option<Box<dyn FnOnce(Window) + Send + UnwindSafe>>,
+    pub opened: Option<Opened>,
+}
+
+#[cfg(feature = "tray")]
+impl<C: crate::Sources> super::App<C> {
+    /// Whether the window has an edge for a menu bar.
+    pub(super) fn framed(&self) -> bool {
+        let kind = self.shell.as_ref().map(|shell| shell.kind);
+        !matches!(kind, Some(WindowKind::Overlay))
+    }
 }
 
 /// Names the window from another thread. A closed window ignores each request.
@@ -156,6 +182,23 @@ pub(super) unsafe fn leave(hwnd: HWND, file: &std::path::Path) {
 }
 
 impl Shell {
+    /// Prepare the engine's display for its first frame, and leave what the engine needs.
+    pub(super) fn start<C: crate::Sources>(
+        self,
+        display: &mut crate::Display<C>,
+    ) -> (String, Option<Opened>) {
+        if matches!(self.kind, WindowKind::Overlay) {
+            display.host.clear_ground();
+        }
+        (self.title, self.opened)
+    }
+
+    /// Where to write the window's last place. Nobody moves an overlay.
+    pub(super) fn kept(&self) -> Option<std::path::PathBuf> {
+        let framed = matches!(self.kind, WindowKind::Framed { .. });
+        self.place.clone().filter(|_| framed)
+    }
+
     /// Put the window where the person left it, if a monitor still shows that.
     unsafe fn restore(&self, hwnd: HWND) -> Option<()> {
         let text = std::fs::read_to_string(self.place.as_ref()?).ok()?;
@@ -184,10 +227,13 @@ impl Shell {
         if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
             return Err(error("SetWindowTextW"));
         }
+        let WindowKind::Framed { size, .. } = self.kind else {
+            return overlay::open(hwnd);
+        };
         if self.restore(hwnd).is_some() {
             return Ok(());
         }
-        let size = outer(hwnd, self.size).ok_or_else(|| error("window frame size"))?;
+        let size = outer(hwnd, size).ok_or_else(|| error("window frame size"))?;
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -255,7 +301,7 @@ unsafe fn within(hwnd: HWND) -> bool {
 }
 
 pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<isize> {
-    let minimum = port.minimum?;
+    let kind = port.kind?;
     let hwnd = port.hwnd;
     let post = |input| {
         // A full queue drops a move or a turn. The next one carries on from there.
@@ -266,9 +312,18 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
     if let Some(answer) = super::resident::handle(port, message, w) {
         return Some(answer);
     }
+    let minimum = match kind {
+        WindowKind::Framed { minimum, .. } => Some(minimum),
+        WindowKind::Overlay => {
+            if let Some(answer) = overlay::handle(hwnd, message, w, l) {
+                return Some(answer);
+            }
+            None
+        }
+    };
     match message {
         WM_GETMINMAXINFO => {
-            let (w, h) = outer(hwnd, minimum)?;
+            let (w, h) = outer(hwnd, minimum?)?;
             // SAFETY: Windows lends this structure for the duration of the message.
             let info = &mut *(l as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT { x: w, y: h };

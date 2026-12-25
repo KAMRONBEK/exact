@@ -79,9 +79,17 @@ pub struct Arrival {
 }
 
 impl Arrival {
+    /// A child's action is recorded as `name#N`, or as `Component::name` in a shared body.
+    pub fn ran(&self, action: impl Fn(&str) -> bool) -> bool {
+        self.actions.iter().flatten().any(|name| action(name))
+    }
+
     pub fn triggers(&self, kind: &PropertyKind) -> bool {
         match kind {
-            PropertyKind::After(name) => self.actions.iter().flatten().any(|action| action == name),
+            PropertyKind::After(name) => self.ran(|action| {
+                let action = action.rsplit("::").next().unwrap_or(action);
+                action.split('#').next() == Some(name)
+            }),
             PropertyKind::Clock => matches!(self.input, Input::Timer(_)),
             _ => false,
         }

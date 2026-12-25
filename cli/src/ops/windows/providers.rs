@@ -36,6 +36,7 @@ name = "exact-windows-provider"
 version = "0.1.0"
 edition = "2021"
 publish = false
+build = BUILDPATH
 
 [dependencies]
 exact-windows-app = { path = HOSTPATH, features = ["modules", "RUNNER"] }
@@ -170,6 +171,10 @@ pub(super) fn link(
     };
     let manifest = MANIFEST
         .replace("RUNNER", feature)
+        .replace(
+            "BUILDPATH",
+            &quoted(&source.join("host/windows/manifest.rs"))?,
+        )
         .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
     let identity = app.providers.as_deref().unwrap_or_default();
     let (mut modules, mut packages) = (String::new(), String::new());

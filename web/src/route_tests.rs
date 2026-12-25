@@ -553,6 +553,21 @@ fn seeded_materials_publish_their_table_rows() {
     assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
 }
 
+#[test]
+fn progressive_blur_radius_needs_the_material_on_its_box() {
+    for other in ["", r#" backgroundMaterial="glass""#] {
+        let source = format!("component App:\n  view:\n    row{other} progressiveBlurRadius=24\n");
+        let (_temp, request) = regressions_tests::fixture(&source);
+        let findings = crate::check_source(&request.app.join("app.contract"), &source);
+        let diagnostic = findings
+            .iter()
+            .find(|d| d.message.contains("progressive-blur"))
+            .expect("missing material");
+        let at = diagnostic.range.as_ref().unwrap();
+        assert_eq!(&source[at.start..at.end], "progressiveBlurRadius");
+    }
+}
+
 /// The blur of a `progressive-blur` box fades out in a layer under the box's content, at the
 /// authored radius or the table's.
 #[test]
@@ -591,6 +606,10 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
             r#"[data-exact-blur="{shown}"]{{--exact-blur:{shown}px}}"#
         )));
     }
+    assert!(publish(
+        r#"row backgroundMaterial=(on ? "progressive-blur" : "none") progressiveBlurRadius=24"#
+    )
+    .is_ok());
     // Neither a radius without end nor an element without a layer can be published.
     assert!(publish(&format!("row {blur} progressiveBlurRadius=many")).is_err());
     for (element, name) in [

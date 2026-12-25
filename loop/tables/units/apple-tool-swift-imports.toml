@@ -1,10 +1,11 @@
-check = "cargo test -p exact-apple-tool --lib -- --include-ignored seeded_provider_imports_transitive_system_headers seeded_swift_imports_exclude_build_tools_and_other_destinations seeded_simulator_reuse_tracks_the_swift_package"
-builds = "Build a local Swift package and link its provider against the Mac, iOS simulator and iOS device SDKs."
+check = "cargo test -p exact-apple-tool --lib -- --include-ignored seeded_provider_imports_transitive_system_headers seeded_swift_imports_exclude_build_tools_and_other_destinations seeded_simulator_reuse_tracks_the_swift_package a_rust_provider_"
+builds = "Build a local Swift package and link its provider against the Mac, iOS simulator and iOS device SDKs. Link a Rust provider for both iOS targets and run its Swift registration on the simulator."
+exclusive = ["simulator"]
 
 gate = false
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/native-views", "modules/apple-runtime", "host/macos/src/build.rs"]
-requires = ["xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --sdk iphoneos --show-sdk-path"]
+paths = ["apple/native-views", "modules/apple-runtime", "modules/schema/src", "host/macos/src/build.rs"]
+requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --sdk iphoneos --show-sdk-path"]
 
 reason = "Check the release host and development registration against the selected C imports. A warm build must catch a change to a transitive header alone. Simulator reuse must distinguish a Contract edit from a Swift package edit."

@@ -714,8 +714,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         .map(|(op, request)| (op.handler)(&request).result)
         .unwrap_or(Value::Null);
     let can_link = plan["module_link"] == true || plan["state"] == "prepared";
-    let mut guidance =
-        String::from("The prebuilt iOS development host cannot load this Swift provider.");
+    let mut guidance = String::from("The prebuilt iOS development host cannot load this provider.");
     let diagnostic = |message| {
         Diagnostic::new(ids::DEV_REFUSED, message)
             .actual(provider)

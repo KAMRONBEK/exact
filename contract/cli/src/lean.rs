@@ -13,6 +13,7 @@ use contract_syntax::{
     BinOp, Component, Expr, File, Node, Span, Stmt, TaskKind, TemplatePart, UnOp,
 };
 use contract_types::{Checked, Ty};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -957,6 +958,23 @@ impl Emitter<'_> {
                 )
             }
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
+                let chooses = |table: &BTreeMap<String, String>| {
+                    let Expr::Str(key, _) = &args[0] else {
+                        return false;
+                    };
+                    let text = table.get(key).map_or("", |text| text.trim_start());
+                    text.starts_with('.')
+                };
+                if shapes
+                    .strings
+                    .iter()
+                    .any(|s| s.tables.values().any(chooses))
+                {
+                    return Err(refuse(
+                        "a plural message is outside the model",
+                        args[0].span(),
+                    ));
+                }
                 // `t("key", name=value, …)` as the compiler lowers it: the
                 // locale slot, the key, then each placeholder's name and its
                 // value as `toString` prints it.
@@ -969,6 +987,9 @@ impl Emitter<'_> {
                     parts.push(format!("(.call \"toString\" [{}])", self.expr(v)?));
                 }
                 format!("(.call \"t\" [{}])", parts.join(", "))
+            }
+            Expr::Call(name, args, span) if name == "pending" && args.len() == 2 => {
+                return Err(refuse("keyed pending reads are outside the model", *span))
             }
             // `pending(x)`/`failed(x)` name a resource or a mutation: a
             // prop's ascription around the name is not an expression here.
@@ -1255,6 +1276,9 @@ impl Emitter<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.command {} [{}])", string(name), parts.join(", "))
+            }
+            Stmt::Send { key: Some(key), .. } => {
+                return Err(refuse("keyed sends are outside the model", key.span()))
             }
             Stmt::Send {
                 target,

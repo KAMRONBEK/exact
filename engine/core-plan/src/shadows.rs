@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShadowColour {
+    Current,
     Fixed(u32),
     Pair([u32; 2]),
 }
@@ -14,6 +15,7 @@ pub struct ShadowLayer {
     pub geometry: [u32; 4],
     pub colour: ShadowColour,
     pub inset: bool,
+    pub drop: bool,
 }
 #[derive(Clone, Debug)]
 pub struct ShadowList {
@@ -33,10 +35,20 @@ impl ShadowList {
             read: shadow_layers,
         }
     }
+    pub fn text(layers: Box<[ShadowLayer]>) -> Self {
+        Self {
+            layers,
+            read: |list, out| out.text_shadow = list.layers.first(),
+        }
+    }
     pub fn layers(&self) -> &[ShadowLayer] {
         &self.layers
     }
 }
 fn shadow_layers<'a>(list: &'a ShadowList, out: &mut PaintInputs<'a>) {
-    out.shadows = &list.layers;
+    if list.layers.first().is_some_and(|l| l.drop) {
+        out.drop_shadows = &list.layers;
+    } else {
+        out.shadows = &list.layers;
+    }
 }

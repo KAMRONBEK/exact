@@ -828,12 +828,7 @@ fn markdown_format_keeps_other_linux_refusals() {
         hint.contains("web") && !hint.contains("moveBlock"),
         "{hint}"
     );
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("prop.wakelock")),
-        "{out:?}"
-    );
+    assert_eq!(finding_sites(&out, "prop.wakelock"), [("app.contract", 5)]);
 
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);

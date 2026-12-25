@@ -164,6 +164,7 @@ fn stmts(
                 source,
                 args,
                 span,
+                ..
             } => {
                 let Some(m) = modules.get(source.as_str()) else {
                     continue;

@@ -127,6 +127,13 @@ pub enum Op {
         slot: String,
         defer: bool,
     },
+    /// Keep replies to matching HTTP requests pending.
+    TestDeferFetch(FetchSelector),
+    /// Deliver the oldest `times` replies the selector holds, or all and end its deferral.
+    TestReleaseFetch {
+        selector: FetchSelector,
+        times: Option<u32>,
+    },
     TestDismissBrowser,
     TestPointerMount(u32),
     TestPreference {
@@ -485,6 +492,9 @@ pub struct Ended {
 fn is_zero(n: &usize) -> bool {
     *n == 0
 }
+
+/// The URL prefix and optional method that name a deferral in an authored test.
+pub type FetchSelector = (String, Option<String>);
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TestSchedule {

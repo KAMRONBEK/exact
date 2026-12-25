@@ -157,6 +157,22 @@ fn conditional_option_between_fixed_choices() {
 }
 
 #[test]
+fn an_accessible_name_leaves_the_value_of_an_option() {
+    let (_, scene, select) = open(
+        r#"component App:
+  view:
+    column:
+      select value="ca" aria-label="State":
+        option "CA" value="ca" aria-label="California"
+        option "NY" aria-label="New York"
+"#,
+    );
+    let children = &scene.item(select).unwrap().children;
+    let value = |i: usize| scene.row::<Label>(children[i]).map(|row| row.1.as_str());
+    assert_eq!([value(0), value(1)], [Some("ca"), None]);
+}
+
+#[test]
 fn matched_options_in_a_component_slot() {
     let (mut engine, mut scene, select) = open(
         r#"component App:

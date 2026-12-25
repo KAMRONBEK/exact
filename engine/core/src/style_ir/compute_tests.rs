@@ -302,3 +302,35 @@ fn custom_tokens_share_across_children_cow_on_extension_and_memoize_mounts() {
     );
     assert_eq!(s.layout.mount_cascades, 3);
 }
+
+#[test]
+fn a_text_control_takes_only_its_own_letter_spacing() {
+    use crate::layout_seam::LayoutKind;
+    let spacing = |n: f32| {
+        let ir = StyleIr::compile(&[rule(
+            StylePropId::LETTER_SPACING,
+            StyleValue::Points(n.to_bits()),
+        )]);
+        StyleSite::new(ir.unwrap())
+    };
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let size = Constraints::new(1000 * 64, 1000 * 64);
+    let nodes = s
+        .turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, size, spacing(2.))?;
+            let mut child = |kind, site| t.layout_node("", Some(root), kind, size, site);
+            Ok([
+                child(LayoutKind::Text, Default::default())?,
+                child(LayoutKind::Field, Default::default())?,
+                child(LayoutKind::TextArea, Default::default())?,
+                child(LayoutKind::Field, spacing(3.))?,
+            ])
+        })
+        .unwrap();
+    let spacings =
+        nodes.map(|node| f32::from_bits(s.computed_style(node).unwrap().typography().spacing));
+    assert_eq!(spacings, [2., 0., 0., 3.]);
+}

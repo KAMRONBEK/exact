@@ -61,9 +61,16 @@ function feedRefused(entry){
 // Decode a reply and schedule the next ask. Undefined when the page already shows the
 // answer, or when the failure is the first in a row and an answer is on screen.
 function feedAnswer(entry,reply){
-  const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource);
+  const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource),
+    row=resources[entry.resource],quiet=f?.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300;
+  // Reads that wait two seconds or more for this server ask now. An ask that follows an
+  // answer comes every second and says nothing new about them.
+  if(ok&&(!quiet||f.failures))for(const other of feeds.values()){
+    if(!other.timer||other.failures<2||resources[other.index].origin!==row?.origin)continue;
+    other.failures=0;
+    feedWait(other,0);
+  }
   if(!f)return decodeReply(entry,reply);
-  const row=resources[entry.resource],quiet=f.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300;
   f.entry=null;
   f.before=f.failures;
   const answer=decodeReply(entry,reply);

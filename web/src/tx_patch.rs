@@ -23,7 +23,8 @@ pub(crate) fn repeated_key_guard(plan: &Plan) -> &'static str {
 pub(crate) fn frame_step(plan: &Plan) -> &'static str {
     let mut nodes = plan.nodes.iter();
     pick(
-        nodes.any(|node| crate::routes::entry_frame(plan, &node)),
+        !crate::routes::pane_frames(plan)
+            && nodes.any(|node| crate::routes::entry_frame(plan, &node)),
         "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",
     )
 }

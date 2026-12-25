@@ -91,6 +91,7 @@ const ANY: &[StyleId] = {
         JustifyContent,
         AlignItems,
         AlignSelf,
+        Order,
         RowGap,
         ColumnGap,
         GridTemplateColumns,
@@ -177,7 +178,6 @@ const ONLY: &[(&[NodeType], &[StyleId])] = {
         ),
         (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
-        // A tint colours a symbol. It leaves a picture alone, as on the web.
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (
             &[Svg],
@@ -353,7 +353,7 @@ const GRANTS: &[(&str, &str)] = &[
 
 /// Each rule for the standard program that no list above holds. A program built
 /// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts"];
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
@@ -772,10 +772,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if !package.starts_with("local/") {
             let message = format!("Windows does not have the native package `{package}` yet.");
             report.refuse(message, None);
-        } else if row.live {
-            let message =
-                format!("Windows does not run a stream or published value of `{package}` yet.");
-            report.refuse(message, None);
         }
     }
     #[cfg(not(feature = "modules"))]
@@ -877,7 +873,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
-    let plain = !page && !saved && !outside && !translated && !app.window.keep_running;
+    let framed = app.window.kind == crate::WindowKind::Framed;
+    let plain = framed && !page && !saved && !outside && !translated && !app.window.keep_running;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }

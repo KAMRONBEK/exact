@@ -331,6 +331,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
+        sources.swift(self.spaced_fields, "swift/FieldSpacing");
         sources.swift(self.search_field, "search/SearchField");
         sources.swift(search_insets, "search/InsetSearchTextField");
     }

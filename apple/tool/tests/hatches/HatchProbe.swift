@@ -574,6 +574,15 @@ final class ReentrantInitModule: ExactModule {
   }
 }
 
+/// Notes whether its content still stood when the motion hook cleared the paint.
+private final class PoolPaintProbe: UIView {
+  var attachedAtReset: Bool?
+}
+
+@MainActor func resetRecycledMotion(_ host: SessionView, _ id: UInt32, _ view: UIView) {
+  (view as? PoolPaintProbe)?.attachedAtReset = view.superview != nil
+}
+
 @main
 @MainActor
 struct HatchProbeMain {
@@ -752,6 +761,12 @@ struct HatchProbeMain {
     // 3. Real RowRecycle.swift pairing & pooling exclusion: outgoing hatched control keeps tag 10
     // until endHatch, is neither paired nor pooled, and never clobbers incoming control alpha 0.5!
     let sRecy = SessionView()
+    let overlay = PoolPaintProbe()
+    sRecy.addSubview(overlay)
+    check(
+      sRecy.poolRemovedView(9, overlay) && overlay.attachedAtReset == false
+        && sRecy.takePooledView(PoolPaintProbe.self) === overlay,
+      "a pooled view must leave the screen before its paint is cleared")
     let outCtrl = UIControl()
     outCtrl.tag = 10
     outCtrl.alpha = 0.8

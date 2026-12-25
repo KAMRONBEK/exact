@@ -354,24 +354,33 @@ pub(crate) fn check_component_expanded(
         }
         ct.actions.push(params);
     }
-    // Derives, then the slots action writes type, until neither changes: a
-    // state `none` or `[]` declares is typed by its first write, and what
-    // reads it (a derive, a view head, a handler's or a resource's
-    // argument) must see that type, whatever the declaration order.
+    // Sends and assignments can type keys and empty state after a derive first reads them.
     ct.derives = vec![Ty::Unknown; c.derives.len()];
-    // One ordered pass first, not a fixed point (LLP 1088 D6 is deferred): a
-    // row's state is typed from its initializer before the derives that read
-    // it (`derive chosen = at(…, pick)` over a row's `state pick = 0`). Its refusals are made where the same pass runs again below, once
-    // the derives and resources a child's state may read have types.
+    let names = crate::actions::Names::new(c);
+    names.discover_keys(&mut ct);
+    // Seed row state before typing its readers. Check the initializers once their own
+    // dependencies have settled (LLP 1088 D6).
     let _ = infer_owned_state_initializers(c, &mut ct, types, owners);
     let derives = derives::Dependencies::new(c);
-    for _round in 0..(c.states.len() + 2) {
-        derives.settle(c, &mut ct, types);
-        if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
-            break;
+    let handlers = Handlers::new(c, expansion.expanded);
+    let settle = |ct: &mut ComponentTypes, sink: &mut Sink| {
+        for _ in 0..(c.states.len() + c.mutations.len() + 2) {
+            derives.settle(c, ct, types);
+            if ct.send_keys.is_empty() && ct.slots.iter().all(Ty::is_complete) {
+                break;
+            }
+            let (slots_changed, keys_changed) = probe_writes(&names, ct, types);
+            if !slots_changed && !keys_changed {
+                break;
+            }
+            if keys_changed {
+                super::mutations::bind_keys(c, ct, &handlers);
+                crate::calls::refine(c, ct, types, &handlers);
+            }
+            revisit_initializers(c, ct, types, owners, sink);
         }
-        revisit_initializers(c, &mut ct, types, owners, sink);
-    }
+    };
+    settle(&mut ct, sink);
     let scope = types.component_scope(c, &ct);
     let after_derives = sink.errors.len();
     let mut resource_args = Vec::with_capacity(c.resources.len());
@@ -398,7 +407,6 @@ pub(crate) fn check_component_expanded(
         scope
     };
     let mut miscounted = Vec::new();
-    let handlers = Handlers::new(c, expansion.expanded);
     // A handler supplied by a prop still needs its event checked.
     sink.keep_unit(refine_params_from_view(
         &c.view,
@@ -431,13 +439,11 @@ pub(crate) fn check_component_expanded(
         }
         // Handler parameters can type more writes. Settle those slots and their
         // derives before checking assignments or recording source signatures.
-        for _round in 0..(c.states.len() + 2) {
-            derives.settle(c, &mut ct, types);
-            if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
-                break;
-            }
-            revisit_initializers(c, &mut ct, types, owners, sink);
+        settle(&mut ct, sink);
+        if has_owned_states && scope.send_keys != ct.send_keys {
+            sink.keep_unit(infer_owned_state_initializers(c, &mut ct, types, owners));
         }
+        super::mutations::check_handlers(c, &ct, &handlers, sink);
         scope = types.component_scope(c, &ct);
         let curried = expansion
             .expanded
@@ -463,29 +469,12 @@ pub(crate) fn check_component_expanded(
                 .collect(),
             component_params: &expansion.component_params,
         };
-        let names = crate::actions::Names::new(c);
         for (ai, a) in c.actions.iter().enumerate() {
-            let has_params = !a.params.is_empty();
-            if has_params {
-                scope.push(
-                    a.params
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| {
-                            (
-                                p.name.clone(),
-                                Ref::Param(i as u32),
-                                ct.actions[ai][i].clone(),
-                            )
-                        })
-                        .collect(),
-                );
-            }
-            scope.enter_action();
+            scope.enter_body(a, &ct.actions[ai]);
             crate::properties::check_requires_list(&a.requires, &scope, shapes, sink);
             let written =
                 crate::actions::check_body(a, &scope, &names, &mut ct, shapes, &calls, sink);
-            if has_params {
+            if !a.params.is_empty() {
                 scope.pop();
             }
             scope.retype_written(c, &ct, &written);
@@ -649,6 +638,20 @@ pub(crate) fn check_component_expanded(
 }
 
 impl Scope {
+    fn enter_body(&mut self, action: &contract_syntax::Action, params: &[Ty]) {
+        if !action.params.is_empty() {
+            self.push(
+                action
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (p.name.clone(), Ref::Param(i as u32), params[i].clone()))
+                    .collect(),
+            );
+        }
+        self.enter_action();
+    }
+
     fn push_name(&mut self, name: (String, Ref, Ty)) {
         let last = self
             .frames
@@ -745,47 +748,34 @@ pub(crate) fn handler_attr(name: &str) -> bool {
     crate::payload::HANDLERS.contains(&name)
 }
 
-/// Check every action body against a copy of the types, its findings
-/// dropped, and keep only what its writes say about the slots; whether a
-/// slot changed. The bodies are checked for real once everything is typed.
-fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
+/// Keep only inferred slot and key types. Report errors once both have settled.
+fn probe_writes(
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+) -> (bool, bool) {
     let mut probe = ct.clone();
     let mut scratch = Sink::default();
+    let c = names.c;
     let mut scope = types.component_scope(c, &probe);
-    let names = crate::actions::Names::new(c);
     for (ai, a) in c.actions.iter().enumerate() {
-        let has_params = !a.params.is_empty();
-        if has_params {
-            scope.push(
-                a.params
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        (
-                            p.name.clone(),
-                            Ref::Param(i as u32),
-                            probe.actions[ai][i].clone(),
-                        )
-                    })
-                    .collect(),
-            );
-        }
-        scope.enter_action();
+        scope.enter_body(a, &probe.actions[ai]);
         let written = crate::actions::check_body(
             a,
             &scope,
-            &names,
+            names,
             &mut probe,
             &types.shapes,
             &Default::default(),
             &mut scratch,
         );
-        if has_params {
+        if !a.params.is_empty() {
             scope.pop();
         }
         scope.retype_written(c, &probe, &written);
     }
-    let changed = probe.slots != ct.slots;
+    let changed = (probe.slots != ct.slots, probe.send_keys != ct.send_keys);
+    ct.send_keys = probe.send_keys;
     ct.slots = probe.slots;
     changed
 }

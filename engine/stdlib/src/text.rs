@@ -1,6 +1,8 @@
 //! Text the roster reads as JavaScript does: the whitespace `trim` strips, and the
-//! bounded case mappings of `toLowerCase` and `toUpperCase`.
+//! bounded case mappings of `toLowerCase` and `toUpperCase`. Beside them the prefix
+//! that `firstGraphemes` takes.
 use alloc::string::String;
+use exact_text_tables::grapheme::GraphemeState;
 
 /// ECMA-262's WhiteSpace and LineTerminator: what `String.prototype.trim`
 /// strips. Not Rust's `White_Space`, which adds U+0085 and drops U+FEFF.
@@ -40,6 +42,22 @@ pub fn length(text: &str) -> usize {
 #[inline]
 pub fn trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
+}
+
+/// The first `count` extended grapheme clusters of `text`, spelled as they are in it
+/// (LLP 1088). A fraction truncates, and NaN or a negative count takes none.
+pub fn first_graphemes(text: &str, count: f64) -> &str {
+    let mut left = count as usize;
+    let mut state = GraphemeState::default();
+    for (at, c) in text.char_indices() {
+        if state.advance(c) {
+            if left == 0 {
+                return &text[..at];
+            }
+            left -= 1;
+        }
+    }
+    text
 }
 
 /// JavaScript's `toLowerCase` (Unicode's default mapping with final

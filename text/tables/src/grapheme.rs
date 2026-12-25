@@ -1,0 +1,78 @@
+//! Extended grapheme cluster boundaries (UAX #29) over the generated properties.
+
+use crate::{
+    grapheme_break_class, indic_conjunct_break, is_extended_pictographic, GraphemeBreakClass as G,
+    IndicConjunctBreak as I,
+};
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct GraphemeState {
+    previous: Option<G>,
+    ri_odd: bool,
+    linker: bool,
+    pictographic: bool,
+    pictographic_zwj: bool,
+}
+impl GraphemeState {
+    /// Consumes one scalar and reports a boundary immediately before it.
+    #[inline]
+    pub fn advance(&mut self, ch: char) -> bool {
+        use G::*;
+        if matches!(ch, ' '..='~') {
+            let split = self.previous != Some(Prepend);
+            self.ri_odd = false;
+            self.linker = false;
+            self.pictographic_zwj = false;
+            self.pictographic = false;
+            self.previous = Some(Other);
+            return split;
+        }
+        let current = grapheme_break_class(ch);
+        let indic = indic_conjunct_break(ch);
+        let pict = is_extended_pictographic(ch);
+        let split = match (self.previous, current) {
+            (None, _) => true,
+            (Some(CR), LF) => false,
+            (Some(Control | CR | LF), _) | (_, Control | CR | LF) => true,
+            (Some(L), L | V | LV | LVT) | (Some(LV | V), V | T) | (Some(LVT | T), T) => false,
+            (_, Extend | ZWJ | SpacingMark) | (Some(Prepend), _) => false,
+            _ if self.linker && indic == I::Consonant => false,
+            _ if self.pictographic_zwj && pict => false,
+            (Some(RegionalIndicator), RegionalIndicator) => !self.ri_odd,
+            _ => true,
+        };
+        self.ri_odd = current == RegionalIndicator && !self.ri_odd;
+        self.linker = indic == I::Linker || (indic == I::Extend && self.linker);
+        self.pictographic_zwj = self.pictographic && current == ZWJ;
+        self.pictographic = pict || (current == Extend && self.pictographic);
+        self.previous = Some(current);
+        split
+    }
+}
+
+/// Number of preceding scalars to replay from a known grapheme boundary.
+/// Supply characters in reverse order, stopping at the start of the text
+/// or another known boundary. A nonempty prefix always replays at least one.
+pub fn restart_distance(mut before: impl Iterator<Item = char>) -> usize {
+    let Some(mut right) = before.next() else {
+        return 0;
+    };
+    let mut distance = 1;
+    for left in before {
+        // Assume every possible join across the pair. A preceding linker
+        // or pictograph may still apply. A regional indicator on the
+        // left may be the first of a pair. The other rules need only left.
+        let mut state = GraphemeState {
+            linker: true,
+            pictographic: true,
+            ..Default::default()
+        };
+        state.advance(left);
+        if state.advance(right) {
+            break;
+        }
+        right = left;
+        distance += 1;
+    }
+    distance
+}

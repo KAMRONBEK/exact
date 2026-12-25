@@ -26,14 +26,15 @@ fn snapshot_animation(
         exact_motion::Transitions::parse(value.as_str()?).ok()?;
         return Some(exact_core_plan::Declaration::Clear);
     }
-    if binding.id != StyleId::Animation as u16 {
+    let exit = binding.id == StyleId::ExitAnimation as u16;
+    if !exit && binding.id != StyleId::Animation as u16 {
         return None;
     }
     let mut animations = exact_motion::Animations::parse(value.as_str()?).ok()?;
     super::bridge::keyframes(plan)
         .resolve(&mut animations)
         .is_empty()
-        .then_some(exact_core_plan::Declaration::EmptyAnim(false))
+        .then_some(exact_core_plan::Declaration::EmptyAnim(exit))
 }
 
 pub(super) fn snapshot_styles(

@@ -616,7 +616,7 @@ struct MacDocumentMotion {
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
   var trimInk: CALayer? { nil }
-  func sizeTrimInk(_: [CTLine], _: Int) {}
+  func sizeTrimInk(_: [CTLine], _: Int, pills: Bool) {}
   nonisolated static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
   nonisolated static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
   func applyTextBox(_ row: ExactSceneTextStyle?) {}
@@ -759,6 +759,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     super.edit(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, event: event)
     alignMacBareEditor(view)
+    spaceMacEditor(view)
   }
 
   override func select(
@@ -768,8 +769,34 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, start: start,
       length: length)
     alignMacBareEditor(view)
+    spaceMacEditor(view)
   }
 }
+"#;
+    const SPACING: &str = r#"
+  // AppKit has no default attributes for a line of text. Each value that the cell takes, also at
+  // the end of an edit, passes here. Reading `attributedStringValue` here would recurse: during an
+  // edit it writes the editor's text to the cell first.
+  var spacing: CGFloat = 0
+  override var objectValue: Any? {
+    get { super.objectValue }
+    set {
+      guard spacing != 0, let text = newValue as? String else {
+        super.objectValue = newValue
+        return
+      }
+      let line = NSMutableParagraphStyle()
+      line.alignment = alignment
+      line.lineBreakMode = lineBreakMode
+      line.baseWritingDirection = baseWritingDirection
+      super.objectValue = NSAttributedString(
+        string: text,
+        attributes: [
+          .font: font ?? .systemFont(ofSize: NSFont.systemFontSize),
+          .foregroundColor: textColor ?? .controlTextColor, .paragraphStyle: line, .kern: spacing,
+        ])
+    }
+  }
 "#;
     const EDITOR: &str = r#"
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
@@ -792,6 +819,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
         selected.field => [
             optional(!selected.archive_plan.mac_paste, "final "),
             r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
+"#, optional(selected.spaced_field, SPACING), r#"
   // The first keystroke can precede controlTextDidBeginEditing.
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
@@ -814,6 +842,8 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   if !NSEdgeInsetsEqual(clip.contentInsets, NSEdgeInsets()) { clip.contentInsets = NSEdgeInsets() }
 }"#];
         }
+        swift_sources!(swift; selected.spaced_field => [include_str!("../swift/FieldSpacing.swift")]
+            else "@MainActor @inline(__always) func spaceMacEditor(_ view: NSView) {}\n");
         // A secure cell wraps even in single line mode, which hides the caret below a short field.
         hooks! { swift, selected.password_field;
             @MainActor "keepMacSecureLine(_ field: NSTextField)" => [r#"{
@@ -948,8 +978,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
-        r#"    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
-  } else if let areaScroll = scroll {
+        "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
+        optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
+        r#"  } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
     area.isSelectable = enabled
@@ -970,7 +1001,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
 "#,
-        optional(selected.growing_textarea, "    if growing { area.applyGrowingEditor(ts) }\n"),
+        optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
   (scroll?.textArea ?? view).setAccessibilityLabel(name.isEmpty ? nil : name)
@@ -1005,6 +1036,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint))
+  glyphView.textMark.bind(id)
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
@@ -1258,7 +1290,9 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
   server.start()
   host.controlServerStorage = server
 }"#];
-        "stopMacControlServer(_ host: SessionView)" => [r#"{
+        @MainActor "traceMacCommit(_ host: SessionView)" =>
+            "(host.controlServerStorage as? MacControlServer)?.trace?.record(host)";
+        @MainActor "stopMacControlServer(_ host: SessionView)" => [r#"{
   (host.controlServerStorage as? MacControlServer)?.stop()
   host.controlServerStorage = nil
 }"#];

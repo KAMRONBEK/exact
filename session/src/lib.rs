@@ -75,7 +75,7 @@ pub use directories::{default_dir, id, socket};
 pub use hosts::Hosts;
 pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
-pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
+pub use startup::{compiles, start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
 use waiting::{admission_answer, missed, next_live_reading, Waiting};
 /// The verifier reads the app from disk and cannot move the session's checkpoint.
@@ -575,6 +575,15 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
     }
     fn admit_wait(&mut self, until: &api::Until) -> Result<(), Refused> {
         match until {
+            api::Until::TestData => {
+                if let Some(command) = self.state.engine.read_engine().unpresented_command() {
+                    return Err(Refused::new(
+                        Code::Engine,
+                        format!("{command} needs a native presenter"),
+                    ));
+                }
+                Ok(())
+            }
             api::Until::TestState { path, .. } => self
                 .state
                 .observe_test_value(path)
@@ -605,13 +614,24 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
-        carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        // A fixture reply can change state before the presenter stop reaches the driver.
+        if faults.is_none()
+            || self
+                .state
+                .engine
+                .read_engine()
+                .unpresented_command()
+                .is_none()
+        {
+            carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        }
         if let Some(faults) = faults {
             if let Some(command) = self.state.engine.read_engine().unpresented_command() {
                 faults
                     .lock()
                     .unpresented_command
                     .get_or_insert_with(|| command.to_owned());
+                return true;
             }
         }
         !self.state.waiting_for_calls()

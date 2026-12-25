@@ -9,6 +9,8 @@ use exact_core::scene_delta::PendingChange;
 use exact_core::scene_names::StagedNumbers;
 use exact_scene::{Entry, Removal, Rows, Sides, Table};
 
+mod back_guards;
+
 /// Where an item of a splice's new run comes from.
 enum Part {
     /// Held items, a moved child's whole subtree.
@@ -1021,7 +1023,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             built.fresh_rows = None;
         }
         built.numbers = staged;
-        self.entries(core, last, numbers, &mut built)?;
+        self.entries(core, last, numbers, &mut built, entries)?;
         Ok(Some(built))
     }
 
@@ -1197,6 +1199,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         numbers: &NodeNumbers,
         built: &mut Built,
+        declared: &Rows<Entry>,
     ) -> Result<(), String> {
         if built.entries.is_empty() && last.tables.sides.entries.is_empty() {
             return Ok(());
@@ -1248,6 +1251,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             let mut first: Option<((usize, usize, usize), u32, u32)> = None;
             for (node, outlet) in staying.map(|&n| (n, last.keyed.nodes[&n].1)).chain(changed) {
                 inspected += 1;
+                if lookup_key == exact_route::PLACEHOLDER_VISIT_BIT {
+                    let slot = fresh
+                        .get(&node)
+                        .map(|&(_, id)| id)
+                        .or_else(|| numbers.id(node))
+                        .ok_or("a pane names no node")?;
+                    if !pane_matches(&core.reader(), slot, row, declared) {
+                        continue;
+                    }
+                }
                 let p = place(node)?;
                 if first.is_none_or(|(q, ..)| p < q) {
                     first = Some((p, node, outlet));
@@ -1315,90 +1328,11 @@ fn seed_misnumbered(
     Ok(())
 }
 
-fn entry_back_guarded(
-    reader: &exact_core::scene_delta::ReaderProjection,
-    slot_of: &impl Fn(u32) -> Option<SlotId>,
-    entry: &Entry,
-    guards: impl Fn(SlotId, bool) -> Option<()>,
-    shared: &mut BTreeMap<SlotId, bool>,
-) -> bool {
-    if entry.node == 0 || entry.outlet == 0 {
-        return false;
-    }
-    let (Some(node), Some(outlet)) = (slot_of(entry.node), slot_of(entry.outlet)) else {
-        return false;
-    };
-    let Some(name) = reader
-        .get(outlet)
-        .and_then(|row| row.properties.string(StringProperty::NavigationBack))
-    else {
-        return false;
-    };
-    if name == "" {
-        return false;
-    }
-    let guarded = |root| crate::state::back_control(reader, root, &name, &guards).is_some();
-    // Swiping a sheet can bypass Back entirely. Check the shared controls once
-    // per outlet, after checking the visit's own controls.
-    guarded(node)
-        || (entry.modal_group != 0
-            && node != outlet
-            && *shared.entry(outlet).or_insert_with(|| {
-                let inert = reader.ancestor(outlet, |id| {
-                    reader
-                        .get(id)
-                        .and_then(|row| row.properties.flag(PropId::Inert as u16))
-                        == Some(true)
-                });
-                inert.is_none() && guarded(outlet)
-            }))
-}
-
 /// An app can remove the empty pane of a split without a route change. The pane is then no
 /// visit that waits for its outlet, and on the selected stack it would hold back the root.
 pub(super) fn unstack_if_absent(pane: &mut Entry) {
     if pane.node == 0 {
         pane.presented_stack = 0;
-    }
-}
-
-impl<const SELECT: u32> Sites<SELECT> {
-    pub(crate) fn apply_back_guards(
-        &self,
-        core: &exact_core::CoreSession,
-        slot_of: impl Fn(u32) -> Option<SlotId>,
-        #[cfg(exact_native)] _invocations: &Rows<exact_scene::Invocation>,
-        entries: &mut Rows<Entry>,
-    ) {
-        if !self.back_guards || entries.is_empty() {
-            return;
-        }
-        let reader = core.reader();
-        let intercepts = |slot, allow_pop: bool| {
-            if let Some((_, site)) = self.site(core, slot).filter(|(_, s)| s.press) {
-                return !self.uikit || !allow_pop || !site.plain_back(&self.plan);
-            }
-            #[cfg(all(exact_native, exact_invokers))]
-            if self.modal_back {
-                return reader
-                    .number(slot)
-                    .and_then(|n| crate::native::modal_target(_invocations, n))
-                    .is_some();
-            }
-            false
-        };
-        let mut shared = BTreeMap::new();
-        for (&visit, (entry, _)) in entries.iter_mut() {
-            if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
-                continue;
-            }
-            // Only a push has a predecessor for the gesture. Sheet and inspector
-            // dismissal can remove several visits in one turn.
-            let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
-            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled).then_some(());
-            let guarded = entry_back_guarded(&reader, &slot_of, entry, guards, &mut shared);
-            *entry = entry.with_back_guarded(guarded);
-        }
     }
 }
 

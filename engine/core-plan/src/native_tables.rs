@@ -678,6 +678,7 @@ impl NativeTables {
             return true;
         }
         match key {
+            "handlers.event.paste" => self.unpainted,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -1150,7 +1151,7 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
-/// The events that UIKit reports from its audio player alone, with their handler keys.
+/// The events that UIKit reports from its players alone, with their handler keys.
 pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Play, "handlers.event.play"),
     (EventKind::Pause, "handlers.event.pause"),
@@ -1161,6 +1162,13 @@ pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
 
 pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
+}
+
+/// Whether the app listens to the player of this video or audio.
+pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    node.node_type == NodeType::Video as u8
+        && events.any(|event| event == EventKind::Error || player_event(event))
 }
 
 /// Whether the player reports nothing and takes no position. Android has only such a player.

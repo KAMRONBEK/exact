@@ -8,12 +8,12 @@ use crate::Shapes;
 use contract_syntax::{members::declared, Expr, File};
 use exact_plan::Stdlib;
 
-/// These scalar calls leave existing page source and write result names available.
+/// These calls leave existing page source and write result names available.
 pub(crate) fn stdlib_reserves_name(name: &str) -> bool {
     use Stdlib::*;
     !matches!(
         Stdlib::from_name(name),
-        None | Some(Cbrt | Atan2 | Exp | Log | Pow)
+        None | Some(Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes)
     )
 }
 

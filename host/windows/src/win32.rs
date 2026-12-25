@@ -349,7 +349,7 @@ pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
     #[cfg(feature = "shell")]
-    minimum: Option<(f64, f64)>,
+    kind: Option<shell::WindowKind>,
     #[cfg(feature = "resident")]
     keep: bool,
     #[cfg(feature = "tray")]
@@ -433,7 +433,7 @@ unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
     // The window's size leaves room for the bar.
     #[cfg(feature = "tray")]
-    let bar = app.program.bar.clone();
+    let bar = app.program.bar.clone().filter(|_| app.framed());
     #[cfg(feature = "tray")]
     let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "shell")]
@@ -441,7 +441,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         shell.open(hwnd)?;
     }
     #[cfg(feature = "shell")]
-    let place = app.shell.as_ref().and_then(|s| s.place.clone());
+    let place = app.shell.as_ref().and_then(|s| s.kept());
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -498,7 +498,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
-        minimum: app.shell.as_ref().map(|s| s.minimum),
+        kind: app.shell.as_ref().map(|s| s.kind),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
         #[cfg(feature = "tray")]
@@ -1205,7 +1205,7 @@ fn engine<C: crate::Sources>(
         let untitled = "Exact".to_owned();
         #[cfg(feature = "shell")]
         let (untitled, mut opened) = match app.shell.take() {
-            Some(shell) => (shell.title, shell.opened),
+            Some(shell) => shell.start(&mut display),
             None => ("Exact".to_owned(), None),
         };
         loop {

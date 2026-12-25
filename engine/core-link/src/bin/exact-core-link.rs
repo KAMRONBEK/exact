@@ -39,6 +39,7 @@ const QUERIES: &[&str] = &[
     "--has-list-placement",
     "--has-list-reveals",
     "--has-markdown",
+    "--has-media-artwork",
     "--has-page",
     "--has-pan",
     "--has-paragraphs",
@@ -111,6 +112,7 @@ fn main() {
                     exact_core_link::app_background_playback(&plan, path)
                         .unwrap_or_else(|e| fail(e))
                 }
+                "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),

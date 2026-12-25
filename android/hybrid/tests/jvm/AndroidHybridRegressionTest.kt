@@ -544,21 +544,24 @@ object AndroidHybridRegressionTest {
     private fun testFrameTail() {
         val scene = SceneState()
         val pages = mutableMapOf<Int, FrameDocument>()
-        val reloads = mutableListOf<Int>()
-        scene.videoTailHook = { scene.readFrameTail(it, pages, reloads) }
+        val commands = mutableListOf<FrameCommand>()
+        scene.videoTailHook = { scene.readFrameTail(it, pages, commands) }
         val source = "data:text/html,Hello".toByteArray()
         val frame = 0x46575845
-        val reload = 0x52575845
+        val command = 0x52575845
+        val url = "https://example.com/é".toByteArray()
         fun records() = emptyScene().putInt(frame).putInt(2).put(3).putInt(source.size).put(source)
-            .putInt(reload).putInt(2)
-        for (tag in listOf(frame, reload)) {
+            .putInt(command).putInt(2).put(1).putInt(-2).putInt(url.size).put(url)
+        for (tag in listOf(frame, command)) {
             requireThrows("truncated iframe record") {
                 scene.applyDelta(records().putInt(tag).bytes())
             }
-            check(pages.isEmpty() && reloads.isEmpty())
+            check(pages.isEmpty() && commands.isEmpty())
         }
         scene.applyDelta(records().bytes())
-        check(pages[2] == FrameDocument("data:text/html,Hello", 3) && reloads == listOf(2))
+        check(pages[2] == FrameDocument("data:text/html,Hello", 3))
+        val sent = commands.single()
+        check(sent.id == 2 && sent.kind == 1 && sent.delta == -2 && sent.url == url.decodeToString())
     }
 
     private fun testPlainLineWidth() {

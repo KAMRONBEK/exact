@@ -390,6 +390,7 @@ def stage_mac_sources(core):
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",
         "modules/packages/maps/swift/*.swift",
+        "modules/packages/device/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
@@ -492,7 +493,8 @@ def stage_android(core, directory, commit):
         dest.mkdir(parents=True)
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
-                 "android/hybrid/plan-features.sh",
+                 "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                 "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):

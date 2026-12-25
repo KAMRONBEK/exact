@@ -55,3 +55,29 @@ fn constant_value_projections_publish() {
         std::fs::copy(temp.path().join("site/index.html"), path).unwrap();
     }
 }
+
+#[test]
+fn a_shrinking_text_keeps_the_overflow_for_a_browser_without_text_fit() {
+    let (temp, result) = publication(
+        r#"component App:
+  state tight = false
+  action change:
+    tight = !tight
+  view:
+    column:
+      text "Wednesday" testId="fixed" white-space="nowrap" text-fit="shrink 62.5%" overflow="hidden" text-overflow="ellipsis"
+      text "Wednesday" testId="bound" text-fit=(tight ? "shrink 90%" : "none")
+      button "Change" press=change
+"#,
+    );
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    for style in [
+        "text-fit:shrink 62.5%",
+        "text-overflow:ellipsis",
+        "text-fit:none",
+        "shrink 90%",
+    ] {
+        assert!(html.contains(style), "{style}: {html}");
+    }
+}

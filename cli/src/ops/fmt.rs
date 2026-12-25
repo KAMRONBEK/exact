@@ -32,11 +32,13 @@ pub fn run(request: &Request) -> Outcome {
     let canonical = request.flag("canonical");
     let formatted = match contract::format_source_at(&path, &src, canonical, |_| Ok(())) {
         Ok(out) => out,
-        Err(err) => {
+        Err(mut err) => {
             let mut finding = super::check::located(target, &src);
             let mut diag = finding(&err);
             if err.file.as_deref().is_some_and(|source| source != path) {
                 diag.range = None;
+            } else if let Some(range) = &diag.range {
+                err.span.col = range.column as u32;
             }
             let mut out = Outcome::new(
                 json!({ "file": target, "changed": false, "formatted": null }),

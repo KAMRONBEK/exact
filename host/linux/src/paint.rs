@@ -360,11 +360,15 @@ impl Quad {
 }
 
 /// One word stands for the whole surface until something draws on part of it, so an
-/// opaque root background replaces the ground instead of covering it.
+/// opaque root background replaces the ground instead of covering it. A colour without
+/// alpha leaves the frame clear.
 fn ground(frame: &mut Frame, color: u32) {
     frame.pixels.clear();
     frame.pixels.reserve((frame.width * frame.height) as usize);
-    frame.pixels.push(crate::frame::opaque(color));
+    frame.pixels.push(match color & 0xff {
+        0 => 0,
+        _ => crate::frame::opaque(color),
+    });
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
@@ -449,7 +453,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     } else if let Some(base) = base.take() {
         frame = base;
     } else {
-        ground(&mut frame, palette.canvas());
+        ground(&mut frame, palette.ground());
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
@@ -582,7 +586,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         } else if let Some(base) = base.take() {
             out.frame = base;
         } else {
-            ground(&mut out.frame, palette.canvas());
+            ground(&mut out.frame, palette.ground());
         }
     }
     if full && !out.frame.pixels.is_empty() {
@@ -621,7 +625,10 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if navigation.covered(snapshot, id) || (!top_root && (dialog || menu)) {
+    if snapshot.display_none(id)
+        || navigation.covered(snapshot, id)
+        || (!top_root && (dialog || menu))
+    {
         return;
     }
     out.visited += 1;
@@ -733,6 +740,12 @@ fn node<'scene, const HARDWARE: bool>(
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
+        let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
+        let shown = (mask.iter()).fold(clip.within(dest).rect, |r, (edge, _)| r.intersect(*edge));
+        let tinted = tint
+            .filter(|_| !shown.is_empty())
+            .map(|ink| picture.tinted(ink));
+        let picture = tinted.as_ref().unwrap_or(picture);
         out.frame.blit(
             picture,
             dest,
@@ -836,7 +849,8 @@ fn node<'scene, const HARDWARE: bool>(
         }
     } else if kind.drawn_by_role() && !delegated {
         let idle = kind == Kind::Field && view.focus != Some(id) && view.caret != Some(id);
-        let field = (idle && from.surface.is_some()).then(|| (palette, label_ink()));
+        let own = palette.window && flags & flag::FIELDBARE != 0;
+        let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
             view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
         );
@@ -893,7 +907,10 @@ fn node<'scene, const HARDWARE: bool>(
         pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
     };
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if out.rows.is_none() && flags & reachable != 0 && !snapshot.authored_inert(id) {
+    if out.rows.is_none()
+        && flags & reachable != 0
+        && !navigation.inert(snapshot, view.companion, id)
+    {
         out.controls.push(target());
     }
     #[cfg(feature = "toggles")]
@@ -910,7 +927,8 @@ fn node<'scene, const HARDWARE: bool>(
         });
     }
     #[cfg(feature = "pointing")]
-    if let Some(m) = meta.filter(|m| m.has_hover) {
+    if let Some(m) = meta.filter(|m| m.has_hover && !navigation.inert(snapshot, view.companion, id))
+    {
         out.hovers.push(Control {
             node: id,
             rect,
@@ -1274,8 +1292,10 @@ fn face<const HARDWARE: bool>(
         Kind::Field => {
             finish::<HARDWARE>(frame, batch, native);
             let meta = view.companion.node(id);
-            let bare = flags & flag::FIELDBARE != 0;
-            if !bare {
+            // An idle field in a window keeps the author's box, also when the presenter
+            // declines its label. An editor needs a ground for its caret.
+            let own = native_field.is_some() && flags & flag::FIELDBARE != 0;
+            if !own {
                 draw_face(frame, SQUARE);
             }
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
@@ -1290,7 +1310,7 @@ fn face<const HARDWARE: bool>(
             };
             let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
             let mask;
-            let (shown, colour) = match (value.is_empty(), secure) {
+            let (shown, mut colour) = match (value.is_empty(), secure) {
                 (true, _) => (placeholder, faded(DISABLED_INK, alpha)),
                 (false, true) => {
                     mask = "*".repeat(value.chars().count());
@@ -1298,20 +1318,26 @@ fn face<const HARDWARE: bool>(
                 }
                 (false, false) => (value, ink),
             };
+            let quiet = colour;
             if let Some((palette, text)) = native_field {
                 let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
-                let tone = match (value.is_empty(), hint) {
-                    (true, Some(pair)) => faded(palette.pick(pair), alpha),
+                let chosen = hint.is_some() || palette.contrast().is_some();
+                colour = match (value.is_empty(), chosen) {
+                    (true, true) => faded(palette.hint(hint), alpha),
                     (false, _) if !disabled => faded(text, alpha),
                     _ => colour,
                 };
-                let label = title(shown, bounds.inset(padding), tone, Pre);
+                let label = title(shown, bounds.inset(padding), colour, Pre);
                 if native.label(view, frame, label, batch) {
                     return SQUARE;
                 }
             }
-            if bare {
+            if own && disabled {
                 draw_face(frame, SQUARE);
+            }
+            if !own || disabled {
+                // The author's ink may not show on the control's own ground.
+                colour = quiet;
             }
             let inside = clip.within(within);
             let left = within.x - (end + 1 - within.w).max(0);

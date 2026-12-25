@@ -5,6 +5,8 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 mod delivery;
 pub(crate) mod fields;
+#[cfg(all(exact_native, exact_android_frames))]
+mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
@@ -319,6 +321,11 @@ where
             };
             let node = &item.node;
             if finish.is_some() {
+                return true;
+            }
+            // A page loads on behind other content.
+            #[cfg(exact_android_frames)]
+            if kind == E::Navigate && scene.row::<exact_scene::WebViewSource>(t.node).is_some() {
                 return true;
             }
             #[cfg(exact_mac_focus)]
@@ -709,6 +716,10 @@ where
         writes: &mut Vec<Write>,
     ) -> Verdict {
         use exact_scene::NativeEvent;
+        #[cfg(exact_android_frames)]
+        if let Some(verdict) = self.frame_event(target, kind, value, writes) {
+            return verdict;
+        }
         let session = self.session.as_ref().expect("mounted target");
         if !self.native_receiver(kind) {
             return Verdict::AppRefused;

@@ -342,28 +342,31 @@ fn lower_for_port_tier(
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
     let full = lower_expanded(checked, assets, args, warned, origin, options, captured)?;
-    let Some(next) = full.pruned else {
+    let Some(mut next) = full.pruned else {
         return Ok(full.output);
     };
     // Only the full expansion can supply all diagnostics and their sites.
-    let args = (capture, profile, next.tier);
-    let mut own = LowerCapture::default();
-    let captured = Some(&mut own);
-    let Ok(lowered) = lower_expanded(
-        &next.checked,
-        assets,
-        args,
-        None,
-        None,
-        next.options,
-        captured,
-    ) else {
-        return Ok(full.output);
+    let (plan, mut sites) = loop {
+        let args = (capture, profile, next.tier);
+        let mut own = LowerCapture::default();
+        let captured = Some(&mut own);
+        let options = next.options;
+        let checked = &next.checked;
+        let Ok(lowered) = lower_expanded(checked, assets, args, None, None, options, captured)
+        else {
+            return Ok(full.output);
+        };
+        // With fewer calls left, no body may be worth sharing. Lowering then checked the file
+        // inline, with both arms, which can be pruned in turn.
+        if let Some(inline) = lowered.pruned {
+            next = inline;
+            continue;
+        }
+        if let Some(captured) = capture_out {
+            captured.delays = own.delays;
+        }
+        break lowered.output;
     };
-    if let Some(captured) = capture_out {
-        captured.delays = own.delays;
-    }
-    let (plan, mut sites) = lowered.output;
     if let Some(sites) = &mut sites {
         let (full_plan, full_sites) = full.output;
         sites.unpruned = full_sites.map(|full| Box::new((full_plan, full)));
@@ -474,8 +477,8 @@ fn lower_expanded<'a>(
     // The full check can expose a literal guard even when the initial
     // expansion kept its component shared. Collection origins keep both arms.
     let ordinary = origin.is_none();
-    let retry = (ordinary && full_ex.decided_arms && full_ex.unexpanded.is_empty())
-        .then(|| options.clone());
+    let excluded = full_ex.folded_arms || full_ex.decided_arms && full_ex.unexpanded.is_empty();
+    let retry = (ordinary && excluded).then(|| options.clone());
     let mut cx = LowerCx::from_options(options);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
@@ -544,9 +547,9 @@ fn lower_expanded<'a>(
             extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
-        warnings::refusals_view(&warn_ref.expanded.root.view)
+        warnings::refusals_view(&warn_ref.expanded.root.view, checked.file)
     } else {
-        warnings::refusals_view(&full_ex.root.view)
+        warnings::refusals_view(&full_ex.root.view, checked.file)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
@@ -585,12 +588,13 @@ fn lower_expanded<'a>(
 /// Preserve the checked type of each remaining slot or keep the full plan.
 fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
     let full = &checked.expanded;
-    let (expanded, errors) =
-        contract_syntax::inline::expand_pruned(checked.file, capture != CaptureSites::Verification);
+    let callers = capture != CaptureSites::Verification;
+    let (expanded, errors) = contract_syntax::inline::expand_pruned(checked.file, callers, full);
     if !errors.is_empty() {
         return None;
     }
-    let types = crate::components_frames::project_types(full, &checked.types, &expanded).ok()?;
+    let types =
+        crate::components_frames::project_types(full, &checked.types, &expanded, true).ok()?;
     Some(Checked {
         file: checked.file,
         types: types.unwrap_or_else(|| checked.types.clone()),

@@ -1,7 +1,6 @@
 //! Font declarations and authored test steps.
 
 use super::*;
-use crate::{CallFailure, FetchFailure};
 
 /// The hosts a test's `on` names, as the driver names them.
 const TEST_HOSTS: [&str; 7] = ["web", "macos", "ios", "tvos", "linux", "windows", "android"];
@@ -314,84 +313,6 @@ impl Parser<'_> {
         }
     }
 
-    fn fault_step(&mut self, word: &str, span: Span) -> R<Step> {
-        if word == "fail" && self.at_ident("call") {
-            self.next();
-            let source = self.launch_str("fail call", "the declared app source's name")?;
-            self.expect_word("as")?;
-            let kind = self.failure_kind(CallFailure::WORDS, CallFailure::named)?;
-            let times = self.fault_count("fail call")?;
-            return Ok(Step::FailCall {
-                source,
-                kind,
-                times,
-                span,
-            });
-        }
-        if !self.at_ident("fetch") {
-            let families = if word == "fail" {
-                "`fetch` or `call`"
-            } else {
-                "`fetch`"
-            };
-            return self.err("syntax-expected-step", format!("`{word}` takes {families}"));
-        }
-        self.next();
-        let prefix = self.launch_str(
-            &format!("{word} fetch"),
-            "the URL prefix a fetch starts with",
-        )?;
-        if word == "pass" {
-            return Ok(Step::PassFetch { prefix, span });
-        }
-        let kind = if self.at_ident("as") {
-            self.next();
-            Some(self.failure_kind(FetchFailure::WORDS, FetchFailure::named)?)
-        } else {
-            None
-        };
-        let times = if kind.is_some() || self.at_ident("times") {
-            Some(self.fault_count("fail fetch")?)
-        } else {
-            None
-        };
-        Ok(Step::FailFetch {
-            prefix,
-            kind,
-            times,
-            span,
-        })
-    }
-
-    fn failure_kind<T>(&mut self, allowed: &str, named: impl FnOnce(&str) -> Option<T>) -> R<T> {
-        let next = self.peek();
-        if let TokenKind::Ident(word) = &next.kind {
-            if let Some(kind) = named(word) {
-                self.next();
-                return Ok(kind);
-            }
-        }
-        self.err(
-            "syntax-expected-step",
-            format!(
-                "unknown failure kind {}; choose {allowed}",
-                describe(&next.kind)
-            ),
-        )
-    }
-
-    fn fault_count(&mut self, word: &str) -> R<u32> {
-        self.expect_word("times")?;
-        let n = self.step_number("how many releases fail, a positive whole number")?;
-        if n.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&n) {
-            return self.err(
-                "syntax-expected-step",
-                format!("`{word} … times` takes a positive whole number"),
-            );
-        }
-        Ok(n as u32)
-    }
-
     /// A launch line's quoted value.
     pub(super) fn launch_str(&mut self, word: &str, what: &str) -> R<String> {
         match self.peek_kind().clone() {
@@ -630,7 +551,7 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -1083,15 +1004,7 @@ impl Parser<'_> {
             }
             "answer" if self.at_ident("events") => self.answer_events(span)?,
             "answer" => self.answer_fetch(span)?,
-            "defer" | "release" => {
-                self.expect_word("send")?;
-                let (slot, _) = self.ident()?;
-                if word == "defer" {
-                    Step::DeferSend { slot, span }
-                } else {
-                    Step::ReleaseSend { slot, span }
-                }
-            }
+            "defer" | "release" => self.defer_step(&word, span)?,
             "fail" | "pass" => self.fault_step(&word, span)?,
             // @ref LLP 1116.006 D8 — `request POST "/items" {"title": "Bread"} as grace`.
             "request" => self.request_step(span)?,
@@ -1372,7 +1285,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })

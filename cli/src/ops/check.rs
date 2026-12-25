@@ -389,7 +389,6 @@ fn check_report(
     };
     let mut target_findings = Vec::new();
     const FORMAT: &str = "command.format";
-    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -443,9 +442,8 @@ fn check_report(
                 };
                 match admission {
                     Ok(()) => {}
-                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
                     Err(message) => {
-                        if host == "macos" {
+                        if matches!(host, "macos" | "linux") {
                             let ctx = admit::AdmissionContext {
                                 plan: coll.plan.plan(),
                                 map: &coll.map,
@@ -453,7 +451,11 @@ fn check_report(
                                 host,
                             };
                             // Replace the account product's first link error with all its binding sites.
-                            if calculations(&ctx, &mut findings).as_ref() == Some(&message) {
+                            if (host == "linux"
+                                && admit::linux_findings(&ctx, &message, &mut findings))
+                                || (host == "macos"
+                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                            {
                                 return None;
                             }
                         }
@@ -511,7 +513,18 @@ fn check_report(
             diag.range = locate(&path, text, span);
             findings.push(diag);
         }
-        if test_file || !findings.is_empty() {
+        // A test file gets its root component from the app. It must still check something.
+        let named = target.ends_with(".test.contract");
+        let empty = named
+            && contract::tests(text).is_ok_and(|tests| tests.is_empty())
+            && contract::properties(text).is_ok_and(|properties| properties.is_empty());
+        if empty {
+            for item in &mut report.diagnostics {
+                if item.error.id == "analyze-no-component" {
+                    item.error.message = "a test file needs a test or a property".into();
+                }
+            }
+        } else if named || test_file || !findings.is_empty() {
             report
                 .diagnostics
                 .retain(|d| d.error.id != "analyze-no-component");
@@ -743,6 +756,35 @@ fn check_report(
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request.verb));
         }
+        if host == "linux" {
+            if !is_origin {
+                match super::linux::check(map, &plan) {
+                    Ok(app) => {
+                        if app.provider(&plan).has_activities() {
+                            use exact_linux_api::activity;
+                            activities = Some((activity::summary(&app), activity::report(&app)));
+                        }
+                        regions = app.regions;
+                    }
+                    Err(message) => {
+                        if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                        }
+                    }
+                }
+            }
+            if exact_core_plan::any_command(&plan, |name, _| name == "format")
+                && !findings.iter().any(|d| d.actual.as_deref() == Some(FORMAT))
+            {
+                let hint = admit::FORMAT_REPAIR;
+                findings.push(admit::host_finding(
+                    format!("Linux cannot run `format`. {hint}"),
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    admit::refusal_ranges(&ctx, Some(FORMAT), &Default::default()),
+                ));
+            }
+        }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
             // The desktop presenters group unsupported engine bindings in one message.
@@ -771,39 +813,7 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host == "linux" {
-            if !is_origin {
-                match super::linux::check(map, &plan) {
-                    Ok(app) => {
-                        if app.provider(&plan).has_activities() {
-                            use exact_linux_api::activity;
-                            activities = Some((activity::summary(&app), activity::report(&app)));
-                        }
-                        regions = app.regions;
-                    }
-                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
-                        let hint = "Omit the player and its controls from the Linux entry.".into();
-                        refuse(message, Some("node.video".into()), Some(hint), [].into());
-                    }
-                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
-                    Err(message) => refuse(message, None, None, Default::default()),
-                }
-            }
-            // The presenter reports all missing engine bindings together.
-            if linux_gap.is_some()
-                || exact_core_plan::any_command(&plan, |name, _| name == "format")
-            {
-                let hint = admit::FORMAT_REPAIR;
-                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
-                let message = format!("{reason}. {hint}");
-                refuse(
-                    message,
-                    Some(FORMAT.into()),
-                    Some(hint.into()),
-                    Default::default(),
-                );
-            }
-        } else if host == "windows" {
+        if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
                 refuse(
                     refusal.message,

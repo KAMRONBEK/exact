@@ -1,5 +1,16 @@
 use super::*;
 
+const MENU: &str = r#"column:
+      button "Add" popovertarget="picker"
+      column id="picker" popover="auto" role="menu":
+        button "Copy" press=copy popovertarget="picker" popovertargetaction="hide""#;
+const DIALOG: &str = r#"column:
+      button "Delete" commandfor="sure" command="show-modal"
+      dialog id="sure" role="alertdialog" aria-label="Delete it?":
+        button "Copy" press=copy commandfor="sure" command="close""#;
+const GUARD: &str = r#"main navigationKey="/" navigationBack="copy":
+      button "Copy" id="copy" press=copy"#;
+
 #[test]
 fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
     let app = TempDir::new().unwrap();
@@ -9,7 +20,10 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
     );
     let check = |view: &str, missing: Option<&str>| {
         let source = format!(
-            r#"component App:
+            r#"routes nav:
+  home "/"
+
+component App:
   action copy:
     copyText("Diary")
   action move(dx: number, dy: number):
@@ -27,6 +41,7 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
                 host.hosts[0].materials = template;
                 host.hosts[0].images = template;
                 host.hosts[0].custom_fonts = template;
+                host.hosts[0].plan_readers = template;
                 let mut wire = serde_json::to_value(&host).unwrap();
                 if !module {
                     wire["hosts"][0]
@@ -71,6 +86,10 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
       link "Read" href="https://example.org""#,
         Some("href_unsupported"),
     );
+    let dialogs = Some("dialogs_unsupported");
+    check(MENU, dialogs);
+    check(DIALOG, dialogs);
+    check(GUARD, Some("back_guards_unsupported"));
     for (attribute, kind) in [
         (
             r#"-exact-scroll-content-inset="12px""#,
@@ -217,6 +236,48 @@ component App:
                 "{:?}",
                 result.native_reasons
             );
+        }
+    }
+}
+
+#[test]
+fn seeded_older_device_templates_refuse_menus_dialogs_guards_and_links() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.readers","name":"Readers"}}),
+    );
+    for (view, kind) in [
+        (r#"button "Copy" press=copy"#, None),
+        (MENU, Some("dialogs_unsupported")),
+        (DIALOG, Some("dialogs_unsupported")),
+        (
+            r#"link "Read" href="https://example.org""#,
+            Some("href_unsupported"),
+        ),
+        (GUARD, Some("back_guards_unsupported")),
+    ] {
+        let source = format!(
+            "routes nav:\n  home \"/\"\n\ncomponent App:\n  state copied = false\n  action copy:\n    copied = true\n  view:\n    {view}\n"
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let host = HostPackManifest::default_for(sdk);
+            assert!(classify_template(app.path(), sdk, &host).stampable);
+            let mut wire = serde_json::to_value(&host).unwrap();
+            let template = wire["hosts"][0].as_object_mut().unwrap();
+            template.remove("plan_readers");
+            let older = serde_json::from_value(wire).unwrap();
+            let result = classify_template(app.path(), sdk, &older);
+            // The Simulator template has always linked these readers.
+            let missing = kind.filter(|_| sdk == SdkTarget::Device);
+            let kinds: Vec<_> = result.native_reasons.iter().map(|r| &*r.kind).collect();
+            assert_eq!(kinds, Vec::from_iter(missing), "{sdk:?} {view}");
+            assert_eq!(result.stampable, missing.is_none());
+            assert!(result
+                .native_reasons
+                .iter()
+                .all(|r| r.detail.contains("template") && r.detail.contains("Update the pack")));
         }
     }
 }

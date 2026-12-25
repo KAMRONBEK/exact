@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import UIKit
 
 @MainActor var inIdentifierRead = false
@@ -997,9 +998,45 @@ func runDeinitAndEndingLossProbes() {
   _ = HatchProbeMain.takeEvents()
 }
 
+/// A view that clears its paint ends a transaction of its own within the frame.
+@MainActor
+func runWholeFrameProbe() {
+  let check = HatchProbeMain.check
+  guard let device = MTLCreateSystemDefaultDevice() else {
+    return check(false, "the check of whole frames needs a Metal device")
+  }
+  let size = MTLTextureDescriptor.texture2DDescriptor(
+    pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
+  size.usage = .renderTarget
+  let screen = CARenderer(mtlTexture: device.makeTexture(descriptor: size)!)
+  let content = CALayer()
+  screen.layer = content
+  let s = SessionView(frame: .zero)
+  s.session = UnsafeMutableRawPointer(bitPattern: 0x6023)
+  let paint = CALayer()
+  s.onApplyRevision = { _ in
+    CATransaction.begin()
+    content.addSublayer(paint)
+    CATransaction.commit()
+    check(paint.presentation() == nil, "a part of the frame was shown before the rest")
+    return []
+  }
+  nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7108)
+  withExtendedLifetime(screen) {
+    CATransaction.flush()
+    s.take()
+    CATransaction.flush()
+    check(paint.presentation() != nil, "the screen of the check shows no frame")
+  }
+  s.acknowledgement.map(CFRunLoopObserverInvalidate)
+  s.dispose()
+  _ = HatchProbeMain.takeEvents()
+}
+
 @MainActor
 func runEdgeCaseProbes() {
   runTestIdentifierCursorProbes()
+  runWholeFrameProbe()
   runAdoptedPromptFieldProbes()
   runTabSwitchUnchangedLayoutProbe()
   runTeardownReentryModuleCacheProbe()

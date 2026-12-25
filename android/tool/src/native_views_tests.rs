@@ -9,6 +9,8 @@ use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
 
+mod provider_dex_tests;
+
 fn compile_app(
     manifest_json: &str,
     source: &str,
@@ -656,101 +658,6 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
 }
 
 #[test]
-fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
-    use std::fs;
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("app");
-    let module = root.join("modules/meter");
-    fs::create_dir_all(module.join("android")).unwrap();
-    fs::write(root.join("app.json"), r#"{"app":{"id":"example.meter","name":"Meter"},"packages":["local/meter"],"link":["local/meter"]}"#).unwrap();
-    fs::write(
-        root.join("app.contract"),
-        "component App:\n  view:\n    text \"Meter\"\n",
-    )
-    .unwrap();
-    fs::write(
-        module.join("android/Meter.kt"),
-        "package exact.local.meter\n",
-    )
-    .unwrap();
-    let aar = crate::tests::zip(
-        &[
-            ("AndroidManifest.xml", b"<manifest/>", 0),
-            ("third_party_licenses.txt", b"Terms", 8),
-        ],
-        false,
-        None,
-    );
-    fs::write(module.join("android/meter.aar"), aar).unwrap();
-    let stage = |ty: &str| {
-        fs::write(
-            module.join("module.contract"),
-            format!("module:\n  async read() -> {ty}\n"),
-        )
-        .unwrap();
-        let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-        let out = tmp.path().join(ty);
-        stage_android_native_views(&plan, &root, &out).unwrap();
-        let marker = fs::read_to_string(out.join("release.kt")).unwrap();
-        let class = marker.split_whitespace().last().unwrap();
-        let dex = multi_class_dex(&[
-            &format!("Lexact/android/app/{class};"),
-            "Lexact/android/app/GeneratedLocalCalls;",
-            "Lexact/android/LocalCalls;",
-        ]);
-        (
-            plan.encode(),
-            fs::read(out.join("ExactModules.json")).unwrap(),
-            dex,
-        )
-    };
-
-    let expected = HybridExpectation {
-        manifest: None,
-        package: "example.meter".into(),
-        world: None,
-        min_sdk: 29,
-        allow_cleartext: false,
-    };
-    let mut tools = MockTools::plain(&expected.package, false);
-    for method in ["take", "complete", "sample"] {
-        tools.android_symbols.push_str(&format!(
-            "0000000000001100 T Java_exact_android_LocalCalls_{method}\n"
-        ));
-    }
-    let verify = |plan: &[u8], release: &[u8], dex: &[u8], notices: Option<&[u8]>| {
-        let so = elf(PAGE);
-        let mut entries = vec![
-            ("AndroidManifest.xml", &b"manifest"[..], 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/ExactModules.json", release, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ];
-        if let Some(text) = notices {
-            entries.push(("assets/ExactNotices.txt", text, 8));
-        }
-        let apk = crate::tests::zip(&entries, true, None);
-        verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
-    };
-    let (old_plan, old, before) = stage("string");
-    let (new_plan, new, after) = stage("number");
-    let notices = Some(&b"meter.aar\nTerms\n"[..]);
-    verify(&old_plan, &old, &before, notices).unwrap();
-    verify(&new_plan, &new, &after, notices).unwrap();
-    for result in [
-        verify(&new_plan, &new, &before, notices),
-        verify(&old_plan, &old, &after, notices),
-        verify(&new_plan, &new, &after, None),
-        verify(&new_plan, &new, &after, Some(b"Other terms")),
-    ] {
-        let err = result.unwrap_err();
-        assert!(err.contains("provider DEX disagrees"), "{err}");
-    }
-}
-
-#[test]
 fn seeded_protocol_handlers_stage_only_custom_routes_without_module_code() {
     use std::fs;
     let tmp = tempfile::tempdir().unwrap();
@@ -1391,6 +1298,9 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/provider_tests.rs"]
+mod providers;
+
 #[test]
 fn location_asks_for_the_approximate_permission_it_explains() {
     let dir = tempfile::tempdir().unwrap();
@@ -1426,6 +1336,12 @@ fn location_asks_for_the_approximate_permission_it_explains() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn recording_level_through_generated_calls() {
     run_generated_calls("media", "meter", "exact.android.RecordingTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn network_changes_through_generated_calls() {
+    run_generated_calls("device", "reconnect", "exact.android.DeviceTestKt");
 }
 
 #[test]

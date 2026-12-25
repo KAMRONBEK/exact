@@ -150,3 +150,90 @@ fn a_cancelled_walk_builds_no_other_engine() {
     assert_eq!(ended.err().as_deref(), Some("the walk was cancelled"));
     assert_eq!(built.get(), 3);
 }
+
+#[test]
+fn after_checks_only_its_components_action() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let source = r#"component App:
+  state n = 0
+  action flip:
+    n = n + 2
+  after "flip" "the app adds two":
+    expect n == old(n) + 2
+  view:
+    column:
+      Child(step=1)
+      button "App" testId="app" press=flip
+component Child(step: number):
+  state n = 0
+  action flip:
+    n = n + step
+  after "flip" "a child adds one":
+    expect n == old(n) + 1
+  view:
+    button "Child" testId="child" press=flip
+"#;
+    let twice = source.replace("Child(step=1)", "Child(step=1)\n      Child(step=1)");
+    let wrong_child = source.replace("Child(step=1)", "Child(step=3)");
+    let wrong_app = source.replace("n + 2\n  after", "n + 1\n  after");
+    for (source, expected) in [
+        (source, ["held", "held"]),
+        (&wrong_child, ["held", "false"]),
+        (&wrong_app, ["false", "held"]),
+        (&twice, ["held", "unknown"]),
+    ] {
+        std::fs::write(dir.0.join("app.contract"), source).unwrap();
+        let receipt = crate::verify(
+            &dir.0,
+            &Options { depth: 2, ..Options::default() },
+            exact_session::built_carrier(),
+            None,
+        )
+        .unwrap();
+        let verdicts: Vec<_> = receipt.properties().iter().map(|p| p.verdict()).collect();
+        assert_eq!(verdicts, expected, "{:?}", receipt.properties());
+        if source == twice {
+            assert!(receipt.properties()[1].detail().contains("`a child adds one`"));
+        }
+    }
+}
+
+#[test]
+fn a_property_reads_only_its_components_state() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let source = r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  always "app never on":
+    expect !on
+  view:
+    column:
+      Child()
+      button "Toggle parent" testId="parent" press=toggle
+component Child:
+  state on = false
+  action flip:
+    on = !on
+  always "child never on":
+    expect !on
+  view:
+    button "Toggle child" testId="child" press=flip
+"#;
+    for (action, expected) in [("toggle", ["held", "false"]), ("flip", ["false", "held"])] {
+        let app = source.replace(
+            &format!("action {action}:\n    on = !on"),
+            &format!("action {action}:\n    on = false"),
+        );
+        std::fs::write(dir.0.join("app.contract"), app).unwrap();
+        let receipt = crate::verify(
+            &dir.0,
+            &Options { depth: 2, ..Options::default() },
+            exact_session::built_carrier(),
+            None,
+        )
+        .unwrap();
+        let verdicts: Vec<_> = receipt.properties().iter().map(|p| p.verdict()).collect();
+        assert_eq!(verdicts, expected, "{:?}", receipt.properties());
+    }
+}

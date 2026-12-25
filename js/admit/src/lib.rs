@@ -1393,6 +1393,8 @@ pub struct GrantExport {
     pub range: Range<usize>,
     /// Only the app plan can say whether another consumer needs these lines.
     pub fetch: Vec<String>,
+    /// Every line, for a host that reads more than the fetch grants.
+    pub lines: String,
 }
 
 /// Read the same grant declaration when the compiler already parsed the entry for imports.
@@ -1453,6 +1455,7 @@ pub fn app_grant_export(
         return Ok(Some(GrantExport {
             range: export.span.start as usize..export.span.end as usize,
             fetch,
+            lines: literal.to_owned(),
         }));
     }
     Ok(None)

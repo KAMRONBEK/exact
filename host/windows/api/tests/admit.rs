@@ -1,6 +1,6 @@
 //! The package and its admission (LLP 1271.000).
 use exact_plan::Plan;
-use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner};
+use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner, WindowKind};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -368,6 +368,40 @@ fn a_window_reads_its_size_and_rejects_nonsense() {
         .contains("boolean"));
     assert!(write(r#"{"width":0}"#).unwrap_err().contains("width"));
     assert!(write(r#"{"depth":3}"#).unwrap_err().contains("depth"));
+}
+
+#[test]
+fn seeded_an_overlay_has_no_size_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |window: &str| {
+        let json = format!(
+            r#"{{"app":{{"id":"a.b","name":"A"}},"host":{{"windows":{{"window":{window}}}}}}}"#
+        );
+        std::fs::write(dir.path().join("app.json"), json).unwrap();
+        describe(dir.path(), false)
+    };
+    let app = write(r#"{"kind":"overlay","keepRunning":true}"#).unwrap();
+    assert_eq!(app.window.kind, WindowKind::Overlay);
+    // It has no taskbar button, so a second start has to find it.
+    let over = write(r#"{"kind":"overlay"}"#).unwrap();
+    let plan = hello().1;
+    assert!(keeps(&over, &plan));
+    let runner = admit(&plan, &over).unwrap();
+    assert_eq!(runner, Runner::Standard);
+    let art = Art::collect(dir.path(), &plan).unwrap();
+    let bytes = encode(&over, &plan, &art).unwrap();
+    assert_eq!(decode(&bytes, runner).unwrap().0, over);
+
+    for size in ["width", "height", "minWidth", "minHeight"] {
+        let refused = write(&format!(r#"{{"kind":"overlay","{size}":960}}"#)).unwrap_err();
+        let named = format!("Remove host.windows.window.{size}.");
+        assert!(refused.starts_with(&named), "{refused}");
+    }
+    let refused = write(r#"{"kind":"framed"}"#).unwrap_err();
+    assert!(refused.contains("expected `overlay`"), "{refused}");
+    // Every other app's package stays as it was.
+    let framed = serde_json::to_value(write(r#"{"width":960}"#).unwrap()).unwrap();
+    assert!(framed["window"].get("kind").is_none(), "{framed}");
 }
 
 #[test]

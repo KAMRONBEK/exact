@@ -76,6 +76,14 @@ pub(super) fn check(
     } else {
         "resource or mutation"
     };
+    if let ("pending", [Expr::Ident(target, _), key]) = (name, args) {
+        if let Some((Ref::Mutation(i), _)) = scope.lookup(target) {
+            return Some(match scope.send_keys.get(&(i as usize)) {
+                Some(ty) => crate::mutations::check_key(target, key, ty, scope, shapes).map(|_| answer),
+                None => err(id, format!("Use `pending({target})` or supply `key=` on every parallel send to `{target}`."), key.span()),
+            });
+        }
+    }
     let [Expr::Ident(target, tspan)] = args else {
         return Some(err(id, format!("`{name}(x)` names one {what}"), span));
     };

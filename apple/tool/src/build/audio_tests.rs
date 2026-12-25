@@ -172,10 +172,19 @@ fn foreground_audio_agrees_at_check_and_build() {
             "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  action failed(message: string)\n    off = message != \"\"\n  view\n    video \"assets/clip.mp4\" {event}\n"
         ))
         .unwrap();
-        let refusals = crate::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-        let named = (refusals.iter()).any(|r| r.key.as_deref() == Some("handlers.player-target"));
-        assert!(named || event == "error=failed", "{event}: {refusals:?}");
+        let mut own = Selected::of(&BuildAction::Link);
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let playback = own.config.playback;
+        assert!(playback.video_reports && !playback.audio_reports, "{event}");
+        assert_eq!(playback.video_ticks, event == "timeupdate=tick");
+        assert!(!playback.audio_ticks);
+        crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
+        exact_core_link::admit_ios(&plan, false).unwrap();
     }
+    let stray = contract::compile("component App\n  state off = false\n  action finish\n    off = true\n  view\n    column pause=finish\n      video \"assets/clip.mp4\" pause=finish\n").unwrap();
+    let refusals = crate::admit_ios_plan(&stray, dir.path(), false).unwrap_err();
+    assert_eq!(refusals[0].key.as_deref(), Some("handlers.player-target"));
     let plan =
         contract::compile("component App\n  view\n    audio \"app:/assets/song.mp3\"\n").unwrap();
     let mut own = Selected::of(&BuildAction::Link);
@@ -230,7 +239,7 @@ fn fast_seek_moves_an_audio_and_a_video() {
     let both = format!("{song}\n      video \"clip.mp4\" id=\"clip\"");
     for (target, leaves) in [("\"song\"", song), ("other", &both), ("\"clip\"", &both)] {
         let playback = check(target, leaves).unwrap();
-        assert!(playback.audio_reports && playback.audio_ticks);
+        assert!(playback.audio_reports && playback.audio_ticks && !playback.video_ticks);
         assert_eq!(playback.video_seek, leaves == both);
     }
     let silent = check("\"song\"", r#"audio "song.mp3" id="song""#).unwrap();
@@ -243,7 +252,7 @@ fn fast_seek_moves_an_audio_and_a_video() {
 }
 
 #[test]
-fn a_resident_host_refuses_a_command_that_moves_a_video() {
+fn a_resident_host_refuses_to_move_a_video_or_report_its_playback() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -252,14 +261,22 @@ fn a_resident_host_refuses_a_command_that_moves_a_video() {
     )
     .unwrap();
     let source = app.join("app.contract");
-    for (command, refused) in [("fastSeek(\"clip\", 3)", true), ("paused = false", false)] {
-        let text = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused\n      button \"Back\" press=back\n");
+    for (command, event, refusal) in [
+        ("fastSeek(\"clip\", 3)", "", "to move a video with fastSeek"),
+        (
+            "paused = true",
+            "pause=back",
+            "to receive playback events from a video",
+        ),
+        ("paused = false", "", ""),
+    ] {
+        let text = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
         fs::write(&source, text).unwrap();
         let (plan, map) = contract::compile_path_mapped(&source).unwrap();
         let result = super::super::resident::admit(&plan, &map, app, app, None);
         let error = result.err().map(|error| error.to_string());
-        let message = "Build a standalone UIKit app to move a video with fastSeek.";
-        assert_eq!(error.is_some_and(|e| e.contains(message)), refused);
+        assert_eq!(error.is_some(), !refusal.is_empty(), "{error:?}");
+        assert!(error.is_none_or(|e| e.contains(refusal)), "{refusal}");
     }
 }
 
@@ -276,6 +293,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\" currentTime=75\n")
             .unwrap();
     let sought = contract::compile("component App\n  action back\n    fastSeek(\"clip\", 3)\n  view\n    column\n      video \"assets/demo.mp4\" id=\"clip\"\n      button \"Back\" press=back\n").unwrap();
+    let watched = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    video \"assets/demo.mp4\" paused=off pause=halted\n").unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
     for (plan, sound, picture, events) in [
         (&hello, false, false, false),
@@ -284,6 +302,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         (&placed, true, false, true),
         (&video, false, true, false),
         (&sought, false, true, false),
+        (&watched, false, true, false),
         (&mixed, true, true, false),
     ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -308,26 +327,29 @@ fn only_audio_products_link_the_audio_row_and_player() {
         }
         .emit(&mut swift);
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let seeks = own.config.playback.video_seek;
+        let playback = own.config.playback;
+        let drives = playback.video_seek || playback.video_reports;
         let unlinked = core_archive_recipe("out", &archive, None).is_err();
-        assert_eq!(unlinked, sound || seeks);
+        assert_eq!(unlinked, sound || drives);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
         let reports = args.iter().any(|a| a.contains("exact_audio_reports"));
-        assert_eq!(reports, events || seeks);
+        assert_eq!(reports, events || drives);
         assert_eq!(swift.contains("audioReports = true"), events);
-        assert!(!swift.contains("audioTicks = true"));
+        assert!(!swift.contains("Ticks = true"));
         assert!(!args.iter().any(|a| a.contains("exact_video_policy")));
         assert_eq!(swift.contains("enum MediaPlayback"), sound || picture);
         for (file, linked) in [
             ("Audio", sound),
             ("AudioReports", events),
-            ("VideoSeek", seeks),
+            ("VideoSeek", playback.video_seek),
+            ("VideoReports", playback.video_reports),
         ] {
             let path = format!("video/{file}.swift");
             assert_eq!(sources.iter().any(|s| s.ends_with(&path)), linked, "{path}");
         }
-        assert_eq!(hosts.needs_shown_input(false), events);
+        let hears = events || playback.video_reports;
+        assert_eq!(hosts.needs_shown_input(false), hears);
         assert_eq!(swift.contains("SceneAudioView"), sound);
         assert_eq!(swift.contains("SceneVideoView"), picture);
         let (header, _) = own.scene_headers(false, false, true, true, false);
@@ -405,6 +427,15 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
     let audio = compile(r#"audio "clip.mp3" metadata=MediaMetadata(title="Story", artist="Reader", album="", artwork="")"#).unwrap();
     check_playback(&check(&audio, &manifest, true), true, false);
     check_playback(&check(&audio, &mix, true), true, true);
+    let cover = compile(r#"audio "clip.mp3" metadata=MediaMetadata(title="Story", artist="Reader", album="", artwork="assets/a.png")"#).unwrap();
+    for (plan, json, loads) in [
+        (&audio, &manifest, false),
+        (&cover, &manifest, true),
+        (&cover, &mix, false),
+    ] {
+        let swift = check(plan, json, true).config.playback.swift();
+        assert_eq!(swift.contains("import ImageIO"), loads);
+    }
     let both = compile(&format!(
         "audio \"clip.mp3\"\n      video \"clip.mp4\" {policy}=\"pauses\""
     ))

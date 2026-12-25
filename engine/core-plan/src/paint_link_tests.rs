@@ -73,6 +73,10 @@ fn optional_colour_scheme_links_only_the_closed_pair() {
         r#"some(value) => "dark", case none => none"#,
     ));
     emit(&reversed).unwrap();
+    for token in ["dark", "ink"] {
+        let themed = plan(&format!("theme:\n  {token} = \"#112233\"\n\n{source}"));
+        emit(&themed).unwrap();
+    }
     let open = plan(&source.replace("=> none", "=> value"));
     assert!(emit(&open).unwrap_err().contains("color-scheme"));
 }
@@ -82,7 +86,11 @@ fn optional_colour_scheme_follows_ink_on_static_and_regional_nodes() {
     use crate::{boot_selected, StyleColumn, StyleUnit};
     use exact_core::layout_seam::Constraints;
     use Declaration::{Clear, Paint};
-    let source = r#"component App:
+    let source = r##"theme:
+  dark = "#112233"
+  light = "#eeeeee"
+
+component App:
   state ink: string? = some("brand")
   state visible = true
   action toggle:
@@ -92,7 +100,7 @@ fn optional_colour_scheme_follows_ink_on_static_and_regional_nodes() {
       text "Static" testId="static" color-scheme=(match ink { case some(_) => none, case none => "dark" })
       if visible:
         text "Regional" testId="regional" color-scheme=(match ink { case none => "light", case some(_) => none })
-"#;
+"##;
     let p = plan(source);
     let mut links = DYNAMIC.in_column(StyleColumn::Ios);
     links.styles = Some(

@@ -1375,7 +1375,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
+        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
             // A retained call holds its fill once, however many places draw it.
             let names = crate::components_frames::draw_children_twice(&file.components);
             let next = without(&names);

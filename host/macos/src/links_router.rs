@@ -2,6 +2,7 @@
 
 use crate::build::SelectedPlan;
 use crate::links::optional;
+use crate::links_optional::reading_order;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
@@ -51,6 +52,7 @@ pub(crate) fn emit_router_and_href_links(
             swift.push_str("  default: return nil\n  }\n}\n");
         }
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
+        swift.push_str(&reading_order(selected, "MacRouteSheet", "host"));
         let drops = selected.field || selected.local_drops;
         swift_sources!(swift; drops => [include_str!("../swift/SheetDrops.swift")]);
         swift_sources!(swift; !(selected.nav_chrome && selected.native_hints) => ["@inline(__always) func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {}\n"]);

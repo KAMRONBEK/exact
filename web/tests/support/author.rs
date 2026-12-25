@@ -121,7 +121,7 @@ fn admission() -> String {
             .iter()
             .map(|id| match styles::disposition(*id) {
                 _ if styles::part(*id).is_some() => {
-                    "Literal color on the control’s CSS state or part".into()
+                    "Literal value on the control’s CSS state or part".into()
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),

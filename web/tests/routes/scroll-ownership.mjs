@@ -643,11 +643,11 @@ async function tabInsideReceipt(page, seed) {
     release();
     await settle();
     const pane = scrollProbe.node('scroller'), heading = scrollProbe.node('heading');
-    const frame = heading?.closest('[data-route-frame]');
+    const mark = '[data-route-frame],[data-route-pane]', frame = heading?.closest(mark);
     if (seed === 'stale-pane') pane.scrollTop = saved;
     if (seed === 'wrong-window') window.scroll(0,421);
     return {initial, detail, task, beforeFrame, saved, path:location.pathname, final:scrollY,
-      shown:heading?.textContent, cartPane:!!frame && pane?.closest('[data-route-frame]') === frame,
+      shown:heading?.textContent, cartPane:!!frame && pane?.closest(mark) === frame,
       pane:pane?.scrollTop, calls:writes.map(([{left, top}]) => [left, top])};
   }, seed);
   assert.equal(trace.initial, 420, 'Home has a position for the browser to restore');

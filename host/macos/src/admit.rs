@@ -220,6 +220,14 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
+    if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
+        let refusal = if !exact_core_link::plan_uses_video(plan) {
+            Some("Give fastSeek the id of a video.")
+        } else {
+            is_origin.then_some("fastSeek requires a standalone Mac app. Bind currentTime instead.")
+        };
+        out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
+    }
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {

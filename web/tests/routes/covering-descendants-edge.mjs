@@ -126,7 +126,98 @@ component NotFound
     text "Missing"
 `;
 
+const resizedDetail = `routes nav:
+  tab one "/" split width=280 minWidth=900 minPane=200 maxPane=480 render=build:
+    item "/item" render=build
+    sheet "/sheet" render=build
+  tab two "/two" render=build
+  notfound render=build
+component App:
+  state count = 0
+  action bump:
+    count = count + 1
+  action one:
+    nav = select(nav, "one")
+  action two:
+    nav = select(nav, "two")
+  action sheet:
+    nav = push(nav, "/sheet")
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\` position="relative" height=400:
+      row role="tablist" position="relative" z-index=3:
+        button "One" role="tab" aria-controls="panel-one" press=one testId="one"
+        button "Two" role="tab" aria-controls="panel-two" press=two testId="two"
+        button "Sheet" press=sheet testId="sheet"
+        button "Back" press=back testId="back"
+        button "Bump" press=bump testId="bump"
+        text \`Count \${count}\` testId="count"
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=\`panel-\${tab.name}\` position="absolute" inset=0 inert=(tab.name != nav.tab):
+          for visit in tab.stack key=visit.id:
+            if visit.name == "sheet":
+              column navigationKey=\`\${visit.id}\` navigationPresentation="modal" navigationDetent="medium":
+                text "Sheet open"
+            else:
+              column navigationKey=\`\${visit.id}\` position="absolute" inset=0:
+                if visit.name == "item":
+                  scroll height=64 overflow-x="auto" testId="strip":
+                    row min-width=680:
+                      text "First" min-width=680
+                else:
+                  text \`List \${count}\` testId="list"
+`;
+
+const splitRoots = `routes nav:
+  tab one "/" split Submit width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    item "/item" Rows
+  tab two "/two" split Submit width=240 minWidth=600 empty=Nothing:
+    other "/other" Rows
+  tab form "/form" split Search width=240 minWidth=600 empty=Nothing:
+    found "/found" Rows
+  notfound Nothing
+component App:
+  view:
+    main position="relative" height=400:
+      outlet
+component Submit:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button \`Submit \${count}\` type="submit" press=add
+component Rows:
+  view:
+    column:
+      Items()
+component Items:
+  view:
+    for i in range(2) key=i:
+      text \`Row \${i}\`
+component Search:
+  state name = "style"
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    input submit=add aria-label="Search" id=name
+component Nothing:
+  view:
+    text "Nothing"
+`;
+
+const foldedLinks = readFileSync(new URL('./split-widths.contract', import.meta.url), 'utf8')
+  // Keep the third column in the snapshot even at the publisher's compact width.
+  .replace('${splitCollapsed(nav, "shelf")}', '')
+  .replace('text "Home"', 'column:\n      link "Home" href="/" visibility="visible"')
+  .replace('text "Shelf"', 'link "Shelf" href="/shelf"')
+  .replace('text "Book"', 'link "Book" href="/book"');
+
 export const coveringDescendantEdgeFixtures = [
+  { id: 'folded-links', entries: ['/book'], source: foldedLinks },
+  { id: 'split-roots', entries: ['/item', '/form'], source: splitRoots },
+  { id: 'resized-detail', entries: ['/item'], source: resizedDetail },
   { id: 'fixed-split-discrete', entries: ['/'], source: fixedSplitDiscreteSource },
   { id: 'decl-split-discrete', entries: ['/'], source: declarativeSplitDiscreteSource },
   { id: 'decl-split-tabs', entries: ['/'], source: declarativeSplitDiscreteSource
@@ -214,6 +305,110 @@ export function coveringDescendantEdgeTests({
   }
 
   for (const mode of modes) {
+    test(`Tab skips the column behind a fold until it reopens (${mode})`, async () => {
+      for (const cold of [true, false]) await observe('folded-links', mode, '/book', {
+        cold,
+        // Exercise the fallback for browsers without CSS interactivity.
+        mutate: html => html.replaceAll('interactivity:inert', 'unsupported:inert'),
+        prepare: page => size(page, 900),
+        check: async page => {
+          for (const [width, folded, expected] of [
+            [900, true, ['Book', 'Shelf']], [900, false, ['Book', 'Home', 'Shelf']], [320, false, ['Book']],
+          ]) {
+            await page.call('Emulation.setDeviceMetricsOverride', {
+              width, height: 480, deviceScaleFactor: 1, mobile: true,
+              displayFeature: folded ? {orientation: 'vertical', offset: 450, maskLength: 1} : undefined,
+            });
+            await page.evaluate(settle);
+            const names = new Set();
+            for (let i = 0; i < 4; i++) {
+              for (const type of ['keyDown', 'keyUp'])
+                await page.call('Input.dispatchKeyEvent', {type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+              const name = await page.evaluate("document.activeElement.closest('a')?.textContent");
+              if (name) names.add(name);
+            }
+            assert.deepEqual([...names].sort(), expected);
+            if (!cold) assert.equal(await page.evaluate("document.querySelector('[data-route-col]').inert"), folded || width < 350);
+            const {nodes} = await page.call('Accessibility.getFullAXTree');
+            assert.deepEqual(nodes.filter(n => n.role.value === 'link').map(n => n.name.value).sort(), expected);
+            if (cold) break;
+          }
+        },
+      });
+    }, 180_000);
+
+    test(`split buttons, rows and forms keep their visit on startup (${mode})`, async () => {
+      for (const path of ['/item', '/form']) {
+        const read = cold => observe('split-roots', mode, path, {
+          cold, prepare: page => size(page, 1024),
+          check: page => page.evaluate(`(() => {
+            const panel = document.querySelector('[role=tabpanel]:not([inert])');
+            return [...panel.querySelectorAll('[data-exact-visit]')].map(n => [
+              n.tagName, n.dataset.exactVisit, n.dataset.routeTop, n.offsetWidth,
+              n.type, n.textContent, n.style instanceof CSSStyleDeclaration,
+            ]);
+          })()`),
+        });
+        const initial = await read(true);
+        assert.deepEqual(initial, path === '/item' ? [
+          ['BUTTON', '0', 'false', 240, 'button', 'Submit 0', true],
+          ['DIV', '3', 'true', 784, null, 'Row 0Row 1', true],
+        ] : [['FORM', '2', 'true', 240, null, '', true]]);
+        assert.deepEqual(await read(false), initial, path);
+      }
+    }, 180_000);
+
+    test(`a resized detail keeps its scroll position under a sheet and across tabs (${mode})`, async () => {
+      await observe('resized-detail', mode, '/item', {
+        prepare: page => size(page, 1024),
+        check: async page => {
+          await page.evaluate(`document.querySelector('[role=separator]').dispatchEvent(new KeyboardEvent('keydown', {key:'End'}))`);
+          await page.evaluate(`${node('strip')}.scrollLeft = 136`);
+          const read = () => page.evaluate(`(strip => [strip.scrollLeft, strip.clientWidth, strip.getBoundingClientRect().x,
+            !!strip.closest('[inert]')])(${node('strip')})`);
+          assert.deepEqual(await read(), [136, 544, 480, false]);
+          for (const [button, path, covered] of [
+            ['sheet', '/sheet', true], ['back', '/item', false], ['two', '/two', true], ['one', '/item', false],
+          ]) {
+            await visit(page, button, path);
+            assert.deepEqual(await read(), [136, 544, 480, covered], button);
+          }
+          await visit(page, 'sheet', '/sheet');
+          await size(page, 640);
+          await page.evaluate(settle);
+          assert.deepEqual(await read(), [40, 640, 0, true], 'compact detail fills the outlet');
+          await page.call('Emulation.setDeviceMetricsOverride', {
+            width: 1024, height: 480, deviceScaleFactor: 1, mobile: true,
+            displayFeature: {orientation: 'vertical', offset: 512, maskLength: 1},
+          });
+          await page.evaluate(settle);
+          assert.deepEqual((await read()).slice(1), [1024, 0, true], 'fold releases the saved offset');
+        },
+      });
+    }, 180_000);
+
+    test(`a compact primary defers binding updates until the split opens (${mode})`, async () => {
+      await observe('resized-detail', mode, '/item', {
+        prepare: page => size(page, 640),
+        check: async page => {
+          const label = () => page.evaluate(`${node('list')}.textContent`);
+          assert.equal(await label(), 'List 0');
+          await page.evaluate(`${node('bump')}.click()`);
+          await fixtureReady(page, 'counter changed', `${node('count')}.textContent === 'Count 1'`);
+          assert.equal(await label(), 'List 0');
+          await size(page, 1024);
+          await page.evaluate(settle);
+          assert.equal(await label(), 'List 1');
+          await visit(page, 'sheet', '/sheet');
+          await page.evaluate(`${node('bump')}.click()`);
+          await fixtureReady(page, 'counter changed again', `${node('count')}.textContent === 'Count 2'`);
+          assert.equal(await label(), 'List 1');
+          await visit(page, 'back', '/item');
+          assert.equal(await label(), 'List 2');
+        },
+      });
+    }, 180_000);
+
     test(`covering cancels split-pane descendant interactivity transitions on Back (${mode})`, async () => {
       await observe('fixed-split-discrete', mode, '/', {
         prepare: page => size(page, 1024),

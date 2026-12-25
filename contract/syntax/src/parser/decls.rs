@@ -106,16 +106,28 @@ impl Parser<'_> {
             self.expect_word("failed")?;
             self.expect_punct("(")?;
             let (param, binder) = self.ident()?;
+            let mut params = vec![Param {
+                name: param,
+                ty: Some(TypeExpr::Named("Failure".into(), binder)),
+                span: binder,
+            }];
+            if self.eat_punct(",") {
+                let (name, span) = self.ident()?;
+                if name == params[0].name {
+                    return duplicate("action parameter", &name, span, binder);
+                }
+                params.push(Param {
+                    name,
+                    ty: None,
+                    span,
+                });
+            }
             self.expect_punct(")")?;
             let (requires, body) = self.action_body(at)?;
             let handler = format!("@failed:{name}");
             actions.push(Action {
                 name: handler.clone(),
-                params: vec![Param {
-                    name: param,
-                    ty: Some(TypeExpr::Named("Failure".into(), binder)),
-                    span: binder,
-                }],
+                params,
                 requires,
                 body,
                 span: at,

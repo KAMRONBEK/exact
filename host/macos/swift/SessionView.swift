@@ -98,7 +98,8 @@ final class SessionView: SessionViewBase {
         shortcutInput.cancel()
         if pointerRoot === self {
           pointerInput.end(self)
-          leavePointer()
+          // A popover that takes the keyboard on a click keeps the pointer it holds.
+          if appPointedPopover(self) == nil { leavePointer() }
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
@@ -115,6 +116,7 @@ final class SessionView: SessionViewBase {
   private var rootTrackingArea: NSTrackingArea?
   let windowPage = MacWindowPage()
   var pageZoom = MacPageZoom()
+  var videoSeek = MacVideoSeek()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
@@ -136,7 +138,7 @@ final class SessionView: SessionViewBase {
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
-    installRootTrackingArea()
+    rootTrackingArea = trackPointer(in: self, activity: .activeInKeyWindow)
     installInputMonitor()
   }
 
@@ -267,16 +269,13 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  private func installRootTrackingArea() {
+  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
     let area = NSTrackingArea(
       rect: .zero,
-      options: [
-        .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect,
-      ],
-      owner: self,
-      userInfo: nil)
-    addTrackingArea(area)
-    rootTrackingArea = area
+      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
+      owner: self, userInfo: nil)
+    root.addTrackingArea(area)
+    return area
   }
 
   var pointerRoot: NSView { interest.sheet ?? routeSheets.front?.contentView ?? self }
@@ -528,6 +527,8 @@ final class SessionView: SessionViewBase {
           self?.emitProbeIfRequested()
         }
       }
+      // The window shows the updates of one turn together.
+      if outermost { traceMacCommit(self) }
     } catch {
       geometryObservers.applied(self, revision, false)
       MacImageResults.finish(self, false)
@@ -583,6 +584,7 @@ final class SessionView: SessionViewBase {
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
+    case 80...82: videoSeek.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
@@ -879,6 +881,40 @@ final class SessionView: SessionViewBase {
     return payload
   }
 
+  /// Draws an area of laid out content over the window's background. AppKit does not bring the layers
+  /// of a hidden window up to date by itself. `prepare` runs for each view before the drawing.
+  func drawMacPicture(
+    _ content: NSView, _ area: NSRect, _ picture: NSBitmapImageRep, allowDefer: Bool,
+    prepare: (NSView) throws -> Void
+  ) rethrows {
+    content.displayIfNeeded()
+    var materials = MacMaterialCapture()
+    defer { materials.restore() }
+    func flushLayers(_ v: NSView) throws {
+      if let text = v as? MacTextRaster, text.layer != nil {
+        text.updateLayer(allowDefer: allowDefer)
+      } else if v.wantsUpdateLayer && v.layer != nil
+        && (v is SceneDrawingView || v is SceneBoxView)
+      {
+        v.updateLayer()
+      }
+      materials.prepare(v)
+      try prepare(v)
+      for c in v.subviews { try flushLayers(c) }
+    }
+    try flushLayers(content)
+    CATransaction.flush()
+    let bare = content.layer?.backgroundColor == nil
+    if bare {
+      content.effectiveAppearance.performAsCurrentDrawingAppearance {
+        let own = content.window.flatMap { $0.isOpaque ? $0.backgroundColor : nil }
+        content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
+      }
+    }
+    cacheMacDisplay(self, content, area, picture)
+    if bare { content.layer?.backgroundColor = nil }
+  }
+
   struct MissingWorldFrame: Error {}
 
   /// Whether the picture holds the pixels of every Metal world. With `complete`, a visible world
@@ -886,51 +922,24 @@ final class SessionView: SessionViewBase {
   func captureSnapshotPNG(to url: URL, complete: Bool = false) throws -> Bool {
     let content = routeSheets.front?.contentView ?? self
     content.layoutSubtreeIfNeeded()
-    content.displayIfNeeded()
-    var materials = MacMaterialCapture()
-    var preparedWorlds: [NSView] = []
-    var anyWorldFound = false
-    var allWorldsCaptured = true
-    var missingWorldFrame = false
-    func flushLayers(_ v: NSView) {
-      if let text = v as? MacTextRaster, text.layer != nil {
-        text.updateLayer(allowDefer: false)
-      } else if v.wantsUpdateLayer && v.layer != nil
-        && (v is SceneDrawingView || v is SceneBoxView)
-      {
-        v.updateLayer()
-      }
-      materials.prepare(v)
-      prepareMacVideoSnapshot(v)
-      if isMacWorldView(v) {
-        anyWorldFound = true
-        if prepareMacWorldSnapshot(v) {
-          preparedWorlds.append(v)
-        } else {
-          allWorldsCaptured = false
-          if !v.isHiddenOrHasHiddenAncestor { missingWorldFrame = true }
-        }
-      }
-      for c in v.subviews { flushLayers(c) }
-    }
-    flushLayers(content)
-    CATransaction.flush()
-    let prevBg = content.layer?.backgroundColor
-    if prevBg == nil {
-      content.effectiveAppearance.performAsCurrentDrawingAppearance {
-        content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-      }
-    }
-    defer {
-      materials.restore()
-      for w in preparedWorlds { cleanupMacWorldSnapshot(w) }
-      if prevBg == nil { content.layer?.backgroundColor = nil }
-    }
-    if complete && missingWorldFrame { throw MissingWorldFrame() }
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)
     }
-    cacheMacDisplay(self, content, rep)
+    var preparedWorlds: [NSView] = []
+    var anyWorldFound = false
+    var allWorldsCaptured = true
+    defer { for w in preparedWorlds { cleanupMacWorldSnapshot(w) } }
+    try drawMacPicture(content, content.bounds, rep, allowDefer: false) { v in
+      prepareMacVideoSnapshot(v)
+      guard isMacWorldView(v) else { return }
+      anyWorldFound = true
+      if prepareMacWorldSnapshot(v) {
+        preparedWorlds.append(v)
+      } else {
+        allWorldsCaptured = false
+        if complete, !v.isHiddenOrHasHiddenAncestor { throw MissingWorldFrame() }
+      }
+    }
     guard let png = rep.representation(using: .png, properties: [:]) else {
       throw CocoaError(.fileWriteUnknown)
     }

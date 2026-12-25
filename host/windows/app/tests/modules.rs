@@ -49,6 +49,20 @@ impl Service for Meter {
             let fields = [("process".into(), 7.into()), ("label".into(), label)];
             return Ok(Json::Object(fields.into_iter().collect()));
         }
+        if name == "turns" {
+            let ended = context.data_dir()?.join("ended");
+            return turns(context.sender()?, args["step"].as_f64().unwrap(), ended);
+        }
+        if name == "beats" {
+            let sender = context.sender::<f64>()?;
+            let last = args["last"].as_f64().unwrap();
+            appears(&context.data_dir()?.join("begin"));
+            (1..=last as u32).try_for_each(|value| sender.send(value.into()))?;
+            return match last < 0. {
+                true => Err("no meter".into()),
+                false => Ok(Json::Null),
+            };
+        }
         if name == "unit" {
             return Ok(format!("{} m", args["count"].as_f64().unwrap()).into());
         }
@@ -61,6 +75,32 @@ impl Service for Meter {
         fs::write(folder.join("cancelled"), "").unwrap();
         Ok(true.into())
     }
+}
+
+fn turn(label: String) -> Json {
+    let fields = [("process".into(), 7.into()), ("label".into(), label.into())];
+    Json::Object(fields.into_iter().collect())
+}
+
+/// Send without a pause until the page closes the stream, and leave a file then. The third step sends once and stops,
+/// and the fourth sends what is no reading.
+fn turns(sender: Sender<Json>, step: f64, ended: PathBuf) -> Result<Json, String> {
+    if step == 3. {
+        return sender.send(turn("Stopped".into())).map(|()| Json::Null);
+    }
+    std::thread::spawn(move || {
+        for count in 1.. {
+            let turned = match step < 4. {
+                true => turn(format!("Turn {}", f64::from(count) * step)),
+                false => "no reading".into(),
+            };
+            if sender.send(turned).is_err() {
+                fs::create_dir_all(&ended).unwrap();
+                return fs::write(ended.join(step.to_string()), "").unwrap();
+            }
+        }
+    });
+    Ok(Json::Null)
 }
 
 fn packages() -> Result<Vec<Package>, String> {
@@ -122,6 +162,69 @@ fn seeded_a_resource_reads_from_the_provider_again_when_its_argument_changes() {
     page.says("1 m");
     click(&mut page.display, "more");
     page.says("2 m");
+}
+
+#[test]
+fn seeded_a_stream_that_never_pauses_leaves_the_page_in_use_until_its_gate_closes() {
+    let data = tempfile::tempdir().unwrap();
+    let mut page = open(data.path());
+    page.says(" of 1, 0 stops");
+    click(&mut page.display, "spin");
+    page.says("Turn ");
+    click(&mut page.display, "read");
+    page.says("Process 7");
+    let ended = data.path().join("modules/meter/ended");
+    assert!(!ended.exists());
+    // Another argument opens another stream.
+    click(&mut page.display, "more");
+    appears(&ended.join("1"));
+    page.says("Turn ");
+    assert!(!ended.join("2").exists());
+    click(&mut page.display, "spin");
+    appears(&ended.join("2"));
+    click(&mut page.display, "more");
+    click(&mut page.display, "spin");
+    // The value stays after the stream has ended, and the page acts on it once.
+    page.says("Stopped of 3, 1 stops");
+    click(&mut page.display, "more");
+    page.says("No turns of 4");
+    appears(&ended.join("4"));
+    click(&mut page.display, "read");
+    page.says("Process 7");
+}
+
+#[test]
+fn seeded_the_page_acts_on_every_value_and_a_shown_frame_brings_none() {
+    let data = tempfile::tempdir().unwrap();
+    let mut page = open(data.path());
+    click(&mut page.display, "beat");
+    // The page is shown before the first value is sent.
+    let folder = data.path().join("modules/meter");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("begin"), "").unwrap();
+    let mut asked = false;
+    loop {
+        while page.woken.try_recv().is_ok() {}
+        let host = &mut page.display.host;
+        host.settle().unwrap();
+        let text = host.text("beats");
+        asked |= host.take_window() == Some(true);
+        if text.as_deref() == Some("9 of 9, heard 123456789") {
+            break;
+        }
+        let next = page.woken.recv_timeout(Duration::from_secs(20));
+        next.unwrap_or_else(|_| panic!("stopped at {text:?}"));
+        while host.stale() {
+            host.frame().unwrap();
+        }
+        assert_eq!(host.text("beats"), text, "a frame brought a value");
+    }
+    assert!(asked, "the action that follows a value calls focus()");
+    // A stream that ends without a value, and one that never begins.
+    for last in ["0", "-1"] {
+        click(&mut page.display, "fail");
+        page.says(&format!("Failed at {last}"));
+    }
 }
 
 /// No window of a test is in front, so a call that did not ask again would say "In front".

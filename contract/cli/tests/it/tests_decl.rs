@@ -1094,6 +1094,33 @@ fn failure_kind_refusals_list_the_words_of_the_requested_family() {
 }
 
 #[test]
+fn deferred_fetches_print_their_selector_and_refuse_a_bad_count() {
+    let tests = contract::tests(
+        "test \"late\"\n  defer fetch \"/a\" method GET\n  release fetch \"/a\" method GET times 2\n  release fetch \"/a\"\n",
+    )
+    .unwrap();
+    let json = contract::tests_json(&tests);
+    for step in [
+        r#"{"op":"defer-fetch","prefix":"/a","method":"GET","line":2}"#,
+        r#"{"op":"release-fetch","prefix":"/a","method":"GET","times":2,"line":3}"#,
+        r#"{"op":"release-fetch","prefix":"/a","line":4}"#,
+    ] {
+        assert!(json.contains(step), "{json}");
+    }
+    for (step, why) in [
+        ("defer call \"a\"", "`defer` takes `send` or `fetch`"),
+        (
+            "release fetch \"/a\" times 0",
+            "takes a positive whole number",
+        ),
+        ("defer fetch \"/a\" method HEAD", "a request takes a method"),
+    ] {
+        let error = contract::tests(&format!("test \"t\"\n  {step}\n")).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
+    }
+}
+
+#[test]
 fn keyboard_height_keeps_zero_distinct_from_releasing_the_override() {
     let tests = contract::tests(
         r#"test "dock"

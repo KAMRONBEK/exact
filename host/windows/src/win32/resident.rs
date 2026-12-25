@@ -1,5 +1,5 @@
 //! An app that goes on while its window is hidden (LLP 1271.005 D6).
-use super::Port;
+use super::{shell, Port};
 use crate::Input;
 use std::{
     ptr::null,
@@ -64,6 +64,9 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize) -> Option<isize
                 ShowWindow(hwnd, SW_RESTORE);
             } else if hidden {
                 ShowWindow(hwnd, SW_SHOW);
+            }
+            if matches!(port.kind, Some(shell::WindowKind::Overlay)) {
+                let _ = shell::cover(hwnd);
             }
             SetForegroundWindow(hwnd);
         }

@@ -89,6 +89,7 @@ fn apple_host_hot_path_parity_and_edge_cases() {
             .arg(root.join("scroll-edge/ScrollGround.swift"))
             .arg(root.join("border/BorderPatterns.swift"))
             .arg(root.join("shadow/BoxShadowHost.swift"))
+            .arg(root.join("shadow/AlphaShadows.swift"))
             .arg(root.join("motion/ShadowKeyframes.swift"))
             .arg(root.join("vectors/Host.swift"))
             .arg(&harness_path)
@@ -125,7 +126,7 @@ struct SnapshotHeader {
   let revision: UInt64 = 1
 }
 
-@MainActor func exact_snapshot_side_text(
+func exact_snapshot_side_text(
   _ raw: UnsafeMutableRawPointer?, _ table: UInt32, _ key: UInt64,
   _ outLen: UnsafeMutablePointer<UInt32>?
 ) -> UnsafePointer<UInt8>? {
@@ -136,7 +137,7 @@ struct SnapshotHeader {
   return data.bytes.assumingMemoryBound(to: UInt8.self)
 }
 
-@MainActor func stringBytes(
+func stringBytes(
   _ fetch: (UnsafeMutablePointer<UInt32>) -> UnsafePointer<UInt8>?
 ) -> String {
   var len: UInt32 = 0
@@ -264,14 +265,18 @@ func require(_ cond: Bool, _ msg: String) {
 func makeShadowWire(
   _ specs: [(
     inset: Bool, ox: Float, oy: Float, blur: Float, spread: Float, light: UInt32, dark: UInt32
-  )]
+  )], alpha: UInt8? = nil
 ) -> NSData {
   var w = WireWriter()
   w.bytes.append(contentsOf: ShadowWire.magic)
   w.u8(ShadowWire.version)
   w.u8(UInt8(specs.count))
-  for s in specs {
-    w.u8(s.inset ? ShadowWire.flagInset : 0)
+  for (i, s) in specs.enumerated() {
+    if let alpha, i == specs.count - 1 {
+      w.u8(alpha)
+    } else {
+      w.u8(s.inset ? ShadowWire.flagInset : 0)
+    }
     w.f(s.ox)
     w.f(s.oy)
     w.f(s.blur)
@@ -745,9 +750,58 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     joined[1].animation(forKey: "exact.keyframe.0.backgroundColor") == nil,
     "a shadow must not animate the background")
 
+  let dropWire = makeShadowWire([
+    (false, 1, 0, 2, 0, 0xff00_0080, 0xff00_0080),
+  ], alpha: ShadowWire.flagDrop)
+  snap.boxShadows[7]?.wire_count = UInt32(dropWire.length)
+  snap.sideTexts[7] = dropWire
+  let dialog = UIViewController()
+  dialog.view.addSubview(v)
+  host.syncBoxShadow(7)
+  require(v.superview === dialog.view, "a dialog root must stay in its controller")
+  require(shadowHost.outerLayers(for: 7).isEmpty, "drop shadow mounted rectangular layers")
+  require(v.layer.shadowPath == nil && v.layer.shadowOffset == CGSize(width: 1, height: 0)
+    && v.layer.shadowRadius == 2 && abs(v.layer.shadowOpacity - 128.0 / 255) < 0.001,
+    "the view must cast the shadow from its alpha")
+  host.retireBoxShadow(7)
+  require(v.layer.shadowOpacity == 0, "retired shadow stayed visible")
+
+  let button = UIControl(frame: v.frame)
+  button.tag = 7
+  host.views[7] = button
+  host.addSubview(button)
+  let point = button.center
+  require(sceneHit(host, point, nil) === button, "visible control lost a tap")
+  button.alpha = 0
+  host.syncBoxShadow(7)
+  require(sceneHit(host, point, nil) !== button, "invisible control intercepted a tap")
+  host.retireBoxShadow(7)
+
+  let withBox = makeShadowWire([
+    (false, 0, 4, 2, 0, 0x1111_11ff, 0x1111_11ff),
+    (false, 1, 0, 2, 0, 0xff00_0080, 0xff00_0080),
+  ], alpha: ShadowWire.flagGlyph)
+  snap.boxShadows[7]?.wire_count = UInt32(withBox.length)
+  snap.sideTexts[7] = withBox
+  let label = UILabel(frame: v.frame)
+  host.views[7] = label
+  host.addSubview(label)
+  label.transform = CGAffineTransform(translationX: 12, y: 4)
+  label.layer.zPosition = 7
+  label.alpha = 0.5
+  host.syncBoxShadow(7)
+  let box = shadowHost.outerLayers(for: 7).first
+  require(box?.transform.m41 == 12 && box?.zPosition == 7 && box?.opacity == 0.5,
+    "the outer box shadow lost its transform, order or opacity")
+  require(label.layer.shadowOpacity > 0, "the box displaced the alpha shadow")
+  snap.boxShadows[7]?.wire_count = UInt32(wire2.length)
+  snap.sideTexts[7] = wire2
+  host.syncBoxShadow(7)
+  require(label.layer.shadowOpacity == 0 && box?.superlayer === host.layer,
+    "clearing the alpha shadow must keep the outer box shadow")
   snap.boxShadows[7] = nil
   host.refreshBoxShadowAppearance()
-  require(outer0.superlayer == nil, "removed shadow row stayed mounted")
+  require(box?.superlayer == nil, "removed shadow row stayed mounted")
   host.detachBoxShadowHost()
   require(BoxShadowHost.attached(to: host) == nil, "detachBoxShadowHost must clear host")
 }

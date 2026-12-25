@@ -4,12 +4,10 @@
 //! `Hello` APKs never link `exact-motion` and add 0 bytes.
 
 use exact_motion::gesture::{
-    GestureCommit, GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind,
-    PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
+    observe_style, GestureCommit, GestureId, GestureProgramEvent, GestureRuntime, HapticCue,
+    HapticKind, PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
 };
-use exact_motion::{
-    Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
-};
+use exact_motion::{Engine, Property, Value};
 
 /// Scroll arbitration bitmask returned to Java `ExactGestureBridge`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -30,7 +28,7 @@ pub struct AndroidGestureSession {
 impl AndroidGestureSession {
     /// Creates a new Android gesture session calibrated to `ViewConfiguration.getScaledTouchSlop()`.
     pub fn new(scaled_touch_slop: f64) -> Self {
-        let mut feel = exact_motion::gesture::PlatformFeel::android();
+        let mut feel = PlatformFeel::android();
         if scaled_touch_slop.is_finite() && scaled_touch_slop > 0.0 {
             feel.slop = scaled_touch_slop;
         }
@@ -52,43 +50,7 @@ impl AndroidGestureSession {
 
     /// Seeds or updates a node's observed value in this session's `Engine`.
     pub fn observe(&mut self, node: u64, property: Property, value: Value, time_s: f64) -> bool {
-        let t = time_s.max(self.engine.now());
-        if self.engine.advance(t).is_err() {
-            return false;
-        }
-        let ok = self
-            .engine
-            .observe(Change {
-                node,
-                property,
-                value,
-                velocity: None,
-            })
-            .is_ok();
-        if ok {
-            let _ = self.engine.frame();
-        }
-        ok
-    }
-
-    fn seed_node_motion(&mut self, node: u64) {
-        let now = self.engine.now();
-        for (prop, val) in [
-            (Property::Translate, Value::new(0.0, 0.0)),
-            (Property::Scale, Value::new(1.0, 0.0)),
-            (Property::Rotate, Value::new(0.0, 0.0)),
-            (Property::Opacity, Value::new(1.0, 0.0)),
-        ] {
-            if self.engine.value(node, prop).is_none() {
-                let _ = self.observe(node, prop, val, now);
-            }
-        }
-        let spring = Transition::new(
-            TransitionProperty::All,
-            0.0,
-            TimingFunction::Spring(PlatformFeel::android().spring),
-        );
-        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
+        observe_style(&mut self.engine, node, property, value, time_s)
     }
 
     /// Parses and registers a Contract `gesture="..."` DSL string on `node`, seeding
@@ -111,10 +73,9 @@ impl AndroidGestureSession {
         node: u64,
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, Option<GestureId>), String> {
-        self.seed_node_motion(node);
-        let pids = self
+        let (pids, _) = self
             .runtime
-            .register_dsl(node, dsl)
+            .register_host(&mut self.engine, node, dsl)
             .map_err(|e| e.to_string())?;
         let first = pids
             .first()

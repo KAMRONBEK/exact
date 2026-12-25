@@ -487,9 +487,14 @@ impl Manifest {
         let packaged = match host {
             "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
-            // A stamped app takes every listed PNG that is there.
-            "ios" => {
-                let icons = self.json["icons"].as_array().into_iter().flatten();
+            // A stamped app and a site take every listed PNG that is there.
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
                 let listed = icons.filter_map(|icon| icon["src"].as_str());
                 let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
                 let read = |src: &str| {

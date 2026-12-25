@@ -189,6 +189,7 @@ const SECTIONS: &[Section] = &[
             "orientationlock-",
             "page-platform-",
             "screenshot-",
+            "send-key-",
             "share-",
             "style-undrawn",
             "surface-",

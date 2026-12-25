@@ -33,7 +33,7 @@ internal fun MediaPlayer.open(
     return true
 }
 
-private fun normalizeBundledAssetPath(raw: String, types: String): String? {
+internal fun normalizeBundledAssetPath(raw: String, types: String): String? {
     var rel = raw.trim()
     while (rel.startsWith("./")) rel = rel.substring(2)
     while (rel.startsWith("/")) rel = rel.substring(1)

@@ -34,6 +34,10 @@ pub(super) fn script(
     if crate::texts::translated(plan, shown()) {
         return Ok(None);
     }
+    // The small script does not follow the fragment.
+    if super::reads_entry_fragment(plan, super::node_codes(plan, true, &BTreeSet::new())) {
+        return Ok(None);
+    }
     let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;

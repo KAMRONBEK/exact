@@ -125,7 +125,7 @@ fn hostless_test_refuses_a_style_with_unknown_layout() {
             "app.contract",
             br#"component App:
   view:
-    box order=1 width=40 height=40:
+    box column-count=2 width=40 height=40:
       text "Ready" testId="status"
 "#,
         ),
@@ -143,8 +143,8 @@ fn hostless_test_refuses_a_style_with_unknown_layout() {
         let (out, _) = run(line, files);
         assert!(out.exit_code != 0, "{line}: {out:?}");
         assert!(
-            out.findings.iter().any(|f| f.message.contains("order")
-                || f.actual.as_deref().is_some_and(|a| a.contains("order"))),
+            out.findings.iter().any(|f| f.message.contains("column")
+                || f.actual.as_deref().is_some_and(|a| a.contains("column"))),
             "{line}: {out:?}"
         );
     }
@@ -193,6 +193,15 @@ test "copy the card":
             );
         }
     }
+}
+
+#[test]
+fn a_hint_of_whole_characters_passes_its_driven_test() {
+    let hint = include_bytes!("../../../apps/web-fixture/expr/graphemes.contract");
+    let app = br#"{"app":{"id":"org.example.hint","name":"Hint"}}"#;
+    let files: Files = &[("app.contract", hint), ("app.json", app)];
+    let (out, _) = run("exact test app.contract", files);
+    assert_eq!(out.exit_code, 0, "{out:?}");
 }
 
 #[test]
@@ -1457,5 +1466,20 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
             let (out, _) = run(command, &web);
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
         }
+    }
+}
+
+#[test]
+fn fmt_reports_character_columns_in_both_places() {
+    for label in ["éé", "🪴"] {
+        let source = format!("component App:\n  view:\n    text \"{label}\" @\n");
+        let (out, _) = run("exact fmt", &[("app.contract", source.as_bytes())]);
+        let range = out.findings[0].range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "@");
+        assert_eq!(range.column, 13 + label.chars().count());
+        assert!(
+            out.text.starts_with(&format!("3:{} ", range.column)),
+            "{out:?}"
+        );
     }
 }

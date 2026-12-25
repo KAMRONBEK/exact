@@ -1571,6 +1571,7 @@ dependencies = [
  "exact-loader",
  "exact-module-schema",
  "exact-origin-state",
+ "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-location",
  "exact-pkg-media",
@@ -1851,6 +1852,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-engine-origin",
  "exact-engine-slice",
+ "exact-grants",
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1864,6 +1866,7 @@ dependencies = [
  "exact-partition-writer",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-location",
  "exact-pkg-media",
@@ -3802,6 +3805,7 @@ dependencies = [
  "exact-sdui-wire",
  "exact-static-web",
  "exact-vector",
+ "icu_casemap",
  "serde",
  "serde_json",
  "tempfile",
@@ -4095,6 +4099,7 @@ name = "exact-stdlib"
 version = "0.1.0"
 dependencies = [
  "exact-num",
+ "exact-text-tables",
  "libm",
 ]
 
@@ -4580,6 +4585,8 @@ dependencies = [
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
+ "image",
+ "png",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

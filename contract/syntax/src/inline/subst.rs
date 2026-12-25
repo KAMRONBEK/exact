@@ -294,17 +294,12 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             None => e.clone(),
         },
         Expr::Call(n, args, span) => {
-            if s.resources.is_some()
-                && args.len() == 1
-                && crate::scope::STATUS_CALLS.contains(&n.as_str())
-            {
-                if let [Expr::Ident(target, target_span)] = args.as_slice() {
+            if s.resources.is_some() && crate::scope::STATUS_CALLS.contains(&n.as_str()) {
+                if let [Expr::Ident(target, target_span), rest @ ..] = args.as_slice() {
                     if let Some(lifted) = s.resource_name(target) {
-                        return Expr::Call(
-                            n.clone(),
-                            vec![Expr::Ident(lifted.to_owned(), *target_span)],
-                            *span,
-                        );
+                        let mut values = vec![Expr::Ident(lifted.to_owned(), *target_span)];
+                        values.extend(rest.iter().map(|arg| subst_expr(arg, s)));
+                        return Expr::Call(n.clone(), values, *span);
                     }
                 }
             }
@@ -621,8 +616,10 @@ pub(super) fn subst_stmts(
                 target,
                 source,
                 args,
+                key,
                 span,
             } => Stmt::Send {
+                key: key.as_ref().map(|arg| subst_expr(arg, s)),
                 // A component-owned mutation sends to its use's own row.
                 target: names.get(target).cloned().unwrap_or_else(|| target.clone()),
                 source: source.clone(),
@@ -793,7 +790,7 @@ pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
         Stmt::Assign { target, expr, .. } => target == name || occurs(expr, name),
         Stmt::Let { name: n, expr, .. } => n == name || occurs(expr, name),
         Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-            args.iter().any(|a| occurs(a, name))
+            args.iter().chain(st.send_key()).any(|a| occurs(a, name))
         }
         Stmt::Call { args, body, .. } => {
             args.iter().any(|a| occurs(a, name)) || body.iter().any(|s| stmt_occurs(s, name))

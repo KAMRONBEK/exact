@@ -159,9 +159,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     for (id, node) in plan.nodes.iter().enumerate() {
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
-        let focusable = button
-            || node.node_type == NodeType::TextInput as u8
-            || node.node_type == NodeType::Text as u8 && props::has_prop(plan, id, PropId::Href);
+        let focusable = crate::active::focusable(plan, id, &node);
         if (!focusable && !props::has_prop(plan, id, PropId::AccessibilityRole))
             || !crate::regions::included(&guarded, node.parent, node.arm)
         {
@@ -445,8 +443,8 @@ pub(crate) fn emit(
     });
     let keys = optional(!keys.is_empty(), || inline(keys, false));
     html.reserve_exact(early.len() + keys.len() + crate::output::DOCUMENT_END.len());
-    // Listen before the first menu can open. A command can open a submenu
-    // without leaving an invoker attribute that tells us the opening order.
+    // Capture the invoker before the first menu can open. A command can open
+    // a submenu without leaving an invoker attribute.
     if script.menu {
         const END: &[u8] = b"</head>";
         let at = if root.is_some() {
@@ -502,7 +500,7 @@ fn rules(panels: bool) -> String {
 fn menu_listener(root: &str) -> String {
     // The browser moves focus once the key's dispatch is over, when the event has no phase.
     // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
-    // The lowest menu between the popover that lost focus and the one that gained it closes.
+    // Close the outermost menu that the destination does not share.
     let mut out = String::from("(root=>{");
     out.extend(include_str!("menu-tab.js").lines().map(str::trim));
     out.push_str(&format!("}})({root});"));

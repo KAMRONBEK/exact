@@ -131,3 +131,43 @@ component App:
         assert_eq!(d.host.url(), url);
     }
 }
+
+#[test]
+fn modal_route_keeps_the_tab_bar_out_of_pointer_and_keyboard_reach() {
+    let source = r#"routes nav:
+  tab home "/" Home:
+    edit "/edit" modal Edit
+  tab saved "/saved" Home
+component App:
+  action pick:
+    nav = select(nav, "saved")
+  view:
+    column width="100%" height="100%":
+      main flex=1:
+        outlet
+      row role="tablist" height=44:
+        button "Saved" role="tab" press=pick testId="saved" width=100 height=44
+component Home:
+  view:
+    text "Home"
+component Edit:
+  action close:
+    nav = back(nav)
+  view:
+    button "Close" press=close testId="close"
+"#;
+    let mut d = Driver::launch(source, "/edit", 320);
+    let close = d.host.find("close").unwrap();
+    let stops = [(); 3].map(|_| {
+        d.key("Tab");
+        d.host.focus()
+    });
+    d.click(50, 180);
+    assert_eq!(
+        (stops, d.host.url()),
+        ([Some(close); 3], "/edit".to_string())
+    );
+    d.key("BrowserBack");
+    d.click(50, 180);
+    assert_eq!(d.host.url(), "/saved");
+}

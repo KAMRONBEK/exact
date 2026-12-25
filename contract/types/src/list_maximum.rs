@@ -166,14 +166,12 @@ pub(super) fn fits(
     writer: bool,
 ) -> bool {
     let len = length(expr, have, scope, shapes);
-    // A nested call may lack a saved type. Only infer it if the expression
-    // itself supplies no upper bound.
-    let bound = match (len.max, have) {
-        (None, None) => infer(expr, scope, shapes)
-            .ok()
-            .and_then(|t| t.list_maximum()),
-        _ => len.max,
-    };
+    // The type supplies the bound that the expression does not, as `keep(xs).filter(f)` does.
+    // A nested call may lack a saved type.
+    let bound = len.max.or_else(|| match have {
+        Some(t) => t.list_maximum(),
+        None => infer(expr, scope, shapes).ok()?.list_maximum(),
+    });
     bound.is_some_and(|n| n <= maximum)
         || writer
             && len.min <= maximum

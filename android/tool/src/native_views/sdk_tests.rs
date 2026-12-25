@@ -74,6 +74,22 @@ pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
     out.stdout
 }
 
+/// An empty class file. The names have slashes: `app/User` or `app/User extends app/Base`.
+pub(super) fn class_file(name: &str) -> Vec<u8> {
+    let (name, base) = name
+        .split_once(" extends ")
+        .unwrap_or((name, "java/lang/Object"));
+    let mut class = b"\xca\xfe\xba\xbe\0\0\0\x34\0\x05".to_vec();
+    for (text, index) in [(name, 1), (base, 3)] {
+        class.extend([1, 0, text.len() as u8]);
+        class.extend(text.as_bytes());
+        class.extend([7, 0, index]);
+    }
+    class.extend(b"\0\x21\0\x02\0\x04");
+    class.extend([0; 8]);
+    class
+}
+
 fn repository(dir: &Path) {
     fs::write(
         dir.join("Leaf.java"),
@@ -166,6 +182,17 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
     let dir = tmp.path();
     let root = dir.join("app");
     repository(dir);
+    fs::create_dir_all(dir.join("META-INF/proguard")).unwrap();
+    fs::write(
+        dir.join("META-INF/proguard/scan.pro"),
+        "-keep class vendor.Leaf",
+    )
+    .unwrap();
+    run(
+        dir,
+        "jar",
+        &["uf", "Scan.jar", "META-INF/proguard/scan.pro"],
+    );
     for slug in ["one", "two"] {
         sdk(dir, slug);
     }
@@ -195,6 +222,20 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
                 inventory["classes"][leaf["digest"].as_str().unwrap()],
                 serde_json::json!(["vendor.Leaf"])
             );
+        }
+        let rules = inventory["rules"].as_array().unwrap();
+        assert!(!rules.is_empty());
+        for rule in rules {
+            let scope = rule["scope"].as_array().unwrap();
+            assert_eq!(scope.len(), 3);
+            for key in ["example:Leaf", "example:Scan"] {
+                let dep = records.iter().find(|r| r["module"] == key).unwrap();
+                assert!(scope.contains(&dep["digest"]));
+            }
+            // The product of the module uses both. The product of the other module does not count.
+            let product =
+                |r: &&serde_json::Value| r["module"].is_null() && scope.contains(&r["digest"]);
+            assert_eq!(records.iter().filter(product).count(), 1);
         }
         assert_eq!(fs::read_to_string(dir.join("compiled")).unwrap(), expected);
         assert!(!root.join("modules/one/android/SDK/build").exists());
@@ -540,6 +581,10 @@ fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let out = tmp.path().join("stage");
+    for name in ["Decoder", "Encoder"] {
+        let data = class_file(&format!("vendor/{name}"));
+        fs::write(root.join(format!("{name}.class")), data).unwrap();
+    }
     run(
         &root,
         "python3",
@@ -549,16 +594,17 @@ fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
             r#"
 from pathlib import Path
 import zipfile
+decoder, encoder = Path("Decoder.class").read_bytes(), Path("Encoder.class").read_bytes()
 one = Path("modules/one/android/core-3.5.3.jar")
 with zipfile.ZipFile(one, "w") as jar:
-    jar.writestr("vendor/Decoder.class", b"shared")
-    jar.writestr("vendor/Encoder.class", b"shared")
+    jar.writestr("vendor/Decoder.class", decoder)
+    jar.writestr("vendor/Encoder.class", encoder)
 with zipfile.ZipFile("modules/two/android/sdk.aar", "w") as aar:
     aar.writestr("AndroidManifest.xml", "<manifest/>")
     aar.writestr("libs/core.jar", one.read_bytes())
 with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
-    jar.writestr("vendor/Decoder.class", b"other")
-    jar.writestr("vendor/Encoder.class", b"other")
+    jar.writestr("vendor/Decoder.class", decoder + b"other")
+    jar.writestr("vendor/Encoder.class", encoder + b"other")
 manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application><activity android:name="vendor.Missing" android:exported="false"/></application>
 </manifest>'''
@@ -675,10 +721,19 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
         host.contains("example.store") && !host.contains("example.sync"),
         "{host}"
     );
-    let marker = release_class(b"app", None, None, digest);
+    let marker = release_class(b"app", None, None, digest, &Default::default(), None);
     let classes = [format!("exact.android.app.{marker}")].into();
-    let verify =
-        |xml: &str| check_release_class(&classes, Some(b"app"), None, None, component_tree(xml).0);
+    let verify = |xml: &str| {
+        check_release_class(
+            &classes,
+            Some(b"app"),
+            None,
+            None,
+            component_tree(xml).0,
+            &Default::default(),
+            None,
+        )
+    };
     verify(tree).unwrap();
     verify(&tree.replace("line=10", "line=11")).unwrap();
     assert!(verify("").is_err());
@@ -765,7 +820,7 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
     let (digest, _) = component_tree(&tree);
     assert!(digest.is_some());
     let release = fs::read(out.join("ExactModules.json")).unwrap();
-    let expected = super::release_class(&release, None, None, digest);
+    let expected = super::release_class(&release, None, None, digest, &Default::default(), None);
     assert!(fs::read_to_string(out.join("release.kt"))
         .unwrap()
         .contains(&expected));
@@ -901,6 +956,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
             "public Sync(int x) {} public void start() {}",
         ),
         ("Install", "sdk", "private Install() {}"),
+        ("Hidden", "sdk", "private Hidden() {}"),
         ("Init", "sdk", &format!("{init_access} Init() {{}}")),
     ] {
         fs::write(
@@ -917,6 +973,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
             ".",
             "Sync.java",
             "Install.java",
+            "Hidden.java",
             "Init.java",
             "InitializationProvider.java",
             "Callback.java",
@@ -943,8 +1000,14 @@ fn seeded_components_require_public_no_argument_constructors() {
         </provider>"#,
         &component_jar(dir, "protected"),
     );
+    let services: [(&str, &[u8], u16); 1] = [("META-INF/services/sdk.Callback", b"sdk.Hidden", 0)];
+    fs::write(
+        root.join("modules/one/android/services.jar"),
+        crate::hybrid_fixture::zip(&services, false, None),
+    )
+    .unwrap();
     let error = stage_android_native_views(&plan, &root, &dir.join("out")).unwrap_err();
-    for name in ["sdk.Sync", "sdk.Install", "sdk.Init"] {
+    for name in ["sdk.Sync", "sdk.Install", "sdk.Init", "sdk.Hidden"] {
         assert!(
             error
                 .lines()
@@ -977,7 +1040,8 @@ fn playback_permissions_have_one_owner() {
         let tree = linked_manifest(&out, &crate::hybrid_verify::build_package().unwrap());
         let (digest, _) = component_tree(&tree);
         let release = fs::read(out.join("ExactModules.json")).unwrap();
-        let expected = super::release_class(&release, None, None, digest);
+        let expected =
+            super::release_class(&release, None, None, digest, &Default::default(), None);
         (
             tree.contains(permission),
             fs::read_to_string(out.join("release.kt"))

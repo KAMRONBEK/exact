@@ -18,7 +18,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
     };
     let script = format!(
         "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
-         has_image_data=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         has_image_data=$6 has_media_artwork=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}{}{}printf '%s\\n' \"$@\"",
         block(r#""$has_video" = "1""#),
         block(r#""$has_audio" = "1""#),
@@ -63,12 +63,27 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
                 "ExactAudioHost.kt",
                 "MediaSource.kt",
                 "PlaybackService.kt",
+                "MediaArtwork.kt",
                 "AppFiles.kt",
                 "AppImages.kt",
                 "ImageData.kt",
                 "ImageDiskCache.kt",
                 "ImageResultsStub.kt",
                 "ImageStore.kt",
+            ],
+        ),
+        (
+            "0",
+            "1",
+            "0",
+            "1",
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackService.kt",
+                "MediaArtworkStub.kt",
             ],
         ),
         (
@@ -119,7 +134,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
 fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
     let recipe = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.sh")).unwrap();
     let (_, rest) = recipe
-        .split_once("\"$has_images\" \"$has_video\" \"$has_fonts\" \"$has_audio\" <<'PYEOF'\n")
+        .split_once("\"$has_pictures\" \"$has_video\" \"$has_fonts\" \"$has_audio\" <<'PYEOF'\n")
         .unwrap();
     let (script, _) = rest.split_once("\nPYEOF\n").unwrap();
     let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -427,7 +442,7 @@ component App
 component App:
   view:
     video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
-      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="assets/one.png")
 "#,
         );
         let mut session = Session::boot(
@@ -442,7 +457,10 @@ component App:
         let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
         let item = &video.upserts[0];
         assert_eq!(item.flags, 16 | 64 | 128);
-        assert_eq!(item.src, "assets/clip.mp4\0Chapter one\0Reader\0Stories");
+        assert_eq!(
+            item.src,
+            "assets/clip.mp4\0Chapter one\0Reader\0Stories\0assets/one.png"
+        );
     }
 
     #[cfg(exact_android_canvas)]

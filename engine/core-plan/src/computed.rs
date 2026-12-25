@@ -630,8 +630,12 @@ fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator
     })
 }
 
-/// As in the kernel, each layer needs a colour and two to four consecutive lengths.
-fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> Option<Declaration> {
+/// A glyph shadow can use the current ink and has neither spread nor an inset.
+fn parse_shadows_open(
+    raw: &str,
+    text: bool,
+    read: impl Fn(&str) -> Option<StyleValue>,
+) -> Option<Declaration> {
     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
     if css_wide(raw, &["none"]) {
         return Some(Declaration::EmptyShadow);
@@ -650,8 +654,10 @@ fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> O
                 continue;
             }
             closed = n != 0;
-            if token.eq_ignore_ascii_case("inset") && !inset {
+            if !text && token.eq_ignore_ascii_case("inset") && !inset {
                 inset = true;
+            } else if text && colour.is_none() && token.eq_ignore_ascii_case("currentcolor") {
+                colour = Some(ShadowColour::Current);
             } else if colour.is_none() {
                 colour = Some(match read(token)? {
                     StyleValue::Color(c) => ShadowColour::Fixed(c),
@@ -665,15 +671,26 @@ fn parse_shadows_open(raw: &str, read: impl Fn(&str) -> Option<StyleValue>) -> O
         if n < 2 || lengths[2] < 0. || layers.len() == 8 {
             return None;
         }
+        if text {
+            if n > 3 || !layers.is_empty() {
+                return None;
+            }
+            lengths[2] *= 0.5;
+            colour.get_or_insert(ShadowColour::Current);
+        }
         layers.push(ShadowLayer {
             colour: colour?,
             geometry: lengths.map(f32::to_bits),
             inset,
+            drop: text,
         });
     }
-    Some(Declaration::Shadows(ShadowList::new(
-        layers.into_boxed_slice(),
-    )))
+    let build = if text {
+        ShadowList::text
+    } else {
+        ShadowList::new
+    };
+    Some(Declaration::Shadows(build(layers.into_boxed_slice())))
 }
 
 fn parse_scalar(
@@ -754,7 +771,9 @@ fn parse_scalar(
                         _ => PaintOp::translate_z(z.to_bits()),
                     });
                 }
-                F::Shadows => return parse_shadows_open(text()?, shade),
+                F::Shadows => {
+                    return parse_shadows_open(text()?, b.is_style(StyleId::TextShadow), shade)
+                }
                 F::ColorScheme => {
                     let raw = text()?;
                     if css_wide(raw, &["normal"]) {
@@ -764,6 +783,17 @@ fn parse_scalar(
                         .into_iter()
                         .find(|s| raw.eq_ignore_ascii_case(s.name()))?;
                     return paint(PaintOp::color_scheme(scheme as u32));
+                }
+                #[cfg(any(not(exact_core_product), exact_host_appkit))]
+                F::Cursor => {
+                    let raw = text()?;
+                    if css_wide(raw, &["initial"]) {
+                        return Some(Clear);
+                    }
+                    let cursor = exact_schema::Cursor::ALL
+                        .into_iter()
+                        .find(|c| raw.eq_ignore_ascii_case(c.name()))?;
+                    return paint(PaintOp::cursor(cursor as u32));
                 }
                 F::ScrollEdgeEffect | F::ScrollEdgeHidden => {
                     let raw = text()?;
@@ -1054,6 +1084,7 @@ impl Declaration {
                     | P::TEXT_DECORATION
                     | P::TEXT_TRANSFORM
                     | P::OPACITY
+                    | P::ORDER
             )
     }
 

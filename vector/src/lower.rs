@@ -15,6 +15,8 @@ use exact_svg_parse::{
 
 use crate::{record::*, Catalogue};
 
+mod gradient;
+
 /// One `svg` lowered, with what the trial's checks need beside the record.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Lowered {
@@ -29,6 +31,9 @@ pub struct Lowered {
     /// Static outlines in the clipped node's local coordinates.
     #[serde(skip_serializing_if = "Clips::is_empty")]
     pub clips: Clips,
+    /// Gradients in the user space of the shapes they paint.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gradients: Vec<Gradient>,
 }
 
 /// What the build refuses, by name, with its fix.
@@ -230,6 +235,8 @@ struct Inherited {
     current: Paint,
     clip_even_odd: bool,
     masked: bool,
+    /// The references that paint the fill and the stroke. The shape holds `Current` in their place.
+    gradients: [Option<u16>; 2],
 }
 
 impl Inherited {
@@ -253,6 +260,7 @@ impl Default for Inherited {
             current: Paint::Current,
             clip_even_odd: false,
             masked: false,
+            gradients: [None; 2],
         }
     }
 }
@@ -261,6 +269,7 @@ struct Definition {
     site: u32,
     kind: NodeType,
     shapes: Vec<Outline>,
+    gradient: Option<gradient::Source>,
     used: bool,
 }
 
@@ -270,6 +279,9 @@ struct Scratch<'a> {
     record: Record,
     definitions: std::collections::BTreeMap<&'a str, Definition>,
     references: Vec<(u32, Option<u16>, StyleId, String)>,
+    /// Gradient references in reading order, and the nodes each paints.
+    paints: Vec<(u32, StyleId, String)>,
+    painted: Vec<(u16, u16)>,
     node_ids: Vec<Option<String>>,
     /// Dedupes rows by (site, what).
     rows: HashMap<(u32, u8), u16>,
@@ -359,10 +371,11 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         l.scratch.rows.clear();
         (l.scratch.node_limit_refused, l.scratch.row_limit_refused) = (false, false);
         let (test_id, size) = l.root(i);
+        let gradients = l.resolve_gradients();
         let clips = l.resolve_clips();
         if l.scratch.refusals.is_empty() {
             let (node_ids, record) = (std::mem::take(&mut l.scratch.node_ids), std::mem::take(&mut l.scratch.record));
-            out.push(Lowered { site: i, test_id, size, node_ids, record, clips });
+            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients });
         } else {
             refusals.append(&mut l.scratch.refusals);
         }
@@ -513,8 +526,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut size = (None, None);
         for &(id, v) in &b.styles {
             match (StyleId::from_bit(id as u32), v) {
-                (Some(StyleId::Width), Value::Num(n)) => size.0 = Some(n as f32),
-                (Some(StyleId::Height), Value::Num(n)) => size.1 = Some(n as f32),
+                (Some(StyleId::Width), v) => size.0 = length(v),
+                (Some(StyleId::Height), v) => size.1 = length(v),
                 (Some(StyleId::OverflowX | StyleId::OverflowY), v) if !matches!(v, Value::Str("hidden" | "clip")) => {
                     self.refuse(
                         site,
@@ -613,6 +626,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let definition = container || clip.is_some();
         let supported =
             matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse);
+        let gradient = matches!(ty, NodeType::SvgLinearGradient | NodeType::SvgRadialGradient);
+        if gradient && clip.is_none() && self.catalogue == Catalogue::Uikit {
+            return self.gradient(site, ty, inherited);
+        }
         if clip.is_some() && (!supported || ty == SvgGroup) {
             return self.refuse(site, "a definition containing more than plain shapes", "Use literal shape geometry");
         }
@@ -766,35 +783,22 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     continue;
                 }
                 let child_type = NodeType::from_wire(plan.node(NodesId(child)).node_type);
-                if matches!(child_type, Some(SvgClipPath | SvgMask)) {
+                if matches!(
+                    child_type,
+                    Some(SvgClipPath | SvgMask | NodeType::SvgLinearGradient | NodeType::SvgRadialGradient)
+                ) {
                     self.node(child, None, &paint, None);
                 } else {
                     let tag = child_type.and_then(NodeType::svg_tag).unwrap_or("unknown");
                     self.refuse(
                         child,
                         format!("<{tag}> inside <defs>"),
-                        "Keep only referenced clipPath and mask definitions inside defs",
+                        "Keep only referenced clipPath, mask and gradient definitions inside defs",
                     );
                 }
             }
             if ty != SvgDefs {
-                let problem = match name {
-                    Some(id) if !id.is_empty() => {
-                        let definition = Definition { site, kind: ty, shapes, used: false };
-                        if self.scratch.definitions.insert(id, definition).is_none() {
-                            return;
-                        }
-                        format!("duplicate id {id:?}")
-                    }
-                    _ => format!("<{}> without a literal id", ty.svg_tag().unwrap()),
-                };
-                self.refuse_binding(
-                    site,
-                    BindingKind::Prop,
-                    PropId::Id as u16,
-                    problem,
-                    "Give each definition a unique literal id",
-                );
+                self.define(site, ty, name, shapes, None);
             }
             return;
         }
@@ -845,6 +849,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             return;
         }
         let visible = ty == SvgGroup || geometry.is_some();
+        let clipped = reference.is_some();
         if let Some((style, v)) = reference {
             match v {
                 Value::Str(text) if let Some(KPaint::Url(id)) = KPaint::parse(text) => {
@@ -869,7 +874,25 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 return;
             }
         }
-        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < u16::MAX) else {
+        let [fill, stroke] = match geometry {
+            Some(_) => [
+                paint.gradients[0].filter(|_| paint.shape.fill != Paint::None),
+                paint.gradients[1].filter(|_| paint.strokes()),
+            ],
+            None => [None; 2],
+        };
+        let gradient = fill.is_some() || stroke.is_some();
+        if gradient && (live_path || radius) || stroke.is_some() && (width || alpha) {
+            return self.refuse(
+                site,
+                "a gradient on bound geometry or a bound stroke",
+                "Use literal geometry, or a colour in place of the gradient",
+            );
+        }
+        // A host masks a gradient with its outline, so its layer can carry no other paint or clip.
+        let split = gradient && (clipped || paint.shape.fill != Paint::None && paint.strokes());
+        let last = u16::MAX - if split { 2 } else { 0 };
+        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < last) else {
             if !self.scratch.node_limit_refused {
                 self.scratch.node_limit_refused = true;
                 self.refuse(
@@ -880,11 +903,12 @@ impl<'a, const META: bool> Lowering<'a, META> {
             }
             return;
         };
+        let stroked = index + if split { 1 + u16::from(paint.shape.fill != Paint::None) } else { 0 };
         for (on, what) in [
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
-            (width, Dynamic::StrokeWidth(index)),
-            (alpha, Dynamic::StrokeOpacity(index)),
+            (width, Dynamic::StrokeWidth(stroked)),
+            (alpha, Dynamic::StrokeOpacity(stroked)),
         ] {
             if on {
                 self.row(site, what);
@@ -894,13 +918,61 @@ impl<'a, const META: bool> Lowering<'a, META> {
             self.scratch.node_ids.push(test_id);
         }
         if let Some(g) = geometry {
-            self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: Some(paint.into_shape(g)) });
+            let shape = paint.into_shape(g);
+            if split {
+                self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
+                let filled = Shape { stroke: Paint::None, ..shape.clone() };
+                let outlined = Shape { fill: Paint::None, ..shape };
+                let parts = [
+                    (filled.fill != Paint::None, filled, fill),
+                    (outlined.stroke != Paint::None || width || alpha, outlined, stroke),
+                ];
+                for (_, shape, reference) in parts.into_iter().filter(|p| p.0) {
+                    self.shape_node(
+                        Node { parent: Some(index), transform: None, opacity: 1.0, shape: Some(shape) },
+                        reference,
+                    );
+                    if META {
+                        self.scratch.node_ids.push(None);
+                    }
+                }
+            } else {
+                self.shape_node(Node { parent, transform, opacity, shape: Some(shape) }, fill.or(stroke));
+            }
         } else {
             self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
             for &(_, _, child) in kids {
                 self.node(child, Some(index), &paint, None);
             }
         }
+    }
+
+    fn shape_node(&mut self, node: Node, gradient: Option<u16>) {
+        let nodes = &mut self.scratch.record.nodes;
+        self.scratch.painted.extend(gradient.map(|g| (nodes.len() as u16, g)));
+        nodes.push(node);
+    }
+
+    fn define(
+        &mut self,
+        site: u32,
+        kind: NodeType,
+        name: Option<&'a str>,
+        shapes: Vec<Outline>,
+        gradient: Option<gradient::Source>,
+    ) {
+        let problem = match name {
+            Some(id) if !id.is_empty() => {
+                let definition = Definition { site, kind, shapes, gradient, used: false };
+                if self.scratch.definitions.insert(id, definition).is_none() {
+                    return;
+                }
+                format!("duplicate id {id:?}")
+            }
+            _ => format!("<{}> without a literal id", kind.svg_tag().unwrap()),
+        };
+        let fix = "Give each definition a unique literal id";
+        self.refuse_binding(site, BindingKind::Prop, PropId::Id as u16, problem, fix);
     }
 
     fn row(&mut self, site: u32, what: Dynamic) -> Paint {
@@ -974,11 +1046,15 @@ impl<'a, const META: bool> Lowering<'a, META> {
             p.current = c;
         }
         // currentColor resolves where it is specified, to that node's color.
-        if let Some(c) = get(StyleId::Fill).and_then(|v| self.color(site, Dynamic::Fill, v, p.current)) {
-            p.shape.fill = c;
-        }
-        if let Some(c) = get(StyleId::Stroke).and_then(|v| self.color(site, Dynamic::Stroke, v, p.current)) {
-            p.shape.stroke = c;
+        let paints = [(StyleId::Fill, Dynamic::Fill), (StyleId::Stroke, Dynamic::Stroke)];
+        for (i, (style, what)) in paints.into_iter().enumerate() {
+            let Some(v) = get(style) else { continue };
+            let reference = self.gradient_reference(site, style, v);
+            let paint = if reference.is_some() { Some(Paint::Current) } else { self.color(site, what, v, p.current) };
+            if let Some(paint) = paint {
+                *(if i == 0 { &mut p.shape.fill } else { &mut p.shape.stroke }) = paint;
+                p.gradients[i] = reference;
+            }
         }
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
@@ -1184,7 +1260,8 @@ pub fn shape_wire(plan: &Plan, site: u32, read: impl Fn(u16) -> Option<f32>) -> 
 
 /// What of SVG this build refuses by name rather than draw wrong.
 pub const REFUSED: &[&str] = &[
-    "gradients",
+    "gradients outside UIKit",
+    "focal points and repeated gradients",
     "patterns",
     "use",
     "symbol",
@@ -1267,14 +1344,11 @@ fn aspect(s: &str) -> Option<(Align, bool)> {
     Some((Align::Fit(pos(align.strip_prefix('x')?.get(..3)?)?, pos(align.get(4..)?.strip_prefix('Y')?)?), slice))
 }
 
-/// A length in user units: a number, or a number with `px`.
+/// An absolute length in SVG user units.
 fn length(v: Value) -> Option<f32> {
     let n = match v {
         Value::Num(n) => n as f32,
-        Value::Str(s) => {
-            let t = s.trim();
-            t.strip_suffix("px").unwrap_or(t).parse::<f32>().ok()?
-        }
+        Value::Str(s) => svg::absolute_length(s.trim(), true)?,
         _ => return None,
     };
     n.is_finite().then_some(n)

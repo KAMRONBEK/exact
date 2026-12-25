@@ -1,5 +1,5 @@
 # The roster's plan-free function bodies. A leaf below the kernel, the runner and the
-# core's evaluator; its one dependency is the leaf `exact-num`.
+# core's evaluator; it depends on the leaves `exact-num` and `exact-text-tables` alone.
 [package]
 name = "exact-stdlib"
 version.workspace = true
@@ -14,6 +14,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 exact-num = { path = "../../num" }
+exact-text-tables = { path = "../../text/tables" }
 
 [target.'cfg(exact_core_no_std)'.dependencies]
 libm = "=0.2.16"

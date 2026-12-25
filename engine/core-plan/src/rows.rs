@@ -16,6 +16,8 @@ impl crate::Links {
                 name,
                 "value-unlinked"
                     | "outline_style"
+                    | "text_shadow"
+                    | "filter"
                     | "rotate"
                     | "rotate_axis"
                     | "user_select"
@@ -33,9 +35,14 @@ impl crate::Links {
                 "style.transform" => false,
                 #[cfg(any(not(exact_core_product), exact_vector_clips))]
                 "style.clip_path" | "style.svg_mask" => false,
+                #[cfg(any(not(exact_core_product), exact_vector_gradients))]
+                "style.stop_color" | "style.stop_opacity" => false,
                 "style.scroll_behavior"
                 | "style.visibility"
                 | "style.filter"
+                | "style.text_shadow"
+                | "style.shadow_clip"
+                | "style.shadow_pair"
                 | "style.layout_transition"
                 | "style.press_haptic"
                 | "style.rotate"

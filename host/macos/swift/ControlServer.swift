@@ -9,6 +9,7 @@ final class MacControlServer {
   private let socketPath: String
   private let ioQueue = DispatchQueue(label: "exact.macos.control.io", qos: .userInitiated)
   private var acceptSource: DispatchSourceRead?
+  private(set) var trace: MacControlTrace?
 
   init(socketPath: String, host: SessionView) {
     self.socketPath = socketPath
@@ -16,7 +17,7 @@ final class MacControlServer {
   }
 
   deinit {
-    stop()
+    unlisten()
   }
 
   private func setOption<T>(_ fd: Int32, _ key: Int32, _ value: T) {
@@ -59,7 +60,13 @@ final class MacControlServer {
     src.resume()
   }
 
-  func stop() {
+  @MainActor func stop() {
+    _ = try? trace?.finish()
+    trace = nil
+    unlisten()
+  }
+
+  private func unlisten() {
     acceptSource?.cancel()
     acceptSource = nil
     unlink(socketPath)
@@ -173,6 +180,39 @@ final class MacControlServer {
   }
 
   @MainActor
+  private func trace(
+    _ action: String?, _ directory: String?, _ width: Double?, _ host: SessionView
+  ) -> Message {
+    switch action {
+    case "start":
+      guard trace == nil else { return Self.failure("a trace is running") }
+      guard let directory, directory.hasPrefix("/")
+      else { return Self.failure("dir must be absolute") }
+      guard let width = width.flatMap(Int.init(exactly:)), (16...3_840).contains(width)
+      else { return Self.failure("width must be a whole number from 16 to 3840") }
+      do {
+        let trace = try MacControlTrace(
+          host, directory: URL(fileURLWithPath: directory), width: width)
+        self.trace = trace
+        return ["ok": true, "width": trace.width, "height": trace.height]
+      } catch {
+        return Self.failure("cannot write a trace to \(directory)")
+      }
+    case "stop":
+      guard let trace else { return Self.failure("no trace is running") }
+      self.trace = nil
+      do {
+        let (frames, dropped) = try trace.finish()
+        return ["ok": true, "frames": frames, "dropped": dropped]
+      } catch {
+        return Self.failure("cannot finish the trace")
+      }
+    default:
+      return Self.failure("action must be start or stop")
+    }
+  }
+
+  @MainActor
   private func handleRequest(_ request: Message?) -> Message {
     guard let cmd = request else { return Self.failure("invalid request") }
     guard let host else { return Self.failure("host closed") }
@@ -241,8 +281,11 @@ final class MacControlServer {
       let key = keys.first ?? "offset"
       guard let value = cmd[key] == nil ? 0 : number(key)
       else { return Self.failure("\(key) must be a number") }
+      let commits = trace?.commits
       let ok = scriptAppScroll(host, id, value, relative: key == "deltaY")
       if ok { _ = scriptAppScrollSettle(host, id) }
+      // A scroll that mounts no rows commits nothing, but the window shows another picture.
+      if ok, trace?.commits == commits { trace?.record(host) }
       return show(ok)
     case "resize":
       guard let width = number("width"), let height = number("height"),
@@ -277,6 +320,10 @@ final class MacControlServer {
         return Self.failure("cannot write a picture to \(path)")
       }
       return ["ok": true, "path": path, "images_pending": macImagesPending(host)]
+    case "trace":
+      return trace(
+        cmd["action"] as? String, cmd["dir"] as? String,
+        cmd["width"] == nil ? 720 : number("width"), host)
     case "url":
       if let url = cmd["url"] as? String, !url.isEmpty, host.session != nil { return open(url) }
       return ["ok": true, "url": currentURL()]

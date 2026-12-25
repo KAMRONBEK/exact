@@ -421,7 +421,7 @@ impl<'a> Inputs<'a> {
     }
 }
 
-fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
+pub(crate) fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
     let mut asm = Asm::new();
     match value {
         Value::Number(n) => asm.number(*n),

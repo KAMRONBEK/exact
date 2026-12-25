@@ -148,8 +148,8 @@ fn route_workers_compute_each_script_once() {
             let page = &prepared.files[&format!("docs/doc-{n}/index.html")];
             let page = String::from_utf8_lossy(page);
             for rule in [
-                "[data-exact-layout=h]){margin-block:0}",
-                "[data-exact-layout=d]){margin-block:1em}",
+                "[data-exact-layout=h]{margin-block:0}",
+                "[data-exact-layout=d]{margin-block:1em}",
                 ":active{",
             ] {
                 assert!(page.contains(rule), "page {n} has no {rule}");
@@ -179,7 +179,7 @@ fn split_templates_carry_description_list_spacing() {
             .unwrap();
         let template = String::from_utf8_lossy(&site.files[&path[1..]]);
         assert!(
-            template.contains("[data-exact-layout=d]){margin-block:1em}"),
+            template.contains("[data-exact-layout=d]{margin-block:1em}"),
             "{path}"
         );
     }

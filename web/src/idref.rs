@@ -9,7 +9,28 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "field_ids.rs"]
 pub(crate) mod field;
 
-const ALERT_PREFIX: &str = "_exact_alert_";
+pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
+
+pub(crate) fn reserved_alert_id(plan: &Plan, site: usize, code: Code) -> bool {
+    if let Some(name) = crate::plan::literal_string(plan, code) {
+        return name.starts_with(ALERT_PREFIX);
+    }
+    let mut scope = id_scope(plan, site);
+    match crate::expr::id_text(plan, code, &scope) {
+        Some(IdText::Constant(name)) => return name.starts_with(ALERT_PREFIX),
+        Some(IdText::Edges { prefix, .. }) if prefix.starts_with(ALERT_PREFIX) => return true,
+        _ => {}
+    }
+    let mut reserved = false;
+    scope.validate_only = true;
+    let _ = crate::expr::finite(plan, code, &scope, &mut |value| {
+        reserved |= value
+            .as_str()
+            .is_some_and(|name| name.starts_with(ALERT_PREFIX));
+        Ok(String::new())
+    });
+    reserved
+}
 
 type MountedView = (
     exact_core_engine::SsrViewId,

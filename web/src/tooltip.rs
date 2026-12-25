@@ -9,6 +9,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let settings = plan.facts.tooltips;
     let interest = has_interest(plan);
     if !interest && !page.tooltip {
+        page.shortcut_blur = false;
         return;
     }
     let rules = &mut *plan.facts.part_rules.borrow_mut();
@@ -19,7 +20,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     };
     rules.insert(format!("{tip}:popover-open{{position:fixed;inset:auto;margin:0;pointer-events:none;max-height:100vh;box-sizing:border-box}}:where({tip}:popover-open){{width:max-content;max-width:100vw;white-space:normal;overflow-wrap:anywhere}}"));
     if settings.show_shortcuts {
-        rules.insert("[role=tooltip][data-tooltip-shortcut]::after{content:attr(data-tooltip-shortcut);margin-inline-start:.5em;white-space:nowrap}".into());
+        rules.insert("[data-tooltip-shortcut]::after{content:attr(data-tooltip-shortcut);margin-inline-start:.5em;white-space:nowrap}".into());
     }
     let source = select_template(include_str!("tooltip.js"), "interest", interest);
     let source = select_template(&source, "chord", settings.show_shortcuts);

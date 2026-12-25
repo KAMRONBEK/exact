@@ -55,9 +55,11 @@ extension CABasicAnimation {
     let start = value(forKey: "exactStart") ?? fromValue
     return (start as? NSObject)?.isEqual(target) == true
   }
+}
 
+extension CAAnimation {
   // Use the old curve, including overshoot that opacity clamps at presentation.
-  fileprivate func progress(at now: CFTimeInterval) -> Double {
+  func progress(at now: CFTimeInterval) -> Double {
     guard !(self is CASpringAnimation), duration > 0 else { return 1 }
     let x = (now - beginTime) / duration
     if x <= 0 { return 0 }

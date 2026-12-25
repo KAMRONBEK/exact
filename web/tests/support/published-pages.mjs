@@ -44,9 +44,11 @@ export function publishedPages() {
   }
 
   // Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
-  // an error. A null path lets the check mount the published HTML itself.
-  function published(title, name, source, path, check, flags = []) {
+  // an error. A null path lets the check mount the published HTML itself. `files` stand beside it.
+  function published(title, name, source, path, check, flags = [], files = {}) {
     test(title, async () => {
+      mkdirSync(join(dir, name), {recursive: true});
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, name, file), text);
       for (const dev of [false, true]) {
         const {site} = publish(name, source, ...(dev ? ['--dev'] : []), ...flags);
         const routes = Bun.file(join(site, 'routes.json'));

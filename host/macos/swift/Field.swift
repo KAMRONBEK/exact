@@ -353,6 +353,7 @@ extension MacSingleLine {
 
   func lineChanged() {
     guard !writingValue, !isComposing else { return }
+    spaceMacEditor(self)
     publishDraftChange()
   }
 

@@ -489,6 +489,10 @@ book! {
 
     #[cfg(exact_live_reads)]
     fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+        if matches!(heard, feeds::Heard::Answer(..)) {
+            let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
+            (self.feeds).answered(index, |i| origin(i) == origin(index), now);
+        }
         // Settling the reply can close the resource or ask it something else.
         let held = &self.resources[index].held;
         if held.asked.is_some() && held.active.is_none() {
@@ -497,9 +501,9 @@ book! {
     }
 
     #[cfg(exact_live_reads)]
-    fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
-        let rows = &self.resources;
-        self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
+    fn show_feeds(&mut self, hidden: bool, focused: bool, now: f64) -> bool {
+        let active = |i: usize| self.resources[i].held.active.is_some();
+        self.feeds.set_hidden(hidden, active, now) | self.feeds.set_focused(focused, now)
     }
 
     /// The request `ticket` has reached its limit. It is the host's to stop when it ends here.

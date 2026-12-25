@@ -288,7 +288,7 @@ fn attribute_lengths_refuse_deferred_units_and_functions() {
         for unit in [
             "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svmin",
             "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "lh", "rlh",
-            "q", "REM",
+            "REM",
         ] {
             let value = if matches!(tag, "text" | "tspan") {
                 format!("\"10px, 20% 2{unit}\"")
@@ -326,6 +326,8 @@ fn attribute_lengths_refuse_deferred_units_and_functions() {
             "\"2mm\"",
             "\"2pt\"",
             "\"2pc\"",
+            "\"2Q\"",
+            "\"2q\"",
             "\"20%\"",
             "\"1e2PX\"",
             "\"-1E-2pt\"",

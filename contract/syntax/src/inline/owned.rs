@@ -464,7 +464,7 @@ pub(super) fn lift(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation in the root and pass `{name}` the action that sends it",
+                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation and an action that sends it in the root, `provide` the action and `inject` it in `{name}`",
                 m.name
             ),
             span,
@@ -602,7 +602,12 @@ pub(super) fn lift(
         let mut continuation = |(a, at): &(String, crate::Span), failed: bool| {
             let kind = if failed { "failedWrapper" } else { "then" };
             let wrapper = || lifted(&format!("@{kind}:{}", m.name), n);
-            (callback(a, *at, subst, wrapper, failed, &mut wrappers), *at)
+            let params = c
+                .actions
+                .iter()
+                .find(|action| failed && action.name == *a)
+                .map_or(&[][..], |action| action.params.as_slice());
+            (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
         };
         ctx.extra_mutations.push(MutationDecl {
             name: owned[&m.name].clone(),
@@ -658,7 +663,7 @@ fn callback(
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
     wrapper: impl FnOnce() -> String,
-    failed: bool,
+    params: &[Param],
     wrappers: &mut Vec<Action>,
 ) -> String {
     let Some(Expr::Call(f, held, _)) = subst.get(action) else {
@@ -669,15 +674,12 @@ fn callback(
     }
     let name = wrapper();
     let mut args = held.clone();
-    let mut params = Vec::new();
-    if failed {
-        params.push(Param {
-            name: "@error".into(),
-            ty: Some(crate::TypeExpr::Named("Failure".into(), at)),
-            span: at,
-        });
-        args.push(Expr::Ident("@error".into(), at));
+    let mut params = params.to_vec();
+    for (p, name) in params.iter_mut().zip(["@error", "@key"]) {
+        p.name = name.into();
+        args.push(Expr::Ident(p.name.clone(), at));
     }
+    let authored = params.len();
     wrappers.push(Action {
         name: name.clone(),
         params,
@@ -686,7 +688,7 @@ fn callback(
             action: format!("{}{f}", calls::MARK),
             args,
             body: Vec::new(),
-            authored: usize::from(failed),
+            authored,
             curried: 0,
             binding: None,
             span: at,
@@ -755,7 +757,7 @@ pub(super) fn lift_tasks(
             continue;
         }
         let wrapper = || lifted(&format!("@task:{}", t.name), n);
-        let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
+        let action = callback(action, *at, child.map(), wrapper, &[], &mut wrappers);
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,

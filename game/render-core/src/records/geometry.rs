@@ -5,7 +5,7 @@ use crate::poses::{ScopeKey, ViewKey};
 use crate::renderer::{RenderCounters, RenderFault};
 use exact_game_core::data::{KeyMap, KeySet};
 use exact_gpu_device::VertexFormat;
-use std::cell::RefCell;
+use std::cell::OnceCell;
 
 /// The bytes of one vertex attribute.
 pub(crate) fn bytes_of(format: VertexFormat) -> u64 {
@@ -323,8 +323,8 @@ pub(crate) struct Geometry {
     /// Number of drawable indices or vertices, excluding any upload padding.
     pub elements: u32,
     pub arrival: Option<Box<[crate::mirror::Dirty; 2]>>,
-    /// Bounds of drawn ranges, invalidated on an index write.
-    pub(crate) reaches: RefCell<KeyMap<(u32, u32), (u32, u32)>>,
+    /// Made by the first indexed draw with a base vertex and kept by index writes.
+    extremes: OnceCell<Extremes>,
 }
 
 impl Geometry {
@@ -361,7 +361,7 @@ impl Geometry {
             indices,
             elements,
             arrival: None,
-            reaches: RefCell::new(KeyMap::new()),
+            extremes: OnceCell::new(),
         }
     }
 
@@ -377,18 +377,10 @@ impl Geometry {
         let Some(indices) = &self.indices else {
             return (first, (first + count).saturating_sub(1));
         };
-        let mut reaches = self.reaches.borrow_mut();
-        if let Some(&reach) = reaches.get((first, count)) {
-            return reach;
-        }
-        let bytes = indices.bytes(first, first + count);
-        let mut reach = (u32::MAX, 0);
-        for word in bytes.chunks_exact(indices.stride()) {
-            let index = unpack(word);
-            reach = (reach.0.min(index), reach.1.max(index));
-        }
-        reaches.set((first, count), reach);
-        reach
+        let extremes = self
+            .extremes
+            .get_or_init(|| Extremes::of(indices, self.elements));
+        extremes.reach(indices, first, first + count)
     }
 
     pub fn write_indices(&mut self, first: u32, values: &[u32]) -> u64 {
@@ -404,13 +396,13 @@ impl Geometry {
         if highest >= self.vertices.len() {
             crate::refusal::geometry_index("asset", highest, self.vertices.len());
         }
-        self.reaches.get_mut().clear();
         if m.stride() == 2 && highest > u16::MAX as u32 {
             let (words, _) = m.bytes(0, self.elements).as_chunks::<2>();
             let mut bytes: Vec<_> = words.iter().flat_map(|&[a, b]| [a, b, 0, 0]).collect();
             pack(&mut bytes[first as usize * 4..], 4, values);
             *m = Mirror::of(4, bytes);
             m.mark_all();
+            self.refresh(first, values.len() as u32);
             return u64::from(self.elements) * 4;
         }
         // A partial write shares a four-byte word with either neighbour.
@@ -418,16 +410,84 @@ impl Geometry {
         let align = (4 / width) as u32;
         let start = first - first % align;
         let end = (first + values.len() as u32).next_multiple_of(align);
-        m.write_run(start, end - start, |out| {
+        let marked = m.write_run(start, end - start, |out| {
             pack(&mut out[(first - start) as usize * width..], width, values);
-        })
+        });
+        self.refresh(first, values.len() as u32);
+        marked
+    }
+
+    fn refresh(&mut self, first: u32, count: u32) {
+        if let (Some(extremes), Some(indices)) = (self.extremes.get_mut(), &self.indices) {
+            extremes.refresh(indices, first, first + count);
+        }
     }
 }
 
-fn unpack(word: &[u8]) -> u32 {
-    let mut bytes = [0; 4];
-    bytes[..word.len()].copy_from_slice(word);
-    u32::from_le_bytes(bytes)
+/// The lowest and the highest index of each whole block of [`BLOCK`] indices. A
+/// range joins those of the blocks it covers and reads the indices only at its ends.
+struct Extremes {
+    blocks: Vec<(u32, u32)>,
+    /// How many indices were read.
+    #[cfg(test)]
+    read: std::cell::Cell<u64>,
+}
+
+const BLOCK: u32 = 128;
+/// The extremes of no index.
+const NONE: (u32, u32) = (u32::MAX, 0);
+
+fn join(a: (u32, u32), b: (u32, u32)) -> (u32, u32) {
+    (a.0.min(b.0), a.1.max(b.1))
+}
+
+impl Extremes {
+    /// `elements` leaves out the padding, which widening the indices drops.
+    fn of(indices: &Mirror, elements: u32) -> Extremes {
+        let mut extremes = Extremes {
+            blocks: vec![NONE; (elements / BLOCK) as usize],
+            #[cfg(test)]
+            read: Default::default(),
+        };
+        extremes.refresh(indices, 0, elements);
+        extremes
+    }
+
+    fn scan(&self, indices: &Mirror, start: u32, end: u32) -> (u32, u32) {
+        #[cfg(test)]
+        self.read.set(self.read.get() + u64::from(end - start));
+        let bytes = indices.bytes(start, end);
+        let fold = |reach, index| join(reach, (index, index));
+        if indices.stride() == 2 {
+            let words = bytes.as_chunks().0.iter();
+            words
+                .map(|w| u16::from_le_bytes(*w).into())
+                .fold(NONE, fold)
+        } else {
+            let words = bytes.as_chunks().0.iter();
+            words.map(|w| u32::from_le_bytes(*w)).fold(NONE, fold)
+        }
+    }
+
+    fn reach(&self, indices: &Mirror, start: u32, end: u32) -> (u32, u32) {
+        let (from, to) = (start.div_ceil(BLOCK), end / BLOCK);
+        if from >= to {
+            return self.scan(indices, start, end);
+        }
+        let head = self.scan(indices, start, from * BLOCK);
+        let ends = join(head, self.scan(indices, to * BLOCK, end));
+        let covered = &self.blocks[from as usize..to as usize];
+        covered.iter().copied().fold(ends, join)
+    }
+
+    /// Reads again the whole blocks that hold the indices `start..end`.
+    fn refresh(&mut self, indices: &Mirror, start: u32, end: u32) {
+        let to = end.div_ceil(BLOCK).min(self.blocks.len() as u32);
+        for block in start / BLOCK..to {
+            let start = block * BLOCK;
+            self.blocks[block as usize] = self.scan(indices, start, start + BLOCK);
+        }
+    }
 }
 
 fn pack(mut out: &mut [u8], width: usize, values: &[u32]) {
@@ -437,3 +497,7 @@ fn pack(mut out: &mut [u8], width: usize, values: &[u32]) {
         out = rest;
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/extremes.rs"]
+mod tests;

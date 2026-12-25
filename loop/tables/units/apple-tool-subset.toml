@@ -11,10 +11,11 @@ paths = [
     "apple/tool/Cargo.toml",
     "apple/tool/src",
     "apple/tool/tests",
-    "apps/live-video/modules/live-video/macos/Frames.swift",
+    "apps/live-video/app.json",
+    "apps/live-video/modules",
     "cli/tests/build_ios/development.py",
     "toolchain/device",
     "toolchain/mobile_release.py",
 ]
 
-reason = "Catalogue stamps, store admission and recovery, the signed entitlements, the release compiler flags and the live video JPEG reader run hostless. They depend on no app and on no generated style table, so a change of an app or of the kernel schema runs only apple-tool-selection. The complete default tool suite, including video playback, runs hourly."
+reason = "Catalogue stamps, store admission and recovery, the signed entitlements, the release compiler flags and the import of the live video module run hostless, with that module's JPEG reader on a Mac. The others depend on no app and on no generated style table, so a change of an app or of the kernel schema runs only apple-tool-selection. The complete default tool suite, including video playback, runs hourly."

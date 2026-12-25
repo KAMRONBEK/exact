@@ -78,6 +78,14 @@ extension ExactMacAppDelegate {
     precondition(find("mail-0") == nil && last != first)
     jump(0)
     precondition(render(0) == first)
+    let label = host.views[find("mail-0")!] as! MacGlyphTextView
+    label.selectAll(nil)
+    precondition(label.selectedRange != nil && host.performAccessiblePress(find("clear")!))
+    let deadline = Date().addingTimeInterval(10)
+    while label.selectedRange != nil {
+      precondition(Date() < deadline, "removeAllRanges kept the label's selection")
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
     try! (first + last).write(to: URL(fileURLWithPath: "pixels"))
   }
 }
