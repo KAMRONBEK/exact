@@ -16,8 +16,12 @@ internal fun GestureController.TransformState?.opacityOr(authored: Float): Float
 internal fun GestureController.TransformState?.drawnOpacity(authored: Float): Float =
     opacityOr(authored) * (this?.opacity ?: 1f)
 
-/** Whether a gesture hides its box. A press or a transition that passes zero opacity only paints nothing for a while. */
-internal fun GestureController.TransformState?.hides() = this != null && opacity <= 0f
+/**
+ * [drawnOpacity] for a native view and the boxes around it. A press or a transition that passes zero
+ * keeps a trace that nobody sees, so the view stays mounted and paints the page behind it.
+ */
+internal fun GestureController.TransformState?.mountedOpacity(authored: Float): Float =
+    maxOf(opacityOr(authored), minOf(authored, 0.001f)) * (this?.opacity ?: 1f)
 
 /** This transform without a running fade. */
 internal fun GestureController.TransformState.unfaded(): GestureController.TransformState {

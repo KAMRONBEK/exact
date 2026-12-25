@@ -108,8 +108,8 @@ internal fun projectMediaGeometry(
     val gtSelf = transformFor(node.id)
     val effH = gtSelf.heightOr(node.shownHeight)
     if (effH <= 0f) return null
-    if (gtSelf.hides()) return null
-    var effAlpha = gtSelf.drawnOpacity(node.opacity)
+    var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
+    if (effAlpha <= 0f) return null
 
     val chain = ArrayList<SceneNode>()
     chain.add(node)
@@ -119,8 +119,8 @@ internal fun projectMediaGeometry(
         val p = scene.nodes[pid] ?: return null
         if (p.isCovered || p.isDialogRoot || p.opacity <= 0f) return null
         val pgt = transformFor(pid)
-        if (pgt.hides()) return null
-        effAlpha *= pgt.drawnOpacity(p.opacity)
+        effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
+        if (effAlpha <= 0f) return null
         chain.add(p)
         pid = p.parentId
     }

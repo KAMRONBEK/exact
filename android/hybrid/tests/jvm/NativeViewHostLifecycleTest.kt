@@ -1287,6 +1287,10 @@ internal object NativeViewHostLifecycleTest {
         val fade = GestureController.TransformState().apply { opacityOverride = 0.5f }
         val fading = resolveNativeBackdropPlan(sNest, 4, cache = OcclusionSyncCache()) { if (it == 5) fade else null }
         check(fading.finalCutouts.isEmpty() && fading.canvasPunchExclusions.isEmpty()) { "Translucent card cut out native content" }
+        fade.opacityOverride = 0f
+        val unseen = resolveNativeBackdropPlan(sNest, 4) { if (it == 3) fade else null }
+        check(unseen.containerAlpha == 1f && unseen.layers.isNotEmpty()) { "A fade from zero opened a hole in the page" }
+        fade.opacityOverride = 0.5f
         val nestPlan = resolveNativeBackdropPlan(sNest, 4, cache = OcclusionSyncCache())
         requireEquals(true, nestPlan.needsRootSaveLayer, "nested opacity group cutout requires rootSave")
         requireEquals(1, nestPlan.finalCutouts.size, "nested opacity group emits finalCutout for RED")

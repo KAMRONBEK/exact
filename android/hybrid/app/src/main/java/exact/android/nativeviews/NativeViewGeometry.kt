@@ -619,8 +619,8 @@ internal fun projectNativeViewGeometryCore(
     val gtSelf = transformFor(node.id)
     val effH = gtSelf.heightOr(node.shownHeight)
     if (effH <= 0f) return null
-    if (gtSelf.hides()) return null
-    var effAlpha = gtSelf.drawnOpacity(node.opacity)
+    var effAlpha = gtSelf.mountedOpacity(node.opacity)
+    if (effAlpha <= 0f) return null
     val isInert = node.inert
     val isDisabled = node.isDisabled
     var isAxHidden = scene.isEffectivelyAxHidden(node.id)
@@ -634,8 +634,8 @@ internal fun projectNativeViewGeometryCore(
         if (p.isCovered || p.opacity <= 0f || (hiddenReorderRowId != 0 && pid == hiddenReorderRowId)) return null
         if (rootOverride != 0 && pid == rootOverride) {
             val pgt = transformFor(pid)
-            if (pgt.hides()) return null
-            effAlpha *= pgt.drawnOpacity(p.opacity)
+            effAlpha *= pgt.mountedOpacity(p.opacity)
+            if (effAlpha <= 0f) return null
             if (p.isAxHidden) isAxHidden = true
             chain[depth++] = pid
             matchedOverride = true
@@ -643,8 +643,8 @@ internal fun projectNativeViewGeometryCore(
         }
         if (p.isDialogRoot) return null
         val pgt = transformFor(pid)
-        if (pgt.hides()) return null
-        effAlpha *= pgt.drawnOpacity(p.opacity)
+        effAlpha *= pgt.mountedOpacity(p.opacity)
+        if (effAlpha <= 0f) return null
         if (p.isAxHidden) isAxHidden = true
         chain[depth++] = pid
         pid = p.parentId
