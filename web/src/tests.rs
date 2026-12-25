@@ -457,3 +457,134 @@ fn read_only_bindings_omit_unused_transaction_helpers() {
         .collect::<Vec<_>>();
     assert!(dead.is_empty(), "unused helpers {dead:?}");
 }
+
+#[test]
+fn seeded_web_head_refusals_name_the_entry_and_remedy() {
+    let check = |web: serde_json::Value, field: &str| {
+        let manifest = json!({"app":{"id":"dev.example.test","name":"Test"},"host":{"web":web}});
+        let (_, result) = build_app(
+            &manifest.to_string(),
+            "component App:\n  view:\n    text \"Home\"\n",
+            false,
+        );
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.message.contains("host.web.") && d.message.contains(field)),
+            "{web}: {:?}",
+            result.findings
+        );
+    };
+    for (entry, field) in [
+        (json!({"meta":{"charset":"utf-8"}}), "web build"),
+        (json!({"meta":{"NAME":" ViewPort "}}), "web build"),
+        (json!({"meta":{"name":"Description"}}), "head.description"),
+        (json!({"meta":{"name":"robots"}}), "head.robots"),
+        (json!({"meta":{"property":"OG:image"}}), "head.image"),
+        (json!({"meta":{"name":"twitter:title"}}), "head.title"),
+        (json!({"meta":{"name":"theme-color"}}), "theme_color"),
+        (
+            json!({"meta":{"name":"color-scheme"}}),
+            "userInterfaceStyle",
+        ),
+        (json!({"meta":{"name":"exact-native"}}), "web build"),
+        (json!({"meta":{"http-equiv":"refresh"}}), "narrow"),
+        (json!({"link":{"REL":"shortcut ICON"}}), "icons"),
+        (json!({"link":{"rel":"manifest"}}), "start_url"),
+        (json!({"link":{"rel":"canonical"}}), "head.canonical"),
+        (json!({"script":{"text":"<!--"}}), "text"),
+        (json!({"script":{"text":"</SCRIPT>"}}), "text"),
+        (json!({"style":{"text":"</style>"}}), "text"),
+        (json!({"meta":{"name":"foo","NAME":"bar"}}), "name"),
+    ] {
+        check(json!({"head":[entry]}), field);
+    }
+    check(
+        json!({"head":[{"script":{"type":"module","text":"x"}},{"script":{"type":"importmap","text":{}}}]}),
+        "before",
+    );
+    for web in [
+        json!({"csp":false}),
+        json!({"cspReportOnly":{}}),
+        json!({"csp":{"connect-src":"'self'"}}),
+        json!({"csp":{"img-src":["https://*.example.com"]}}),
+        json!({"csp":{"img-src":["https://abc.example/path"]}}),
+        json!({"csp":{"connect-src":["https://a,b"]}}),
+    ] {
+        check(web, "the web build takes a list of origins per directive");
+    }
+}
+
+#[test]
+fn web_head_manifest_rules_agree() {
+    let bad = [
+        json!({"head":[{"meta":{"name":"og:title"}}]}),
+        json!({"head":[{"meta":{"property":"twitter:card"}}]}),
+        json!({"head":[{"meta":{"name":"charset"}}]}),
+        json!({"head":[{"script":{"src":"https://example.com/a.js","text":"x"}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":{"imports":{"regions/":"/other/"}}}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":r#"{"imports":{"regions/url":"/x"}}"#}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":{"scopes":{"/":{"regions/x":"/x"}}}}}]}),
+        json!({"csp":{"connect-src":["https://example.com:"]}}),
+        json!({"head":[{"script":{"type":"importmap","text":[]}}]}),
+        json!({"head":[{"script":{"src":"relative.js"}}]}),
+        json!({"csp":{"unknown-src":[]}}),
+        json!({"csp":{"style-src":["https://example.com"]}}),
+    ];
+    let good = [
+        json!({"head":[{"script":{"type":"importmap","text":{"imports":{"lib":"/lib.js"}}}}]}),
+        json!({"csp":{"connect-src":["wss://example.com:443"],"img-src":["https://example.com"]}}),
+    ];
+    let cases: Vec<_> = bad.iter().chain(&good).collect();
+    let results = run_js(&format!(
+        r#"
+        import {{webHeadProblems, webCspProblems}} from '../tools/browser/web-head.mjs';
+        console.log(JSON.stringify({}.map(web => {{
+            const m = {{host:{{web}}}};
+            return !webHeadProblems(m).length && !webCspProblems(m).length;
+        }})));
+    "#,
+        json!(cases)
+    ));
+    let script: Vec<bool> = serde_json::from_slice(&results).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let check_web = |web: &serde_json::Value| {
+        let m = json!({"app":{"id":"dev.example.test","name":"Test"},"host":{"web":web}});
+        std::fs::write(app.join("app.json"), m.to_string()).unwrap();
+        check(&options(app, &app.join("out")))
+    };
+    let source = app.join("app.contract");
+    std::fs::write(&source, "component App:\n  view:\n    text \"Home\"\n").unwrap();
+    for (i, web) in cases.into_iter().enumerate() {
+        let findings = check_web(web);
+        assert_eq!(
+            (script[i], findings.is_empty()),
+            (i >= bad.len(), i >= bad.len()),
+            "{web}: {findings:?}"
+        );
+        if web.pointer("/head/0/script/type") == Some(&json!("importmap")) && i < bad.len() {
+            assert!(findings[0].message.contains("host.web.head[0]"));
+        }
+    }
+    std::fs::write(
+        &source,
+        "component App:\n  view:\n    remote-surface:\n      text \"Waiting\"\n",
+    )
+    .unwrap();
+    for web in [
+        json!({"head":[{"style":{"text":"body{}"}}]}),
+        json!({"head":[{"link":{"rel":"stylesheet","href":"https://example.com/site.css"}}]}),
+        json!({"head":[{"script":{"type":"application/ld+json","text":{}}}]}),
+        json!({"csp":{}}),
+    ] {
+        assert!(
+            check_web(&web)
+                .iter()
+                .any(|d| d.message.contains("server-driven") && d.message.contains("Remove")),
+            "{web}"
+        );
+    }
+    assert!(check_web(&json!({"head":[{"meta":{"name":"verification"}}]})).is_empty());
+}

@@ -13,7 +13,7 @@
 | `1060/core-locale` | Initializers read the launch table, and each accepted place change updates live translations and the resolved locale together (§2). | `cargo test -p exact-core-plan --test localized` | holds |
 | `1060/session-language` | The session settles the catalog, format tag and resolved time locale together, or keeps the previous choice if the action fails (§2). | `cargo test -p exact-core-engine --test all locale::` | holds |
 | `1060/compile-time-catalog-audit` | One JSON catalog per locale backs `t("key", name=value)` and is checked at compile time for missing keys, unused keys, placeholder mismatches, and untranslated accessibility labels. | `cargo test -p exact-plan --lib i18n::tests::catalog_audit_catches_missing_unused_mismatch_and_untranslated_ax_labels` | holds |
-| `1060/pre-pixel-plural-select` | Plural and select messages compile at build time into deterministic CLDR-backed match tables evaluated in Rust with zero JS before first pixel. | `cargo test -p exact-plan --lib i18n::tests::mf2_match_plural_compiles_and_evaluates_english_japanese_and_arabic` | holds |
+| `1060/pre-pixel-plural-select` | A plural or select message compiles at build time into one plain text per arm and a choice of key by CLDR's rules, the same on every host. | `cargo test -p exact-core-engine --test all locale::a_plural_follows_the_count_in_the_language_of_its_table` | holds |
 | `1060/pseudo-locale-verify` | Pseudo-localization applies deterministic 35% text expansion and framing while preserving interpolation placeholders strictly under `exact verify --pseudo-locale`. | `cargo test -p exact-plan --lib i18n::tests::pseudo_localize_expands_text_and_preserves_placeholders` | holds |
 
 ## Summary
@@ -51,7 +51,9 @@ The plain Core product accepts only the empty format tag. Run `RUSTFLAGS="--cfg 
 Each declared locale has one flat JSON object at `strings/<locale>.json` mapping string keys to MF2 messages:
 
 - **Simple messages:** `{name}` (Contract shorthand) or `{$name}` interpolates a named argument; `\{`, `\}`, and `\\` escape literal syntax characters.
-- **Plural and select messages:** `.input {$count :number} .match $count` (using CLDR plural categories `zero`, `one`, `two`, `few`, `many`, `other`, or exact integer matches and a required `*` fallback) and `.match $variant` select blocks compile at build time into deterministic match tables evaluated without JavaScript.
+- **Plural and select messages:** `.input {$count :number} .match $count` chooses by a whole number, then by a CLDR plural category (`zero`, `one`, `two`, `few`, `many`, `other`) of the table's language. `.match $variant` chooses by the printed value. Both need a `*` arm.
+- **Lowering:** The compiler bakes each arm as a plain text under a key of its own, and the call computes the key from the table's name and the value. A table that lacks the message uses the base's text and the base's rules. Hosts and the web read the chosen text as any other, so an app without such a message pays nothing. The compiler has CLDR's cardinal rules; `web/tests/texts-browser.test.mjs` compares them with `Intl.PluralRules`.
+- **Refusals:** The checker refuses an entry without `*`, an unknown category, a translation that chooses by another argument than the other tables, and a plural whose argument is not a number.
 - **Compile-time audit:** The compiler verifies every declared locale catalog against the base catalog and Contract references:
   1. Every key referenced by `t(...)` exists in the base catalog;
   2. Non-base locales report missing keys (which fall back cleanly to the base text at runtime when permitted, or fail release checks);

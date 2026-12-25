@@ -249,7 +249,7 @@ component App:
 }
 
 #[test]
-fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
+fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
     use core_product::{Own, Selected};
     let app = root().join("apple/development");
     let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
@@ -308,7 +308,8 @@ fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
         hooks.configure_window_hosts(&plan, true, false, true, options.development, dynamic);
         let mut links = String::new();
         hooks.emit(&mut links);
-        let shared = live || own.module_host;
+        let every = own.links_every_reader(live);
+        let dialogs = captured_inputs::DialogEntries::for_plan(&plan, false, every, false);
         for (reader, present) in [
             ("images", images && hits && events.load && events.error),
             (
@@ -353,22 +354,22 @@ fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
             ("scrollend", links.contains("= CompletionScroll")),
             (
                 "links",
-                !shared
-                    || hooks.hrefs && hooks.spring_links && hooks.drag_links && hooks.local_drops,
+                hooks.hrefs && hooks.spring_links && hooks.drag_links && hooks.local_drops,
             ),
             (
                 "appearance",
-                !shared || hooks.visual_effects && hooks.colour_scopes && hooks.group_opacity,
+                hooks.visual_effects && hooks.colour_scopes && hooks.group_opacity,
             ),
-            ("snap", !shared || hooks.snap),
-            ("head", !shared || hooks.document_head),
-            ("alerts", !shared || hooks.alerts),
+            ("snap", hooks.snap),
+            ("head", hooks.document_head),
+            ("alerts", hooks.alerts),
             (
-                "keyboard",
-                !shared || hooks.field_keys && hooks.keyboard_geometry,
+                "dialog commands and back guards",
+                dialogs.is_some_and(|d| d.commands && d.guards),
             ),
-            ("hover", !shared || hooks.hover),
-            ("context clicks", !shared || hooks.context_events),
+            ("keyboard", hooks.field_keys && hooks.keyboard_geometry),
+            ("hover", hooks.hover),
+            ("context clicks", hooks.context_events),
             ("acceptance", hooks.has_acceptance() == live),
             (
                 "turn retention",

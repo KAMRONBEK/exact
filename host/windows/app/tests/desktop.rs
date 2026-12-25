@@ -969,6 +969,8 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
         };
         press("Beat")?;
         window.shows("9 of 9, heard 123456789");
+        press("Save")?;
+        window.shows("1 shown");
         press("Spin")?;
         window.shows("Turning");
         press("Hold")?;

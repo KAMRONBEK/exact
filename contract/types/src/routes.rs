@@ -1301,7 +1301,9 @@ pub fn component_expressions<'a>(
         for stmt in body {
             match stmt {
                 Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => roots.push(expr),
-                Stmt::Command { args, .. } | Stmt::Send { args, .. } => roots.extend(args),
+                Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                    roots.extend(args.iter().chain(stmt.send_key()))
+                }
                 Stmt::If {
                     cond,
                     then,

@@ -1,0 +1,45 @@
+component App:
+  state choice = "Basic"
+  state types = ["Basic", "Cloze"]
+  state locked = ""
+  state shown = true
+  state off = false
+  state changes = 0
+  action choose(next: string):
+    choice = next
+    changes = changes + 1
+  action install:
+    types = ["Cloze", "Listening", "Basic"]
+  action remove:
+    types = ["Listening", "Basic"]
+  action lock:
+    locked = "Basic"
+  action expect:
+    choice = "Reading"
+  action arrive:
+    types = ["Listening", "Reading"]
+  action turn:
+    off = !off
+  action hide:
+    shown = false
+  view:
+    column:
+      text `${choice} ${changes}` testId="log"
+      button "Install" press=install aria-label="Install"
+      button "Remove" press=remove aria-label="Remove"
+      button "Lock" press=lock aria-label="Lock"
+      button "Expect" press=expect aria-label="Expect"
+      button "Arrive" press=arrive aria-label="Arrive"
+      button "Turn" press=turn aria-label="Turn"
+      button "Hide" press=hide aria-label="Hide"
+      select aria-label="Any type" testId="unbound":
+        option "Any" value="any"
+        option "None" value=""
+      if shown:
+        select value=choice change=choose disabled=off aria-label="Note type" testId="types":
+          for keyName in types key=keyName:
+            option keyName value=keyName disabled=(keyName == locked)
+      else:
+        select value=choice change=choose aria-label="Other type" testId="other":
+          for keyName in types key=keyName:
+            option keyName value=keyName

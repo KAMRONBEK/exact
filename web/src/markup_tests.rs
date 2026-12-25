@@ -316,6 +316,11 @@ fn markdown_preserves_flat_publication() {
                 for source in chunk {
                     let pieces = exact_markdown::pieces(source);
                     let original = flat_html(&pieces);
+                    let blocks = exact_markdown::style(source, None).paragraphs;
+                    assert!(
+                        structure(blocks, &pieces, false).is_some(),
+                        "Headings and lists became plain lines in {source:?}"
+                    );
                     let published = parse(&plan, 0, source).unwrap().html(None, None);
                     let (expected, _) = read(&original);
                     let (actual, hidden) = read(&published);

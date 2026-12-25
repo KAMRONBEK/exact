@@ -27,6 +27,9 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// Per-send local keys for parallel mutations.
+pub const SEND_KEYS: &str = ".with_send_keys()";
+
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.

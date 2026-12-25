@@ -95,9 +95,9 @@ extension ExactMacAppDelegate {
     let pairs = ["largeFont", "besideLargeFont", "unmatched", "besideUnmatched"].map(control)
     let widths = pairs.map { $0.popup.bounds.width }
     guard widths == [97, 97, 97, 97],
-      pairs.allSatisfy({ $0.popup.title == "Monthly" && fits($0) })
+      pairs.map(\.popup.title) == ["Monthly", "Monthly", "", "Monthly"], pairs.allSatisfy(fits)
     else {
-      let message = "Expected two 194-point rows of whole Monthly titles, got widths \(widths)"
+      let message = "Expected whole titles in two 194-point rows, got widths \(widths)"
       FileHandle.standardError.write(Data(message.utf8))
       exit(1)
     }

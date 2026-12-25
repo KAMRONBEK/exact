@@ -98,7 +98,8 @@ const focus=routePath(document.activeElement);if(focus.length)navigation.updateC
 function routeHeading(node=r,within=false){if(node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}
 function routeRestore(){let node=routeNode(current().focus,current().focusVisit,current().focusFrame);if(!routeVisible(node)){node=routeHeading()||routeHeading(r,true);if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});}
 `;
-  let source = priorSession + capture + priorFocus + priorCommit + priorReceipt;
+  // The page around the session reads the current entry through this helper.
+  let source = 'const historyEntry=()=>navigation.currentEntry;' + priorSession + capture + priorFocus + priorCommit + priorReceipt;
   for (const [key, selected] of Object.entries({
     'tab-focus': tabs, 'path-params': false, ancestor: false, fallback: false,
     back: development || id === 'tabs', replace: true, tabs, 'private-visit': false, visit: !tabs,

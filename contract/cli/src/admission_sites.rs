@@ -219,6 +219,7 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
+    errors.extend(send_key_refusal(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -239,6 +240,16 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
+    let row = plan.send_keys.first()?;
+    let name = contract_syntax::inline::calls::shown(plan.str(plan.mutation(row.mutation).name));
+    Some(contract_lower::LowerError {
+        id: "send-key-target",
+        message: format!("`{target}` cannot track parallel sends to `{name}` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
+        span: span.unwrap_or_default(),
+    }.into())
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -307,6 +318,7 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(send_key_refusal(full, target, sites.send_key));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

@@ -372,7 +372,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
         {
             Vec::new()
         }
-        Stmt::Send { args, .. } | Stmt::Command { args, .. } => args.iter().collect(),
+        Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
+            args.iter().chain(stmt.send_key()).collect()
+        }
         Stmt::Call { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
             Vec::new()
         }

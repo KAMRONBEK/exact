@@ -6,6 +6,7 @@ import {createServer} from 'node:http';
 import {once as eventOnce} from 'node:events';
 import {readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {webHeadProblems, webCspProblems} from '../../../tools/browser/web-head.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
 import {staticPublication} from '../../serve/static-publication.mjs';
 
@@ -182,4 +183,104 @@ export async function refusesUnopenedContinuation(out) {
     writeFileSync(record, original);
   }
   return legs.length;
+}
+
+export async function checkAppHead(browser, publish) {
+  const requests = [];
+  const stats = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    requests.push(path);
+    const headers = {'access-control-allow-origin': '*', 'content-type': 'text/javascript'};
+    if (path === '/s.js') return new Response('window.sent = fetch(document.currentScript.src + "/" + document.currentScript.dataset.site)', {headers});
+    if (path === '/lib.js') return new Response('export default 42', {headers});
+    if (path === '/s.css') return new Response('body { --loaded: yes }', {headers: {'content-type': 'text/css'}});
+    return new Response('ok', {headers});
+  }});
+  try {
+    const {origin} = stats.url;
+    const data = {'@context': 'https://schema.org', '@type': 'Organization', name: 'Acme</script><!--'};
+    const head = [
+      {meta: {name: 'google-site-verification', content: 'a"&<b'}},
+      {link: {rel: 'alternate', type: 'application/rss+xml', href: '/feed.xml'}},
+      {link: {rel: 'preconnect', href: origin}},
+      {script: {src: origin + '/s.js', async: true, 'data-site': '7'}},
+      {script: {type: 'application/ld+json', text: data}},
+      {script: {type: 'importmap', text: {imports: {lib: origin + '/lib.js'}}}},
+      {script: {type: 'module', text: 'import answer from "lib"; window.answer = answer'}},
+      {link: {rel: 'stylesheet', href: origin + '/s.css'}},
+      {style: {text: 'body { --inline: yes }'}},
+    ];
+    const web = {head, csp: {'connect-src': [origin], 'img-src': [origin]}};
+    const manifest = {host: {web}};
+    assert.deepEqual([...webHeadProblems(manifest), ...webCspProblems(manifest)], []);
+    const {out, regions} = publish(web);
+    await withPublicationHost(out, async url => {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('console', message => { if (message.type() === 'error' || /content.security.policy/i.test(message.text())) errors.push(message.text()); });
+      page.on('pageerror', error => errors.push(error.message));
+      await page.addInitScript(() => {
+        window.blocked = [];
+        addEventListener('securitypolicyviolation', event => blocked.push([event.effectiveDirective, event.blockedURI]));
+      });
+      const response = await page.goto(url);
+      const missing = await fetch(url + 'absent');
+      assert.equal(missing.status, 404);
+      assert.ok((await missing.text()).includes('google-site-verification'));
+      const policy = response.headers()['content-security-policy'];
+      assert.ok(policy.includes("connect-src 'self' " + origin) && policy.includes("img-src 'self' data: " + origin));
+      assert.doesNotMatch(policy, /style-src/);
+      assert.deepEqual(await page.evaluate(async () => {
+        await window.sent;
+        const css = getComputedStyle(document.body);
+        const script = document.head.querySelector('script[type="application/ld+json"]');
+        return [document.querySelector('meta[name=google-site-verification]').content,
+          document.querySelector('link[rel=alternate]').getAttribute('href'), !!document.querySelector('link[rel=preconnect]'),
+          JSON.parse(script.text), window.answer, css.getPropertyValue('--loaded'), css.getPropertyValue('--inline')];
+      }), ['a"&<b', '/feed.xml', true, data, 42, 'yes', 'yes']);
+      assert.ok(requests.includes('/s.js/7'));
+      const html = await response.text();
+      assert.ok(html.includes('Acme\\u003C/script>'));
+      assert.equal(html.match(/<script type="importmap">/g)?.length, 1);
+      const json = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1];
+      assert.ok(!policy.includes(createHash('sha256').update(json).digest('base64')));
+      assert.deepEqual(await page.evaluate(() => Array.from(document.head.children).slice(-9).map(e => e.localName)),
+        head.map(entry => Object.keys(entry)[0]));
+      const broken = html.replaceAll('\\u003C', '<');
+      assert.throws(() => JSON.parse(broken.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]));
+      if (regions) {
+        const tx = regions.single_session;
+        await page.evaluate(() => { window.initialPage = true; });
+        await page.getByTestId(tx ? 'nav-order' : 'open').click();
+        await page.getByTestId(tx ? 'order-page' : 'item').waitFor({timeout: 5000});
+        assert.equal(await page.evaluate(() => window.initialPage), true);
+        if (tx) assert.equal(await page.getByTestId('order-banner').evaluate(e => getComputedStyle(e).padding), '16px');
+        await page.goBack();
+        await page.getByTestId(tx ? 'nav-order' : 'open').waitFor({timeout: 5000});
+        assert.equal(await page.evaluate(() => window.initialPage), true);
+      }
+      assert.deepEqual(await page.evaluate(() => blocked), []);
+      assert.deepEqual(errors, []);
+      const restricted = policy.replace(' ' + origin, '');
+      await page.route(url, route => route.fulfill({body: html, contentType: 'text/html',
+        headers: {'content-security-policy': restricted}}));
+      await page.reload();
+      await page.waitForFunction(src => blocked.some(([rule, uri]) => rule.startsWith('script-src') && src.startsWith(uri)), origin + '/s.js');
+      assert.equal(await page.evaluate(() => window.sent), undefined);
+      if (regions) {
+        const record = JSON.parse(readFileSync(out + '.json'));
+        const original = html.match(/<script type="importmap">(.*?)<\/script>/)[1];
+        const changed = original.replace('"lib":', '"regions/other":');
+        const seeded = html.replace(original, changed);
+        const hash = body => createHash('sha256').update(body).digest('base64');
+        record.result.regions.policies['index.html'] = policy.replace(hash(original), hash(changed));
+        record.artifacts.find(a => a.path === join(out, 'index.html')).revision = createHash('sha256').update(seeded).digest('hex');
+        writeFileSync(join(out, 'index.html'), seeded);
+        writeFileSync(out + '.json', JSON.stringify(record));
+        assert.throws(() => staticPublication(out), /unsupported entries/);
+      }
+    });
+  } finally {
+    stats.stop(true);
+  }
 }

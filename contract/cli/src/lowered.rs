@@ -1136,13 +1136,9 @@ fn compile_file_as_shared<'a>(
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
-    fn each<E: Into<CompileError>>(
-        all: Vec<E>,
-        hint: impl Fn(CompileError) -> CompileError,
-    ) -> Vec<CompileError> {
-        cap_diagnostics(all.into_iter().map(|e| hint(e.into())).collect())
+    fn each<E: Into<CompileError>>(all: Vec<E>) -> Vec<CompileError> {
+        cap_diagnostics(all.into_iter().map(Into::into).collect())
     }
-    let hint = |error| symbols::authored_action_hint(file, error);
     // Lowering needs what types and analysis establish; when either refuses,
     // what it would find without them (tags, attribute names, literal values)
     // is reported in the same run.
@@ -1231,7 +1227,7 @@ fn compile_file_as_shared<'a>(
                         ret.refused_fresh();
                     }
                 }
-                with_lint(each(all, hint))
+                with_lint(symbols::authored_action_hints(file, all))
             })?;
             if let Some((types, expanded)) = &reused {
                 if let Some(ret) = cx.retention.as_mut() {
@@ -1301,14 +1297,13 @@ fn compile_file_as_shared<'a>(
                 lower_options,
                 Some(&mut captured),
             )
-            .map_err(|all| each(all, |e| e))
+            .map_err(each)
             .and_then(|built| {
                 let plan = match &built.0 {
                     LoweredPlan::Ordinary(p) => p,
                     LoweredPlan::Collection(p, _) => p.plan(),
                 };
-                crate::vnext::check_delays(plan, &captured.delays)
-                    .map_err(|all| each(all, |e| e))?;
+                crate::vnext::check_delays(plan, &captured.delays).map_err(each)?;
                 for row in plan.resources.iter() {
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
                         continue;
@@ -1329,7 +1324,7 @@ fn compile_file_as_shared<'a>(
                 let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));
                 match unused.is_empty() {
                     true => Ok(built),
-                    false => Err(each(unused, |e| e)),
+                    false => Err(each(unused)),
                 }
             })
         }
@@ -1337,7 +1332,7 @@ fn compile_file_as_shared<'a>(
             if warned.is_some() {
                 lower_warnings = contract_lower::warnings(&checked);
             }
-            Err(with_lint(each(all, hint)))
+            Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
     if let Some(warned) = warned {

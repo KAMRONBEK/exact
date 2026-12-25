@@ -15,6 +15,16 @@ pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
         })
 }
 
+/// Whether a constant condition leaves out an arm around `site`. Published plans hold no such arm
+/// around drawn children, but the census also checks the plan with every arm.
+pub(crate) fn left_out(plan: &Plan, site: usize) -> bool {
+    enclosing(plan, site).any(|(region, arm)| {
+        let region = plan.region(region);
+        crate::bindings::constant_condition(plan, region)
+            .is_some_and(|yes| region.arms.iter().nth(usize::from(!yes)) != Some(arm))
+    })
+}
+
 fn enclosing<'a>(
     plan: &'a Plan<'_>,
     site: usize,

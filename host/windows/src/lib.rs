@@ -109,6 +109,8 @@ mod preview;
 pub mod tree;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
+#[cfg(feature = "own-pictures")]
+mod own_pictures;
 mod reads;
 mod sources;
 pub use reads::Host;

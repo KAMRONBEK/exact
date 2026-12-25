@@ -37,8 +37,8 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-sizing-titles" => Some(
             "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`, and no `image`.",
         ),
-        "-exact-fit" => Some(
-            r#"No app target supports `-exact-fit="shrink"` yet. To truncate a single line at the preferred font size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+        "text-fit" => Some(
+            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. Only the web supports it, and Chrome 159 truncates a line with `text-overflow="ellipsis"` before it shrinks it. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS and standalone iOS apps deliver `intersect`. Use it on a virtualized row or a keyed marker as in `contract vocab responsive-columns`. IntersectionObserver reports on mount and on entry or exit at threshold 0, relative to the nearest scroller or the viewport. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
@@ -537,8 +537,9 @@ pub fn default(row: StyleId) -> Option<&'static str> {
     if matches!(row, StyleId::PressBackgroundColor | StyleId::PressColor) {
         return Some("none (the node's own)");
     }
-    // Wire `auto` is authored `none` (CSS Sizing 4 `contain-intrinsic-height`).
-    if row == StyleId::ContainIntrinsicHeight {
+    // Wire `auto` is authored `none` (CSS Sizing 4 `contain-intrinsic-height`), and so is
+    // the limit of 100 that shrinks no text.
+    if matches!(row, StyleId::ContainIntrinsicHeight | StyleId::Fit) {
         return Some("none");
     }
     let colour = matches!(row.codec(), StyleCodec::ColorValue);

@@ -924,7 +924,7 @@ import against its own `packages` list in `app.json` and its own
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. An iOS module without Swift sources can [answer its operations in Rust](#write-an-ios-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
-| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`. |
+| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
@@ -1138,10 +1138,53 @@ request, add the same `<uses-permission>` to the calling module’s
 operation.
 
 Run `exact check android` or `exact build android --plan` to check selected
-module manifests and adjacent AARs. Neither runs Gradle. A full build also
-checks the libraries Gradle produces and resolves any remaining removals.
-Choose libraries without native shared objects, embedded assets, consumer
-shrinker rules or Prefab files.
+module manifests and adjacent AARs and JARs. Archive inspection requires
+`python3`. Neither command runs Gradle. A full build also checks the libraries
+Gradle produces and resolves any remaining removals. Choose libraries
+without native shared objects, embedded assets or Prefab files.
+
+### Keep Android classes used through reflection
+
+Ship consumer rules in the AAR’s `proguard.txt` or under `META-INF/proguard/`
+in a JAR. For example, a library that calls `Bridge.ping` by name can keep
+the class and that method with this rule.
+
+```proguard
+-keep class example.bridge.Bridge {
+    public static java.lang.String ping();
+}
+```
+
+Selecting the library approves its rules. A rule and its `-if` condition
+can match the classes of the library, of the libraries that it depends on
+and of those that use it. The provider Kotlin of your modules uses every
+library. A locked Gradle project names the dependencies. An adjacent AAR
+or JAR names none, so it counts as using every library of its module and
+as used by them. A rule never matches a class of the Exact host.
+
+Exact replaces each class pattern with the names that it matches there. A
+class name can refer to a wildcard in the class name or in a type of the
+condition, such as `<1>JsonAdapter`. The build leaves out three kinds of
+rules:
+
+- A rule that matches no class. The build prints its archive, file and line.
+- An `-assumenosideeffects`, `-assumevalues` or other `-assume…` rule. It only
+  lets R8 remove more code, and R8 also applies it to superclasses and
+  subclasses outside the library.
+- An `-identifiernamestring` rule. It updates strings that name a renamed
+  class, and Exact renames no class.
+
+`assets/ExactKeep.json` in the APK lists the rules of the last two kinds.
+
+Exact refuses an app-wide switch, a file include or a request to write
+output and reports the archive, file and line. Remove that option from the
+library’s consumer rules.
+
+For `ServiceLoader`, put the public provider’s binary name on a line in
+`META-INF/services/<service binary name>`. Supply the service class and
+a public no-argument constructor on the provider, and make the provider
+implement the service. Exact does not check that. Exact combines providers
+once per name and checks the descriptors and classes in the signed APK.
 
 ### Lock a Gradle library
 

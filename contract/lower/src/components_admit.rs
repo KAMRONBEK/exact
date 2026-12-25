@@ -1372,7 +1372,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
+        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }

@@ -128,6 +128,7 @@ fn a_policy_names_every_inline_script_of_the_finished_document_and_nothing_else(
         false,
         false,
         false,
+        &HeadSources::default(),
     )
     .unwrap();
     for script in found {

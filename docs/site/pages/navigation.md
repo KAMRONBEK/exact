@@ -252,7 +252,14 @@ settings "/settings" modal detents="medium,large" Settings
 
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
-The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. Opening the address directly or reloading it shows a full page, so include a way back such as Cancel.
+The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. In a browser, a modal route is a sheet only over a page that was already on the screen.
+
+Otherwise it shows as a full page, so include a way back such as Cancel. For example, this happens when:
+
+- Someone opens the address directly or reloads it.
+- An action starts a new stack with the modal route, as in `nav = reset(nav, path("login"))` after a sign-out.
+- An action uses `open` to show the modal route together with a parent page that was not on the screen.
+- A guard redirects to the modal route, and no page that was on the screen is left under it.
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
 

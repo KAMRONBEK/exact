@@ -3,17 +3,23 @@ use exact_core::layout_seam::Constraints;
 use exact_core_plan::{host_facts::HostFacts, Session, StyleColumn};
 use exact_plan::{ActionsId, DerivesId, Plan, Value};
 
-fn plan(place: bool) -> Plan {
+fn compiled(tables: &[(&str, &str)], source: &str) -> Plan {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("strings")).unwrap();
-    for (tag, table) in [
-        ("en", r#"{"title":"Count {count}","extra":"Base"}"#),
-        ("de", r#"{"title":"Anzahl {$count}"}"#),
-        ("ar", r#"{"title":"العدد {count}"}"#),
-    ] {
+    for (tag, table) in tables {
         std::fs::write(dir.path().join(format!("strings/{tag}.json")), table).unwrap();
     }
     let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
+}
+
+fn plan(place: bool) -> Plan {
+    let tables = [
+        ("en", r#"{"title":"Count {count}","extra":"Base"}"#),
+        ("de", r#"{"title":"Anzahl {$count}"}"#),
+        ("ar", r#"{"title":"العدد {count}"}"#),
+    ];
     let source = r#"
 component App:
   state initial = t("title", count=3)
@@ -52,8 +58,7 @@ component App:
     } else {
         source.into()
     };
-    std::fs::write(&path, source).unwrap();
-    Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
+    compiled(&tables, &source)
 }
 
 fn open(p: &Plan, id: u64, requested: &str, format: &str) -> Session {
@@ -177,4 +182,114 @@ fn resolved_place_rolls_back_with_the_turn_and_follows_device_changes() {
     session.update_host_facts(facts).unwrap();
     present(&mut session);
     place(&session, "en-GB", "de-DE-u-hc-h23", "en");
+}
+
+#[test]
+fn a_plural_follows_the_count_in_the_language_of_its_table() {
+    let tables = [
+        (
+            "en",
+            r#"{"due":".input {$count :number}\n.match $count\none {{1 card due}}\n* {{{count} cards due}}",
+                "left":".input {$n :number} .match $n 0 {{None of {of}}} one {{{n} of {of}}} other {{{n} in {of}}} * {{?}}"}"#,
+        ),
+        ("ja", r#"{"due":"{count}枚のカード"}"#),
+        (
+            "ru",
+            r#"{"due":".input {$count :number} .match $count one {{{count} one}} few {{{count} few}} * {{{count} *}}"}"#,
+        ),
+        (
+            "hr",
+            r#"{"due":".input {$count :number} .match $count one {{{count} one}} other {{{count} other}} * {{{count} *}}"}"#,
+        ),
+        (
+            "ar",
+            r#"{"due":".input {$count :number} .match $count zero {{zero}} two {{two}} few {{few}} many {{many}} * {{*}}"}"#,
+        ),
+    ];
+    let source = r#"
+component App:
+  state due = 2
+  derive label = t("due", count=due)
+  derive rest = t("left", of="ten", n=due)
+  action set(n: number):
+    due = n
+  view:
+    column:
+      text label
+      text rest
+"#;
+    let p = compiled(&tables, source);
+    let shown = |tag: &str, counts: &[f64]| {
+        let mut session = open(&p, 1, tag, tag);
+        let show = |session: &Session, row| match session.derive(DerivesId(row)) {
+            Some(text) => text.as_str().unwrap().to_owned(),
+            None => panic!("no text"),
+        };
+        let mut texts = vec![show(&session, 0)];
+        for &count in counts {
+            session
+                .action(ActionsId(0), &[Value::Number(count)])
+                .unwrap();
+            texts.push(show(&session, 0));
+        }
+        (texts.join("; "), show(&session, 1))
+    };
+    let (due, left) = shown("en-US", &[1.0, 0.0]);
+    assert_eq!(due, "2 cards due; 1 card due; 0 cards due");
+    assert_eq!(left, "None of ten");
+    assert_eq!(
+        shown("en", &[1.5, -1.0]),
+        (
+            "2 cards due; 1.5 cards due; 1 card due".into(),
+            "-1 of ten".into()
+        )
+    );
+    // The base's text keeps the base's plural.
+    assert_eq!(
+        shown("ja-JP", &[1.0]),
+        ("2枚のカード; 1枚のカード".into(), "1 of ten".into())
+    );
+    let (ru, _) = shown("ru", &[21.0, 11.0, 24.0, 1.5]);
+    assert_eq!(ru, "2 few; 21 one; 11 *; 24 few; 1.5 *");
+    // Croatian has a form for 2 that the message lacks, so 2 is not `other`.
+    let (hr, _) = shown("hr", &[1.1, 5.0, 11.0]);
+    assert_eq!(hr, "2 *; 1.1 one; 5 other; 11 other");
+    let (ar, _) = shown("ar-EG", &[0.0, 1.0, 105.0, 111.0, 100.0]);
+    assert_eq!(ar, "two; zero; *; few; many; *");
+}
+
+#[test]
+fn a_message_can_choose_by_a_word() {
+    let message = r#"{"hi":".match $role admin {{Administrator {name}}} true {{Yes}} 1 {{One}} * {{Member {name}}}"}"#;
+    let source = r#"
+component App:
+  state role = "admin"
+  derive word = t("hi", name="Ada", role=role)
+  derive flag = t("hi", name="Ada", role=role == "admin")
+  derive count = t("hi", name="Ada", role=role.length)
+  action set(r: string):
+    role = r
+  view:
+    column:
+      text word
+      text flag
+      text count
+"#;
+    let p = compiled(&[("en", message)], source);
+    let mut session = open(&p, 1, "en", "en");
+    let shown = |session: &Session| {
+        (0..3)
+            .map(|i| {
+                session
+                    .derive(DerivesId(i))
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&session), ["Administrator Ada", "Yes", "Member Ada"]);
+    session.action(ActionsId(0), &[Value::str("x")]).unwrap();
+    assert_eq!(shown(&session), ["Member Ada", "Member Ada", "One"]);
 }

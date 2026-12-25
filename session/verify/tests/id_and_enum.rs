@@ -250,6 +250,21 @@ fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
 }
 
 #[test]
+fn a_formatted_send_key_observes_the_id_representation() {
+    let src = r#"type Item = { id: Id<Item> }
+component App:
+  mutation archived as shape number parallel
+  action remove(id: Id<Item>):
+    send archived = archive(id) key=formatId(id)
+  view:
+    text "ok"
+"#;
+    let report = |src: &str| analyze_file(&contract_syntax::parse(src).unwrap(), true, false);
+    assert!(report(&src.replace("formatId(id)", "id")).eligible());
+    assert!(report(src).disabled_reasons.iter().any(|r| r.contains("formatId")));
+}
+
+#[test]
 fn corpus_symmetry_qualification_and_guard_seeds() {
     // 1. Measure corpus qualification count over in-tree apps.
     let apps_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");

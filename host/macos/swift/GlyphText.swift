@@ -27,6 +27,9 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   private(set) var selectedRange: Range<Int>? {
     didSet { if oldValue != selectedRange { invalidateDisplay() } }
   }
+  var textMark = MacGlyphMark() {
+    didSet { if oldValue.range != textMark.range { invalidateDisplay() } }
+  }
   private enum Unit { case character, word, paragraph }
   private var anchor: (range: Range<Int>, unit: Unit)?
   private var cachedGlyphBounds: (session: UnsafeMutableRawPointer, end: CGFloat, right: CGFloat)?
@@ -48,9 +51,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   func resetForRecycle(keeping wire: String? = nil) {
     setBoxPaint(nil)
+    textMark = MacGlyphMark()
     clearSelection()
     if wire == nil { (host, ink, cachedGlyphBounds) = (nil, nil, nil) }
-    // The wire includes font, positions and run paint. Only the selection belongs to the old row.
+    // The wire includes font, positions and run paint. The old row owns both highlights.
     if wire.map({ macSameUTF8($0, wireString) }) != true {
       (wireString, document, cachedGlyphBounds) = ("", .empty, nil)
       clearDisplay()
@@ -75,6 +79,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     if !sameGlyphs {
       let old = sourceText
       (wireString, document, cachedGlyphBounds) = (wire, ExglWire.decodeWire(wire) ?? .empty, nil)
+      // An append keeps the selection. A mark ends with the text it was made for.
+      if textMark.range != nil, !macSameUTF8(old, sourceText) { textMark = MacGlyphMark() }
       if anchor != nil || selectedRange != nil {
         let bytes = sourceText.utf8
         let end = max(anchor?.range.upperBound ?? 0, selectedRange?.upperBound ?? 0)
@@ -178,17 +184,41 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     selectedRange = 0..<sourceText.utf8.count
   }
 
+  // Preserve the system tint over white while letting a coloured surface show through.
+  // A strong custom tint turns paler, because the surface must stay visible.
+  private func selectionColor(dark: Bool) -> CGColor {
+    let system = NSColor.selectedTextBackgroundColor
+    guard !dark, let rgb = system.usingColorSpace(.sRGB) else {
+      return system.withAlphaComponent(0.8).cgColor
+    }
+    let lowest = min(rgb.redComponent, rgb.greenComponent, rgb.blueComponent)
+    // Round up to the first four-bit alpha that can reproduce the darkest channel.
+    let alpha = min(0.8, max(0.6, ceil((1 - lowest) * 15) / 15))
+    func channel(_ value: CGFloat) -> CGFloat { max(0, (value + alpha - 1) / alpha) }
+    return CGColor(
+      srgbRed: channel(rgb.redComponent), green: channel(rgb.greenComponent),
+      blue: channel(rgb.blueComponent), alpha: alpha)
+  }
+
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
     guard !decodedLines.isEmpty, let session = host?.session else { return }
-    if let sel = selectedRange {
+    let dark = macAppearanceIsDark(drawing)
+    if selectedRange != nil || textMark.range != nil {
       ctx.saveGState()
       drawing.performAsCurrentDrawingAppearance {
-        ctx.setFillColor(NSColor.selectedTextBackgroundColor.cgColor)
+        ctx.setFillColor(selectionColor(dark: dark))
       }
-      for rect in document.selectionRects(for: sel) { ctx.fill(rect) }
+      // Fill the union once so an overlap keeps the same opacity.
+      if let sel = selectedRange, let mark = textMark.range, sel.overlaps(mark) {
+        let both = min(sel.lowerBound, mark.lowerBound)..<max(sel.upperBound, mark.upperBound)
+        ctx.addRects(document.selectionRects(for: both))
+      } else {
+        if let sel = selectedRange { ctx.addRects(document.selectionRects(for: sel)) }
+        if let mark = textMark.range { ctx.addRects(document.selectionRects(for: mark)) }
+      }
+      ctx.fillPath()
       ctx.restoreGState()
     }
-    let dark = macAppearanceIsDark(drawing)
     let inkCG = ink.map { packedCGColor(dark ? $0.1 : $0.0) } ?? macLabelInk(drawing)
     // Keep the same stroke weight in the backing bitmap and direct drawing.
     ctx.saveGState()
@@ -202,7 +232,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   private func glyphEdge(_ session: UnsafeMutableRawPointer) -> CGFloat {
     let full = bounds.width
-    guard selectedRange == nil else { return full }
+    guard selectedRange == nil, textMark.range == nil else { return full }
     if let cached = cachedGlyphBounds, cached.session == session {
       return cached.end >= full ? full : cached.right
     }
@@ -258,16 +288,21 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
 
   // AppKit uses UTF-16 offsets and screen coordinates. The wire indexes UTF-8 bytes.
-  override func accessibilityFrame(for range: NSRange) -> NSRect {
-    guard let window, range.location >= 0, range.length > 0,
-      range.location <= sourceText.utf16.count,
-      range.length <= sourceText.utf16.count - range.location,
+  func glyphRange(_ range: NSRange) -> Range<Int>? {
+    let count = sourceText.utf16.count
+    guard range.location >= 0, range.length > 0,
+      range.location <= count, range.length <= count - range.location,
       let span = Range(range, in: sourceText)
-    else { return .zero }
+    else { return nil }
     let bytes = sourceText.utf8
     let lower = bytes.distance(from: bytes.startIndex, to: span.lowerBound)
     let upper = bytes.distance(from: bytes.startIndex, to: span.upperBound)
-    let rect = document.selectionRects(for: lower..<upper).reduce(CGRect.null) { $0.union($1) }
+    return lower..<upper
+  }
+
+  override func accessibilityFrame(for range: NSRange) -> NSRect {
+    guard let window, let bytes = glyphRange(range) else { return .zero }
+    let rect = document.selectionRects(for: bytes).reduce(CGRect.null) { $0.union($1) }
     guard !rect.isEmpty else { return .zero }
     return window.convertToScreen(convert(rect, to: nil))
   }

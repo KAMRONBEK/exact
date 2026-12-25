@@ -17,6 +17,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     }
     let offers = selected.native_views || modules;
     let controls = selected.form_controls && selected.native_hints;
+    if selected.tier2 {
+        swift_sources!(swift; offers && selected.text_selection => [include_str!("../swift/TextMark.swift")]
+            else r#"struct MacGlyphMark {
+  var range: Range<Int>? { nil }
+  @inline(__always) func bind(_ node: UInt32) {}
+}
+"#);
+    }
     let presents = offers && (selected.context_menus || controls);
     swift_sources! { swift;
         presents => [include_str!("../swift/MenuPresenter.swift")];

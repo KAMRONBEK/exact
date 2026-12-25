@@ -117,8 +117,12 @@ component App
       text `${spots} ${spots == 1 ? "spot" : "spots"} left` testId="spots"
 ```
 
-Contract has no `Intl.PluralRules`: a language with more forms gets its strings from the
-data module.
+With translated text, write each language's forms in its catalog and call `t("due", count=due)`.
+`strings/en.json` has CLDR's categories (`one`, `few`, …) or whole numbers, and `*` for the rest:
+
+```json
+{ "due": ".input {$count :number} .match $count one {{1 card due}} * {{{count} cards due}}" }
+```
 
 ## choice: one value from two to five (a preset, units, a period)
 names: segment, segments, radiogroup, radio, segmented, segmented-control, segmentedcontrol, UISegmentedControl, checklist, multi-select, multiselect

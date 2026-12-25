@@ -111,12 +111,9 @@
         correction = CGPoint(x: half.x * delta, y: half.y * delta)
       }
     }
-    // A box that is still on its way starts from where its layer shows it.
-    let moving = view.layer?.animationKeys()?.contains(where: Self.layoutKeys.contains) == true
-    let live = moving ? view.layer?.presentation()?.frame : nil
     prior[id] = Before(
       view: view, generation: node.generation, row: row, opacity: view.alphaValue,
-      shown: live ?? Self.box(view), size: view.bounds.size,
+      shown: Self.shown(view), size: view.bounds.size,
       position: view.layer?.position ?? .zero,
       parent: view.superview, correction: correction, keyframe: MacScaleSample(value: sample))
   }
@@ -157,14 +154,45 @@
     view.convert(view.bounds, to: view.superview)
   }
 
+  /// A box that is still on its way is where its layer shows it.
+  private static func shown(_ view: NSView) -> CGRect {
+    let moving = view.layer?.animationKeys()?.contains(where: layoutKeys.contains) == true
+    return (moving ? view.layer?.presentation()?.frame : nil) ?? box(view)
+  }
+
   /// Whether a scroll view shows any part of the way from `start` to the box's new place.
-  private static func showsPlacement(_ view: NSView, from start: CGRect) -> Bool {
+  private func showsPlacement(_ view: NSView, from start: CGRect, in snapshot: Snapshot) -> Bool {
     guard let parent = view.superview, let clip = view.enclosingScrollView?.contentView,
       parent.isDescendant(of: clip)
     else { return true }
     // The clip's visible part also accounts for any outer scroller.
     let visible = clip.convert(clip.visibleRect, to: parent)
-    return visible.intersects(start.union(box(view)))
+    var path = start.union(Self.box(view))
+    if visible.intersects(path) { return true }
+    // A child can stay still on screen only if its own slide cancels its
+    // parent's. Include the positions the parent would carry it through.
+    var ancestor: NSView? = parent
+    while let box = ancestor, box !== clip {
+      ancestor = box.superview
+      // A box that this change does not place can still be on its way.
+      var start = Self.shown(box).origin
+      if let id = (box as? SceneLayerNode)?.nodeId, let old = prior[id] {
+        guard old.view === box, old.parent === ancestor, old.row.transitions & 16 != 0,
+          snapshot.node(id)?.generation == old.generation,
+          let row: ExactSceneTransform = snapshot.row(id, .transform),
+          row.transitions == old.row.transitions,
+          row.layout_timing.duration + row.layout_timing.delay > 0
+        else { continue }
+        start = old.shown.origin
+      }
+      let now = Self.box(box).origin
+      guard start != now else { continue }
+      let before = parent.convert(start, from: ancestor)
+      let after = parent.convert(now, from: ancestor)
+      path = path.union(path.offsetBy(dx: before.x - after.x, dy: before.y - after.y))
+      if visible.intersects(path) { return true }
+    }
+    return false
   }
 
   static func clearLayout(_ layer: CALayer?) {
@@ -241,7 +269,7 @@
       let timing = row.layout_timing
       let movingBox =
         layout && !viewportChanged && view.superview === old.parent
-        && timing.duration + timing.delay > 0 && Self.showsPlacement(view, from: old.shown)
+        && timing.duration + timing.delay > 0 && showsPlacement(view, from: old.shown, in: snapshot)
       if layout {
         if !movingBox {
           Self.clearLayout(layer)

@@ -6,6 +6,7 @@ paths = [
     "android/hybrid/kotlin.sh",
     "android/hybrid/host-products.sh",
     "android/hybrid/plan-features.sh",
+    "android/hybrid/play-input.sh",
     "android/hybrid/tests/build_script.rs",
 ]
 reason = "The package and class cache checks need about 6 s of processor time, more than a blocking unit may measure."

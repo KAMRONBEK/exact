@@ -19,6 +19,7 @@ pub struct Selection {
     pub timeouts: bool,
     pub scalars: bool,
     pub dates: bool,
+    pub send_keys: bool,
 }
 
 impl Selection {
@@ -41,6 +42,7 @@ impl Selection {
                 || links.contains("lower: exact_core_eval::lower"),
             timeouts: links.contains(code_links::TIMEOUTS),
             dates: links.contains(code_links::DATE_STYLES),
+            send_keys: links.contains(code_links::SEND_KEYS),
         }
     }
 }
@@ -80,6 +82,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.timeouts {
         println!("cargo:rustc-cfg=exact_timeouts");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_send_keys)");
+    if selection.send_keys {
+        println!("cargo:rustc-cfg=exact_send_keys");
+    }
     selection
 }
 
@@ -100,6 +106,7 @@ fn readers(plan: &str) -> Selection {
         timeouts: code.timeouts,
         scalars: code.scalars,
         dates: code.dates,
+        send_keys: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -128,24 +135,25 @@ fn readers(plan: &str) -> Selection {
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
         let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
-        let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
         let timeouts = std::env::var_os("CARGO_CFG_EXACT_NO_TIMEOUTS").is_none();
         let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
         let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
-        return whole(
-            Archive {
-                paged: true,
-                defaults,
-                functions,
-                live,
-                rereads,
-                timeouts,
-                scalars,
-                dates,
-                shared_derives: true,
-            },
-            zones,
-        );
+        let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        let code = Archive {
+            paged: true,
+            defaults,
+            functions,
+            live,
+            rereads,
+            timeouts,
+            scalars,
+            dates,
+            shared_derives: true,
+        };
+        return Selection {
+            send_keys: general,
+            ..whole(code, general)
+        };
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

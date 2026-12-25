@@ -70,6 +70,92 @@ test('only the selected table loads and both labels survive a press', async () =
   }
 }, 60000);
 
+const app = (name, source, tables) => {
+  const app = join(work, name);
+  mkdirSync(join(app, 'strings'), { recursive: true });
+  cpSync(join(fixture, 'app.json'), join(app, 'app.json'));
+  writeFileSync(join(app, 'app.contract'), source);
+  for (const [tag, table] of Object.entries(tables)) {
+    writeFileSync(join(app, 'strings', tag + '.json'), JSON.stringify(table));
+  }
+  return app;
+};
+
+test('a count picks its plural form in the language of the reader', async () => {
+  const server = publish(app('plural', `component App:
+  state due = 2
+  action review:
+    due = due - 1
+  view:
+    column:
+      text t("due", count=due) testId="due"
+      button "Review" press=review testId="run"
+`, {
+    en: { due: '.input {$count :number}\n.match $count\none {{1 card due}}\n* {{{count} cards due}}' },
+    ja: { due: '{count}枚のカード' },
+    fr: { due: '.input {$count :number} .match $count one {{{count} carte}} * {{{count} cartes}}' },
+  }), 'plural-site');
+  try {
+    for (const [locale, shown] of [
+      ['en-US', ['2 cards due', '1 card due', '0 cards due']],
+      ['ja-JP', ['2枚のカード', '1枚のカード', '0枚のカード']],
+      ['fr-FR', ['2 cartes', '1 carte', '0 carte']],
+    ]) {
+      const page = await browser.newPage({ locale });
+      try {
+        await page.goto(server.url.href);
+        for (const text of shown) {
+          await page.getByText(text, { exact: true }).waitFor();
+          await page.getByTestId('run').click();
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    server.stop(true);
+  }
+}, 60000);
+
+test('every language has the plural categories of Intl.PluralRules', async () => {
+  const tags = ('en ja hi hy si ln tzm da is fil lv lag ksh he se shi ro hr fr es pt-PT gd sl dsb cs pl ru lt br '
+    + 'mt ga gv kw ar cy').split(' ');
+  const forms = ['zero', 'one', 'two', 'few', 'many', 'other'].map(form => `${form} {{${form}}}`).join(' ');
+  const due = `.input {$count :number} .match $count ${forms} * {{*}}`;
+  const list = (size, value) => `text range(${size}).map(n => t("due", count=${value})).join(" ") testId="${value}"`;
+  const server = publish(app('categories', `component App:
+  action read(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      for tag in ${JSON.stringify(tags)} key=tag:
+        button tag press=read(tag)
+      ${list(131, 'n')}
+      ${list(131, 'n / 10')}
+      ${list(131, 'n / 100')}
+      ${list(23, 'n * 100000')}
+`, Object.fromEntries(tags.map(tag => [tag, { due }]))), 'categories-site');
+  const page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    for (const tag of tags) {
+      const rules = new Intl.PluralRules(tag, { maximumFractionDigits: 20 });
+      const categories = (size, value) => Array.from({ length: size }, (_, n) => rules.select(value(n))).join(' ');
+      await page.getByRole('button', { name: tag, exact: true }).click();
+      await page.locator(`html[lang="${tag}"]`).waitFor();
+      expect(await texts(page), tag).toEqual([
+        categories(131, n => n),
+        categories(131, n => n / 10),
+        categories(131, n => n / 100),
+        categories(23, n => n * 100000),
+      ]);
+    }
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
 test('empty catalogs resolve ordered language preferences without loading messages', async () => {
   const app = join(work, 'languages');
   mkdirSync(join(app, 'strings'), { recursive: true });
@@ -672,8 +758,8 @@ component App:
   const page = await browser.newPage({ locale: 'de-DE' });
   try {
     await page.goto(server.url.href);
-    expect(await page.locator('script').count()).toBe(0);
     const { result } = JSON.parse(readFileSync(join(work, 'routed.json')));
+    expect(Object.keys(result.static_route_reasons)).toEqual(['about/index.html']);
     expect(result.static_route_reasons['about/index.html'].slot).toBe('#locale');
     await page.getByText('About').click();
     await page.getByText('Mehr').waitFor();

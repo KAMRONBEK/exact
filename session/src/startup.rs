@@ -55,7 +55,14 @@ pub fn start_app_verifying(
     })
 }
 
-/// Web and verification supply their own engines. Start the portable preview
+/// The host that runs the app in its own engine. The preview refuses styles that only such a
+/// host draws, so its session starts without the preview.
+pub(super) fn own_engine(host: Option<&str>) -> Option<&str> {
+    let host = host.filter(|host| crate::is_web(host) || crate::is_ios(host))?;
+    host.split('#').next()
+}
+
+/// Web, iOS and verification supply their own engines. Start the portable preview
 /// only when an operation needs it, using the sources at that point.
 pub fn start_deferred(
     dir: &Path,
@@ -72,6 +79,12 @@ pub fn start_deferred(
         let _ = ready.send(Ok(()));
         serve(begun, None, Some(&move |s| demand(s, builder)));
     })
+}
+
+/// Refuses an app that does not compile, as [`start_app`] does before it starts a session.
+pub fn compiles(app: &Path) -> Result<(), String> {
+    let compiled = suite_source(app, CompileMode::Development);
+    compiled.map(drop).map_err(|error| error.to_string())
 }
 
 fn demand(begun: &Begun, builder: cli::AppBuilder) -> Result<Live, String> {
@@ -367,3 +380,15 @@ type Chosen<'a> = (
     Option<PathBuf>,
     CompileMode,
 );
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_host_with_its_own_engine_starts_without_the_preview() {
+        let engine = |host| super::own_engine(Some(host));
+        assert_eq!(engine("ios"), Some("ios"));
+        assert_eq!(engine("web#detail"), Some("web"));
+        assert_eq!(engine("android"), None);
+        assert_eq!(super::own_engine(None), None);
+    }
+}

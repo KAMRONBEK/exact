@@ -1,0 +1,37 @@
+type Note = { title: string }
+
+source loadNote() -> Note:
+  url "https://notes.example/notes/2"
+
+source loadTag() -> Note:
+  url "https://notes.example/notes/tag"
+
+source saveNote(title: string) -> Note:
+  url "https://notes.example/notes/2"
+  method "PATCH"
+  body json
+
+fn titleOf(note: Note?, other: string) -> string = match note {
+  case some(n) => n.title,
+  case none => other
+}
+
+fn codeOf(f: Failure?) -> string = match f {
+  case some(e) => e.code,
+  case none => ""
+}
+
+component App:
+  resource note = loadNote() as shape Note else empty(title="Loading")
+  resource tag = loadTag() as shape Note else empty(title="Loading")
+  mutation saved as shape Note
+  action save:
+    send saved = saveNote("Ideas, sorted")
+  view:
+    column:
+      text titleOf(saved, note.title) testId="title"
+      text (pending(note) ? titleOf(saved, note.title) : note.title) testId="overwritten"
+      text tag.title testId="tag"
+      text codeOf(failure(saved)) testId="code"
+      text (pending(saved) ? "saving" : "idle") testId="status"
+      button("Save", press=save, testId="save")

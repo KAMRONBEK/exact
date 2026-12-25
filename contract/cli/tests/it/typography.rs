@@ -538,6 +538,42 @@ fn writing_mode_requires_vertical_text_in_the_terminal_too() {
 }
 
 #[test]
+fn a_text_that_shrinks_names_a_limit_and_a_terminal_cuts_it_off_instead() {
+    let source = |fit: &str| {
+        format!(
+            "component App:\n  view:\n    text \"A\" white-space=\"nowrap\" text-fit=\"{fit}\"\n"
+        )
+    };
+    contract::compile(&source("shrink 90%")).unwrap();
+    for fit in ["shrink", "shrink 0%", "grow 120%"] {
+        let error = contract::compile(&source(fit)).unwrap_err();
+        assert!(error.message.contains("`shrink 90%`"), "{fit}: {error}");
+    }
+    let app = crate::diagnostics::App::new("terminal-text-fit");
+    let path = app.write("app.contract", &source("shrink 90%"));
+    let errors = contract::compile_path_terminal(&path).unwrap_err();
+    assert_eq!(errors[0].id, "terminal-refused");
+    assert!(
+        errors[0].message.contains(r#"text-overflow="ellipsis""#),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn text_fit_is_inherited() {
+    let r = boot("component App\n  view\n    column text-fit=\"shrink 90%\"\n      text \"Smaller\" testId=\"inherits\"\n      text \"Own\" text-fit=\"none\" testId=\"own\"\n");
+    let k = r.kernel();
+    for (id, expected) in [("inherits", 90.0), ("own", 100.0)] {
+        let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+        let style = node.computed_style(StyleMask::INHERITED);
+        assert_eq!(
+            style.get(exact_kernel_style::StyleId::Fit),
+            exact_kernel_style::RowValue::Number(expected)
+        );
+    }
+}
+
+#[test]
 fn writing_mode_checks_the_effective_paragraph_style() {
     let check = |attrs: &str| {
         contract::compile(&format!(

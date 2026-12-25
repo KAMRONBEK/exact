@@ -304,3 +304,23 @@ fn a_mapped_tap_records_its_handler_for_request_assertions() {
     let claim = super::check(&tests[0], app, false, &super::Journal::default());
     assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
 }
+
+#[test]
+fn a_failed_expectation_after_deferred_fetches_is_false_and_a_failed_step_unknown() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/late-replies");
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&root, &carrier);
+    for test in super::read(&root).unwrap() {
+        let claim = super::check(&test, app, false, &super::Journal::default());
+        let outcome = claim.outcome();
+        let expected = if test.name.starts_with("fails at 28:") {
+            matches!(outcome, super::Outcome::False { .. })
+        } else if test.name.starts_with("fails at ") {
+            matches!(outcome, super::Outcome::Unknown { .. })
+        } else {
+            matches!(outcome, super::Outcome::Held { .. })
+        };
+        assert!(expected, "{claim}");
+    }
+}

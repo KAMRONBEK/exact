@@ -22,6 +22,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
+- Standalone iOS, macOS and Android apps without collections can read the
+  device's details and follow its network with [`@exact/device`](#exactdevice).
+  On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
@@ -57,7 +60,7 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
-| [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork` |
+| [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
@@ -74,9 +77,10 @@ Check each package's entry for browser requirements.
 
 Contract imports operations, result shapes, the `Map` view from
 `@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
-`audioLevel` stream from `@exact/media` and, on the web, the `pushEvents`
-stream from `@exact/notifications`.
-For other standard streams and views, such as `networkChanges` or
+`audioLevel` stream from `@exact/media`, the `networkChanges` stream from
+`@exact/device` and, on the web, the `pushEvents` stream from
+`@exact/notifications`.
+For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -99,9 +103,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getCurrentPosition`, `geolocationPermission`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
-| macOS | `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
+| macOS | `getInfo`, `getNetwork`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `openBrowser`, `readText` or `pickMedia`, reports
@@ -173,7 +177,7 @@ used by `exact open` and `exact test`.
 
 ## Call an operation
 
-This example reads device information on the web. Import the operations
+This example reads device information. Import the operations
 and result shapes you need with `use`. Send an operation that returns a
 value to a mutation. The mutation's `then`
 action runs after a successful reply. Call an operation that returns
@@ -272,17 +276,90 @@ On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 
 ### `@exact/device`
 
-Web only. Reads details about the device and its network connection.
+On iOS, Android, macOS and the web, reads details about the device and
+follows its network connection. Add `"@exact/device"` to `packages` in
+`app.json`. On Android, an app with any of these operations also needs
+`permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
+grants without asking the person.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
 
+The [`networkChanges` stream](#send-again-after-a-reconnect) follows
+`NetworkState`. It needs no grant.
+
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
-the web, `os` is `"web"`. `NetworkState` is `{ connection: string,
-isInternetReachable: bool?, saveData: bool }`, where `connection` is
-`"unknown"`, `"none"`, `"wifi"`, `"cellular"` or `"ethernet"`.
+the web, `os` is `"web"`. `NetworkState` has these fields:
+
+| Field | Value |
+|---|---|
+| `connection` | `"unknown"`, `"none"`, `"wifi"`, `"cellular"` or `"ethernet"` |
+| `isInternetReachable` | Whether the system has a route to the internet, or none if it cannot say |
+| `saveData` | Whether the person asked to use less data |
+| `revision` | A number that grows with each change the package sees. On iOS and macOS, that includes a change of the route that alters no other field |
+
+#### Send again after a reconnect
+
+`networkChanges()` gives the current state, then the latest state after each
+change while its component is mounted. In a native app it stops watching the
+network when the last such component leaves.
+
+Several changes within one frame arrive as one value. If Wi-Fi drops and
+returns within a frame, the new value differs from the old one only in
+`revision`. Compare `revision` to notice the reconnect. Do not count with
+it: a change can raise it by more than one, and it starts over when the app
+restarts.
+
+The state describes the device's path to the network and says nothing about
+your server. Ask the server, and use a change as the moment to ask again.
+This app checks whether an edit was saved. When a check fails, it asks
+again, once for each `revision`. The delay lets a brief change settle.
+
+```contract
+use networkChanges, NetworkState from "@exact/device"
+
+type Receipt = { saved: bool }
+
+source receipt() -> Receipt:
+  url "https://notes.example/edits/42"
+  timeout 20000
+
+component App:
+  resource link = networkChanges() as shape NetworkState
+  resource edit = receipt()
+  state asked = 0
+  derive reachable = current(link) && link.connection != "none"
+  task wake when failed(edit) && reachable && link.revision != asked:
+    after(1, ask)
+  action ask:
+    asked = link.revision
+    refresh edit
+  view:
+    column:
+      text link.connection testId="connection"
+      text `${link.revision}` testId="revision"
+      text (failed(edit) ? "Not confirmed" : pending(edit) ? "Checking" : edit.saved ? "Saved" : "Not saved") testId="edit"
+```
+
+In `app.test.contract`, send changes to the resource with
+`answer events`. Times are milliseconds from the start of the test.
+
+```contract
+test "The network returns within one frame":
+  answer events "link" with [at 0 {"connection":"wifi","isInternetReachable":true,"saveData":false,"revision":1}, at 100 {"connection":"wifi","isInternetReachable":true,"saveData":false,"revision":3}]
+  fail fetch "https://notes.example/edits/42"
+  clock +50
+  expect text "connection" == "wifi"
+  expect text "edit" == "Not confirmed"
+  expect fetch "https://notes.example/edits/42" times == 2
+  answer fetch "https://notes.example/edits/42" with 200 {"saved":true}
+  clock +100
+  expect text "revision" == "3"
+  expect text "edit" == "Saved"
+  expect fetch "https://notes.example/edits/42" times == 3
+```
 
 ### `@exact/in-app-browser`
 
@@ -963,6 +1040,28 @@ storage and admits navigation only to origins the app has supplied through
 load error or a `src` that the tab refuses. A refused `src` leaves the page
 in place, or opens an empty tab, and the next address loads. An empty `src`
 does the same without an event. The app owns the tab bar.
+
+A `Browser` tab cancels downloads, including a response that the server
+marks as an attachment. To save files, show the page in a macOS
+[native view of your own](AUTHORING.md#build-a-widget). Import
+`ExactWebview` in its Swift provider and pass a `WKDownloadDelegate` to
+`makeBrowser`:
+
+```swift
+let events = ExactNativeEvents(
+  emit: { _, text in print(text) }, onIntrinsicSize: { _ in })
+let browser = try makeBrowser(src: props.src, events: events, downloads: files)
+```
+
+- Add `browser.page`, a `WKWebView`, to your view.
+- Handle the tab's own events, such as `onstate` and `onfailure`, in `emit`.
+  Each arrives as JSON text. Do not pass your view's `events` here.
+- `files` is your delegate. Keep a strong reference to it for as long as the
+  tab accepts downloads. It receives them only from the main frame and only
+  from origins supplied through `src`.
+- Keep `browser.instance` and call its `destroy()` when your view closes.
+- Show a `Browser` in the app's Contract too, so that the build links the
+  package before your provider. An unused import does not link it.
 
 All six targets refuse the storage partition operations.
 

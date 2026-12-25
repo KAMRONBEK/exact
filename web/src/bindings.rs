@@ -104,6 +104,48 @@ pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
     slot.owner.is_none() && !slot.persist && !changing_slots(plan).contains(&id)
 }
 
+/// The value of a condition that never changes. It may read a derived value, which the plan makes of
+/// an enum argument.
+pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<bool> {
+    // In a shared component an input has only an empty placeholder for its value.
+    fn reads_input(plan: &Plan, code: Code) -> bool {
+        exact_plan::bytecode::instructions(plan.code(code)).any(|read| {
+            read.is_ok_and(|read| {
+                let id = read.args[0] as u32;
+                read.op == Opcode::LoadDerive
+                    && (plan.component_prop(id).is_some()
+                        || reads_input(plan, plan.derives[id as usize].body))
+            })
+        })
+    }
+    if region.kind != exact_plan::RegionKind::When || reads_input(plan, region.subject) {
+        return None;
+    }
+    match constants::evaluate(plan, region.subject)? {
+        exact_plan::Value::Bool(yes) => Some(yes),
+        _ => None,
+    }
+}
+
+/// Give what the arms of a constant condition declare to the arm around the condition, or to the
+/// page, as the emitted plan has it. Only a check reads the result, and a state that cannot start
+/// does not end that check, so an arm that never shows is treated alike.
+pub(crate) fn lift_constant_arms(compiled: &mut exact_plan::Plan) {
+    let plan = Plan::new(compiled);
+    let mut around = BTreeMap::new();
+    for region in plan.regions.iter() {
+        if constant_condition(&plan, region).is_some() {
+            around.extend(region.arms.iter().map(|arm| (arm, region.arm)));
+        }
+    }
+    let slots = compiled.slots.iter_mut().map(|s| &mut s.owner);
+    for owner in slots.chain(compiled.derives.iter_mut().map(|d| &mut d.owner)) {
+        while let Some(outer) = owner.and_then(|arm| around.get(&arm)) {
+            *owner = *outer;
+        }
+    }
+}
+
 pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition};
     binding.kind == exact_plan::BindingKind::Style

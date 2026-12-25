@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -635,7 +635,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -4141,6 +4141,16 @@ component App:
 3:20 [type-scroll-into-view] a keyed reveal needs a `list virtualized=true` with `id="feed"`. To reveal an element, use `scrollIntoView("feed")` without a key
 ```
 
+### `type-send-key`
+
+```text
+Declare `…` as `parallel` or remove `key=` from this send.
+Supply `key=` on every send to `…`.
+Use `on failed(e)` or supply `key=` on every parallel send to `…`.
+Use a `…` key for `…` here as on its other sends. This key has type `…`.
+Use a string, number or bool as the key for `…`. This expression has type `…`.
+```
+
 ### `type-send-midi`
 
 ```contract
@@ -4355,6 +4365,7 @@ component A:
 `…` fills in text, so it is a number, string, or bool, not `…`
 `…` is given twice
 a placeholder is filled by name: `t("key", name=value)`
+strings/….json chooses "…" …
 ```
 
 ### `type-strings-key`
@@ -8490,6 +8501,7 @@ component App:
 ```text
 `t` needs its key and the app's tables
 a placeholder is filled by name
+give `t` the value it chooses by
 shorten `…` in strings/en.json to at most … bytes
 ```
 
@@ -10097,12 +10109,15 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-placeholder`
 
 ```text
+"…" chooses its text by `$…`, and ….json by `$…`
 "…" has `{…}`, which its ….json text does not
 ```
 
 ### `strings-table`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+rename …: it cannot begin with a message that has arms, and then U+001F
+```
 
 ### `strings-unknown-key`
 
@@ -10196,6 +10211,12 @@ Rebuild the plan for … to read exactPage().platform
 
 ```text
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
+```
+
+### `send-key-target`
+
+```text
+`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
 ```
 
 ### `share-file-target`
@@ -11414,7 +11435,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
-`…` on `…`: a terminal entry cannot draw `…`
+`…` on `…`: a terminal entry cannot draw `…`…
 ```
 
 ### `terminal-tag`

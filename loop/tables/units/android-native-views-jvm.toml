@@ -3,6 +3,7 @@ set -e
 RUSTFLAGS='--cfg exact_native --cfg exact_native_views' cargo test -p exact-android --test native_views -- --ignored --nocapture --exact native_view_tests::jvm_native_view_host_suite_runs
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::recording_level_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::location_through_generated_calls
+cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::network_changes_through_generated_calls
 '''
 
 unavailable_exit = 77
@@ -14,6 +15,6 @@ gate = false
 
 package = "exact-android"
 
-paths = ["android/hybrid", "android/tool", "modules/android-runtime", "modules/packages/location/android", "modules/packages/location/tests", "modules/packages/media/android", "modules/packages/media/tests/android", "modules/packages/media/tests/meter", "modules/schema", "scene"]
+paths = ["android/hybrid", "android/tool", "modules/android-runtime", "modules/packages/device/android", "modules/packages/device/tests", "modules/packages/location/android", "modules/packages/location/tests", "modules/packages/media/android", "modules/packages/media/tests/android", "modules/packages/media/tests/meter", "modules/schema", "scene"]
 
-reason = "Run the native view host against Android framework doubles with event numbers from the Rust scene. Run the staged recording calls with a delayed microphone and a frame clock, and the staged location calls with a held permission reply and a late position."
+reason = "Run the native view host against Android framework doubles with event numbers from the Rust scene. Run the staged recording calls with a delayed microphone and a frame clock, and the staged location calls with a held permission reply and a late position. Run the staged network changes with a reconnect inside one frame and callbacks after the last reader leaves."

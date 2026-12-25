@@ -26,6 +26,9 @@ pub fn link(
             grants.allow_capability(grant);
         }
         let folder = folder(app);
+        if let Some(artwork) = &mut page.artwork {
+            std::sync::Arc::make_mut(artwork).folder = folder.clone();
+        }
         let services = Services::start(
             plan,
             packages()?,

@@ -12,17 +12,15 @@ impl crate::Links {
     ) -> bool {
         // Host controls cannot replace a missing style link or presenter.
         match kind {
-            "style" => !matches!(
-                name,
-                "value-unlinked"
-                    | "outline_style"
-                    | "text_shadow"
-                    | "filter"
-                    | "rotate"
-                    | "rotate_axis"
-                    | "user_select"
-                    | "writing_mode"
-            ),
+            "style" => match name {
+                // Tests read these from a style snapshot, where no host draws them.
+                "text_shadow" | "filter" => {
+                    cfg!(not(exact_core_product)) && self.native.is_some_and(|n| n.style_snapshot)
+                }
+                "value-unlinked" | "outline_style" | "rotate" | "rotate_axis" | "user_select"
+                | "writing_mode" => false,
+                _ => true,
+            },
             "prop" => name != "native-tables-unlinked",
             "value" => match name {
                 "style.outline_style" => {
@@ -35,6 +33,8 @@ impl crate::Links {
                 "style.transform" => false,
                 #[cfg(any(not(exact_core_product), exact_vector_clips))]
                 "style.clip_path" | "style.svg_mask" => false,
+                #[cfg(any(not(exact_core_product), exact_vector_gradients))]
+                "style.stop_color" | "style.stop_opacity" => false,
                 "style.scroll_behavior"
                 | "style.visibility"
                 | "style.filter"

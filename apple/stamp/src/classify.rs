@@ -405,18 +405,16 @@ pub(crate) fn classify_and_compile(
         let linked = |package, symbol| {
             !needs_link && (host.engine != "core" || host.supports_surface(package, symbol))
         };
+        let mut standalone = |kind: &str, feature: &str| {
+            let detail =
+                format!("The {part} lacks native {feature}. Build a standalone app from source.");
+            contract_reason(&mut reasons, kind, detail);
+        };
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
-            contract_reason(
-                &mut reasons,
-                "video_unsupported",
-                format!(
-                    "The {part} lacks native video playback. Build a standalone app from source."
-                ),
-            );
+            standalone("video_unsupported", "video playback");
         }
         if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
-            contract_reason(&mut reasons, "tab_bar_unsupported",
-                format!("The {part} lacks native UITabBarController support. Build a standalone app from source."));
+            standalone("tab_bar_unsupported", "UITabBarController support");
         }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
@@ -424,6 +422,7 @@ pub(crate) fn classify_and_compile(
             );
             contract_reason(&mut reasons, kind, detail);
         };
+        use exact_plan::EventKind::Scrollend;
         use exact_schema::{safe_area, PropId};
         if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
             unsupported("scroll_policy_unlinked", "UIKit scroll policy");
@@ -434,15 +433,26 @@ pub(crate) fn classify_and_compile(
         {
             unsupported("view_margins_unlinked", "UIKit margins");
         }
-        if needs_link && !host.module_readers {
+        if !host.system_bars && system_bars(full) {
+            unsupported("system_bars_unlinked", "UIKit system bar");
+        }
+        if !needs_link && !host.has_vector_reader() && crate::vectors::needed(full) {
+            unsupported("svg_vectors_unsupported", "SVG vector");
+        }
+        // The interim template has always linked these readers.
+        if lacks(host.plan_readers || host.engine == "interim") {
+            if exact_core_link::plan_uses_dialogs(full) {
+                unsupported("dialogs_unsupported", "menu and dialog");
+            }
+            if exact_core_plan::back_guards_required(full) {
+                unsupported("back_guards_unsupported", "navigationBack");
+            }
             if uses_any_prop(full, &[PropId::Href]) {
                 unsupported("href_unsupported", "link href");
             }
-            if full
-                .handlers
-                .iter()
-                .any(|h| h.event == exact_plan::EventKind::Scrollend)
-            {
+        }
+        if needs_link && !host.module_readers {
+            if full.handlers.iter().any(|h| h.event == Scrollend) {
                 unsupported("scrollend_unsupported", "scrollend");
             }
             if let Some(fetch) = full.fetches.iter().next() {
@@ -810,7 +820,6 @@ fn module_link(
         },
         "native_views_unsupported" => local,
         "surface_not_linked"
-        | "svg_vectors_unsupported"
         | "associated_domains_unlinked"
         | "keychain_groups_unlinked"
         | "clipboard_writer_unlinked"
@@ -1018,13 +1027,6 @@ fn classify_plan(
             contract_reason(reasons, kind, message);
         }
     }
-    if !template.system_bars && system_bars(plan) {
-        contract_reason(
-            reasons,
-            "system_bars_unlinked",
-            "This host lacks UIKit system bar preferences. Update the host pack or build from source.",
-        );
-    }
     let app_sources: Vec<&str> = plan
         .sources
         .iter()
@@ -1061,15 +1063,8 @@ fn classify_plan(
     }
     let core = template.engine == "core";
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
-    let link_error = |feature: &str| format!("host `{}` does not yet link {feature}", template.id);
-    if crate::vectors::needed(plan) {
-        if !template.has_vector_reader() {
-            contract_reason(
-                reasons,
-                "svg_vectors_unsupported",
-                link_error("SVG vectors"),
-            );
-        } else if let Err(err) = crate::vectors::bake(plan) {
+    if template.has_vector_reader() && crate::vectors::needed(plan) {
+        if let Err(err) = crate::vectors::bake(plan) {
             contract_reason(
                 reasons,
                 "svg_bake_refused",

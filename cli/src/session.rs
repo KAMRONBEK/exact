@@ -38,6 +38,8 @@ pub fn main() {
         [host] if host == "web" || host == "verify" => {
             exact_session::start_deferred(dir, app, hosts, builder, verifier)
         }
+        [host] if host == "ios" => exact_session::compiles(app)
+            .and_then(|()| exact_session::start_deferred(dir, app, hosts, builder, verifier)),
         _ => Err("unexpected session host".into()),
     };
     let (line, handle) = match started {

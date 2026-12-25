@@ -117,6 +117,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
+        "struct MacGlyphMark { var range: Range<Int>? { nil } }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]
@@ -143,6 +144,8 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/GlyphText.swift"),
         include_str!("PaintFixture.swift"),
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../swift/TextMark.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }

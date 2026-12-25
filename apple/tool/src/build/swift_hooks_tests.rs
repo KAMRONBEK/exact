@@ -283,7 +283,8 @@ fn gesture_bridge_hooks_are_empty_stubs_until_opted_in() {
     assert!(!wired.contains("func syncGestureBridge("));
     assert!(!wired.contains("func detachGestureBridge(_ bridge:"));
     assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_sample_transform"));
-    assert!(super::GESTURE_BRIDGE_C_HEADER.contains("exact_gesture_handoff_bounds"));
+    assert!(super::GESTURE_BRIDGE_C_HEADER
+        .contains("ExactGestureRegistration exact_gesture_register_dsl"));
     assert_eq!(
         super::scene_catalogue(false, false, true, true, false),
         "rust-native"

@@ -731,6 +731,15 @@ impl GestureArena {
             .is_some_and(|r| r.state.is_active())
     }
 
+    /// Whether no recognizer on `node` can still begin for the present contacts.
+    pub fn node_failed(&self, node: u64) -> bool {
+        self.by_node.get(&node).is_some_and(|ids| {
+            ids.iter()
+                .filter_map(|id| self.recognizers.get(id))
+                .all(|r| r.state == RecState::Failed)
+        })
+    }
+
     /// Current timestamp of the arena in seconds.
     pub fn now(&self) -> f64 {
         self.last_time_s

@@ -365,7 +365,7 @@ impl Counts<'_> {
                 }
                 Stmt::Assign { expr, .. } => self.expr(expr, &scope, chosen),
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                    for a in args {
+                    for a in args.iter().chain(s.send_key()) {
                         self.expr(a, &scope, chosen);
                     }
                 }

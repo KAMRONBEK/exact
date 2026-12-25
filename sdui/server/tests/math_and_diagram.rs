@@ -413,6 +413,8 @@ fn a_suggestion_prefers_one_edit_to_another_case() {
     let near = |needle, names: &[&str]| suggest_closest(needle, names.iter().copied());
     assert_eq!(near("id", &["ID", "idx"]).as_deref(), Some("idx"));
     assert_eq!(near("db2", &["DB1", "DB2"]).as_deref(), Some("DB2"));
+    assert_eq!(near("café", &["CAFE", "CAFÉ"]).as_deref(), Some("CAFÉ"));
+    assert_eq!(near("straße", &["STRASSE"]).as_deref(), Some("STRASSE"));
 }
 
 /// A misspelled edge endpoint is an unknown reference on its own field, with

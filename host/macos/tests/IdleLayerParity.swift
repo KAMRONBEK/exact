@@ -102,11 +102,18 @@ enum NativeGradient {
 
 struct MacInlineRuns: Hashable {
   var joined: String? = nil
+  var hasPills: Bool { false }
   func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
     -> NSAttributedString?
   { nil }
 }
 
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
+}
 struct MacInlineToolTips {
   func textChanged(_ view: SceneTextView) {}
   func sync(_ view: SceneTextView) {}
@@ -128,6 +135,7 @@ typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosHasInlinePills = false
 let macosHasScroll = false
 typealias MacTextBase = SceneBitmapView
 extension SceneTextView {
@@ -164,13 +172,23 @@ func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
   _ draw: () -> CGImage?, centered: Bool = false
 ) -> CGImage? { draw() }
 
-final class Snapshot { func node(_ id: UInt32) -> ExactSceneNode? { nil } }
+struct ExactSceneText { var selectable: UInt32 }
+enum SceneTable { case text }
+final class Snapshot {
+  var selectable: UInt32 = 1
+  func node(_ id: UInt32) -> ExactSceneNode? { id == 17 ? ExactSceneNode(node: id) : nil }
+  func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneText? {
+    ExactSceneText(selectable: selectable)
+  }
+}
 
 final class SessionView: NSView {
   var editorData: SessionView { self }
   weak var glyphAnchor: MacGlyphTextView?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
+  var blocked = false
+  func acceptsMacEditor(_ node: ExactSceneNode, _ scene: Snapshot) -> Bool { !blocked }
   var font = NSFont.systemFont(ofSize: 13)
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(font).toOpaque() }
   override var isFlipped: Bool { true }
@@ -761,8 +779,81 @@ private func checkIdleLayerParity() {
         let selDirect = pixels(glyph, scale: scale, space: space, direct: true)
         precondition(selLayer != layerPixels, "selection highlight missing")
         precondition(selLayer == selDirect, "selected MacGlyphTextView layer/draw RGBA mismatch")
+        // Look at the ground between glyphs. Opaque ink must stay opaque.
+        let background = stride(from: 3, to: selLayer.count, by: 4).filter {
+          layerPixels[$0] == 0 && selLayer[$0] != 0
+        }
+        precondition(
+          !background.isEmpty && background.allSatisfy { selLayer[$0] < 255 },
+          "the selection hid the background")
+        if profile == .sRGB {
+          let pixel = background.max { selLayer[$0] < selLayer[$1] }!
+          let alpha = Int(selLayer[pixel])
+          precondition(name == .darkAqua ? alpha == 204 : (153...204).contains(alpha))
+          host.appearance!.performAsCurrentDrawingAppearance {
+            let tint = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB)!
+            for (i, component) in [tint.blueComponent, tint.greenComponent, tint.redComponent]
+              .enumerated()
+            {
+              let expected =
+                name == .darkAqua ? component * 204 : max(0, component * 255 - CGFloat(255 - alpha))
+              precondition(abs(Int(selLayer[pixel - 3 + i]) - Int(expected.rounded())) <= 1)
+            }
+          }
+        }
+        for byte in stride(from: 3, to: selLayer.count, by: 4) where layerPixels[byte] == 255 {
+          precondition(selLayer[(byte - 3)...byte] == layerPixels[(byte - 3)...byte])
+        }
+        host.views[17] = glyph
+        glyph.textMark.bind(17)
+        let marking: any ExactTextMark = glyph
+        let all = NSRange(location: 0, length: glyph.sourceText.utf16.count)
+        marking.markText(all)
+        glyph.updateLayer()
+        precondition(
+          glyph.selectedRange != nil && pixels(glyph, scale: scale, space: space) == selLayer)
+        marking.markText((glyph.sourceText as NSString).range(of: "label"))
+        glyph.updateLayer()
+        precondition(
+          pixels(glyph, scale: scale, space: space) == selLayer, "an overlap was filled twice")
+        marking.markText(NSRange())
+        precondition(glyph.selectedRange != nil)
+        glyph.resetForRecycle(keeping: wire)
+        glyph.textMark.bind(17)
+        host.snapshot!.selectable = 0
+        marking.markText(all)
+        precondition(glyph.textMark.range == nil)
+        host.snapshot!.selectable = 1
+        marking.markText(all)
+        glyph.updateLayer()
+        precondition(
+          glyph.selectedRange == nil && pixels(glyph, scale: scale, space: space) == selLayer)
+        marking.markText(NSRange(location: NSNotFound, length: 1))
+        glyph.updateLayer()
+        precondition(pixels(glyph, scale: scale, space: space) == selLayer)
+        let suffix = (glyph.sourceText as NSString).range(of: "label")
+        marking.markText(suffix)
+        glyph.updateLayer()
+        let partial = pixels(glyph, scale: scale, space: space)
+        precondition(partial != layerPixels && partial != selLayer)
+        host.blocked = true
+        marking.markText(all)
+        precondition(glyph.document.text(in: glyph.textMark.range) == "label")
+        marking.markText(NSRange())
+        host.blocked = false
+        glyph.updateLayer()
+        precondition(pixels(glyph, scale: scale, space: space) == layerPixels)
+        marking.markText(all)
+        glyph.apply(
+          wire: makeWire("Next", font: font), lightInk: 0, darkInk: 0, hasInk: false, host: host)
+        precondition(glyph.textMark.range == nil)
+        glyph.apply(
+          wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
+        glyph.textMark.bind(17)
+        marking.markText(all)
         glyph.resetForRecycle(keeping: wire)
         glyph.updateLayer()
+        precondition(pixels(glyph, scale: scale, space: space) == layerPixels)
       }
     }
   }

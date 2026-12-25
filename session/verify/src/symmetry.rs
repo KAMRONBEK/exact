@@ -164,7 +164,7 @@ impl Guards {
             match stmt {
                 Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => self.expr(expr),
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-                    for arg in args {
+                    for arg in args.iter().chain(stmt.send_key()) {
                         self.expr(arg);
                     }
                     if let Stmt::Call { body, .. } = stmt {

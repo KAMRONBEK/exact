@@ -1252,7 +1252,7 @@ component Spinner
     let checked = super::expand(&file).unwrap();
     assert!(checked.decided_arms);
     assert_eq!(spinners(&checked), 4, "the checker sees every arm");
-    let (pruned, errors) = super::expand_pruned(&file, true);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         spinners(&pruned),
@@ -1290,6 +1290,145 @@ component Label(shown: bool)
     )
     .unwrap();
     assert!(!super::expand(&file).unwrap().decided_arms);
+}
+
+#[test]
+fn a_constant_condition_leaves_only_its_taken_arm() {
+    for (condition, boxes) in [
+        ("true", 1),
+        ("false", 0),
+        ("name == \"cart\"", 1),
+        ("name != \"cart\"", 0),
+        ("!(name == \"cart\")", 0),
+    ] {
+        let source = format!(
+            "component App\n  view\n    Label(name=\"cart\")\ncomponent Label(name: enum<\"cart\", \"search\">)\n  view\n    column\n      if {condition}:\n        Box()\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n"
+        );
+        let file = crate::parse(&source).unwrap();
+        let checked = super::expand(&file).unwrap();
+        assert!(checked.folded_arms, "{source}");
+        let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+        assert!(errors.is_empty(), "{errors:?}");
+        let nodes: Vec<_> = crate::Node::walk(&pruned.root.view).collect();
+        let whens = nodes
+            .iter()
+            .filter(|n| matches!(n, crate::Node::When { .. }));
+        assert_eq!(whens.count(), 0, "{source}");
+        assert_eq!(nodes.len(), 1 + boxes, "{source}");
+    }
+}
+
+/// Inside an element, the taken arm replaces its condition when an arm would own a state or a
+/// derived value and both only draw. Everywhere else the condition stays.
+#[test]
+fn a_constant_condition_stays_unless_it_owns_what_a_child_draws() {
+    let children = r#"component Dot
+  state ink = "red"
+  view
+    circle r=1 fill=ink
+component Box
+  state wide = 4
+  view
+    column width=wide
+component Doubled
+  props
+    n: number
+  derive twice = n * 2
+  view
+    column width=twice
+component Starts
+  props
+    n: number
+  state count = n
+  view
+    text(count.toString())
+component Ask
+  state n = 0
+  resource rows = load(1) as shape P[]
+  view
+    text(rows.length.toString())
+component Uses
+  view
+    column
+      Ask()
+component Send
+  state n = 0
+  mutation save as shape number
+  view
+    text "Send"
+component Tick
+  state n = 0
+  action tick
+    n = n + 1
+  task refresh mount
+    every(1000, tick)
+  view
+    text(n.toString())
+component Own
+  slot
+  view
+    column
+      if true
+        Box()
+        children
+type P = {
+  n: number,
+}
+"#;
+    for (place, folds, app) in [
+        ("drawn child", true, "  view\n    column\n      if true\n        Box()\n"),
+        ("vector child", true, "  view\n    svg viewBox=\"0 0 9 9\"\n      if true\n        Dot()\n"),
+        (
+            "drawn child of a row",
+            true,
+            "  view\n    column\n      for id in [1, 2] key=id\n        column\n          if true\n            Box()\n",
+        ),
+        ("derived value", true, "  view\n    column\n      if true\n        Doubled(n=2)\n"),
+        (
+            "state from a value, beside a request",
+            false,
+            "  view\n    column\n      if true\n        Starts(n=2)\n",
+        ),
+        ("nothing owned", false, "  view\n    column\n      if true\n        text \"Ready\"\n"),
+        ("component root", false, "  view\n    if true\n      column\n        Box()\n"),
+        (
+            "keyed row",
+            false,
+            "  view\n    column\n      for id in [1, 2] key=id\n        if true\n          Box()\n",
+        ),
+        ("request", false, "  view\n    column\n      if true\n        Ask()\n"),
+        ("request in a child", false, "  view\n    column\n      if true\n        Uses()\n"),
+        ("mutation", false, "  view\n    column\n      if true\n        Send()\n"),
+        ("timer", false, "  view\n    column\n      if true\n        Tick()\n"),
+        ("caller's children", false, "  view\n    column\n      Own()\n        Box()\n"),
+        (
+            "route's arm",
+            false,
+            "  view\n    column\n      for e in stack(nav) key=e.id\n        if e.name == \"home\"\n          if true\n            Box()\nroutes nav\n  home \"/\"\n",
+        ),
+        (
+            "shell of declared routes",
+            false,
+            "  view\n    main\n      column\n        if true\n          Box()\n      outlet\nroutes nav\n  home \"/\" Box\n",
+        ),
+        (
+            "tabs",
+            false,
+            "  state tab = \"a\"\n  view\n    main navigationKey=tab\n      if true\n        column role=\"tabpanel\"\n          Box()\n",
+        ),
+    ] {
+        let file = crate::parse(&format!("component App\n{app}{children}")).unwrap();
+        let checked = super::expand(&file).unwrap();
+        assert_eq!(checked.folded_arms, folds, "{place}");
+        let expand = |owning| {
+            let flags = (true, super::Expansion::Pruned { owning });
+            let (mut pruned, errors) = super::expand_hygienic(&file, flags);
+            assert!(errors.is_empty(), "{place}: {errors:?}");
+            pruned.owning_arms = false;
+            pruned
+        };
+        assert_eq!(expand(false) != expand(true), folds, "{place}");
+    }
 }
 
 #[test]

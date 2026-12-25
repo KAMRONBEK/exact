@@ -972,11 +972,11 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "ellipsizeMode" => "text-overflow",
         "textTransform" => "text-transform",
         "fontVariant" => "font-variant-numeric",
-        // UIKit's shrink-to-fit (LLP 1116.001 D1.4).
-        "adjustsFontSizeToFitWidth"
+        "-exact-fit"
+        | "adjustsFontSizeToFitWidth"
         | "adjustsFontSizeToFit"
         | "minimumScaleFactor"
-        | "minimumFontScale" => "-exact-fit",
+        | "minimumFontScale" => "text-fit",
         "justify" | "justifyContent" => "justify-content",
         "overflowX" => "overflow-x",
         "overflowY" => "overflow-y",

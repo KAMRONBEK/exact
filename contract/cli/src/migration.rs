@@ -139,18 +139,21 @@ impl crate::CompileSession {
                     };
                     let mut warning =
                         task_warning(app.declared_name(), child.declared_name(), task);
-                    if let Some(before) = originals.get(path) {
+                    let text = if let Some(before) = originals.get(path) {
                         match authored_task(before, &sources.texts[id], task) {
                             Some(span) => warning.span = span,
                             None => warning = converted(&sources.texts[id], warning),
                         }
-                    }
-                    let file = relative.to_string_lossy().replace('\\', "/");
-                    let site = if warning.span.line == 0 {
-                        file
+                        before.as_str()
                     } else {
-                        format!("{file}:{}", warning.span)
+                        &sources.texts[id]
                     };
+                    let file = relative.to_string_lossy().replace('\\', "/");
+                    let site =
+                        match crate::edits::diagnostic_ranges(file.clone(), text)(warning.span) {
+                            Some(r) => format!("{file}:{}:{}", r.line, r.column),
+                            None => file,
+                        };
                     warnings.push(format!(
                         "{site}: warning [{}] {}",
                         warning.id, warning.message

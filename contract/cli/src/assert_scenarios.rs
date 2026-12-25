@@ -792,9 +792,10 @@ fn stmts_use_route(stmts: &[Stmt], rslot: &str) -> bool {
     stmts.iter().any(|s| match s {
         Stmt::Assign { target, expr, .. } => target == rslot || expr_uses_route(expr, rslot),
         Stmt::Let { expr, .. } => expr_uses_route(expr, rslot),
-        Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-            args.iter().any(|a| expr_uses_route(a, rslot))
-        }
+        Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => args
+            .iter()
+            .chain(s.send_key())
+            .any(|a| expr_uses_route(a, rslot)),
         Stmt::If {
             cond,
             then,

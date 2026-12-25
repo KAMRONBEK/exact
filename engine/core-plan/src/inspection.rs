@@ -1109,7 +1109,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
+            if let Some(reason) =
+                selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host == UIKit)
+            {
                 mark(location, reason, true);
             }
             if (b.is_style(StyleId::FieldSizing) || b.is_style(StyleId::Resize))

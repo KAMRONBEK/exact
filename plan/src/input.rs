@@ -6,7 +6,16 @@ pub(crate) enum Lending {
     Pools(&'static [u8]),
 }
 
+/// Replaceable desktop plans use all the tables the engine can execute.
+/// The compiler also reads keyed plans to diagnose unsupported targets.
+pub const RUNTIME_TABLES: u128 = crate::table_id::ALL_MASK & !crate::table_id::SEND_KEY_MASK;
+
 impl Plan {
+    /// Decode a replaceable desktop app with flat bytecode.
+    pub fn decode_runtime(bytes: &[u8]) -> Result<Plan, PlanError> {
+        Self::decode_product::<RUNTIME_TABLES, false>(bytes)
+    }
+
     /// This plan's bytes through the decoder of its own surface's hosts
     /// (LLP 1101.003 D9): how a tool that reads a plan of either surface, a
     /// type generator, checks one a caller built.

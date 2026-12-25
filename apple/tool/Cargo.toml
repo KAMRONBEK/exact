@@ -10,6 +10,7 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
 exact-pkg-location = { path = "../../modules/packages/location" }
 exact-native-cache = { path = "../../js/native-cache" }

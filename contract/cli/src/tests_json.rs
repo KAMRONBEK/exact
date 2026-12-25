@@ -401,6 +401,22 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(&format!(r#"{{"op":"{op}","slot":"#));
             q(slot, s);
         }
+        Step::DeferFetch { prefix, method, .. } => {
+            s.push_str("{\"op\":\"defer-fetch\",\"prefix\":");
+            fetch_filter(prefix, method, s);
+        }
+        Step::ReleaseFetch {
+            prefix,
+            method,
+            times,
+            ..
+        } => {
+            s.push_str("{\"op\":\"release-fetch\",\"prefix\":");
+            fetch_filter(prefix, method, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
+        }
         Step::PassFetch { prefix, .. } => {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");
             q(prefix, s);

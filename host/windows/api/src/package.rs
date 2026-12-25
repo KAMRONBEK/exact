@@ -298,7 +298,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact is incomplete. Build the app again.")?;
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
-    let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    let plan = Plan::decode_runtime(plan).map_err(|e| format!("app.exact: {e:?}"))?;
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }

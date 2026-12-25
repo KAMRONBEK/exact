@@ -75,7 +75,7 @@ pub use directories::{default_dir, id, socket};
 pub use hosts::Hosts;
 pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
-pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
+pub use startup::{compiles, start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
 use waiting::{admission_answer, missed, next_live_reading, Waiting};
 /// The verifier reads the app from disk and cannot move the session's checkpoint.

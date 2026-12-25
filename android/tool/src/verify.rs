@@ -336,18 +336,6 @@ pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<
     Ok(entries)
 }
 
-pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
-    let entries = library_entries(bytes)?;
-    let entry = entries
-        .get("AndroidManifest.xml")
-        .ok_or("expected unique Android library entries and manifest. Supply a valid AAR with AndroidManifest.xml.")?;
-    let mut data = Vec::new();
-    entry
-        .extract(&mut data)
-        .map_err(|e| format!("{e} Supply a valid AAR."))?;
-    Ok(data)
-}
-
 /// Return the checked program header table for callers that also need ELF notes.
 pub(crate) fn elf(bytes: &[u8]) -> Result<&[u8]> {
     let invalid = "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang";

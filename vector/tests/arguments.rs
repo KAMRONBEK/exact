@@ -44,7 +44,7 @@ fn unresolved_conditions_name_the_site_and_operand_and_publish_nothing() {
 }
 
 #[test]
-fn state_owning_arms_refuse_vector_baking_unless_an_argument_rules_them_out() {
+fn a_constant_condition_bakes_like_its_arm_written_alone() {
     let app = |arm: &str| {
         format!(
             "component App\n  view\n    Icon(name=\"cart\")\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      rect x=1 y=1 width=3 height=3 fill=\"blue\"\n{arm}\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n"
@@ -62,21 +62,9 @@ fn state_owning_arms_refuse_vector_baking_unless_an_argument_rules_them_out() {
         assert_eq!(painted(&source), painted(&written_out), "if {condition}");
         assert_eq!(painted(&source).len(), 1 + usize::from(taken), "if {condition}");
         let plan = contract::compile(&source).unwrap();
-        let (records, refused) = exact_vector::lower::lower_plan(&plan, None);
-        // The literal argument rules this arm out at the call, so neither a region nor its state is left.
-        if condition == "name == \"search\"" {
-            assert_eq!((plan.regions.len(), records.len(), refused.len()), (0, 1, 0), "if {condition}");
-            assert!(plan.slots.is_empty(), "if {condition}");
-            let expected = exact_vector::bake(&contract::compile(&written_out).unwrap()).unwrap();
-            assert_eq!(exact_vector::bake(&plan).unwrap(), expected, "if {condition}");
-            continue;
-        }
-        assert_eq!((plan.regions.len(), records.len(), refused.len()), (1, 0, 1), "if {condition}");
-        assert!(plan.slots[0].owner.is_some(), "if {condition}");
-        assert_eq!(refused[0].site, 0, "if {condition}");
-        assert!(refused[0].what.contains("When condition"), "if {condition}: {refused:?}");
-        let refusal = exact_vector::bake(&plan).unwrap_err();
-        assert!(refusal.contains("svg plan node 0"), "if {condition}: {refusal}");
+        assert_eq!((plan.regions.len(), plan.slots.len()), (0, usize::from(taken)), "if {condition}");
+        let expected = exact_vector::bake(&contract::compile(&written_out).unwrap()).unwrap();
+        assert_eq!(exact_vector::bake(&plan).unwrap(), expected, "if {condition}");
     }
 }
 

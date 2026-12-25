@@ -248,7 +248,9 @@ final class MacTabStrip: NSSegmentedControl {
 }
 
 // AppKit installs the glass cutout on flush. It erases even the selected label in a bitmap.
-@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ bitmap: NSBitmapImageRep) {
+@MainActor func cacheMacDisplay(
+  _ host: SessionView, _ view: NSView, _ area: NSRect, _ bitmap: NSBitmapImageRep
+) {
   var cutouts: [CALayer] = []
   func visit(_ layer: CALayer) {
     if layer.compositingFilter as? String == "destOut" { cutouts.append(layer) }
@@ -258,6 +260,6 @@ final class MacTabStrip: NSSegmentedControl {
     if let layer = MacTabStrip.inGroup(group)?.layer { visit(layer) }
   }
   for layer in cutouts { layer.isHidden = true }
-  view.cacheDisplay(in: view.bounds, to: bitmap)
+  view.cacheDisplay(in: area, to: bitmap)
   for layer in cutouts { layer.isHidden = false }
 }

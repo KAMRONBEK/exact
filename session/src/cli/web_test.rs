@@ -87,7 +87,13 @@ pub(super) fn run(
                     .nth(span.line as usize - 1)
                     .unwrap_or(step.kind());
                 let mut why = format!("web tests do not support `{}`", line.trim());
-                if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+                if matches!(
+                    step,
+                    Step::DeferSend { .. }
+                        | Step::ReleaseSend { .. }
+                        | Step::DeferFetch { .. }
+                        | Step::ReleaseFetch { .. }
+                ) {
                     why.push_str(". Run this case with `exact test` without a host.");
                 }
                 return Err((span, why));

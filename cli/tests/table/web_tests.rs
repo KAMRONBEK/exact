@@ -238,6 +238,8 @@ answer call "op" with 1
 fail call "op" as unavailable times 1
 defer send saved
 release send saved
+defer fetch "/a" method GET
+release fetch "/a" method GET times 1
 pass fetch "/a"
 request POST "/a" {}
 fresh
@@ -327,9 +329,14 @@ tap "id" mediasession "play"
         }
         if matches!(
             case.steps[0],
-            Step::DeferSend { .. } | Step::ReleaseSend { .. }
+            Step::DeferSend { .. }
+                | Step::ReleaseSend { .. }
+                | Step::DeferFetch { .. }
+                | Step::ReleaseFetch { .. }
         ) {
-            assert!(finding.message.contains("send saved"));
+            assert!(["send saved", "fetch \"/a\" method GET"]
+                .iter()
+                .any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(

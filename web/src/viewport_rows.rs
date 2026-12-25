@@ -233,7 +233,8 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
             ("canSharePictures", TypeKind::Bool) => ("false", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
-            _ => return Err(format!("Unsupported exactPage() field or type: {name}")),
+            ("name", TypeKind::String) => ("window.name", "''"),
+            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, pictureInPictureEnabled, canShare, canSharePictures, hasFocus, onLine and name.")),
         };
         read.push(sample);
         defaults.push(default);

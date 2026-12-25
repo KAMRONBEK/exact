@@ -161,6 +161,26 @@ fn origin_does_not_link_the_core_text_scale_entry() {
 }
 
 #[test]
+fn text_marks_require_a_module_and_shaped_text() {
+    let cfg = MacosAppConfig::defaults_for("labels");
+    // One balanced text and the engine shapes the text of the whole app.
+    for (label, other, eligible) in [
+        (r#"user-select="text""#, "", false),
+        ("", r#"text-wrap="balance""#, false),
+        (r#"user-select="text""#, r#"text-wrap="balance""#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column:\n      text \"A short headline\" {label}\n      text \"Its deck\" {other}\n"
+        ))
+        .unwrap();
+        let mut selected = select_for_plan(&plan, &cfg, true);
+        assert!(!emit_links(&selected).1.contains("ExactTextMark"));
+        selected.archive_plan.app_modules = true;
+        assert_eq!(emit_links(&selected).1.contains("ExactTextMark"), eligible);
+    }
+}
+
+#[test]
 fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
     let cfg = MacosAppConfig::defaults_for("demo");
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();

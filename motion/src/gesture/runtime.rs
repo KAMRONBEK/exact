@@ -255,10 +255,20 @@ impl GestureRuntime {
     /// Returns the registered [`ProgramId`]s in declaration order. Fails closed without
     /// mutating the runtime if parsing or validation fails.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, GestureError> {
+        self.register_dsl_with_clauses(node, dsl)
+            .map(|(ids, _)| ids)
+    }
+
+    /// Hosts that need the kinds of the installed gestures can reuse the parsed declaration.
+    pub(super) fn register_dsl_with_clauses(
+        &mut self,
+        node: u64,
+        dsl: &str,
+    ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
         let parsed = parse_clauses(dsl)?;
         let program = self.next_program_id;
         let gesture = self.arena.next_gesture_id;
-        self.register_clauses(node, &parsed).inspect_err(|_| {
+        let ids = self.register_clauses(node, &parsed).inspect_err(|_| {
             // New IDs have no contacts or holds until registration returns.
             while self.next_program_id > program {
                 self.programs.remove(&ProgramId(self.next_program_id));
@@ -270,7 +280,8 @@ impl GestureRuntime {
                 self.arena.unregister(id, self.arena.now());
                 self.arena.next_gesture_id -= 1;
             }
-        })
+        })?;
+        Ok((ids, parsed))
     }
 
     pub(super) fn register_clauses(

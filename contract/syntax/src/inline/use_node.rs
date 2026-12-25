@@ -220,7 +220,9 @@ pub(super) fn inline_use(
     let mut child = Subst::new(&prepared.subst, records)
         .with_value_only(&prepared.value_only)
         .with_resources(&prepared.resources);
+    let in_element = std::mem::replace(&mut ctx.in_element, false);
     let body = inline_nodes(&prepared.view, &mut child, ctx);
+    ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.provides.truncate(outer_provides);
@@ -448,6 +450,7 @@ fn prepare_use<'a>(
     ctx.instances.push(Instance {
         component: name.clone(),
         parent: Some(ctx.instance),
+        call: *span,
         span: ctx.capture_callers.then_some(*span),
     });
     for prop in c

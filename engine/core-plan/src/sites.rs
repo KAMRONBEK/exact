@@ -150,8 +150,8 @@ pub(super) fn split_paragraphs<const SELECT: u32>(
     split
 }
 
-/// AppKit's reader knows the text, font, colour and link of a run. It cannot show a background,
-/// hide a run or take its press.
+/// AppKit's reader knows the text, font, colour and link of a run, and shows the run's background
+/// behind its text. It cannot hide a run or take its press.
 fn reader_run(p: &Plan, n: &NodesRow) -> bool {
     use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
     use StyleId::*;
@@ -168,8 +168,21 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
             }
             Some(UserSelect) => crate::selection_binding(p, &b),
             Some(
-                FontSize | FontWeight | FontStyle | FontFamily | FontVariantNumeric | LetterSpacing
-                | TextColor | TextDecorationLine | TextTransform | WhiteSpace,
+                FontSize
+                | FontWeight
+                | FontStyle
+                | FontFamily
+                | FontVariantNumeric
+                | LetterSpacing
+                | TextColor
+                | TextDecorationLine
+                | TextTransform
+                | WhiteSpace
+                | BackgroundColor
+                | BorderRadiusTopLeft
+                | BorderRadiusTopRight
+                | BorderRadiusBottomRight
+                | BorderRadiusBottomLeft,
             ) => true,
             _ => false,
         })

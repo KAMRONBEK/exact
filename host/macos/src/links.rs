@@ -616,7 +616,7 @@ struct MacDocumentMotion {
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {
   var trimInk: CALayer? { nil }
-  func sizeTrimInk(_: [CTLine], _: Int) {}
+  func sizeTrimInk(_: [CTLine], _: Int, pills: Bool) {}
   nonisolated static func endsAtBaseline(_ p: ExactSceneMeasureParagraph) -> Bool { false }
   nonisolated static func trim(_: inout ExactSceneMetrics, _: CTFrame, _: CGFloat, _: CGFloat?, _: Int) {}
   func applyTextBox(_ row: ExactSceneTextStyle?) {}
@@ -1036,6 +1036,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint))
+  glyphView.textMark.bind(id)
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
@@ -1289,7 +1290,9 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
   server.start()
   host.controlServerStorage = server
 }"#];
-        "stopMacControlServer(_ host: SessionView)" => [r#"{
+        @MainActor "traceMacCommit(_ host: SessionView)" =>
+            "(host.controlServerStorage as? MacControlServer)?.trace?.record(host)";
+        @MainActor "stopMacControlServer(_ host: SessionView)" => [r#"{
   (host.controlServerStorage as? MacControlServer)?.stop()
   host.controlServerStorage = nil
 }"#];

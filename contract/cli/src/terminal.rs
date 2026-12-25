@@ -170,10 +170,14 @@ impl Scope<'_> {
             for row in rows.iter() {
                 match admission(*row) {
                     None => {
+                        let instead = match row {
+                            StyleId::Fit => ". A cell has one size: cut a long line off with `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`",
+                            _ => "",
+                        };
                         errors.push(refusal(
                             "terminal-refused",
                             format!(
-                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`",
+                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`{instead}",
                                 a.name,
                                 row.name().replace('_', "-")
                             ),

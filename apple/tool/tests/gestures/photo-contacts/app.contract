@@ -1,0 +1,32 @@
+component App:
+  state releases = 0
+  state zoom = 1
+  state taps = 0
+  state holds = 0
+  state spot = 0
+  action count:
+    taps = taps + 1
+  action held:
+    holds = holds + 1
+  action locate(e: TapEvent):
+    spot = e.offsetX
+  action record(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    releases = releases + 1
+    zoom = scale
+  view:
+    column gap=12 padding-top=80:
+      text `Releases ${releases}, scale ${zoom.toFixed(2)}, taps ${taps}, holds ${holds}, spot ${spot.toFixed(0)}` testId="totals"
+      row width=320 height=200 gesture="photo-transform(min-scale=0.25, max-scale=4)" transformrelease=record scale=1 translate="0px 0px" rotate=0:
+        button "Left" press=count width=120 height=200 gesture="long-press(duration=0.4)" longpress=held
+        button "Right" press=count width=120 height=200 gesture="long-press(duration=0.4)" longpress=held
+        box width=80 height=200 gesture="tap(taps=2)" dblclick=locate
+      box width=320 height=120 gesture="detents(translate, 0, 60)" translate="0px 0px":
+        row width=320 height=100 gesture="photo-transform(min-scale=0.25, max-scale=4)" transformrelease=record scale=1 translate="0px 0px" rotate=0:
+          button "Sheet left" press=count width=160 height=100 gesture="long-press(duration=0.4)" longpress=held
+          button "Sheet right" press=count width=160 height=100 gesture="long-press(duration=0.4)" longpress=held
+      scroll overflow-x="auto" overflow-y="hidden" width=320 height=100 scroll-snap-type="x mandatory":
+        row width=640 height=100:
+          row width=320 height=100 flex-shrink=0 scroll-snap-align="start" gesture="photo-transform(min-scale=0.25, max-scale=4, scroll=yield)" transformrelease=record scale=1 translate="0px 0px" rotate=0:
+            button "First page" press=count width=320 height=100 gesture="long-press(duration=0.4)" longpress=held
+          box width=320 height=100 flex-shrink=0 scroll-snap-align="start":
+            text "Second page"

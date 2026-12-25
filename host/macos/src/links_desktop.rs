@@ -197,9 +197,19 @@ struct MacExportCommand {
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
+  var hasPills: Bool { false }
   init() {}
   init(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ text: String, _ fonts: inout MacUpdateFonts) {}
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
+}
+"#);
+    swift_sources!(swift; selected.inline_pills => [include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
+@inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+@inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
+enum MacPillRun { static let key = NSAttributedString.Key("") }
+extension SceneTextView {
+  @inline(__always) func drawPills(_: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint],
+    shortened: Bool, height: CGFloat, dark: Bool, in: CGContext) {}
 }
 "#);
     swift_sources!(swift; selected.hrefs && (selected.inline_paragraphs || selected.origin) => [include_str!("../swift/InlineLinks.swift")]
@@ -553,13 +563,19 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/MacTimePicker.swift"),
                 "extension MacTimePicker: MacFormControl {}\n"
             ];
+            selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
         }
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
         let frame = "frame: .zero";
+        let select = if selected.archive_plan.live_options {
+            "LiveSelectView"
+        } else {
+            "SceneSelectView"
+        };
         let controls = [
-            (true, "select", "SceneSelectView", node),
+            (true, "select", select, node),
             (true, "checkbox", "SceneCheckboxView", node),
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),

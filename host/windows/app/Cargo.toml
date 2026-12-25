@@ -35,7 +35,7 @@ test = false
 
 [features]
 # Link an app's native modules into a program of its own (LLP 1271.008).
-modules = ["standard", "exact-windows/modules", "exact-windows-api/modules", "dep:windows-sys"]
+modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
 script = ["standard", "exact-windows/script"]
 standard = ["exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/outside", "exact-windows/place", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
@@ -57,6 +57,8 @@ exact-linux = { path = "../../linux" }
 exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
 exact-module-schema = { path = "../../../modules/schema" }
 exact-windows-editor = { path = "../editor" }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }
+png = "0.18"
 serde_json = "1"
 tempfile = "3"
 

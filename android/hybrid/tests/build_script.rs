@@ -918,14 +918,10 @@ printf '%s' "$rustflags""#
 
 #[cfg(unix)]
 #[test]
-fn play_debug_metadata_uses_each_selected_unstripped_library() {
-    let script = include_str!("../build.sh");
-    let start = script.find("play_debug_metadata() {").unwrap();
-    let end = script[start..].find("\n}\n").unwrap();
-    let helper = &script[start..start + end + 2];
+fn play_export_has_each_selected_debug_library_and_gets_its_name_after_the_check() {
+    let script = include_str!("../play-input.sh");
     let probe = format!(
         r#"set -eu
-{helper}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/stage"
@@ -933,7 +929,14 @@ play_input="$tmp/play input"
 ndk="$tmp/ndk"
 ndk_host=fixture
 tools="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
-mkdir -p "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+nv_stage="$tmp/nv"
+mkdir -p "$stage/assets" "$stage/dex" "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+touch "$stage/AndroidManifest.xml"
+host_tool() {{
+    test "$1 $2 $3" = "exact-android-tool check-hybrid-entries --play-input"
+    test -f "$4/AndroidManifest.xml"
+    test ! -e "$tmp/play input"
+}}
 cat > "$tools/llvm-objcopy" <<'SH'
 #!/bin/sh
 set -eu
@@ -946,7 +949,8 @@ for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
     printf '%s' "$name" > "$stage/unstripped/$name"
 done
 printf stale > "$stage/unstripped/unused.so"
-play_debug_metadata
+{script}
+play_input="$tmp/play input"
 for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
     cmp "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
 done

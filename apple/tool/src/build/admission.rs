@@ -70,6 +70,8 @@ pub(super) fn admit(
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
+            #[cfg(test)]
+            BuildAction::ListSwift(..) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (compiled, selected) =

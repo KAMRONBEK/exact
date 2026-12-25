@@ -273,6 +273,7 @@ fn eval_ast_stmts(
                     .collect::<Result<_, _>>()?;
                 eff.push((pc, EffectObs::Command(name.clone(), vs)));
             }
+            Stmt::Send { key: Some(_), .. } => return Err("keyed send outside Stage 2".into()),
             Stmt::Send {
                 target,
                 source,

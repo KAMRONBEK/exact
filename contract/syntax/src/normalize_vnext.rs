@@ -345,6 +345,9 @@ fn rewrite_stmts_vocabs(
     vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>,
 ) {
     for st in stmts {
+        if let Stmt::Send { key: Some(key), .. } = st {
+            rewrite_expr_vocabs(key, vocabs);
+        }
         match st {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => rewrite_expr_vocabs(expr, vocabs),
             Stmt::Command { args, .. } | Stmt::Send { args, .. } => {

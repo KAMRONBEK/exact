@@ -214,7 +214,7 @@ pub(super) fn check_options(
     };
     if !matches!(
         host.presenter(),
-        AdmissionHost::Portable | AdmissionHost::UIKit
+        AdmissionHost::Portable | AdmissionHost::UIKit | AdmissionHost::AppKit
     ) {
         for id in selects {
             refuse(id, "select.options");

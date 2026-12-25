@@ -234,7 +234,7 @@ pub fn decode_for(bytes: &[u8], presenter: Provider) -> Result<(App, Plan), Stri
         .position(|&b| b == b'\n')
         .ok_or("missing embedded status plan")?;
     let installed = serde_json::from_slice(&body[..split]).map_err(|e| e.to_string())?;
-    let plan = Plan::decode(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode_runtime(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Facts(installed));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
 }

@@ -839,6 +839,7 @@ component App:
             }
             for value in [
                 r#""wiggle 5s 1200ms infinite""#,
+                r#"(open ? "wiggle 5s 1200ms infinite" : "wiggle 5s 1200ms infinite")"#,
                 r#"(delay == 1200 ? "wiggle 5s 1200ms" : "none")"#,
             ] {
                 let out = run_app(command, &source.replace("VALUE", value));

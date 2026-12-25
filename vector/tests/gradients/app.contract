@@ -1,0 +1,52 @@
+component App:
+  state hot = false
+  action change:
+    hot = !hot
+  view:
+    column background-color="light-dark(#ffffff, #000000)":
+      svg width=240 height=192 viewBox="0 0 240 192" color=(hot ? "#ff8000" : "#0080ff") testId="drawing":
+        defs:
+          linearGradient id="mark" x1="0" y1="0" x2="0" y2="1":
+            stop offset="0" stop-color="#0088FF"
+            stop offset="1" stop-color="#6600FF"
+          radialGradient id="glow" cx="50%" cy="50%" r="50%":
+            stop offset=0 stop-color="light-dark(#000000, #ffffff)" stop-opacity=1
+            stop offset=1 stop-color="light-dark(#000000, #ffffff)" stop-opacity=0
+          linearGradient id="fade":
+            stop offset="0" stop-color="#ff0000"
+            stop offset="100%" stop-color="#0000ff" stop-opacity=0
+          linearGradient id="shared" gradientUnits="userSpaceOnUse" x1="0" y1="25%" x2="100%" y2="25%":
+            stop offset="0.2" stop-color="#ffcc00"
+            stop offset="0.8" stop-color="#cc0066"
+          linearGradient id="bands" gradientTransform="rotate(45 0.5 0.5)":
+            stop offset="0" stop-color="#00aa44"
+            stop offset="0.5" stop-color="#00aa44"
+            stop offset="0.5" stop-color="#ffee00"
+            stop offset="1" stop-color="#ee2200"
+          linearGradient id="live":
+            stop offset="0" stop-color="currentColor"
+            stop offset="1" stop-color="light-dark(#eeeeee, #222222)"
+          radialGradient id="point" r=0:
+            stop offset="0" stop-color="#ffffff"
+            stop offset="1" stop-color="#aa00aa" stop-opacity=0.5
+          clipPath id="window":
+            circle cx=24 cy=120 r=18
+        rect x=4 y=4 width=40 height=40 fill="url(#mark)"
+        circle cx=72 cy=24 r=20 fill="url(#glow)"
+        rect x=100 y=8 width=40 height=32 rx=8 fill="url(#fade)"
+        rect x=148 y=12 width=40 height=20 fill="url(#glow)"
+        circle cx=216 cy=24 r=16 fill="#dddddd" stroke="url(#mark)" stroke-width=6
+        g fill="url(#shared)":
+          rect x=4 y=56 width=80 height=12
+          circle cx=140 cy=72 r=16
+          rect x=4 y=74 width=180 height=8 rx=4
+        rect x=196 y=56 width=36 height=30 fill="url(#bands)" stroke="#222288" stroke-width=4 opacity=0.5
+        rect x=4 y=100 width=40 height=40 fill="url(#bands)" clip-path="url(#window)"
+        g transform="translate(72 120) rotate(30)":
+          path d="M-16 -16H16L0 18Z" fill="url(#mark)" fill-opacity=0.6
+        rect x=100 y=100 width=40 height=40 fill="url(#live)"
+        rect x=148 y=100 width=40 height=40 fill="url(#point)"
+        path d="M200 104C240 104 192 136 232 136" fill="none" stroke="url(#fade)" stroke-width=8 stroke-linecap="round"
+        path d="M8 168C40 136 72 200 104 168S168 136 232 168V184H8Z" fill="url(#bands)" transform="translate(0 -2)"
+      button testId="change" press=change:
+        text "Change"

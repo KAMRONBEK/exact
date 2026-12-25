@@ -791,9 +791,12 @@ fn text_site(declarations: impl IntoIterator<Item = (StylePropId, StyleValue)>) 
 }
 
 fn label_session() -> (exact_core::CoreSession, SlotId) {
+    label_session_with(DeterministicShaper::default())
+}
+
+fn label_session_with(shaper: impl Shaper + 'static) -> (exact_core::CoreSession, SlotId) {
     let mut session = exact_core::CoreSession::new(1);
-    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
-    session.set_layout_driver(Some(driver_all_with_inline(shaper)));
+    session.set_layout_driver(Some(driver_all_with_inline(Rc::new(RefCell::new(shaper)))));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -900,116 +903,6 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
     assert_eq!(doc.lines.len(), 3);
     let marker = doc.lines[2].runs.last().unwrap().glyphs.last().unwrap();
     assert_eq!(marker.gid, '…' as u16);
-}
-
-#[test]
-fn tier2_ellipsis_fits_the_resolved_content_box() {
-    use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
-
-    let (mut session, root) = label_session();
-    // Each glyph, including the ellipsis, advances 16 points.
-    let mut check = |text: &str, extra: &[(P, V)], expected: &str, x| {
-        let nowrap = [
-            (P::WHITE_SPACE, V::Keyword(2)),
-            (P::OVERFLOW_X, V::Keyword(1)),
-            (P::TEXT_OVERFLOW, V::Keyword(1)),
-        ];
-        let rules = nowrap.into_iter().chain(extra.iter().copied());
-        let slot = label(&mut session, root, text, rules);
-        let wire = session.glyph_lines(slot).unwrap();
-        let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
-        assert_eq!(doc.source_text, text);
-        assert_eq!(doc.lines.len(), 1);
-        let line = &doc.lines[0];
-        let glyphs = line.runs.iter().flat_map(|r| &r.glyphs);
-        let shown: String = glyphs
-            .clone()
-            .map(|g| char::from_u32(g.gid.into()).unwrap())
-            .collect();
-        assert_eq!(shown, expected, "{extra:?}");
-        assert_eq!(line.origin_x, x);
-        assert_eq!(line.used, expected.chars().count() as f32 * 16.);
-        for (i, g) in glyphs.enumerate() {
-            assert_eq!(g.x, x + i as f32 * 16.);
-        }
-    };
-    let long = "abcdefghijklmnop";
-    let left = |n| (P::PAD_LEFT, V::Length(n * 64));
-    let right = |n| (P::PAD_RIGHT, V::Length(n * 64));
-    let width = |n| (P::WIDTH, V::Length(n * 64));
-    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
-    let hebrew = "אבגדהוזחטיכלמנסעפצקרשת";
-    check(long, &[], "abcdefghi…", 0.);
-    check("Coats", &[], "Coats", 0.);
-    check("W", &[width(8)], "…", 0.);
-    check("W", &[width(0)], "W", 0.);
-    check(hebrew, &[rtl], "תשרקצפעסנ…", -187.);
-    check(hebrew, &[rtl, width(135)], "תשרקצפע…", -217.);
-    check("Coats", &[right(30)], "Coats", 0.);
-    check("W", &[width(10), right(30)], "W", 0.);
-    check("W", &[width(38), right(30)], "W…", 0.);
-    check(long, &[right(165)], long, 0.);
-    check(long, &[right(150)], "a…", 0.);
-    check("abcdefgh", &[right(37)], "abcdefgh", 0.);
-    check("abcdefghi", &[right(30)], "abcdefg…", 0.);
-    check(long, &[left(30)], "abcdefg…", 30.);
-    check(long, &[left(10), right(20)], "abcdefg…", 10.);
-    for align in [2, 6] {
-        check(
-            long,
-            &[right(30), (P::TEXT_ALIGN, V::Keyword(align))],
-            "abcdefg…",
-            0.,
-        );
-    }
-    let border = [
-        right(20),
-        (P::BORDER_STYLE_RIGHT, V::Keyword(2)),
-        (P::BORDER_WIDTH_RIGHT, V::Factor(2f32.to_bits())),
-    ];
-    check(long, &border, "abcdefg…", 0.);
-    check(hebrew, &[left(10), right(20), rtl], "…זוהדגבא", 17.);
-}
-
-#[test]
-fn unpadded_rtl_keeps_the_measured_marker_positions() {
-    // Reduce the Android line to the three spans separated by its two cuts.
-    // The last span is removed at 165 points, the last two at 135.
-    for (width, expected) in [(165., 71.984375), (135., 15.578125)] {
-        let mut line = LineRecord::default();
-        let unit = |px: f32| LayoutUnit::from_raw((px * 64.) as i32);
-        line.used = unit(241.015625);
-        line.origin.x = unit(width) - line.used;
-        let mut position = line.origin;
-        for advance in [121.59375, 26.40625, 93.015625] {
-            line.glyphs.push(LineGlyph {
-                glyph: Glyph {
-                    id: 1,
-                    advance,
-                    x_offset: 0.,
-                    y_offset: 0.,
-                    cluster: 0,
-                },
-                face: 0,
-                source: 0..0,
-                position,
-            });
-            position.x = position.x + unit(advance);
-        }
-        let marker = ClampedEllipsis {
-            face: 0,
-            gid: '…' as u16,
-            advance: 13.,
-            x_offset: 0.,
-            y_offset: 0.,
-            width,
-            inset_left: None,
-        };
-        let wire = encode_glyph_lines(&[line], 20., 0, String::new(), true, &[], Some(&marker));
-        let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
-        let last = doc.lines[0].runs.last().unwrap().glyphs.last().unwrap();
-        assert_eq!((last.gid, last.x), (marker.gid, expected));
-    }
 }
 
 #[test]
@@ -1496,3 +1389,6 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
         "table padding-left 33.333% + 2pt border-spacing of 300pt must be ~102pt, got row_x={row_x}, cell_x={cell_x}"
     );
 }
+
+#[path = "inline_ellipsis_tests.rs"]
+mod ellipsis;

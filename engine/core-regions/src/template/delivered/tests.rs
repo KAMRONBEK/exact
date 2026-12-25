@@ -69,6 +69,8 @@ const REFUSED: &[Opcode] = &[
     Opcode::FailedMoreResource,
     Opcode::FailureMoreResource,
     Opcode::CallActionProp,
+    Opcode::SendKey,
+    Opcode::PendingKey,
 ];
 
 /// Each library entry that answers from the router, the clock, the plan's words or the

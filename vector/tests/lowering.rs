@@ -18,7 +18,8 @@ fn what_is_not_built_is_refused_by_name() {
     assert!(records.is_empty(), "a refused svg yields no record");
     let said: Vec<&str> = refusals.iter().map(|r| r.what.as_str()).collect();
     for name in [
-        "<defs>",
+        "<rect> inside <defs>",
+        "spread-method",
         "<use>",
         "<text>",
         "<clipPath>",
@@ -29,7 +30,7 @@ fn what_is_not_built_is_refused_by_name() {
         "<symbol>",
         "<svg> is not drawn",
         "transform-origin",
-        "gradients and patterns",
+        "missing gradient \"p\"",
         "has an error after its first 2 segments",
         "cx Str(\"50%\")",
         "clip-path",

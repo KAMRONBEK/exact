@@ -40,7 +40,21 @@ public struct VectorNode {
   #if VECTOR_CLIPS
     var clip: CGPath?
   #endif
+  #if VECTOR_GRADIENTS
+    var gradient: VectorGradient?
+  #endif
 }
+
+#if VECTOR_GRADIENTS
+  /// Drawn from (0, 0) to (1, 0), or from the centre of the unit circle to its edge.
+  struct VectorGradient {
+    let radial: Bool
+    /// From that line or circle to the shape's user space.
+    let matrix: CGAffineTransform
+    let offsets: [CGFloat]
+    let stops: [(opacity: CGFloat, paint: VectorPaint)]
+  }
+#endif
 
 public struct VectorRecord {
   public var viewBox: CGRect?
@@ -320,6 +334,40 @@ extension VectorRecord {
             clip = clip.isEmpty ? filled : clip.union(filled)
           }
           nodes[target].clip = clip
+        }
+      }
+    #endif
+    #if VECTOR_GRADIENTS
+      if flags & 16 != 0 {
+        let targets = Int(try r.u16())
+        guard targets > 0, targets <= count else { throw VectorRecordError.invalidParent }
+        for _ in 0..<targets {
+          let target = Int(try r.u16())
+          let radial = try r.u8()
+          guard nodes.indices.contains(target), nodes[target].shape != nil,
+            nodes[target].gradient == nil, radial <= 1
+          else { throw VectorRecordError.invalidParent }
+          let stopCount = Int(try r.u16())
+          // Each stop has at least 9 bytes.
+          guard stopCount >= 2, stopCount * 9 <= r.remaining else {
+            throw VectorRecordError.truncated
+          }
+          let matrix = CGAffineTransform(
+            a: try r.f(), b: try r.f(), c: try r.f(), d: try r.f(), tx: try r.f(), ty: try r.f())
+          var offsets: [CGFloat] = []
+          let stops = try (0..<stopCount).map { _ in
+            let offset = try r.f()
+            guard offset >= offsets.last ?? 0, offset <= 1 else {
+              throw VectorRecordError.budgetExceeded
+            }
+            offsets.append(offset)
+            let opacity = try r.f()
+            let paint = try r.paint(rowCount: rowCount)
+            if case .none = paint { throw VectorRecordError.paint(0) }
+            return (opacity: opacity, paint: paint)
+          }
+          nodes[target].gradient = VectorGradient(
+            radial: radial == 1, matrix: matrix, offsets: offsets, stops: stops)
         }
       }
     #endif

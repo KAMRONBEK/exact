@@ -17,15 +17,23 @@ fn opcode_diagnostics_use_the_declared_wire_names() {
     let opcodes = schema["opcodes"].as_array().unwrap();
     let functions = cfg!(exact_functions);
     let scalars = cfg!(exact_count_scalars);
+    let keys = cfg!(exact_send_keys);
+    assert_eq!(exact_plan::table_id::SEND_KEY_MASK != 0, keys);
+    assert!(!product::Selection::fixed(".with_failures()").send_keys);
+    assert!(product::Selection::fixed(".with_send_keys()").send_keys);
     assert_eq!(exact_plan::table_id::FUNCTION_MASK != 0, functions);
     assert_eq!(
         opcodes.len(),
-        exact_plan::Opcode::ALL.len() + usize::from(!functions) + usize::from(!scalars)
+        exact_plan::Opcode::ALL.len()
+            + usize::from(!functions)
+            + usize::from(!scalars)
+            + 2 * usize::from(!keys)
     );
     for (byte, row) in opcodes.iter().enumerate() {
         let op = exact_plan::Opcode::from_wire(byte as u8);
         if !functions && row["format_extension"] == "functions"
             || !scalars && row["format_extension"] == "scalar_counts"
+            || !keys && row["format_extension"] == "send_keys"
         {
             assert!(op.is_none());
             continue;
@@ -84,6 +92,7 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::FRAMES_MASK
             | table_id::PAGINATED_MASK
             | table_id::FUNCTION_MASK
+            | table_id::SEND_KEY_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
             | table_id::LIVE_MASK
@@ -447,9 +456,13 @@ fn scalar_counts_require_their_extension_and_leave_unused_digests_alone() {
         format_digest::core_abi_digest(before.clone()),
         exact_plan::FORMAT_DIGEST
     );
-    // A table's position is its wire ID, so the others keep theirs.
-    for (i, row) in table()["tables"].as_array().unwrap().iter().enumerate() {
-        if row["name"] != "scalar_counts" && table_id::ALL_MASK & (1 << i) != 0 {
+    // Tables and instructions added later take the places after its own.
+    let earlier = table_id::SCALAR_COUNTS as usize;
+    for (i, row) in before["tables"].as_array().unwrap()[..earlier]
+        .iter()
+        .enumerate()
+    {
+        if table_id::ALL_MASK & (1 << i) != 0 {
             assert_eq!(
                 format_digest::table_digest(row, &before["opcodes"]),
                 table_id::table_digest(i as u8)

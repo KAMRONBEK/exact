@@ -3,7 +3,7 @@
 use super::bars::{bar_disabled, is_header, search_fields};
 use super::{appearance_none, has_prop, literal_string, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
-use exact_core_plan::{handles, literal_value, BindingKey, ComponentCache, Mounts};
+use exact_core_plan::{handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts};
 use exact_plan::{EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::BTreeSet;
@@ -37,6 +37,28 @@ pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
         }
     });
     bars
+}
+
+/// Whether UIKit presents a page with a header. The native engine takes that header out of the
+/// page, so only the bar can show its title and buttons. The small engine leaves it in the page.
+pub(crate) fn presented(plan: &Plan) -> bool {
+    // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
+    let root = |node: &NodesRow| has_prop(plan, node, PropId::NavigationBack);
+    // The page that Contract adds for an unknown address repeats its only title in its text.
+    let added = |page: NodesId, header: NodesId| {
+        plan.nodes.iter().all(|node| {
+            node.parent != Some(header)
+                || literal_text(plan, &node, PropId::Text) == Some("Not Found")
+        }) && plan.nodes.iter().any(|node| {
+            literal_text(plan, &node, PropId::TestId) == Some("not-found-title")
+                && node.parent.and_then(|body| plan.node(body).parent) == Some(page)
+        })
+    };
+    let bars = bars(plan, &Mounts::new(plan, &mut ComponentCache::default()));
+    plan.nodes.iter().any(|node| root(&node))
+        && bars.into_iter().any(|id| {
+            (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added(page, id))
+        })
 }
 
 /// What the bar of a page can hold besides text.

@@ -140,6 +140,10 @@ nv_stage=""
 trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
+if [ -n "$play_input" ] && [ -e "$play_input" ]; then
+    echo "Remove $play_input before you export Play inputs to it" >&2
+    exit 2
+fi
 if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
     echo "Play needs a core release without cleartext traffic or a local origin" >&2
     exit 2
@@ -281,7 +285,7 @@ if [ -z "$play_input" ]; then
     if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
 fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
-    KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
+    R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
 provider_flag() {
     value=$(sed -n "s/^$1=//p" "$stage/providers.meta")
@@ -304,7 +308,7 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 [ "$installed" = 1 ] || require_ndk
-for name in ExactModules.json ExactResources.json ExactNotices.txt; do
+for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
     if [ -f "$nv_stage/src/$name" ]; then
         cp "$nv_stage/src/$name" "$stage/assets/"
     fi
@@ -1108,6 +1112,9 @@ else
     has_app_modules_jar=0
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
+        if [ -d "$nv_stage/src/META-INF/services" ]; then
+            (cd "$nv_stage/src" && zip -q "$stage/app-modules.jar" META-INF/services/*)
+        fi
         has_app_modules_jar=1
     fi
     if [ -f "$r8_jar" ]; then
@@ -1121,6 +1128,11 @@ else
         fi
         if [ "$has_delivery" = 1 ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
+        fi
+        if [ -f "$nv_stage/src/consumer-marker" ]; then
+            python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
+                "$stage/app-modules.jar" "$kotlin_stdlib"
+            set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
         if [ -f "$nv_stage/src/activities.pro" ]; then
             set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
@@ -1226,32 +1238,13 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
 PYEOF
 fi
 delivery_assets
-
-# Generate FULL debug metadata on the NDK-equipped builder. Keep the
-# unstripped ELF for the publisher's code and build-ID checks.
-play_debug_metadata() {
-    objcopy="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-objcopy"
-    if [ ! -x "$objcopy" ]; then
-        echo "Install the selected Android NDK with llvm-objcopy to prepare Play debug metadata." >&2
-        exit 2
-    fi
-    mkdir -p "$play_input/debug/arm64-v8a"
-    for lib in "$stage/lib/arm64-v8a/"*.so; do
-        name=$(basename "$lib")
-        "$objcopy" --only-keep-debug "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
-    done
-}
+if [ -d "$nv_stage/src/META-INF/services" ]; then
+    cp -R "$nv_stage/src/META-INF" "$stage/"
+fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
-    host_tool exact-android-tool check-hybrid-entries --play-input "$stage"
-    mkdir "$play_input"
-    cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
-    play_debug_metadata
-    cp "$stage/AndroidManifest.xml" "$play_input/"
-    if [ -f "$nv_stage/src/resources.zip" ]; then
-        cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
-    fi
+    . "$root/android/hybrid/play-input.sh"
     exit 0
 fi
 
@@ -1301,6 +1294,9 @@ fi
     cd "$stage"
     cp dex/classes*.dex .
     zip -q -0 -u unsigned.apk classes*.dex
+    if [ -d META-INF/services ]; then
+        zip -q -0 -u unsigned.apk META-INF/services/*
+    fi
     zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
 )
 

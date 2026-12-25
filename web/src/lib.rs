@@ -189,6 +189,7 @@ impl OpenStage {
 pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
+    head_policies: Option<serde_json::Value>,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
@@ -321,19 +322,27 @@ fn prepare_for(
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
         let outer_fit = census.embed.is_some();
-        let mut census = census::Census::default();
-        census.check_only = true;
-        census.outer_fit = outer_fit;
-        prepare_for(
-            options,
-            &mut census,
-            None,
-            cold_entries,
-            drawing_transport,
-            Some(unpruned),
-            None,
-            &mut lookup,
-        )?;
+        let mut check = |unpruned| {
+            let mut census = census::Census::default();
+            census.check_only = true;
+            census.outer_fit = outer_fit;
+            prepare_for(
+                options,
+                &mut census,
+                None,
+                cold_entries,
+                drawing_transport,
+                Some(unpruned),
+                None,
+                &mut lookup,
+            )
+        };
+        if let Err(errors) = check(unpruned) {
+            // The page can depend on state that its emitted plan has outside the condition.
+            let mut lifted = unpruned.clone();
+            bindings::lift_constant_arms(&mut lifted.0);
+            check(&lifted).map_err(|_| errors)?;
+        }
     }
     let mut router_cache = plan::RouterCache::default();
     let mut prepare = |census: &mut census::Census, entries| {
@@ -999,6 +1008,13 @@ fn prepare_inner(
     census.split_regions = !options.development && (request_regions || literal_regions);
     // SDUI's document policy excludes the blob modules used by transactional route splits.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui {
+        collected
+            .site_head
+            .check_screens()
+            .map_err(input_error("Keep only metadata and discovery links"))?;
+    }
+    census.map_in_head = collected.site_head.moves_map();
     census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
@@ -1197,6 +1213,14 @@ fn prepare_inner(
             let range = import_map.get_mut(file).map(|(range, _)| range);
             tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
         }
+        if census.map_in_head {
+            if let Some((range, _)) = import_map.remove(file) {
+                collected
+                    .site_head
+                    .combine(bytes, range, &collected.head)
+                    .map_err(input_error("Check host.web.head"))?;
+            }
+        }
         if reloads.contains(file) {
             bytes.extend_from_slice(native_route::RELOAD.as_bytes());
         }
@@ -1220,8 +1244,15 @@ fn prepare_inner(
         &tab_scripted,
         literal_regions,
     );
-    regions::record_policies(&plan, census, &split, &files, &import_map)
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
+    regions::record_policies(
+        &plan,
+        census,
+        &split,
+        &files,
+        &import_map,
+        &collected.head_sources,
+    )
+    .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
     if uses_sdui {
         sdui::publish::attach(
             &document_files,
@@ -1233,6 +1264,13 @@ fn prepare_inner(
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
+            if manifest
+                .pointer("/host/web/head")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|rows| !rows.is_empty())
+            {
+                page.app_head.clone_from(&collected.head);
+            }
             page.html.push_str("<h1>Not found</h1>");
             let lang = census.lang.as_deref().unwrap_or("en");
             (output::open_document("Not found", (lang, false), &page, ("", "", ""), "", false)
@@ -1321,15 +1359,54 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
+    let reader = plan.facts.replies.editor || !plan.facts.replies.sites.is_empty();
+    let head_policies = if collected.head_sources.active() && !census.edit_only {
+        let docs = document_files
+            .iter()
+            .filter(|file| {
+                !reader
+                    && !census
+                        .regions
+                        .as_ref()
+                        .is_some_and(|r| r["policies"].get(*file).is_some())
+            })
+            .cloned()
+            .chain(
+                (!document_files.contains("404.html") && files.contains_key("404.html"))
+                    .then(|| "404.html".into()),
+            )
+            .collect::<Vec<_>>();
+        Some(
+            chunk_api::policies(
+                &docs,
+                &files,
+                &import_map,
+                false,
+                false,
+                false,
+                &collected.head_sources,
+            )
+            .map_err(input_error("Check host.web.head in app.json"))?,
+        )
+    } else {
+        None
+    };
     Ok(Prepared {
         server,
+        head_policies,
         regions: census.regions.clone(),
-        reader_policies: if plan.facts.replies.editor || !plan.facts.replies.sites.is_empty() {
+        reader_policies: if reader {
             let docs = document_files.into_iter().collect::<Vec<_>>();
             Some(
-                chunk_api::reader_policies(&docs, &files, &import_map, &plan, manifest).map_err(
-                    |why| refusal(diagnostic::STATIC, why, "Restore the standalone reader"),
-                )?,
+                chunk_api::reader_policies(
+                    &docs,
+                    &files,
+                    &import_map,
+                    &plan,
+                    manifest,
+                    &collected.head_sources,
+                )
+                .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the standalone reader"))?,
             )
         } else {
             None

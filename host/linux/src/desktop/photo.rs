@@ -148,6 +148,16 @@ impl Photo {
                     value,
                     ..
                 } => self.pose.scale = value.x as f32,
+                Event::Lifecycle {
+                    kind: exact_motion::gesture::GestureEventKind::Began,
+                    ..
+                } => {
+                    // This controller claims no contact, so it ends the press around it itself.
+                    let button = gesture::button_around(widget);
+                    if let Some(click) = button.and_then(|b| native::aim::click(&b)) {
+                        click.reset();
+                    }
+                }
                 Event::Commit(c) => {
                     self.committed = true;
                     let _ = tx.send(Action::Gesture(target, self.frame, c.kind));
@@ -287,7 +297,12 @@ pub(super) fn attach(
         {
             state.take();
         }
-        Stop
+        // A tap also presses the button around the photo.
+        if gesture::button_around(&widget).is_some() {
+            Proceed
+        } else {
+            Stop
+        }
     });
     widget.connect_unmap(move |_| {
         state.borrow_mut().take();

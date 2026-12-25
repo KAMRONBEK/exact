@@ -169,6 +169,8 @@ class PackHost(unittest.TestCase):
                          "modules/packages/webview/swift/BrowserProvider.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
                          "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
+                         "modules/packages/device/swift/DeviceProvider.swift",
+                         "modules/packages/device/swift/ExactDevice.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
@@ -192,6 +194,7 @@ class PackHost(unittest.TestCase):
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
             for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                          "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                         "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())

@@ -125,6 +125,7 @@ measured_ms = 1073
 # Processor readings_ms = [935, 1042, 1070, 983, 1073]
 paths = [
   "contract/reference/docs",
+  "contract/syntax/src/parser/fault_steps.rs",
   "contract/syntax/src/parser/properties.rs",
   "contract/syntax/src/parser/steps.rs",
   "contract/syntax/src/test_steps.rs",

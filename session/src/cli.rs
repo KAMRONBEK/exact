@@ -640,8 +640,8 @@ pub fn open(request: &Request) -> Outcome {
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
-    let deferred = request.host.is_some_and(crate::is_web).then_some("web");
-    let connected = app(request).and_then(|app| start(&app, deferred));
+    let connected =
+        app(request).and_then(|app| start(&app, crate::startup::own_engine(request.host)));
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {

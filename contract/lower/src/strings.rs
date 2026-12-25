@@ -5,7 +5,7 @@ use super::*;
 use crate::expr::compile;
 use contract_types::strings::Strings;
 use exact_plan::strings::{fill, MAX_STRING};
-use exact_plan::Stdlib;
+use exact_plan::{Opcode, Stdlib};
 
 fn default_catalog_only(strings: &Strings) -> bool {
     strings.base == "en" && strings.tables.len() == 1
@@ -21,8 +21,8 @@ impl<'a> Lowerer<'a> {
         scope: &Scope,
         locals: &mut u16,
     ) -> Result<Ty, LowerError> {
-        let (Some(Expr::Str(key, _)), Some(strings)) = (args.first(), &self.types.shapes.strings)
-        else {
+        let types = self.types;
+        let (Some(Expr::Str(key, _)), Some(strings)) = (args.first(), &types.shapes.strings) else {
             return err(
                 "lower-strings",
                 "`t` needs its key and the app's tables",
@@ -43,8 +43,21 @@ impl<'a> Lowerer<'a> {
         }
         let slot = self.locale_slot()?;
         self.texts_used.insert(key.clone());
-        asm.load_slot(slot).str(self.b.str(key));
-        for arg in &args[1..] {
+        let outer = *locals;
+        let choice = crate::plurals::choice(strings, key);
+        let mut bound = Vec::new();
+        match &choice {
+            Some(choice) => {
+                let (at, locals) = self.selector(asm, args, choice, span, scope, locals)?;
+                bound = locals;
+                asm.load_slot(slot);
+                choice.emit(key, slot, &at, asm, &mut self.b);
+            }
+            None => {
+                asm.load_slot(slot).str(self.b.str(key));
+            }
+        }
+        for (index, arg) in args[1..].iter().enumerate() {
             let Expr::NamedArg(name, value, _) = arg else {
                 return err(
                     "lower-strings",
@@ -53,16 +66,70 @@ impl<'a> Lowerer<'a> {
                 );
             };
             asm.str(self.b.str(name));
-            if !compile(self, asm, value, scope, locals)?.is_string() {
+            let text = match bound.get(index) {
+                Some((local, text)) => {
+                    asm.load_local(*local);
+                    *text
+                }
+                None => compile(self, asm, value, scope, locals)?.is_string(),
+            };
+            if !text {
                 asm.call(Stdlib::ToString);
             }
         }
         asm.list(crate::expr::members(2 * (args.len() - 1), span)?);
         asm.call(Stdlib::T);
+        while *locals > outer {
+            asm.drop_local();
+            *locals -= 1;
+        }
         if let Some(sites) = self.sites.as_mut().and_then(|s| s.translations.as_mut()) {
             sites.insert(span);
         }
         Ok(Ty::String)
+    }
+
+    /// Bind the arguments up to the one that chooses the text, in source order, and the absolute
+    /// value of that one for a plural. The list has each local and whether it is a string.
+    fn selector(
+        &mut self,
+        asm: &mut Asm,
+        args: &[Expr],
+        choice: &crate::plurals::Choice<'_>,
+        span: Span,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(crate::plurals::Selector, Vec<(u16, bool)>), LowerError> {
+        let chooses =
+            |arg: &Expr| matches!(arg, Expr::NamedArg(name, ..) if name == choice.selector);
+        let Some(last) = args[1..].iter().position(chooses) else {
+            return err("lower-strings", "give `t` the value it chooses by", span);
+        };
+        let mut bound = Vec::new();
+        for arg in &args[1..=last + 1] {
+            let Expr::NamedArg(_, value, _) = arg else {
+                return err(
+                    "lower-strings",
+                    "a placeholder is filled by name",
+                    arg.span(),
+                );
+            };
+            let text = compile(self, asm, value, scope, locals)?.is_string();
+            asm.bind_local();
+            bound.push((crate::next_local(locals, span)?, text));
+        }
+        let (value, text) = bound[last];
+        let mut size = None;
+        if choice.plural {
+            let (positive, end) = (asm.label(), asm.label());
+            asm.load_local(value).number(0.0).simple(Opcode::Lt);
+            asm.jump_if_false(positive);
+            asm.load_local(value).simple(Opcode::Neg).jump(end);
+            asm.place(positive).load_local(value).place(end);
+            asm.bind_local();
+            size = Some(crate::next_local(locals, span)?);
+        }
+        Ok((crate::plurals::Selector { value, size, text }, bound))
     }
 
     fn locale_slot(&mut self) -> Result<exact_plan::SlotsId, LowerError> {
@@ -138,10 +205,16 @@ impl<'a> Lowerer<'a> {
         let direction = icu_locale::LocaleDirectionality::new_extended();
         for (i, locale) in names.into_iter().enumerate() {
             let table = &strings.tables[locale];
-            let texts: Vec<(&str, &str)> = self
+            let mut texts: Vec<_> = self
                 .texts_used
                 .iter()
-                .filter_map(|key| Some((key.as_str(), table.get(key)?.as_str())))
+                .filter_map(|key| Some(crate::plurals::arms(key, locale, table.get(key)?).texts))
+                .flatten()
+                .collect();
+            texts.sort_unstable();
+            let texts: Vec<_> = texts
+                .iter()
+                .map(|(key, text)| (key.as_str(), *text))
                 .collect();
             let rtl = locale
                 .parse::<icu_locale::Locale>()
