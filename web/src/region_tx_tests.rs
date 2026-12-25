@@ -1007,19 +1007,19 @@ component Batch:
 }
 
 #[test]
-fn split_routes_keep_the_decoders_their_mutations_call() {
+fn split_routes_keep_the_helpers_their_mutations_call() {
     let source = two_pages(
         "",
-        r#"source save() -> number[2]:
-  url "https://shop.example/array(1)"
+        r#"source save(id: string) -> number[2]:
+  url "https://shop.example/array(1)/{id}"
   method "POST"
 "#,
         r#"  mutation first as shape number[2]
   mutation second as shape number[2]
   action sendFirst:
-    send first = save()
+    send first = save("a/b")
   action sendSecond:
-    send second = save()
+    send second = save("a/b")
 "#,
         r#"        button "Save first" press=sendFirst
         button "Save second" press=sendSecond
@@ -1042,10 +1042,13 @@ fn split_routes_keep_the_decoders_their_mutations_call() {
         let home = boot("index.html");
         let second = boot("second/index.html");
         let template = read(regions["templates"]["second"].as_str().unwrap());
-        assert!(!home.contains("function array(") && !home.contains("function scalar("));
+        for unused in ["function array(", "function scalar(", "urlEncode"] {
+            assert!(!home.contains(unused), "{unused}");
+        }
         assert!(second.contains("function scalar("));
         assert!(template.contains("regionRegisterMutations("));
         for script in [&second, &template] {
+            assert_eq!(script.matches("const urlEncode=").count(), 1);
             assert_eq!(
                 script.contains("function array("),
                 list,
@@ -1053,8 +1056,8 @@ fn split_routes_keep_the_decoders_their_mutations_call() {
             );
         }
         let missing =
-            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "$max"])
+            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
                 .unwrap();
-        assert!(missing.is_empty(), "unbound decoders {missing:?}");
+        assert!(missing.is_empty(), "unbound helpers {missing:?}");
     }
 }

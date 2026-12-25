@@ -629,7 +629,7 @@ fn gated_route_reads_use_the_selected_source() {
         let start = html.find("const sources=[").unwrap();
         let (tables, _) = html[start..].split_once("];").unwrap();
         observe_script(&format!(
-            "const encode=encodeURIComponent;{tables}];console.log(JSON.stringify(resources[0].request().url));"
+            "const urlEncode=encodeURIComponent;{tables}];console.log(JSON.stringify(resources[0].request().url));"
         ))
     };
     for development in [false, true] {

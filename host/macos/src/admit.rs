@@ -198,7 +198,7 @@ pub(super) fn plan_refusals(
         .collect();
     if exact_core_link::plan_uses_vectors(plan) {
         let (_, issues) =
-            exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Uikit);
+            exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Appkit);
         for issue in issues {
             let node = exact_plan::NodesId(issue.site);
             let site = issue.binding.map_or(AdmissionSite::Node(node), |id| {

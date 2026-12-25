@@ -1,13 +1,7 @@
-// ExactWebViewPartitioned: iOS Swift 6 persistent partition administration adapter for
-// `@exact/webview` (`partitioned` Beta slice, LLP 1209.003 D1/D2, LLP 1172.008.000 §3.1).
-// Conforms directly to the schema-generated `ExactWebviewPartitionedSlice` protocol with
-// zero `@MainActor` annotations on `ExecutionAffinity::Pool` operations and zero global state (P12).
-
 import ExactModules
 import Foundation
 import WebKit
 
-/// Session-scoped persistent partition store conforming directly to `ExactWebviewPartitionedSlice`.
 public final class ExactWebViewPartitionedSession: ExactWebviewPartitionedSlice,
   @unchecked Sendable
 {
@@ -39,12 +33,24 @@ public final class ExactWebViewPartitionedSession: ExactWebviewPartitionedSlice,
   /// Records a partition the `embed` slice did not mount itself; its mounts record theirs.
   public func recordAttachedPartition(_ partitionId: String) throws {
     _ = try exactPartitionUUID(appId: appId, partitionId: partitionId)
-    try lock.withLock {
-      if destroyed {
-        throw ModuleCallError.cancelled(requestId: 0)
-      }
-    }
+    try checkLive(0)
     index.record(partitionId)
+  }
+
+  private func checkLive(_ request: UInt64) throws {
+    if lock.withLock({ destroyed }) {
+      throw ModuleCallError.cancelled(requestId: request)
+    }
+  }
+
+  private func authorize(_ context: CallContext?) throws {
+    if let context, context.sessionId != sessionId || context.generation != generation {
+      throw ModuleCallError.staleLease(leaseId: context.requestId)
+    }
+    guard hasAdminGrant else {
+      throw ModuleCallError.grantDenied(capability: "webview.partition.admin")
+    }
+    try checkLive(context?.requestId ?? 0)
   }
 
   public func listPartitions(
@@ -52,17 +58,7 @@ public final class ExactWebViewPartitionedSession: ExactWebviewPartitionedSlice,
     args: ExactWebview_ListPartitionsArgs
   ) async throws -> [PartitionSummary] {
     try args.validate()
-    guard context.sessionId == sessionId, context.generation == generation else {
-      throw ModuleCallError.staleLease(leaseId: context.requestId)
-    }
-    guard hasAdminGrant else {
-      throw ModuleCallError.grantDenied(capability: "webview.partition.admin")
-    }
-    try lock.withLock {
-      if destroyed {
-        throw ModuleCallError.cancelled(requestId: context.requestId)
-      }
-    }
+    try authorize(context)
     return index.list().map { PartitionSummary(partitionId: $0) }
   }
 
@@ -71,17 +67,7 @@ public final class ExactWebViewPartitionedSession: ExactWebviewPartitionedSlice,
     args: ExactWebview_DeletePartitionArgs
   ) async throws {
     try args.validate()
-    guard context.sessionId == sessionId, context.generation == generation else {
-      throw ModuleCallError.staleLease(leaseId: context.requestId)
-    }
-    guard hasAdminGrant else {
-      throw ModuleCallError.grantDenied(capability: "webview.partition.admin")
-    }
-    try lock.withLock {
-      if destroyed {
-        throw ModuleCallError.cancelled(requestId: context.requestId)
-      }
-    }
+    try authorize(context)
     let uuid = try exactPartitionUUID(appId: appId, partitionId: args.partitionId)
     do {
       try await Self.removeStore(uuid: uuid)
@@ -125,14 +111,7 @@ public final class ExactWebViewPartitionedSession: ExactWebviewPartitionedSlice,
     guard callerAppId == appId else {
       throw ModuleCallError.grantDenied(capability: "webview.partition.crossApp")
     }
-    guard hasAdminGrant else {
-      throw ModuleCallError.grantDenied(capability: "webview.partition.admin")
-    }
-    try lock.withLock {
-      if destroyed {
-        throw ModuleCallError.cancelled(requestId: 0)
-      }
-    }
+    try authorize(nil)
     let uuid = try exactPartitionUUID(appId: appId, partitionId: partitionId)
     await Self.removeSiteData(uuid: uuid)
   }

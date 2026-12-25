@@ -176,7 +176,7 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             );
             if selected.ordered_keys {
                 assert!(swift.contains("func replayMacEdit("), "{child}");
-                assert!(swift.contains("if host.shortcutInput.hold(event, session)"), "{child}");
+                assert!(swift.contains("if host.shortcutInput.hold(event, host)"), "{child}");
             }
             assert!(!selected.prepare_editor);
         }

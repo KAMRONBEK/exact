@@ -312,8 +312,11 @@ pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: Admission
 }
 
 pub fn paragraph_context_menu(p: &Plan, node: &NodesRow) -> bool {
+    text_context_menu(p, node) && requests_text_selection(p, node)
+}
+
+pub fn text_context_menu(p: &Plan, node: &NodesRow) -> bool {
     node.node_type == NodeType::Text as u8
-        && requests_text_selection(p, node)
         && (crate::handles(p, node, exact_plan::EventKind::Contextmenu)
             || node_bindings(p, node).any(|b| b.is_prop(PropId::ContextPopover)))
 }

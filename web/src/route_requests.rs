@@ -14,7 +14,7 @@ const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 pub(crate) fn attach_launch(startup: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,encode,formatters,fetchRequest,requestArgs}=launch;";
+    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}=launch;";
     if startup {
         format!("{ATTACH}{SHARE}")
     } else {
@@ -261,7 +261,7 @@ pub(crate) fn document(
         helpers
     };
     let html = format!(
-        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const encode=value=>urlEncode(String(value)),formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
+        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
     );
     let preconnect = origins
         .into_iter()
@@ -547,17 +547,38 @@ pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
     }
 }
 
-/// Ask the guards before a document adopts its published view. A refused page leaves, and the first
-/// turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
+/// The fragment of an embedded app's own address, with its `#`. The document around the app has
+/// another one.
+pub(crate) const OWN_HASH: &str = "(typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash)";
+
+/// Ask the guards before a document adopts its published view. The view of a refused page leaves, and
+/// the first turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
+/// So does the view of a page whose own guard waits for an answer (`waits`), until it is allowed.
 /// The fragment of the refused address goes into `next` and not after the new address. An embedded
-/// app with a history of its own (`foreign`) leaves the address of the document alone.
-pub(crate) fn guard_opening(foreign: bool) -> &'static str {
-    if foreign {
-        "{const top=routeTop();routeGuardEnforce();if(r._refused=routeTop()!==top)for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}"
+/// app with a history of its own (`foreign`) leaves the address of the document alone. The document
+/// is visible from here on (`GUARDED_HEAD`).
+pub(crate) fn guard_opening(foreign: bool, waits: bool) -> String {
+    let (hash, leave, show) = if foreign {
+        (OWN_HASH, "", "")
     } else {
-        "{const top=routeTop(),part=top[5],hash=location.hash.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;if(r._refused=routeTop()!==top){if(hash)history.replaceState(history.state,'',location.pathname+location.search);for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}}"
-    }
+        (
+            "location.hash",
+            "if(left&&hash)history.replaceState(history.state,'',location.pathname+location.search);",
+            "document.documentElement.style.opacity='';",
+        )
+    };
+    let held = pick(
+        waits,
+        "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
+    );
+    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
 }
+
+/// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
+/// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
+/// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
+/// `startupBoundary`.
+pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
@@ -623,14 +644,9 @@ pub(crate) fn startup_activation(
         shared_media,
         "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
     );
-    // The guards are asked once the address is open, as in every other start.
-    js.push_str(if guards.is_empty() {
-        "try{if(routeOpen())return;"
-    } else {
-        "try{const admit=routeAdmit;routeAdmit=undefined;try{if(routeOpen())return;}finally{routeAdmit=admit;}"
-    });
-    js.push_str(sheet_page);
+    js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
+    js.push_str(sheet_page);
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The browser owns links until the view has been prepared. The cold patch
     // prepares it inside the first turn, which can still refuse.
@@ -744,7 +760,6 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
-    let encode = pick(!launch, "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());");
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
@@ -831,12 +846,12 @@ pub(crate) fn wire_transport(
     let mut source = source.to_owned();
     source.patch_all(&[
         ("/*request.factory*/", prepare.as_str()),
-        ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
         ("/*request.startup*/", deferred),
         ("/*request.grant*/", grant),
         ("/*request.send*/", &send),
         ("/*request.decode*/", decode.as_str()),
+        ("/*request.limit*/", pick(transport.timeouts, OWN_LIMIT)),
     ])?;
     const RETIRE: &str = "entry.controller/*request.retire*/.abort();";
     if source.matches(RETIRE).count() != 2 {
@@ -854,6 +869,9 @@ const TIME_LIMIT: &str = concat!(
     "end=()=>controller.abort(new DOMException('the request took too long','TimeoutError'));",
     "setTimeout(()=>Date.now()-at>100?setTimeout(end,1000):end(),request.timeout);}",
 );
+
+/// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
+const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
 fn request_options(referrer: &str, timeouts: bool) -> String {
     let limit = pick(timeouts, TIME_LIMIT);

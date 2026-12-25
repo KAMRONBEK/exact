@@ -18,7 +18,7 @@ fn before(op: Opcode) -> &'static [u8] {
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
         | FailedMutation | FailureMutation | CurrentResource | HasMoreResource | CappedResource
         | PendingMoreResource | FailedMoreResource | FailureMoreResource | MoreResource
-        | RetryResource | CallActionProp | CallFn => &[],
+        | RetryResource | CallActionProp | CallFn | CountScalars => &[],
     }
 }
 

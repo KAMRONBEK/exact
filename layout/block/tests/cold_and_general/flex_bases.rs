@@ -1,4 +1,5 @@
 //! Flex base sizes, against the browsers' boxes.
+use super::implicit_column::box_of;
 use super::*;
 
 /// A percentage minimum is no part of an item's flex base size. The first item is held at its
@@ -151,4 +152,44 @@ fn an_empty_box_supplies_the_width_of_its_columns() {
         node(style(Display::Flex), vec![block]),
         &[[0., 0., 320., 0.], [0., 0., 109., 0.], [0., 0., 109., 0.]],
     );
+}
+
+/// The lines of a wrapping column break by the heights of its items. While the column's width
+/// is found, an item with a percentage width is as wide as with `width: auto`: by its height
+/// and ratio, but at least its longest word (CSS Sizing 3 §5.2.1).
+#[test]
+fn a_ratio_with_a_percentage_width_keeps_its_line_in_a_wrapping_column() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut wrapping = column.clone();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    column.align_items = AlignItems::FlexStart;
+    let auto = LengthValue::Auto;
+    // With a height of its own, the column shrinks to the 70px around it.
+    for (around, height, max, high, item_high) in [
+        (auto, auto, px(100.), 54., 44.),
+        (px(70.), px(100.), auto, 70., 24.),
+    ] {
+        column.size[1] = around;
+        wrapping.size[1] = height;
+        wrapping.max_size[1] = max;
+        let mut item = style(Display::Block);
+        item.size = [LengthValue::Percent(0.5), px(24.)];
+        item.flex_basis = LengthValue::Percent(0.3);
+        item.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let items = vec![
+            box_of(44., 10.),
+            node(item, vec![text(style(Display::Block))]),
+        ];
+        assert_boxes(
+            node(column.clone(), vec![node(wrapping.clone(), items)]),
+            &[
+                [0., 0., 320., high],
+                [0., 0., 44., high],
+                [0., 0., 44., 10.],
+                [0., 10., 22., item_high],
+                [0., 0., 22., 80.],
+            ],
+        );
+    }
 }

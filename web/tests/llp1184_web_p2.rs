@@ -450,7 +450,7 @@ component NotFound
     }
     let guard_start = js.find("const routeGuards=").expect("routeGuards emitted");
     let guard_end = js[guard_start..]
-        .find("function routeGuardEnforce()")
+        .find("function routeGuardEnforce(")
         .expect("routeGuardEnforce emitted");
     let enforce_rest = &js[guard_start + guard_end..];
     // Extract routeGuards + routeAdmit + routeGuardEnforce by matching braces of routeGuardEnforce.

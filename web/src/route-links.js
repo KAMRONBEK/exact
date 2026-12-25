@@ -7,4 +7,4 @@ function routeInput(raw,owner){/*action*/turn(()=>{nav=routeMove('go',nav,raw)})
   /*owner*/
   const url=new URL(event.destination.url);if(url.origin!==location.origin)return;
   let destination=url.pathname+url.search/*raw-hash*/;
-  try{destination=routeURL(destination).url/*stack-hash*/;}catch{event.preventDefault();routeInput(destination,owner);return;}
+  try{/*undrawn*/destination=routeURL(destination).url/*stack-hash*/;}catch{event.preventDefault();routeInput(destination,owner);return;}

@@ -382,68 +382,65 @@ impl Keyframes {
                 write_easing_css(&mut out, e);
                 out.push(';');
             }
-            let mut axes_written = false;
-            // The shadow's colour is written in its `box-shadow`.
-            for &(p, v) in frame
-                .values
-                .iter()
-                .filter(|(p, _)| *p != Property::ShadowColor)
-            {
-                if p == Property::FontVariationSettings {
-                    if !axes_written {
-                        axes_written = true;
-                        out.push_str("font-variation-settings:");
-                        let mut first_axis = true;
-                        for &(ap, av) in frame
-                            .values
-                            .iter()
-                            .filter(|(ap, _)| *ap == Property::FontVariationSettings)
-                        {
-                            if !first_axis {
-                                out.push(',');
-                            }
-                            first_axis = false;
-                            write_value_css(&mut out, ap, av);
-                        }
-                        out.push(';');
-                    }
-                    continue;
-                }
-                out.push_str(p.css_name());
+            frame.css_properties(|property, value| {
+                out.push_str(property.css_name());
                 out.push(':');
-                let write_colour = |out: &mut String, prop: Property, val: Value| {
-                    if let Some((_, night)) = frame.dark.iter().find(|(q, _)| *q == prop) {
-                        out.push_str("light-dark(");
-                        crate::color::write_css(out, val);
-                        out.push_str(", ");
-                        crate::color::write_css(out, *night);
-                        out.push(')');
-                    } else {
-                        crate::color::write_css(out, val);
-                    }
-                };
-                match p {
-                    p if p.is_color() => write_colour(&mut out, p, v),
-                    Property::Scale if v.x != v.y => {
-                        let _ = write!(out, "{} {}", Shortest(v.x), Shortest(v.y));
-                    }
-                    Property::BoxShadow => {
-                        let shade = frame
-                            .values
-                            .iter()
-                            .find(|(q, _)| *q == Property::ShadowColor)
-                            .map_or(Value::ZERO, |(_, c)| *c);
-                        write_value_css(&mut out, p, v);
-                        out.push(' ');
-                        write_colour(&mut out, Property::ShadowColor, shade);
-                    }
-                    _ => write_value_css(&mut out, p, v),
-                }
+                out.push_str(value);
                 out.push(';');
-            }
+            });
             out.push('}');
         }
         out
+    }
+}
+
+impl Keyframe {
+    /// Emit each CSS property once. A shadow combines two tracks and
+    /// font-variation-settings combines all of its axes.
+    pub fn css_properties(&self, mut emit: impl FnMut(Property, &str)) {
+        let colour = |out: &mut String, prop, value| {
+            if let Some((_, night)) = self.dark.iter().find(|(p, _)| *p == prop) {
+                out.push_str("light-dark(");
+                crate::color::write_css(out, value);
+                out.push_str(", ");
+                crate::color::write_css(out, *night);
+                out.push(')');
+            } else {
+                crate::color::write_css(out, value);
+            }
+        };
+        let mut axes_written = false;
+        let mut out = String::new();
+        for &(p, v) in &self.values {
+            out.clear();
+            match p {
+                Property::ShadowColor => continue,
+                Property::FontVariationSettings if axes_written => continue,
+                Property::FontVariationSettings => {
+                    axes_written = true;
+                    for &(_, axis) in self.values.iter().filter(|(q, _)| *q == p) {
+                        if !out.is_empty() {
+                            out.push(',');
+                        }
+                        write_value_css(&mut out, p, axis);
+                    }
+                }
+                Property::Scale if v.x != v.y => {
+                    let _ = write!(out, "{} {}", Shortest(v.x), Shortest(v.y));
+                }
+                Property::BoxShadow => {
+                    let shade = self
+                        .get(Property::ShadowColor, false)
+                        .unwrap_or(Value::ZERO);
+                    write_value_css(&mut out, p, v);
+                    out.push(' ');
+                    colour(&mut out, Property::ShadowColor, shade);
+                }
+                p if p.is_color() => colour(&mut out, p, v),
+                _ => write_value_css(&mut out, p, v),
+            }
+            emit(p, &out);
+        }
     }
 }
 

@@ -310,6 +310,40 @@ test('Waves 0-2 & Cold-Dormant Wake-Up, fast /order hydration, zero SSR destruct
       }
     }
 
+    // A failed wake refuses the press and tries again by itself with the typed text.
+    {
+      regionRequests = [];
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        await evaluate(`(() => {
+          const fetched = window.fetch;
+          let failed = false;
+          window.posts = [];
+          window.fetch = async (url, options) => {
+            if (String(url).includes('/api/vip')) {
+              posts.push(options.body);
+              return Response.json({ok: true, message: 'VIP joined'});
+            }
+            if (!failed) { failed = true; throw TypeError('Failed to fetch'); }
+            return fetched(url, options);
+          };
+          const input = document.querySelector('[data-testid="vip-input"]');
+          input.value = 'guest@storefront.example';
+          input.dispatchEvent(new Event('input', {bubbles: true}));
+          document.querySelector('[data-testid="vip-submit"]').click();
+        })()`);
+        for (let wait = 0; wait < 100 && !regionRequests.length; wait++) await Bun.sleep(50);
+        expect(regionRequests.map(r => r.pathname), 'the page fetches its module again').toEqual(['/' + homeBoot.path]);
+        await Bun.sleep(300);
+        expect(await evaluate('posts'), 'the press of the failed load is refused').toEqual([]);
+        await evaluate(`document.querySelector('[data-testid="vip-submit"]').click()`);
+        await fixtureReady({evaluate}, 'the next press', `document.querySelector('[data-testid="vip-status"]')?.textContent === 'VIP joined'`);
+        expect(await evaluate('posts.map(body => JSON.parse(body))')).toEqual([{email: 'guest@storefront.example'}]);
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // 2C. Seeded W1 SRI tamper refusal on Cold-Dormant boot module: tampered regions/<boot>.js
     // MUST NOT execute, and clicking `<a href="/order">` asks for the document of /order.
     {

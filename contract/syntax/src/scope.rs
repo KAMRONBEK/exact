@@ -290,6 +290,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         decoration_scopes: _,
         atoms,
         atom_scopes: _,
+        call_scopes: _,
         keyframes,
         timelines,
         // A `@color-profile`'s dashed name is global, as in CSS.

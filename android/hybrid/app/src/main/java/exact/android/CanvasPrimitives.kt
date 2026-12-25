@@ -276,22 +276,42 @@ internal class CanvasPrimitives(
     private var fullPageMount = 0L
     private var fullPageHeight = 0
 
-    fun drawBelowPage(canvas: Canvas, scene: SceneState, page: SceneNode, width: Int, height: Int, hasGesture: Boolean) {
-        if (!canUseBelowPage(scene, page, width, hasGesture)) {
+    /** Whether an opaque page covered the whole canvas in the last frame. */
+    var pageFillsWindow = false
+        private set
+
+    /** Paint what [page] does not cover. In a window without a background, old pixels would stay there. */
+    fun drawBelowPage(
+        canvas: Canvas,
+        scene: SceneState,
+        page: SceneNode?,
+        width: Int,
+        height: Int,
+        hasGesture: Boolean,
+        ground: Int,
+    ) {
+        pageFillsWindow = false
+        if (page == null || !canUseBelowPage(scene, page, width, hasGesture)) {
             fullPageId = 0
+            drawGround(canvas, 0, width, height, ground)
             return
         }
         val bottom = (page.shownHeight * density).roundToInt()
         if (bottom >= height) {
+            pageFillsWindow = true
             fullPageId = page.id
             fullPageMount = page.mountedAt
             fullPageHeight = height
-        } else if (bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height) {
-            val save = canvas.save()
-            canvas.clipRect(0, bottom, width, height)
-            canvas.drawColor(page.bgColor)
-            canvas.restoreToCount(save)
+            return
         }
+        val shrunk = bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height
+        drawGround(canvas, bottom, width, height, if (shrunk) page.bgColor else ground)
+    }
+
+    fun drawGround(canvas: Canvas, top: Int, width: Int, height: Int, color: Int) {
+        if (color == 0) return
+        rectFillPaint.color = color
+        canvas.drawRect(0f, top.toFloat(), width.toFloat(), height.toFloat(), rectFillPaint)
     }
 
     /**

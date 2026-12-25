@@ -506,6 +506,8 @@ component App:
     for (url, prefix) in [
         ("/regions/app.js", "/regions/"),
         ("/assets/:id", "/assets/"),
+        ("/routes/0.html", "/routes/"),
+        ("/routes/0", "/routes/"),
     ] {
         check(&format!(r#"item "{url}""#), url, prefix);
     }

@@ -211,7 +211,7 @@ fn admit_baked_stack(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
     Err(crate::diagnostic::refusal(crate::diagnostic::STATIC, why, fix).into())
 }
 
-pub(super) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
+pub(crate) fn reads_entry_fragment(plan: &Plan, codes: Vec<Code>) -> bool {
     let Some(ty) = plan.route_entry_type() else {
         return false;
     };

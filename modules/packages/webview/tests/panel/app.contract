@@ -1,0 +1,18 @@
+use Browser as browser-tab, BrowserState from "@exact/webview"
+
+component App:
+  state title = ""
+  action changed(page: BrowserState):
+    title = page.title
+  action back:
+    browser-tab.back(target="first")
+  action reload:
+    browser-tab.reload(target="first")
+  view:
+    column:
+      row:
+        button "Back" press=back
+        button "Reload" press=reload
+        text title
+      browser-tab id="first" src="http://127.0.0.1:8080/" onstate=changed width="100%" height=320
+      browser-tab id="second" src="http://127.0.0.1:8080/other" width="100%" height=160

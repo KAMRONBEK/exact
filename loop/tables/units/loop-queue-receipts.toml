@@ -1,7 +1,7 @@
 check = "cargo test -p exact-loop --test queue_receipts -- blocking_queue_"
-measured_ms = 958
-budget_ms = 2000
-readings_ms = [720, 958, 778, 705, 730]
+measured_ms = 2311
+budget_ms = 4700
+readings_ms = [2204, 2234, 2256, 2311, 2280]
 
 gate = true
 

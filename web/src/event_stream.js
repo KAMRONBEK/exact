@@ -61,7 +61,8 @@ async function startEvents(entry,spec){
           publish(()=>{
             const row=resources[resource];
             row.value=value;
-            row.pending=false;
+            row.pending=false;/*current{*/
+            row.empty=false;/*}else{*//*}current*/
             spec.event();
           });
           if(!current())return;
@@ -81,7 +82,8 @@ async function startEvents(entry,spec){
     if(current()){
       const finish=why=>{
         const row=resources[resource];
-        row.active=null;
+        row.active=null;/*current{*/
+        row.empty=row.pending;/*}else{*//*}current*/
         row.pending=false;
         row.failed=!!why;
         row.failure=why;

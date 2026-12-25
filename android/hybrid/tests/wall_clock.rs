@@ -605,6 +605,8 @@ fn a_changed_second_language_and_clock_reach_the_same_frame() {
         launch(clock(1000., "de-DE,de-DE,fr-CA")),
     )
     .unwrap();
+    // A slow start must not count as time that passed.
+    session.set_test_clock_ms(0.);
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(read_text(&mirror, "resolved"), "fr");

@@ -222,6 +222,15 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn held_keys_keep_their_order_and_pass_a_silent_worker() {
+    run_appkit(&[
+        include_str!("../swift/WorkerShortcut.swift"),
+        include_str!("KeyQueue.swift"),
+    ]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn appkit_frame_wakes_follow_the_active_display_link() {
     for worker in [false, true] {
         run_appkit(&[

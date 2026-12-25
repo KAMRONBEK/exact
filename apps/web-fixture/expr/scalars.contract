@@ -1,0 +1,14 @@
+component App:
+  state draft = ""
+  state saved = ""
+  derive count = Array.from(draft).length
+  derive canSave = count <= 500
+  action save:
+    saved = draft
+  view:
+    column:
+      input bind=draft placeholder="Draft" aria-label="Draft" testId="draft"
+      text count.toString() testId="count"
+      text draft.length.toString() testId="units"
+      button "Save" disabled=(!canSave) press=save testId="save"
+      text saved testId="saved"

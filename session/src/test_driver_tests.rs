@@ -47,6 +47,8 @@ mod script_http_tests;
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
 mod state_literal_tests;
+#[path = "test_driver_tests/stream_tests.rs"]
+mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
 

@@ -53,20 +53,31 @@ class MacGrowingArea: MacGrowingBase {
     if defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
     }
-    if let storage = textStorage, storage.length > 0,
-      storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-        != paragraph
-    {
-      storage.addAttribute(
-        .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+    // A zero kern disables the font's own kerning, which layout counts.
+    let kern = style.flatMap { $0.spacing == 0 ? nil : CGFloat($0.spacing) as NSNumber }
+    let attributes: [(NSAttributedString.Key, NSObject?)] = [
+      (.paragraphStyle, paragraph), (.kern, kern),
+    ]
+    func apply(
+      _ key: NSAttributedString.Key, _ value: NSObject?, to text: NSMutableAttributedString
+    ) {
+      guard text.length > 0,
+        text.attribute(key, at: 0, effectiveRange: nil) as? NSObject != value
+      else { return }
+      let whole = NSRange(location: 0, length: text.length)
+      if let value {
+        text.addAttribute(key, value: value, range: whole)
+      } else {
+        text.removeAttribute(key, range: whole)
+      }
     }
-    if typingAttributes[.paragraphStyle] as? NSParagraphStyle != paragraph {
-      typingAttributes[.paragraphStyle] = paragraph
+    for (key, value) in attributes {
+      if let storage = textStorage { apply(key, value, to: storage) }
+      if typingAttributes[key] as? NSObject != value { typingAttributes[key] = value }
     }
     if let prompt = placeholderField, prompt.superview != nil, !prompt.isHidden {
       let label = NSMutableAttributedString(attributedString: prompt.attributedStringValue)
-      label.addAttribute(
-        .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: label.length))
+      for (key, value) in attributes { apply(key, value, to: label) }
       if prompt.attributedStringValue != label { prompt.attributedStringValue = label }
     }
   }

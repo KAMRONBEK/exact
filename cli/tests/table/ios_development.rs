@@ -2,7 +2,7 @@
 use super::{finding, run};
 
 #[test]
-fn ios_warns_about_the_sources_its_development_app_refuses_beside_swift() {
+fn ios_admits_http_sources_beside_swift() {
     let app = br#"use read from "local/meter"
 source word() -> string:
   url "https://example.org/word"
@@ -28,14 +28,11 @@ component App:
         ),
         ("modules/meter/ios/Meter.swift", b"import ExactAppModules\n"),
     ];
-    let warned = |argv: &str| {
+    for argv in ["exact check ios", "exact check ios --strict"] {
         let out = run(argv, files).0;
         assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        let wanted = "`exact dev ios` cannot send requests for HTTP source `word`";
-        out.findings.iter().any(|f| f.message.contains(wanted))
-    };
-    assert!(warned("exact check ios"));
-    assert!(!warned("exact check ios --strict"));
+        assert!(out.findings.is_empty(), "{:?}", out.findings);
+    }
 }
 
 #[test]

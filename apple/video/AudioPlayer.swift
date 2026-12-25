@@ -2,6 +2,7 @@ import AVFoundation
 
 /// Plays one source at a time. Its owner says when the app shows and hides.
 @MainActor final class AudioPlayer {
+  private let story = StoryPlayback()
   private(set) var player: AVPlayer?
   /// Called before the player makes a sound.
   var activate: (() -> Void)?
@@ -35,11 +36,12 @@ import AVFoundation
   /// Pause until `resume`, or play on in the background. Neither is a stop for the app.
   func suspend(playingOn: Bool) {
     holdIfStopped()
-    if playingOn, let player, !paused, Self.isAudible(player) {
+    if playingOn, let player, Self.isAudible(player) {
       phase = .background
       return
     }
     phase = .suspended
+    story.follow(nil)
     pause()
   }
 
@@ -54,6 +56,7 @@ import AVFoundation
     if Self.isAudible(player) { activate?() }
     player.rate = rate
     started = true
+    story.follow(player)
   }
 
   private func pause() {
@@ -69,9 +72,11 @@ import AVFoundation
     source: String, flags: UInt32, volume: Float, rate: Float, position: Float = -1,
     bundle: URL = Bundle.main.bundleURL
   ) {
+    let source = story.source(source, flags)
     let changed = self.source != source
     let (previousRate, previousPosition) = (self.rate, self.position)
-    let pressedPlay = paused && flags & 1 == 0
+    let wasPaused = paused
+    let pressedPlay = wasPaused && flags & 1 == 0
     let stops = changed && !pressedPlay && (isStopped || owesPause)
     if changed { unload() }
     self.source = source
@@ -85,6 +90,7 @@ import AVFoundation
       install(url)
     }
     guard let player else { return }
+    if MediaPlayback.background && player.defaultRate != rate { player.defaultRate = rate }
     let muted = flags & 4 != 0
     let wasSilent = !Self.isAudible(player)
     if player.isMuted != muted { player.isMuted = muted }
@@ -97,10 +103,14 @@ import AVFoundation
       seek(to: Double(position))
     }
     // Defer a new Play to the foreground. Leave a system pause on the continuing item alone.
-    if phase == .background && (changed || paused || (player.rate != 0 && (muted || volume == 0))) {
+    if phase == .background
+      && (changed || (pressedPlay && player.rate == 0)
+        || (player.rate != 0 && (muted || volume == 0)))
+    {
       phase = .suspended
     }
-    if paused || phase == .suspended {
+    // Reapplying the same paused value must not undo a Play from the system controls.
+    if phase == .suspended || (paused && (changed || !wasPaused)) {
       let stops = paused && (running || player.rate != 0)
       pause()
       if stops { stopped() }
@@ -110,6 +120,7 @@ import AVFoundation
       if wasSilent && Self.isAudible(player) { activate?() }
       if previousRate != rate { player.rate = rate }
     }
+    story.follow(phase == .suspended || ended ? nil : player)
   }
 
   private func install(_ url: URL) {
@@ -181,7 +192,10 @@ import AVFoundation
     // The end reports the time itself, unless the player goes on from the beginning.
     if atEnd && player.rate != 0 && !looping { return reachedEnd() }
     reportTime()
-    if atEnd { if player.rate != 0 { reachedEnd() } else { ended = true } }
+    guard atEnd else { return }
+    if player.rate != 0 { return reachedEnd() }
+    ended = true
+    story.follow(nil)
   }
 
   private func reportTime() {
@@ -218,6 +232,7 @@ import AVFoundation
     guard let player, !ended else { return }
     if looping { return player.seek(to: .zero) }
     ended = true
+    story.follow(nil)
     running = false
     pause()
     reportTime()
@@ -270,6 +285,7 @@ import AVFoundation
   }
 
   private func unload() {
+    story.follow(nil)
     center.forEach(NotificationCenter.default.removeObserver)
     center = []
     observers = []

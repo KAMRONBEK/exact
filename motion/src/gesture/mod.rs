@@ -9,6 +9,7 @@
 pub mod arena;
 pub mod commit;
 pub mod dsl;
+pub mod press;
 pub mod program;
 pub mod reorder;
 pub mod runtime;
@@ -24,6 +25,7 @@ pub use commit::{
     REORDER_DROP_MAX_PAYLOAD_BYTES,
 };
 pub use dsl::{parse_gesture_dsl, DslRelation, GestureClause, GestureDsl};
+pub use press::PressClaim;
 pub use program::{
     rubber_band, rubber_band_inv, scale_rubber_band, scale_rubber_band_inv, CommitDirection,
     CompanionBinding, CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue,

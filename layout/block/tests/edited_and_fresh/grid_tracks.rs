@@ -184,3 +184,31 @@ fn an_edited_row_stays_where_align_content_puts_it() {
         }
     }
 }
+
+/// The general solver gives the widths of a box whose lines are packed in reverse. An edit in
+/// it moves the columns, though no other size shows it: the rows have given heights.
+#[test]
+fn the_widths_of_a_box_the_fast_path_declines_size_its_column_after_an_edit() {
+    let reverse = |words| {
+        let s = BoxStyle {
+            flex_wrap: FlexWrap::WrapReverse,
+            ..flex(FlexDirection::Row)
+        };
+        node(s, vec![text(style(Display::Block), words)])
+    };
+    for columns in [
+        [GridTrackSize::Auto, GridTrackSize::Fr(1.)],
+        [GridTrackSize::Fr(1.), GridTrackSize::Fr(1.)],
+        [GridTrackSize::MaxContent, GridTrackSize::Auto],
+    ] {
+        let mut s = sized(px(200.), px(60.));
+        s.display = Display::Grid;
+        s.grid.columns = columns.to_vec();
+        s.grid.rows = vec![GridTrackSize::Length(px(30.)); 2];
+        let around = block(vec![reverse(1)]);
+        let line = text(style(Display::Block), 1);
+        let tree = node(s, vec![around, line, reverse(2)]);
+        let edits = [(3, 3), (3, 1), (6, 4), (6, 1), (3, 2)];
+        assert_fresh(tree, &edits.map(|(at, words)| Edit::Text(at, words)));
+    }
+}

@@ -1,7 +1,7 @@
 import AVFoundation
 import AppKit
 
-final class VideoSurface: NSView {
+final class VideoSurface: InputSurface {
   private let display = AVSampleBufferDisplayLayer()
   private var source: VideoSource?
   private var stream: VideoStream?
@@ -10,9 +10,8 @@ final class VideoSurface: NSView {
   private var retry: Timer?
   private var paused = false
   private var stalledOnce = false
-  private var rotation = 0
-  private(set) var videoSize = CGSize.zero
   var stallDeadline: Date? { timeout?.fireDate }
+  var disconnected: (() -> Void)?
   var playing: ((CGSize) -> Void)?
   var stalled: ((String) -> Void)?
 
@@ -54,7 +53,12 @@ final class VideoSurface: NSView {
     super.viewDidMoveToWindow()
     NotificationCenter.default.removeObserver(
       self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+    NotificationCenter.default.removeObserver(
+      self, name: NSWindow.didResignKeyNotification, object: nil)
     if let window {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(windowBlur(_:)),
+        name: NSWindow.didResignKeyNotification, object: window)
       NotificationCenter.default.addObserver(
         self, selector: #selector(visibilityChanged(_:)),
         name: NSWindow.didChangeOcclusionStateNotification, object: window)
@@ -87,6 +91,8 @@ final class VideoSurface: NSView {
     display.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180))
     CATransaction.commit()
   }
+
+  @objc private func windowBlur(_ note: Notification) { releaseInput() }
 
   @objc private func visibilityChanged(_ note: Notification) { reconcile() }
 
@@ -162,6 +168,7 @@ final class VideoSurface: NSView {
     consume = nil
     stream = nil
     videoSize = .zero
+    disconnected?()
     display.sampleBufferRenderer.flush(removingDisplayedImage: true)
   }
 }

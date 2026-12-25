@@ -300,6 +300,28 @@ pub fn enable_plan_updates(links: &mut String) {
     }
 }
 
+/// An Apple development archive parses style values and theme colours from the plan it
+/// opens, as the shared host does. An edited value then leaves these links as they were.
+pub(super) fn read_values(
+    host: AdmissionHost,
+    images: bool,
+    styles: &mut String,
+    theme: &mut String,
+) {
+    let column = match host {
+        AdmissionHost::UIKit => "Ios",
+        AdmissionHost::AppKit => "Mac",
+        _ => return,
+    };
+    let links = if images { "dynamic_images" } else { "dynamic" };
+    for (link, field) in [(styles, "styles"), (theme, "theme")] {
+        if link != "None" {
+            *link =
+                format!("exact_core_link::{links}(exact_core_plan::StyleColumn::{column}).{field}");
+        }
+    }
+}
+
 pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
     let mut out = String::from(exact_plan::code_links::header(
         development || p.needs_code_paging(),

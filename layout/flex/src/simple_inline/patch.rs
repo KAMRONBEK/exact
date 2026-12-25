@@ -186,8 +186,15 @@ pub(super) fn auto_min_for_opt_base(
     if height_sets_width(m, ctx, cold, it.node) {
         return None;
     }
-    let min_w =
-        crate::intrinsic::simple_content_width(it.node, env, false, ctx, cold, budget, depth)?;
+    let min_w = crate::intrinsic::simple_content_width(
+        it.node,
+        (env, m.item_basis[0]),
+        false,
+        ctx,
+        cold,
+        budget,
+        depth,
+    )?;
     let bound = it.content_minimum(0, min_w);
     Some((ZERO, (bound > base).then_some(bound)))
 }
@@ -730,7 +737,7 @@ impl<'a> FlexPatch<'a, '_> {
                 }
                 let min_w = crate::intrinsic::simple_content_width(
                     ch,
-                    self.space.env,
+                    (self.space.env, self.m.item_basis[0]),
                     false,
                     ctx,
                     cold,

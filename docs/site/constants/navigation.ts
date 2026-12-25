@@ -424,6 +424,18 @@ export const sections: NavSection[] = [
         description: 'Run an inventory app that counts products using a camera or a product code.',
       },
       {
+        route: 'sentry',
+        path: '/docs/examples/sentry',
+        source: '@main/apps/sentry/GUIDE.md',
+        description: 'Report errors, logs, metrics and feedback on web, iOS, Android and macOS with Sentry Local.',
+      },
+      {
+        route: 'sentryDiagnostics',
+        path: '/docs/examples/sentry/diagnostics',
+        source: '@main/apps/sentry/DIAGNOSTICS.md',
+        description: 'Trace a checkout across screens and requests, investigate hangs and replay a masked screen in Sentry.',
+      },
+      {
         route: 'shop',
         path: '/docs/examples/shop',
         source: 'site/pages/shop.md',

@@ -151,7 +151,7 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide
-  here and in Firefox, and 0px there.
+  here and in Firefox, and 0px there. In a row inside another row, all three can differ.
 - An automatic row stays as high as its content where a `max-height` cuts the grid. Chromium does this
   too, but sizes the rows again, lower, where an image in an item has a percentage minimum height:
   in a grid of at most 40px, a 30px text with `min-height: 0` above a box around such an image of 30px is

@@ -205,7 +205,6 @@ impl SwiftHooks {
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
-        self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
@@ -577,6 +576,41 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    fn universal_readers(&self) -> bool {
+        self.resident || self.development || self.owner.reloadable
+    }
+
+    pub(super) fn select_plan_readers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        own: &super::core_product::Selected,
+        simulator_checks: bool,
+    ) {
+        let shared = self.resident || own.module_host;
+        let reloadable = self.resident || own.is_dynamic_core();
+        self.alerts = shared || selection::alerts(plan);
+        self.accessibility = own.config.list_selection
+            || reloadable
+            || self.alerts
+            || selection::accessibility(plan);
+        self.test_identifiers = reloadable || selection::test_identifiers(plan);
+        let appearance = shared || fades_disabled(plan);
+        self.visual_effects = appearance || selection::visual_effects(plan);
+        self.snap = shared || selection::snap(plan);
+        self.document_head = shared || selection::native(plan, "Head");
+        self.colour_scopes = shared || selection::colour_scopes(plan);
+        self.hrefs = shared || selection::hrefs(plan);
+        self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
+        self.field_keys = shared || selection::window_keys(plan);
+        self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.group_opacity = appearance || selection::group_opacity(plan);
+        self.spring_links = shared || selection::spring_links(plan);
+        self.drag_links = shared || selection::drag_links(plan);
+        self.local_drops = shared || selection::local_drops(plan);
+        self.image_accessibility_acceptance =
+            simulator_checks && self.images && self.accessibility && !self.canvas;
+    }
+
     /// Link the checks that a fixture app names. Answer whether it checks accessibility.
     pub(super) fn select_fixtures(
         &mut self,
@@ -661,7 +695,7 @@ impl SwiftHooks {
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
         self.emit_scroll_links(out);
-        let universal = self.resident || self.development;
+        let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
         if self.scroll && self.viewport {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");

@@ -399,7 +399,7 @@ module:
     let mut sources = vec![];
     let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
     let links = packages
-        .attach(
+        .attach_swift(
             &Build {
                 out: app,
                 cache: app,
@@ -410,6 +410,8 @@ module:
                 has_exact_modules: false,
             },
             &mut sources,
+            None,
+            true,
         )
         .unwrap();
     assert!(app.join("ExactModules.json").is_file());
@@ -645,6 +647,10 @@ typealias SceneNativeEvent = ExactNativeAction
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
     run_swift(&command, app).unwrap();
+    let library = swift_archive(app, "LocalOne");
+    let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
+    let lines = crate::run("xcrun", &args).unwrap();
+    assert!(lines.contains("Provider.swift"));
     crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 

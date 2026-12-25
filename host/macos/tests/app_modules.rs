@@ -176,3 +176,45 @@ fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
         );
     }
 }
+
+#[test]
+fn a_browser_tab_requires_an_app_without_collections() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let package = exact_pkg_webview::PACKAGE_ID;
+    fs::write(
+        app.join("app.json"),
+        format!(r#"{{"app":{{"id":"test.tabs","name":"Tabs"}},"packages":["{package}"]}}"#),
+    )
+    .unwrap();
+    let tab = format!("use Browser as browser-tab from \"{package}\"\n");
+    let notes = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+"#;
+    let view = r#"component App:
+  view:
+    column:
+      browser-tab src="https://example.org/" height=120
+"#;
+    let list = r#"      list virtualized=true height=160 estimated-item-height=40:
+        for n in notes:
+          row height=40:
+            text n.id
+"#;
+    let check = |source: String| {
+        let entry = app.join("app.contract");
+        fs::write(&entry, source).unwrap();
+        match contract::compile_path_ported_for_target(&entry, "macos").unwrap() {
+            contract::PortCompiled::Ordinary(plan, _) => admit_plan(&plan, app, false),
+            contract::PortCompiled::Collection(it) => admit_plan(it.plan.plan(), app, true),
+        }
+    };
+    check(format!("{tab}{view}")).unwrap();
+    let refused = check(format!("{tab}{notes}{view}{list}")).unwrap_err();
+    assert!(
+        refused[0].message.contains("Browser")
+            && refused[0].message.contains("without collections"),
+        "{refused:?}"
+    );
+}

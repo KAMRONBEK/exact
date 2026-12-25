@@ -1,0 +1,20 @@
+style Card:
+  padding=16
+  :hover:
+    background-color="#eeeeee"
+
+routes nav:
+  home "/" render=build activate=never
+  links "/links" render=build activate=never
+  notfound render=build activate=never
+
+component App:
+  view:
+    column:
+      if top(nav).name == "links":
+        link href="/" class=Card:
+          text "Link 1"
+        link href="/" class=Card:
+          text "Link 2"
+      else:
+        text "No links here"

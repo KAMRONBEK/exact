@@ -101,6 +101,8 @@ Contract has no announce command. A screen reader speaks when the text of a live
 | `aria-live="polite"` alone | Browser decides | Silent | Speaks | Speaks | Speaks |
 | Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
 
+When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once. On Android, that is a text that ends with `.`, `!`, `?` or a line break; iOS knows the marks of every script.
+
 Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
 ```contract

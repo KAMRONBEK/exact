@@ -1278,3 +1278,88 @@ fn opposite_edits_before_publication_need_no_sequence() {
     let first = trace.edit(101, 4020., true, 20.).unwrap();
     assert_eq!(first.sequence, 1);
 }
+
+#[test]
+fn visible_survivors_choose_the_shift_before_rounding() {
+    use exact_scroll_placement::visible_shift;
+    for (tops, expected) in [
+        (&[4000., 0., 0., 0., 0.][..], 0.),
+        (&[-160., 40., 40.], 40.),
+        (&[-160., 1600., 1600.0001], 1600.),
+        (&[120., -40., -40., 0.], 120.),
+        (&[120., -40., 0.], 120.),
+        (&[], 0.),
+    ] {
+        assert_eq!(visible_shift(tops.iter().copied()), expected);
+    }
+}
+
+#[test]
+fn a_translated_edit_survives_range_changes_and_lift() {
+    for (start, travel, shift, port, finish) in [
+        (1197., -485., 1600., 380., 2312.),
+        (7800., -500., 80., 200., 7380.),
+        (100., -100., 80., 200., 80.),
+        (900., 250., 100., 200., 1250.),
+        (7700., -60., -320., 200., 7320.),
+    ] {
+        let mut trace = Trace::new(policy(Start::Start, true), Mutant::None);
+        trace.core.set_translated(true);
+        trace.geometry.viewport = if shift == 100. { 300. } else { port };
+        trace.edit(200, 8000., true, 0.);
+        let mut position = Report {
+            epoch: 0,
+            offset: start,
+            maximum: 8000. - trace.geometry.viewport,
+            live: false,
+            origin: Origin::User,
+        };
+        trace.user(position);
+        trace.host.begin_drag();
+        trace.notice();
+        if trace.core.pinned() {
+            trace.edit(201, 8040., true, 0.);
+            position.maximum += 40.;
+            trace.user(Report {
+                origin: Origin::Layout,
+                ..position
+            });
+            assert!(trace.core.pending().is_none());
+        }
+        trace.geometry.viewport = port;
+        if shift < 0. {
+            trace.edit(202, 8080., true, 80.);
+            trace.edit(192, 7680., true, -400.);
+        } else {
+            trace.edit(202, trace.geometry.extent + shift, true, shift);
+        }
+        position.offset += travel;
+        position.live = true;
+        trace.user(position);
+        trace.notice();
+        assert_eq!(position.offset + trace.core.unapplied(), finish);
+        assert!(
+            matches!(trace.core.pending().unwrap().payload, Payload::Delta { total, .. } if total == shift)
+        );
+    }
+}
+
+#[test]
+fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
+    let mut t = Trace::new(policy(Start::Start, false), Mutant::None);
+    t.core.set_translated(true);
+    t.edit(200, 8000., true, 0.);
+    t.host.begin_drag();
+    t.notice();
+    let page = t.edit(202, 8080., true, 80.).unwrap();
+    let reorder = Turn {
+        geometry: t.geometry,
+        displacement: 0.,
+        reveal: false,
+    };
+    assert!(t.core.turn(reorder).is_none());
+    assert_eq!(t.core.pending(), Some(page));
+    let next = t.core.turn_with_vote(reorder, true).unwrap();
+    assert_eq!(next.sequence, page.sequence + 1);
+    assert_eq!(next.payload, page.payload);
+}

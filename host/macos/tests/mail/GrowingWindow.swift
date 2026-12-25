@@ -87,6 +87,7 @@ extension ExactMacAppDelegate {
     precondition(style?.minimumLineHeight == 22.75 && style?.maximumLineHeight == 0)
     precondition(rich.typingAttributes[.paragraphStyle] as? NSParagraphStyle == style)
     precondition(host.snapshot?.node(richID)?.height == 68.25)
+    precondition(storage.attribute(.kern, at: 2, effectiveRange: nil) as? Double == 1)
     guard let decimalID = find("decimal"),
       let decimal = host.views[decimalID] as? SceneTextAreaScroll,
       let scene = host.snapshot?.node(decimalID)
@@ -98,6 +99,26 @@ extension ExactMacAppDelegate {
       )
     }
     checkZoomedDraft(in: window)
+    // Layout measures the letter-spacing, so the editor must draw it to fit its box.
+    guard let spacedID = find("spaced"),
+      let spaced = (host.views[spacedID] as? SceneTextAreaScroll)?.textArea,
+      let spacedLayout = spaced.textLayoutManager
+    else { fatalError("missing spaced draft") }
+    func checkSpaced(_ height: CGFloat) {
+      until("spaced draft of \(height)") {
+        spacedLayout.ensureLayout(for: spacedLayout.documentRange)
+        return host.snapshot?.node(spacedID)?.height == Float(height)
+          && spacedLayout.usageBoundsForTextContainer.height == height
+      }
+    }
+    checkSpaced(20)
+    precondition(window.makeFirstResponder(spaced))
+    spaced.insertText(" text", replacementRange: NSRange(location: 11, length: 0))
+    checkSpaced(40)
+    press("width")
+    checkSpaced(20)
+    press("width")
+    checkSpaced(40)
     let fullSize = richScroll.frame.size
     precondition(rich.frame.height == richScroll.contentSize.height)
     richScroll.setFrameSize(NSSize(width: fullSize.width, height: 44))
@@ -115,6 +136,7 @@ extension ExactMacAppDelegate {
     precondition(
       storage.attribute(.paragraphStyle, at: end.location, effectiveRange: nil) as? NSParagraphStyle
         == style)
+    precondition(storage.attribute(.kern, at: end.location, effectiveRange: nil) as? Double == 1)
     check(50)
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
       !prompt.isHidden,

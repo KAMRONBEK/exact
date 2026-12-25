@@ -30,6 +30,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_mac_paragraph_menus",
         "exact_mac_selection",
         "exact_mac_focus",
+        "exact_mac_characters",
         "exact_selection_events",
         "exact_composition",
         "exact_field_length",

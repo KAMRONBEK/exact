@@ -14,7 +14,6 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
         ("const {id=deliver}=row;", Some("deliver")),
         ("const {deliver: receive}=row;receive();", None),
         ("requestFor();", Some("requestFor")),
-        ("encode();", Some("encode")),
         ("carry();", Some("carry")),
         ("schedule();", Some("schedule")),
         ("send();", Some("send")),

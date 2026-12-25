@@ -194,14 +194,50 @@ pub fn guard_root_resources(file: &File, cond: &Expr) -> Vec<String> {
 
 /// Whether `file` declares any resource-backed route guard (`R(guard) != empty`, `LLP 1212.001` D2).
 pub fn has_settled_route_guards(file: &File) -> bool {
-    let Some(routes) = &file.routes else {
-        return false;
+    let routes = file.routes.iter().flat_map(|routes| &routes.rows);
+    routes.into_iter().any(|row| waits_for_resource(file, row))
+}
+
+fn waits_for_resource(file: &File, row: &RouteDecl) -> bool {
+    let guard = row.guard.as_ref();
+    guard.is_some_and(|g| !guard_root_resources(file, &g.condition).is_empty())
+}
+
+/// While a guard waits and the open page has one, its own or that of a route around it. The guard that
+/// waits can be that of a page below, and the guards of the pages above it are not asked until then.
+fn open_page_waits(routes: &RoutesDecl) -> Expr {
+    let span = routes.span;
+    let around = |row| {
+        std::iter::successors(Some(row), |r: &&RouteDecl| {
+            r.parent.map(|p| &routes.rows[p])
+        })
     };
-    routes.rows.iter().any(|row| {
-        row.guard
-            .as_ref()
-            .is_some_and(|g| !guard_root_resources(file, &g.condition).is_empty())
-    })
+    let guarded = (routes.rows.iter()).filter(|row| around(*row).any(|r| r.guard.is_some()));
+    let either = |a, b| Expr::Binary(BinOp::Or, Box::new(a), Box::new(b), span);
+    let open = guarded
+        .map(|row| top_is(routes, &row.name, span))
+        .reduce(either);
+    let hold = Expr::Ident(ROUTE_HOLD_SLOT.into(), span);
+    match open {
+        Some(open) => Expr::Binary(BinOp::And, Box::new(hold), Box::new(open), span),
+        None => hold,
+    }
+}
+
+/// `top(nav).name == "<name>"`.
+fn top_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
+    let top = Expr::Call(
+        "top".into(),
+        vec![Expr::Ident(routes.slot.clone(), span)],
+        span,
+    );
+    let top = Expr::Member(Box::new(top), "name".into(), span);
+    Expr::Binary(
+        BinOp::Eq,
+        Box::new(top),
+        Box::new(Expr::Str(name.into(), span)),
+        span,
+    )
 }
 
 fn not_route_hold(span: Span) -> Expr {
@@ -212,15 +248,59 @@ fn not_route_hold(span: Span) -> Expr {
     )
 }
 
-/// Expand every `outlet` node in `view` using `file.routes`, returning `Some(view)`
-/// when at least one `outlet` was expanded.
+/// Expand every `outlet` node in `view` using `file.routes`. What a view without an `outlet` holds
+/// stands aside as a whole while the guard of the open page waits for its resource. Returns `None`
+/// when neither applies, also for a view that is expanded already.
 pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
     let routes = file.routes.as_ref()?;
-    if !has_outlet(view) {
+    let outlet = has_outlet(view);
+    if !outlet && (!has_settled_route_guards(file) || Node::walk(view).any(reads_route_hold)) {
         return None;
     }
     let mut out = view.to_vec();
-    rewrite_nodes(&mut out, file, routes).then_some(out)
+    if outlet {
+        return rewrite_nodes(&mut out, file, routes).then_some(out);
+    }
+    let mut held = build_pending_outlet_node(routes, routes.span);
+    let Node::When {
+        cond, otherwise, ..
+    } = &mut held
+    else {
+        return None;
+    };
+    *cond = open_page_waits(routes);
+    match &mut out[..] {
+        // The root of a view is an element, so the condition goes inside it.
+        [Node::Element { children, .. }] if !children.is_empty() => {
+            *otherwise = std::mem::take(children);
+            children.push(held);
+        }
+        [root @ (Node::Element { .. } | Node::Use { .. })] => {
+            let span = root.span();
+            *otherwise = vec![root.clone()];
+            *root = Node::Element {
+                tag: "column".into(),
+                positional: Vec::new(),
+                attrs: Vec::new(),
+                children: vec![held],
+                span,
+                instance: 0,
+            };
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
+fn reads_route_hold(node: &Node) -> bool {
+    let Node::When { cond, .. } = node else {
+        return false;
+    };
+    let first = match cond {
+        Expr::Binary(BinOp::And, first, ..) => first,
+        cond => cond,
+    };
+    matches!(first, Expr::Ident(name, _) if name == ROUTE_HOLD_SLOT)
 }
 
 fn has_outlet(nodes: &[Node]) -> bool {
@@ -465,23 +545,9 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
     } else {
         let mut fallback = wrap(default_comp);
         for (rname, comp) in route_overrides.into_iter().rev() {
-            let cond = Expr::Binary(
-                BinOp::Eq,
-                Box::new(Expr::Member(
-                    Box::new(Expr::Call(
-                        "top".into(),
-                        vec![Expr::Ident(routes.slot.clone(), span)],
-                        span,
-                    )),
-                    "name".into(),
-                    span,
-                )),
-                Box::new(Expr::Str(rname.into(), span)),
-                span,
-            );
             fallback = vec![Node::When {
                 tag: 0,
-                cond,
+                cond: top_is(routes, rname, span),
                 then: wrap(Some(comp)),
                 otherwise: fallback,
                 span,

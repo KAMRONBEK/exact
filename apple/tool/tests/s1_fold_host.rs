@@ -1044,9 +1044,9 @@ struct FoldHostProbeMain {
 
 #[path = "navigation/fold_seeds.rs"]
 mod fold_seeds;
-#[path = "navigation/fold_simulator.rs"]
-mod fold_simulator;
-use fold_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
+#[path = "support/own_simulator.rs"]
+mod own_simulator;
+use own_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
 
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
@@ -1274,10 +1274,6 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         eprintln!("no iOS Simulator runtime available; verified compilation only");
         return;
     };
-    eprintln!(
-        "Running S1 FoldHost probe on simulator: {} ({}) [{}]",
-        sim.name, sim.runtime, sim.udid
-    );
 
     let check = |path: &Path, markers: &[&str]| {
         let result = run_on_sim(&sim, path);

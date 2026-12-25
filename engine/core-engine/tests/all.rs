@@ -16,6 +16,7 @@ mod native_views;
 mod oracle;
 mod pages_engine;
 mod pull_to_refresh;
+mod route_guards;
 mod row_pairs;
 mod scroll_edge;
 mod scroll_placement;

@@ -30,6 +30,46 @@ fn development_links_do_not_embed_app_operands_or_change_other_selections() {
     assert!(!android(&plain).contains("lower: exact_core_eval::lower"));
 }
 
+#[test]
+fn an_edited_style_value_leaves_apple_development_links_as_they_were() {
+    use exact_core_link::{
+        emit_appkit, emit_appkit_development, emit_uikit, emit_uikit_development,
+    };
+    let app = |[length, opacity, colour, height, tracks]: [&str; 5]| {
+        contract::compile(&format!(
+            r#"component App:
+  state short = false
+  action flip:
+    short = !short
+  view:
+    column background-color="{colour}" padding={length}:
+      button "Book" width=(short ? {length} : 54) opacity=(short ? {opacity} : 1) color=(short ? "{colour}" : "white") press=flip
+      box height="{height}" box-shadow="0 {length}px 4px {colour}"
+      box display="grid" grid-template-columns="{tracks}":
+        text "One"
+"#
+        ))
+        .unwrap()
+    };
+    let first = app(["14", "0.5", "#102030", "calc(100% - 8px)", "1fr 40px"]);
+    let second = app(["17", "0.6", "#405060", "calc(100% - 9px)", "1fr 48px"]);
+    type Emit = fn(&Plan, bool, bool, bool, bool) -> Result<String, String>;
+    let hosts: [(Emit, Emit); 2] = [
+        (emit_uikit, emit_uikit_development),
+        (emit_appkit, emit_appkit_development),
+    ];
+    for (release, development) in hosts {
+        for (images, tier2) in [(false, false), (true, false), (false, true)] {
+            let same = |emit: Emit| {
+                let links = |plan| emit(plan, images, tier2, true, false).unwrap();
+                links(&first) == links(&second)
+            };
+            assert!(!same(release));
+            assert!(same(development));
+        }
+    }
+}
+
 fn plan_with_literal_bodies(total_bodies: usize) -> Plan {
     let base = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
     let mut existing = std::collections::BTreeSet::new();

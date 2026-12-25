@@ -8,19 +8,20 @@ const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", 
 /*}else{*//*}streams*//*local{*/
 // Populate the browser module map with an integrity-checked response before
 // importing the exact same URL. No blob, eval, or mutable "latest" path.
+// WebKit ignores integrity on a modulepreload link but checks it on a script.
 export function pinned(url, integrity) {
   return new Promise((resolve, reject) => {
-    const link = document.createElement("link");
-    link.rel = "modulepreload";
-    if (!link.relList.supports("modulepreload")) return reject(new Error("modulepreload unavailable"));
-    link.integrity = integrity;
+    const script = document.createElement("script");
+    if (!("integrity" in script)) return reject(new Error("integrity unavailable"));
+    script.type = "module";
+    script.integrity = integrity;
     const asset = new URL(url, document.baseURI);
     if (asset.origin !== location.origin || !/\/exact-pkg\/local\/[a-z0-9-]+\/[a-f0-9]{64}\.mjs$/.test(asset.pathname))
       return reject(new Error("invalid provider URL"));
-    link.setAttribute("href", $href(asset.href));
-    link.onload = () => { link.remove(); resolve(import(link.href)); };
-    link.onerror = () => { link.remove(); reject(new Error("Provider missing or changed: " + url)); };
-    document.head.append(link);
+    script.src = asset.href;
+    script.onload = () => { script.remove(); resolve(import(script.src)); };
+    script.onerror = () => { script.remove(); reject(new Error("Provider missing or changed: " + url)); };
+    document.head.append(script);
   });
 }
 

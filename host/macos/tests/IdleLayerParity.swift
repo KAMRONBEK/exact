@@ -107,6 +107,10 @@ struct MacInlineRuns: Hashable {
   { nil }
 }
 
+struct MacInlineToolTips {
+  func textChanged(_ view: SceneTextView) {}
+  func sync(_ view: SceneTextView) {}
+}
 struct MacInlineHits {
   mutating func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
@@ -137,6 +141,7 @@ func removeAppMaterialFromBox(_ view: SceneBoxView) {}
 func macGlassContent(_ view: NSView) -> NSView? { nil }
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
+func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func macHitsEveryBox() -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}

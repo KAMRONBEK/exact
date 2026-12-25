@@ -175,6 +175,9 @@ public class View {
         setSizeForTest(r - l, b - t);
     }
     public void setFocusableInTouchMode(boolean value) {}
+    private boolean focusHighlight = true;
+    public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
+    public boolean getDefaultFocusHighlightEnabled() { return focusHighlight; }
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }

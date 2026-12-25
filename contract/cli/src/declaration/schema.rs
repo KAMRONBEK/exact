@@ -1,6 +1,7 @@
 //! Compiler input exported from a module schema.
 
 use contract_syntax::{File, Span};
+use exact_module_schema::local::{webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
 pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> Result<(), String> {
@@ -15,6 +16,9 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             module.extension = package.to_owned();
         }
         module.request = format!("schema:{slice}:{digest}");
+        if package == webview::PACKAGE_ID && slice == webview::BROWSER {
+            module.extension.clone_from(&module.request);
+        }
         file.modules.push(module);
         Ok(())
     };
@@ -33,10 +37,15 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         });
         add(&entry, slice)?;
     }
-    if local {
+    let browser = package == webview::PACKAGE_ID;
+    if local || browser {
         for (view, value) in super::object(&json["views"]) {
             let slice = value["slice"].as_str().ok_or("view missing `slice`")?;
-            let tag = exact_module_schema::local::view_tag(package, view);
+            if !crate::preflight::admits_source(package, "views", view) {
+                continue;
+            }
+            let provider = if browser { BROWSER_PROVIDER } else { package };
+            let tag = exact_module_schema::local::view_tag(provider, view);
             for command in value["commands"].as_array().into_iter().flatten() {
                 let cmd: exact_module_schema::ViewCommandDecl =
                     serde_json::from_value(command.clone()).map_err(|e| e.to_string())?;

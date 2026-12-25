@@ -445,8 +445,10 @@ pub(crate) struct LiveRows {
     pub needs_href: bool,
     pub shortcuts: bool,
     pub motion: bool,
+    pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
+    pub file_mask: bool,
     pub kept: bool,
 }
 
@@ -474,8 +476,10 @@ impl LiveRows {
             needs_href: self.needs_href && other.needs_href,
             shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
+            exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
+            file_mask: self.file_mask && other.file_mask,
             kept: false,
         }
     }
@@ -522,6 +526,7 @@ pub(crate) fn specialize(
     dom: &mut String,
 ) -> Result<(), String> {
     runtime(plan, dom)?;
+    plan.facts.motion.wire_exits(plan, dom)?;
     page.boot.rows = plan.facts.live_rows.take();
     page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
     Ok(())

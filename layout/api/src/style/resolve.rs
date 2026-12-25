@@ -10,6 +10,21 @@ impl BoxStyle {
             .filter(|_| !self.leaf_sizing.ratio_from_host() || self.size_containment().is_none()))
     }
 
+    /// Whether the box has a ratio that can size it. One whose width, height and flex basis are
+    /// lengths, without limits, leaves no size to transfer to, whichever box its ratio relates.
+    /// Only the automatic minimum of a flex item still reads the ratio.
+    pub fn uses_ratio(&self) -> bool {
+        self.aspect_ratio.is_some() && !self.has_unread_ratio()
+    }
+
+    fn has_unread_ratio(&self) -> bool {
+        self.size.iter().all(|size| size.is_nonneg_finite_px())
+            && [self.min_size, self.max_size] == [[LengthValue::Auto; 2]; 2]
+            && (self.flex_basis == LengthValue::Auto || self.flex_basis.is_nonneg_finite_px())
+            && self.flex_item_keywords == FlexItemKeywords::default()
+            && AspectRatio::preferred(self.aspect_ratio).is_ok()
+    }
+
     /// Transfer a border-box size through the preferred ratio in the
     /// authored sizing box. A posted gutter lies inside that box.
     pub fn transfer_border_size(

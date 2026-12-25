@@ -41,13 +41,14 @@ fn uikit_live_roles_and_separator_are_admitted_and_timer_is_still_refused() {
 
 #[test]
 fn status_announcement_selection_reads_roles_in_the_plan() {
-    let plan = |text| contract::compile(&format!("component App\n  view\n    {text}\n")).unwrap();
-    let status = plan(r#"text "Loading item" role="status""#);
-    let ordinary = plan(r#"text "Loading item: role=status" role="region""#);
-    let alert = plan(r#"text "Try again" role="alert""#);
-    assert!(status_announcements(&status));
-    assert!(status_announcements(&alert));
-    assert!(!status_announcements(&ordinary));
+    let selects = |role: &str| {
+        let source = format!("component App\n  state on = false\n  state word = \"region\"\n  action flip\n    on = !on\n    word = \"status\"\n  view\n    button \"role=status\" press=flip role={role}\n");
+        status_announcements(&contract::compile(&source).unwrap())
+    };
+    assert!(selects(r#""status""#) && selects(r#""alert""#) && selects("word"));
+    assert!(selects(r#"(on ? "status" : "button")"#));
+    assert!(!selects(r#"(on ? "switch" : "button")"#));
+    assert!(!selects(r#""region""#));
 }
 
 #[test]

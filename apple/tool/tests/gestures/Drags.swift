@@ -57,6 +57,104 @@ final class Observe: XCTestCase {
     try touches([[(start, 0), (flick, 0.1)], [(start, 0.15), (stop, 0.25)]])
   }
 
+  func testDragTakesThePress() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    var before = [Double](repeating: 0, count: 9)
+    before[2] = 100
+    /// Reads on a later press, so a press sent after the gesture counts too.
+    func expect(_ name: String, _ changes: [Int: Double]) {
+      app.buttons["Read totals"].tap()
+      var after = before
+      for (field, value) in changes {
+        after[field] = [0, 2, 8].contains(field) ? value : after[field] + value
+      }
+      let totals = app.staticTexts["totals"]
+      let arrived = NSPredicate { _, _ in self.numbers(totals.label) == after }
+      let outcome = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 2)
+      let read = numbers(totals.label)
+      print("UIKIT FIELD \(name): \(outcome == .completed ? "ok" : "WRONG") \(totals.label)")
+      XCTAssertEqual(outcome, .completed, "\(name): \(read), expected \(after)")
+      before = read.count == 9 ? read : after
+    }
+    /// Moves one finger through `offsets` from the middle of the button.
+    func drag(
+      _ label: String, _ offsets: [CGVector], at x: CGFloat = 0.5, step: Double = 0.3
+    ) throws {
+      let button = app.descendants(matching: .any)[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), "\(label) is missing")
+      let start = CGPoint(x: button.frame.minX + button.frame.width * x, y: button.frame.midY)
+      let path = offsets.enumerated().map { index, by in
+        (CGPoint(x: start.x + by.dx, y: start.y + by.dy), step * Double(index + 1))
+      }
+      try touches([[(start, 0)] + path])
+    }
+    func y(_ dy: CGFloat) -> CGVector { CGVector(dx: 0, dy: dy) }
+    XCTAssertTrue(app.buttons["Sheet"].waitForExistence(timeout: 10))
+    // Fields: sheet, its releases, drawer, photo, pan, swipes, presses, label, grip. The
+    // sheet, drawer and grip give their place, the others how much they grow.
+    app.buttons["Sheet"].tap()
+    expect("tap", [6: 1])
+    try drag("Sheet", [y(110)])
+    expect("sheet down", [0: 120, 1: 1])
+    try drag("Sheet", [y(-110)])
+    expect("sheet up", [0: 0, 1: 1])
+    try drag("Sheet", [y(60), y(0)])
+    expect("sheet and back", [1: 1])
+    try drag("Row", [y(110)])
+    expect("sheet from its swipe row", [0: 120, 1: 1])
+    try drag("Row", [y(-110)])
+    expect("sheet back from its swipe row", [0: 0, 1: 1])
+    try drag("Drawer", [y(-100)])
+    expect("drawer up", [2: 200])
+    try drag("Drawer", [y(100)])
+    expect("drawer down", [2: 100])
+    try drag("Drawer", [y(100)])
+    expect("drawer at its lowest", [:])
+    // Start on the text, left of the switch.
+    try drag("Agree", [y(-20), y(100)], at: -1)
+    expect("sheet from a label", [0: 120, 1: 1])
+    try drag("Day", [y(-110)])
+    expect("sheet back from a date field", [0: 0, 1: 1])
+    try drag("Agree", [y(110)])
+    expect("a switch keeps its drag", [7: 1])
+    try drag("Grip", [y(9)], step: 0.03)
+    expect("short flick", [8: 20])
+    try drag("Grip", [y(-9)], step: 0.03)
+    expect("short flick back", [8: 0])
+    let sheet = app.buttons["Sheet"].frame
+    let held = CGPoint(x: sheet.midX - 30, y: sheet.midY)
+    let joined = CGPoint(x: sheet.midX + 30, y: sheet.midY)
+    try touches([
+      [(held, 0), (CGPoint(x: held.x, y: held.y + 20), 0.2), (held, 0.6)],
+      [(joined, 0.3), (joined, 0.5)],
+    ])
+    expect("second finger", [1: 1])
+    try drag("Pan", [CGVector(dx: 60, dy: 0)])
+    expect("pan", [4: 1])
+    try drag("Photo", [CGVector(dx: 60, dy: 0)])
+    expect("photo", [3: 1])
+    try drag("Photo", [CGVector(dx: 60, dy: 0), .zero])
+    expect("photo and back", [3: 1])
+    let photo = app.buttons["Photo"].frame
+    let finger = CGPoint(x: photo.midX - 20, y: photo.midY)
+    let other = CGPoint(x: photo.midX + 20, y: photo.midY)
+    try touches([
+      [(finger, 0), (finger, 0.6)], [(other, 0.1), (CGPoint(x: other.x + 60, y: other.y), 0.5)],
+    ])
+    expect("pinch around a still finger", [3: 1])
+    try drag("Swipe", [CGVector(dx: -110, dy: 0)])
+    expect("swipe", [5: 1])
+    try drag("Swipe", [CGVector(dx: -20, dy: 0)])
+    expect("short swipe", [6: 1])
+    try drag("Sheet", [y(7)])
+    expect("tap that moves 7 points", [1: 1, 6: 1])
+    app.buttons["Sheet"].tap()
+    expect("last tap", [6: 1])
+  }
+
   func testTextAreaDismissal() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

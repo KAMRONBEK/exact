@@ -322,6 +322,20 @@ const jumps = `component App:
       button "End" press=go(0.5) testId="end"
       text \`\${at}\` testId="place"
 `;
+// The same command runs again although its time stays the same.
+const sentences = `component App:
+  state at = 0
+  action moved(currentTime: number):
+    at = currentTime
+  action read(start: number):
+    fastSeek("player", start)
+  view:
+    column:
+      audio src="/sound.wav" id="player" timeupdate=moved testId="player"
+      button "Sentence" press=read(0.25) testId="sentence"
+      text \`\${at}\` testId="place"
+`;
+const placed = sentences.replace('    fastSeek', '    at = start\n    fastSeek');
 // Lists what the script does to a player.
 const command = n => {
   window.commands = [];
@@ -876,6 +890,80 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         return n.currentTime;
       });
       expect([position,await page.getByTestId('place').textContent()]).toEqual([.5,'0.5']);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a sentence leaves a later seek that no action hears'].join('/'),async()=>{
+    const unheard=placed.replace(' timeupdate=moved','');
+    const origin=site(publication('media','unheard',mode,unheard),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const player=page.getByTestId('player'),sentence=page.getByTestId('sentence');
+      await sentence.click();
+      await player.evaluate(n=>new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.4;}));
+      origin.release();
+      await page.waitForFunction(()=>document.querySelector('[data-testid=place]').textContent==='0.25');
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      const place=()=>player.evaluate(n=>n.currentTime);
+      expect(await place()).toBe(.4);
+      await sentence.click();
+      expect(await place()).toBe(.25);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a player takes the last finite time that it is given'].join('/'),async()=>{
+    const known=placed.replace(' timeupdate=moved',' preload="auto" durationchange=known')
+      .replace('moved(currentTime: number):\n    at = currentTime','known(duration: number):\n    fastSeek("player", 0.4)\n    at = duration')+
+      '      button "Back" press=read(-1 / 0) testId="back"\n';
+    const origin=site(publication('media','known',mode,known),'script'),sound=Promise.withResolvers();
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>sound.promise.then(()=>play(route)));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      origin.release();
+      const player=page.getByTestId('player');
+      const shows=place=>page.waitForFunction(place=>document.querySelector('[data-testid=place]').textContent===place,place);
+      await page.getByTestId('sentence').click();
+      await shows('0.25');
+      sound.resolve();
+      await shows(await player.evaluate(n=>new Promise(done=>{
+        const known=()=>done(String(n.duration));
+        n.readyState?known():n.addEventListener('loadedmetadata',known,{once:true});
+      })));
+      await player.evaluate(n=>n.seeking&&new Promise(done=>n.addEventListener('seeked',done,{once:true})));
+      expect(await player.evaluate(n=>n.currentTime)).toBe(.4);
+      await page.getByTestId('back').click();
+      expect(await player.evaluate(n=>n.currentTime)).toBe(.4);
+    } finally {sound.resolve();origin.close();await browser.close();}
+  },15000);
+
+  for(const later of [false,true])test([engine,mode,'a sentence moves a paused player each time',later?'after a later seek':'from the first press'].join('/'),async()=>{
+    const origin=site(publication('media','sentences',mode,sentences),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const player=page.getByTestId('player'),sentence=page.getByTestId('sentence');
+      const seek=()=>player.evaluate(n=>new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.4;}));
+      const rests=async at=>{
+        await page.waitForFunction(at=>document.querySelector('[data-testid=place]').textContent===at,at,{timeout:5000});
+        expect(await player.evaluate(n=>[n.currentTime,n.paused])).toEqual([Number(at),true]);
+      };
+      await sentence.click();
+      if(later)await seek();
+      origin.release();
+      await rests(later?'0.4':'0.25');
+      for(let i=0;i<2;i++){
+        await seek();
+        await rests('0.4');
+        await sentence.click();
+        await rests('0.25');
+      }
     } finally {origin.close();await browser.close();}
   },15000);
 

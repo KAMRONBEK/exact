@@ -340,7 +340,13 @@ fn extra_linear_row_work() {
 
                     baseline[changed] = baseline[changed].max(residual);
                 }
-                assert!(s.gross <= c.ops + fixed[changed], "gross envelope at {n}");
+                // Scene directories branch sixteen ways and are only as deep as their highest
+                // slot needs. A changed row takes one step at each level of two of them.
+                let levels = (n.ilog2() / 4) as i64 * 2 * changed as i64;
+                assert!(
+                    s.gross <= c.ops + fixed[changed] + levels,
+                    "gross envelope at {n}"
+                );
                 assert!(
                     4 * residual <= 5 * baseline[changed],
                     "calibrated residual at {n}"
@@ -375,16 +381,15 @@ fn extra_linear_row_work() {
                         Default::default()
                     });
                     // A move by one place dirties the column, which is laid out again:
-                    // one box, and a question to each of its `n` rows, every one
-                    // answered from the job's cache without laying a row out. Its size
-                    // stands, so the layout stops there and no root is laid out from
-                    // the top. The two rows that moved are the row updates. Asking only
-                    // those two needs the column's solver to keep its item table
-                    // between runs (LLP 1190 C4); until it does the count is `n`,
-                    // pinned here so that it cannot grow unseen.
+                    // one box. The column keeps its items between runs (LLP 1190 C4), so
+                    // a move in the middle asks four questions, about the two rows and
+                    // what follows them, and one at the end asks two, whatever `n` is.
+                    // Its size stands, so the layout stops there and no root is laid out
+                    // from the top. The two rows that moved are the row updates.
+                    let asked = if i == n - 1 { 2 } else { 4 };
                     assert_eq!(
                         (s.visits, s.children, s.containers, s.measured),
-                        (2, n as u64, 0, 1)
+                        (2, asked, 0, 1)
                     );
                     assert_eq!(
                         a.session.reader().child_order(a.parent).get(i as u32 - 1),

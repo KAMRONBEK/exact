@@ -247,6 +247,7 @@ fn plist_minimal_keeps_prebuilt_defaults_and_renders_parameterized_scene_delegat
     assert_eq!(opts.module_name, "ExactHello");
 
     let default_xml = render_info_plist(&opts);
+    assert!(default_xml.contains("<key>UILaunchScreen</key><dict/>"));
     assert!(default_xml.contains("<key>CFBundleExecutable</key><string>Hello</string>"));
     assert!(default_xml
         .contains("<key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string>"));
@@ -260,6 +261,15 @@ fn plist_minimal_keeps_prebuilt_defaults_and_renders_parameterized_scene_delegat
     assert!(xml.contains("<key>CFBundleDisplayName</key><string>R&amp;D</string>"));
     assert!(xml
         .contains("<key>UISceneDelegateClassName</key><string>Plant_Life.SceneDelegate</string>"));
+}
+
+#[test]
+fn a_launch_colour_is_named_in_the_launch_screen() {
+    let mut opts = PlistOptions::minimal("org.example.dusk", "Dusk");
+    opts.launch_colour = true;
+    assert!(render_info_plist(&opts).contains(
+        "<key>UILaunchScreen</key><dict><key>UIColorName</key><string>LaunchBackground</string></dict>"
+    ));
 }
 
 #[test]

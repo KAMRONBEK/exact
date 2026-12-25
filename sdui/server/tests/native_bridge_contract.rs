@@ -792,7 +792,8 @@ fn native_ui_reconciliation_fixtures_and_optional_device_suites_pass() {
 
     // Opt-in live iOS Simulator UIKit suite (executed on macOS hosts with EXACT_RUN_IOS_UI_TESTS=1).
     if std::env::var("EXACT_RUN_IOS_UI_TESTS").as_deref() == Ok("1") {
-        let udid = std::env::var("EXACT_IOS_SIM_UDID").unwrap_or_else(|_| "booted".into());
+        let udid = std::env::var("EXACT_IOS_SIM_UDID")
+            .expect("set EXACT_IOS_SIM_UDID to a simulator that no other session uses");
         let out_dir = tmp.path().join("ios-ui-tests");
         let bundle = out_dir.join("SduiUiTests.app");
         let bundle_fx = bundle.join("fixtures");

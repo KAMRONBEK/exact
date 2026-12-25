@@ -17,6 +17,8 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
@@ -29,13 +31,14 @@ pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
     admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
-    guarded_frames, guarded_page, opening_guards, own_selection, share_url, stack_views,
+    guarded_frames, guarded_page, opening_guards, own_selection, reads_entry_fragment, share_url,
+    stack_views,
 };
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    beside_documents, every_page_lists, has_live_view, one_page, route_candidates, selection,
-    unmatched_name_guard, NameGuards,
+    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
+    selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -635,7 +638,8 @@ fn cold_timers(plan: &Plan, runner: &DevStyleSnapshot, dynamic_url: bool) -> Vec
                 plan,
                 runner,
                 t.gate,
-                varying_url,
+                // The publisher knows no fragment. The page can open with one.
+                varying_url || reads_entry_fragment(plan, vec![t.gate]),
                 #[cfg(test)]
                 &entry,
             );

@@ -232,6 +232,22 @@ final class PressFeedbackTest {
         t.expect(RESTING, t.paint(200), "a control with no style of its own changed");
     }
 
+    /** The window has no background, so what a shrunk page uncovers would keep its old pixels. */
+    private static void pressedPage() {
+        var t = new PressFeedbackTest(SCALE, 1f, 0.5f, 0);
+        t.scene.setRoots(new int[]{2});
+        t.button.setParentId(0);
+        t.button.setWidth(400);
+        t.button.setHeight(700);
+        t.canvas.becomeGround();
+        t.expect(RESTING, t.paint(0), "a page that fills the window");
+        t.touch(ACTION_DOWN, 50);
+        var ground = String.format("1.000 255 %08x", new ExactThemeState().surfaceArgb(false));
+        t.expect(ground, t.after(120, 0), "around a page that shrank");
+        t.touch(ACTION_UP, 50);
+        t.expect(RESTING, t.after(120, 0), "a page that returned");
+    }
+
     /** The canvas records a lifted row once, on a press that is still returning, and replays it until the drop. */
     private static void liftedRow() {
         var t = all();
@@ -301,6 +317,7 @@ final class PressFeedbackTest {
         insideScroller();
         sceneChanges();
         bounds();
+        pressedPage();
         liftedRow();
         System.out.println("PressFeedbackTest passed");
     }

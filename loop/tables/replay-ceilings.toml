@@ -264,6 +264,7 @@ grow = [
   [1, "The browser delivery journey's preparation builds the delivery test in the shared build directory."],
   [1, "The core cost products row, a P9 ratchet, runs hourly on macOS again."],
   [5, "LLP 1226.004 adds five macOS-eligible units holding the game build-directory lock (engine-game-id-pass-tests, engine-game-playtest-tests, engine-game-mobile-soak, engine-game-dev-playtest-reload, and game-android-mobile-soak)."],
+  [1, "The shown-row replay of long list drags writes to the shared build directory."],
 ]
 
 [measured_seconds]

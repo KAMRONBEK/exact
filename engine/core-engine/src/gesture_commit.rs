@@ -83,6 +83,7 @@ pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
     edge: [f64; 2],
+    names_character: bool,
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
@@ -96,8 +97,25 @@ pub(super) fn parse_core_gesture_commit(
         }
         #[cfg(exact_host_appkit)]
         PointerDown | PointerMove | PointerUp | Contextmenu => {
-            let nums = parse_n(value, 7)?;
-            let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..] else {
+            // A host that measures text ends the value with the character's offsets, or -1 twice.
+            // The development host always does, also for a plan whose record has no such field.
+            let (nums, character) = match parse_n(value, 7) {
+                Some(nums) => (nums, None),
+                None if !cfg!(any(test, exact_mac_characters)) => return None,
+                None => {
+                    let nums = parse_n(value, 9)?;
+                    let range = &nums[7..];
+                    let named = range[0] >= 0. && range[0] < range[1];
+                    if !(named || range == [-1., -1.]) {
+                        return None;
+                    }
+                    let record = || range.iter().copied().map(Value::Number).collect();
+                    let character = named.then(|| Value::some(Value::record(record())));
+                    let character = character.unwrap_or(Value::NONE);
+                    (nums, names_character.then_some(character))
+                }
+            };
+            let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
             if !nums[..4].iter().copied().all(pixel)
@@ -121,7 +139,7 @@ pub(super) fn parse_core_gesture_commit(
                 buttons,
                 pressure,
                 flags as u8,
-                None,
+                character,
             );
             vec![record]
         }
@@ -199,7 +217,7 @@ where
         value: &str,
     ) -> Option<bool> {
         use exact_scene::NativeEvent::{Pan, PanRelease};
-        parse_core_gesture_commit(kind, value, [0.; 2])?;
+        parse_core_gesture_commit(kind, value, [0.; 2], false)?;
         if kind == PanRelease && self.finishing_pan(target, kind).is_some() {
             return Some(true);
         }
@@ -219,6 +237,10 @@ where
         session.handler(id, native_kind(kind)?).map(|_| false)
     }
 
+    pub(super) fn names_character(&self) -> bool {
+        cfg!(exact_mac_characters) && self.plan.names_character()
+    }
+
     pub(super) fn dispatch_gesture(
         &mut self,
         target: Target,
@@ -233,7 +255,8 @@ where
         } else {
             [0.; 2]
         };
-        let Some(args) = parse_core_gesture_commit(kind, value, edge) else {
+        let Some(args) = parse_core_gesture_commit(kind, value, edge, self.names_character())
+        else {
             return Verdict::AppRefused;
         };
         let slot = self.live_native_slot(target, true);

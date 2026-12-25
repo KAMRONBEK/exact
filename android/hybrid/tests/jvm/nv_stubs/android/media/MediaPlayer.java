@@ -15,6 +15,7 @@ public class MediaPlayer {
 
     public interface OnPreparedListener { void onPrepared(MediaPlayer mp); }
     public interface OnCompletionListener { void onCompletion(MediaPlayer mp); }
+    public interface OnSeekCompleteListener { void onSeekComplete(MediaPlayer mp); }
     public interface OnErrorListener { boolean onError(MediaPlayer mp, int what, int extra); }
     public interface OnVideoSizeChangedListener { void onVideoSizeChanged(MediaPlayer mp, int width, int height); }
 
@@ -30,6 +31,12 @@ public class MediaPlayer {
     private PlaybackParams params = new PlaybackParams();
     private OnPreparedListener prepared;
     private OnCompletionListener completion;
+    private OnSeekCompleteListener seek;
+    public void setOnSeekCompleteListener(OnSeekCompleteListener l) { seek = l; }
+    public void finishSeek(int landed) {
+        position = landed;
+        if (seek != null) seek.onSeekComplete(this);
+    }
 
     public MediaPlayer() { latest = this; }
 

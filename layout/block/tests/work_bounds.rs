@@ -1170,22 +1170,29 @@ fn intrinsic_flex_item_bounds_use_the_existing_item_visits() {
 #[test]
 fn a_replaced_item_repeats_grid_tracks_only_when_its_contribution_changes() {
     use std::rc::Rc;
-    use LengthValue::{Keyword, Percent, Px};
+    use LengthValue::{Auto, Keyword, Percent, Px};
 
     let operation = Operation::GridGrowthLimits;
+    let fixed = |height| GridTrackSize::Length(Px(height));
+    // The columns are sized before this row has its height. A percentage then reads it, and
+    // `stretch` does not. The widths are Chromium's.
+    let late = || GridTrackSize::MinMax(Box::new((fixed(0.), GridTrackSize::Fr(1.))));
     for n in [8, 64] {
-        for limit in [Percent(1.), Keyword(SizeKeyword::Stretch)] {
-            let grid = move |row| BoxStyle {
+        for (limit, late_width, late_passes) in
+            [(Percent(1.), 20, 2), (Keyword(SizeKeyword::Stretch), 40, 1)]
+        {
+            let grid = move |row, height| BoxStyle {
                 display: Display::Grid,
                 grid: GridStyle {
                     columns: vec![GridTrackSize::MaxContent; n as usize],
-                    rows: vec![GridTrackSize::Length(Px(row))],
+                    rows: vec![row],
                 },
+                size: [Auto, height],
                 justify_content: JustifyContent::Start,
                 ..block()
             };
             let mut tree = SimpleTree::default();
-            let root = tree.insert(None, grid(40.));
+            let root = tree.insert(None, grid(fixed(40.), Auto));
             let mut style = block();
             style.leaf_sizing = LeafSizing::Replaced {
                 ratio_from_host: true,
@@ -1203,10 +1210,16 @@ fn a_replaced_item_repeats_grid_tracks_only_when_its_contribution_changes() {
             factories.register_measured_leaves();
             let releases = LayoutReleases::default();
             let mut job = releases.job(1, 1, tree, factories);
-            for (row, width, passes) in [(None, 40, 1), (Some(10.), 20, 2), (Some(20.), 40, 1)] {
-                if let Some(height) = row {
+            for (row, width, passes) in [
+                (None, 40, 1),
+                (Some((fixed(10.), Auto)), 20, 1),
+                (Some((late(), Px(20.))), 40, 1),
+                (Some((late(), Px(10.))), late_width, late_passes),
+                (Some((fixed(20.), Auto)), 40, 1),
+            ] {
+                if let Some((row, height)) = row.clone() {
                     assert_eq!(
-                        job.write(move |tree| tree.set_style(root, grid(height))),
+                        job.write(move |tree| tree.set_style(root, grid(row, height))),
                         WriteDisposition::Applied
                     );
                 }

@@ -158,6 +158,7 @@ impl CoreLayoutDriver {
         let intrinsic = self.intrinsic.remove(&id);
         let reservation = self.reservations.remove(&id);
         let covered = self.covered.remove(&id);
+        self.forget_aside(id);
         let captions = old.captions.clone();
         if self.txn_active {
             if intrinsic.is_some() {

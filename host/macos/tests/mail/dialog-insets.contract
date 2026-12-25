@@ -2,12 +2,18 @@ component App:
   state rows = range(80)
   state tall = false
   state events = ""
+  state wrong = false
+  state large = false
   action enter:
     events = events + "I"
   action leave:
     events = events + "O"
   action resize:
     tall = !tall
+  action check:
+    wrong = !wrong
+  action enlarge:
+    large = !large
   view:
     column:
       button commandfor="review" command="show-modal" testId="ask":
@@ -44,3 +50,33 @@ component App:
           text events testId="events"
         button commandfor="standard" command="close" testId="dismiss":
           text "Close"
+      button commandfor="note" command="show-modal" testId="write":
+        text "Open note"
+      dialog id="note" aria-label="Note" width=300 testId="note":
+        column height=130
+        text "Name" font-size=(large ? 40 : 16)
+        if wrong:
+          text "This name is taken." height=60
+        button press=check testId="check":
+          text "Check"
+        button press=enlarge testId="enlarge":
+          text "Larger text"
+        button commandfor="note" command="close" testId="save":
+          text "Save"
+      button commandfor="placed" command="show-modal" testId="place":
+        text "Open placed note"
+      dialog id="placed" aria-label="Placed note" width=300 position="absolute" bottom=0 testId="placed":
+        column height=(wrong ? 220 : 160)
+        button press=check testId="recheck":
+          text "Check"
+        button commandfor="placed" command="close" testId="keep":
+          text "Save"
+      button commandfor="long" command="show-modal" testId="read":
+        text "Open rows"
+      dialog id="long" aria-label="Rows" width=300 testId="long":
+        scroll height="100%" testId="port":
+          button press=check testId="fill":
+            text "Fill"
+          column height=(wrong ? 4000 : 160) testId="lines"
+          button commandfor="long" command="close" testId="end":
+            text "Close"

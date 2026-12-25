@@ -143,7 +143,7 @@ fn the_first_nonempty_window_opens_at_its_measured_end_and_tracks_only_a_pinned_
         assert!(next.sequence > first.sequence);
         chat.answer(Some(next), 0, 7840., false);
         chat.answer(None, 1, 7840., false);
-        chat.scroll(7838., 7840., false);
+        chat.scroll(7838., 7840., true);
         chat.answer(None, 1, 7838., false);
         chat.press("add");
         assert_eq!(chat.row(), None);
@@ -278,13 +278,23 @@ fn a_failed_measurement_keeps_a_sibling_withdrawal_pending() {
     }
     press(&mut chat, "prepend");
     chat.session.take_and_acknowledge_delta().unwrap();
-    assert_eq!(chat.row().unwrap().total, 40.);
+    let row = chat.row().unwrap();
+    assert_eq!(row.total, 40.);
 
-    // The reader leaves the displaced window in the same batch that
-    // another list refuses measurement. The UI still holds the old request.
+    // The host answers in the same batch that another list refuses
+    // measurement. The UI still holds the old request.
     press(&mut chat, "break");
-    chat.session
-        .list_scroll(chat.target("feed"), 900., 7840., false, true, 3);
+    chat.session.placement_answer(
+        chat.target("feed"),
+        PlacementAck {
+            sequence: row.sequence,
+            epoch: 0,
+            run: row.run,
+            applied: 40.,
+            offset: 640.,
+            cancelled: false,
+        },
+    );
     for _ in 0..2 {
         let took = chat.session.take_delta().is_some();
         assert!(

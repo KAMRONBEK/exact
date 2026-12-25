@@ -39,7 +39,12 @@ impl Scope {
         })
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if (self.instances || self.component_def.is_some()) && plan.instance_value(id) {
+        if let Some(visit) = self
+            .visit
+            .filter(|_| plan.slots[id as usize].owner.is_some())
+        {
+            format!("visitSlot({index},{visit})")
+        } else if (self.instances || self.component_def.is_some()) && plan.instance_value(id) {
             if self.flat || self.component_def.is_some() {
                 format!("(routeLocal({index},k).value)")
             } else {

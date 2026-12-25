@@ -125,6 +125,7 @@ object AndroidHybridRegressionTest {
         testDrawPaintDecorations()
         testLabelInsets()
         testNowrapInk()
+        testShrunkContentLeavesNoPixels()
         testTranslucentLayers()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.

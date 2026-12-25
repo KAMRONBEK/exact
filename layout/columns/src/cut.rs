@@ -754,6 +754,19 @@ impl Pieces<'_, '_> {
                 }
                 _ => bottom <= self.start && top < self.start && !self.first && !self.lifted,
             };
+        let after_break = matches!(self.after, Some(at)
+            if at.owner == parent && at.ordinal != u32::MAX && !float && index >= at.ordinal);
+        // What follows a cut box goes into the next column with the rest of it (CSS Fragmentation
+        // 3 §3), though a negative margin starts it above the break. Columns are filled by
+        // position, so an earlier one holds it, and the column after this break would again.
+        if self.purpose != CutPurpose::Balance
+            && later
+            && top < self.start
+            && !(after_break || self.first || self.lifted)
+            && self.stop_at.is_some_and(|at| at.owner == parent)
+        {
+            return Err(refuse("a box that starts beside the rest of a cut one"));
+        }
         // A box of a class the cutter cannot divide, moved whole to the
         // next column only because it crosses this one's end, is divided
         // there by the browser: refused by name.
@@ -847,8 +860,6 @@ impl Pieces<'_, '_> {
         // A box no break enters is placed whole in the column it starts in,
         // even where a float beside it divides at the column end.
         let whole = monolithic(self.ctx.tree, frag.node);
-        let after_break = matches!(self.after, Some(at)
-            if at.owner == parent && at.ordinal != u32::MAX && !float && index >= at.ordinal);
         let lifted = self.first || self.lifted || (after_break && top < self.start);
         let before_start = top < self.start && !lifted;
         if whole && before_start {

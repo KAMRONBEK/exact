@@ -82,7 +82,7 @@ export function publishedPages() {
       start();
     };
   }
-  return {publish, published, holdScripts, newPage: () => browser.newPage()};
+  return {publish, published, holdScripts, newPage: options => browser.newPage(options)};
 }
 
 export const text = (page, id) => page.getByTestId(id).textContent();

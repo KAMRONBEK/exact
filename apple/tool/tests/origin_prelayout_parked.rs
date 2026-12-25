@@ -10,6 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/own_simulator.rs"]
+mod own_simulator;
+use own_simulator::acquire_simulator;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -356,90 +360,6 @@ fn compile_simulator_binary(dir: &Path, origin_startup_source: &str) -> PathBuf 
         String::from_utf8_lossy(&compile.stderr)
     );
     bin_path
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-}
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut fallback_iphone: Option<String> = None;
-    for (runtime, list) in devices {
-        if !runtime.contains("iOS") {
-            continue;
-        }
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" && name.contains("iPhone") {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                });
-            }
-            if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success()
-        && !String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted")
-    {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: true,
-    })
 }
 
 #[test]

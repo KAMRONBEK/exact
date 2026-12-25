@@ -7,6 +7,6 @@ import java.nio.ByteBuffer
 internal const val EXACT_AUDIO = false
 typealias AudioActivity = HapticActivity
 
-internal inline fun AudioActivity.bindAudio(address: (String) -> String) {}
+internal inline fun AudioActivity.bindAudio(stories: Any?, address: (String) -> String) {}
 internal inline fun AudioActivity.applyAudio(tail: ByteBuffer) {}
 internal inline fun AudioActivity.clearAudio() {}

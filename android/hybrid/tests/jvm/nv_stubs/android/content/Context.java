@@ -11,6 +11,15 @@ public class Context {
     /** Holds the app's private folders. */
     public java.io.File storage = new java.io.File("no-storage");
 
+    public final java.util.Map<Class<?>, Object> services = new java.util.HashMap<>();
+    public Intent serviceIntent;
+    public void startForegroundService(Intent intent) { serviceIntent = intent; }
+    public static class App {
+        public String loadLabel(Object manager) { return "Reader"; }
+    }
+    public App getApplicationInfo() { return new App(); }
+    public Object getPackageManager() { return null; }
+
     public int edgePulls;
     public int edgeReleases;
     public boolean edgeStretched;
@@ -33,6 +42,6 @@ public class Context {
     @SuppressWarnings("unchecked")
     public <T> T getSystemService(Class<T> serviceClass) {
         if (AccessibilityManager.class.equals(serviceClass)) return (T) accessibilityManager;
-        return null;
+        return serviceClass.cast(services.get(serviceClass));
     }
 }

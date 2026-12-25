@@ -47,6 +47,7 @@ pub(crate) struct Selection {
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
+    pub(crate) media_seek: bool,
     element_command: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
@@ -280,7 +281,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
-                    seen.focus |= name == "requestPictureInPicture";
+                    seen.media_seek |= name == "fastSeek";
+                    seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
@@ -535,6 +537,12 @@ pub(crate) fn lower(
             crate::media::picture_target(plan, handler.map(|site| site.node), id)?;
             return Ok(format!(
                 "browserCommands.push([requestPicture,{id},{key}]);"
+            ));
+        }
+        ("fastSeek", [id, seconds]) => {
+            crate::media::seek_target(plan, handler.map(|site| site.node), id)?;
+            return Ok(format!(
+                "browserCommands.push([mediaSeek,[{id},{seconds}],{key}]);"
             ));
         }
         ("requestPictureInPicture", _) => {
@@ -836,14 +844,15 @@ pub(crate) fn wire(
         return Err("browser Command showModal needs the live dialog transaction".into());
     }
     let mut script = String::new();
+    let exits = plan.facts.motion.closes_dialogs();
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
-            let dialog = crate::routes::select_template(
-                include_str!("focus-dialog.js"),
-                "close-dialog",
-                selection.close_dialog,
-            );
+            // The choice inside another is selected first.
+            let dialog =
+                crate::routes::select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog =
+                crate::routes::select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&crate::routes::select_template(
                 &dialog,
                 "scoped-dialog",
@@ -861,7 +870,15 @@ pub(crate) fn wire(
             }
         }
         if transactional(plan) {
-            script.push_str(&stack(&HELPER, popovers));
+            let mut helper = stack(&HELPER, popovers);
+            if exits {
+                helper.after(
+                    "for(const e of list)",
+                    "{e.dispatchEvent(new Event('exact-open'));",
+                )?;
+                helper.after("e.showModal();}", "}")?;
+            }
+            script.push_str(&helper);
         }
     }
     let activated = crate::routes::activated(plan, development);
@@ -876,6 +893,7 @@ pub(crate) fn wire(
             selection.popover
                 || selection.context
                 || selection.picture
+                || selection.media_seek
                 || selection.element_command
                 || selection.request_fullscreen
                 || selection.range
@@ -885,7 +903,11 @@ pub(crate) fn wire(
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = crate::routes::select_template(
-                include_str!("mounted-references.js"),
+                &crate::routes::select_template(
+                    include_str!("mounted-references.js"),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );

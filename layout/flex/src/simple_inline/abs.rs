@@ -106,9 +106,10 @@ pub(super) fn place_simple_abs_children(
                 if !shrinks_to_max_content(cs) || holds_wrapping_column(tree, ctx.arena, ch) {
                     return None;
                 }
-                let mut w = simple_content_width(ch, env, true, ctx, cold, budget, depth)?;
+                let given = (env, abs.space.percent_basis[0]);
+                let mut w = simple_content_width(ch, given, true, ctx, cold, budget, depth)?;
                 if w > abs.room[0] {
-                    w = simple_content_width(ch, env, false, ctx, cold, budget, depth)?
+                    w = simple_content_width(ch, given, false, ctx, cold, budget, depth)?
                         .max(abs.room[0]);
                 }
                 abs.space.available[0] = Available::Definite(w);

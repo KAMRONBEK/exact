@@ -1036,10 +1036,8 @@ pub(crate) fn collect(
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
     }
-    for row in &plan.icons {
-        if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {
-            add(&mut result, &file)?;
-        }
+    for file in icon_files(plan) {
+        add(&mut result, &file)?;
     }
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
         add(&mut result, name)?;
@@ -1048,6 +1046,12 @@ pub(crate) fn collect(
         add(&mut result, name)?;
     }
     Ok(result)
+}
+
+pub(crate) fn icon_files(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
+    plan.icons
+        .iter()
+        .filter_map(move |row| exact_core_plan::icons::icon_of(plan, row).and_then(icon_file))
 }
 
 pub(crate) fn icon_file(icon: exact_kernel_style::Icon<'_>) -> Option<String> {

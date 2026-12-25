@@ -278,6 +278,7 @@ pub(crate) struct Facts {
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
+    pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
@@ -353,6 +354,10 @@ pub(crate) struct Facts {
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
+    /// The routes whose views this page leaves out. A link to one loads its document.
+    pub(crate) undrawn_routes: BTreeSet<String>,
+    /// The route-name arms that each route selects, for a live page beside documents.
+    pub(crate) route_selections: OnceCell<Vec<Option<std::collections::BTreeMap<u32, usize>>>>,
     /// A cold document needs URL reads, but has not activated the navigation session.
     pub(crate) cold_region: Option<ColdRegion>,
     pub(crate) route_href: Cell<bool>,
@@ -533,6 +538,7 @@ impl Facts {
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
+        target.undrawn_routes = self.undrawn_routes.clone();
         target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.split_navigation = self.split_navigation;
@@ -895,6 +901,29 @@ impl<'p> Plan<'p> {
         url: &str,
         ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.settle(url, &[], ordinals)
+    }
+
+    /// The page as a reader of another language opens it.
+    pub(crate) fn boot_in(
+        &self,
+        url: &str,
+        locale: &exact_plan::LocalesRow,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        let slot = self
+            .locale
+            .map(|id| self.str(self.slots[id.0 as usize].name));
+        let locale = exact_plan::Value::str(self.str(locale.name));
+        let slots: Vec<_> = slot.map(|name| (name, locale)).into_iter().collect();
+        self.settle(url, &slots, false)
+    }
+
+    fn settle(
+        &self,
+        url: &str,
+        slots: &[(&str, exact_plan::Value)],
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         let index = &self.facts.snapshot_index;
@@ -918,7 +947,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
+        project_document(index, url, routes, slots, ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {

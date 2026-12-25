@@ -433,8 +433,7 @@ pub(crate) fn script(
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
     // The opening document also patches rows from sibling route modules.
-    if (f.tx_split || census.split_regions) && crate::expr::dataset::has_custom_properties(cap_plan)
-    {
+    if (f.tx_split || census.split_regions) && crate::expr::dataset::split_custom_writer(cap_plan) {
         crate::expr::Helper::Custom.require(plan);
     }
     // A split page's continuation takes over lists that the first script has already filled.
@@ -550,7 +549,7 @@ pub(crate) fn script(
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
     let offsets = crate::projection::props::offsets(plan);
-    let mut adopt_site = stages::adopted_row(
+    let adopt_site = stages::adopted_row(
         plan,
         page,
         census,
@@ -589,8 +588,6 @@ pub(crate) fn script(
     page.boot.early_actions = page.cold.actions();
     // Deferred activation can open a different history entry before adoption.
     let fast_adopt = cold_rows && viewport_lists && !startup;
-    let exits = !plan.facts.motion.exits.is_empty();
-    const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
     let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     let editor = f.replies.upgrade_row();
@@ -607,7 +604,6 @@ pub(crate) fn script(
         format!("function adopt(parent,rows){{{body}}}")
     } else if fast_adopt {
         // A matching passive row can skip the first patch entirely.
-        adopt_site.push_if(exits, RECORD_EXIT);
         crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
         // Document metadata has no cold child in the keyed pane.
@@ -639,7 +635,8 @@ pub(crate) fn script(
         crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
-    let guarded_turn = host::guarded_turn(plan)?;
+    let forgets = has_kept && !crate::web_keep::guarded(plan).is_empty();
+    let guarded_turn = host::guarded_turn(plan, forgets)?;
     let mut pairs = vec![
         ("/*finite*/", finite),
         (
@@ -844,7 +841,7 @@ pub(crate) fn script(
             .values()
             .for_each(|b| definitions.push_str(b));
     }
-    js.push_str(&runtime);
+    js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
         && !plan
             .regions
@@ -885,14 +882,6 @@ pub(crate) fn script(
         crate::media::retire_surface_hooks(plan),
     );
     let mut row_hooks = controls.rows(&remove_tree);
-    if exits {
-        if cold_patch {
-            // Positional adoption mounts passive rows without recording them.
-            row_hooks.mount = RECORD_EXIT;
-        } else {
-            row_hooks.record.push_str(RECORD_EXIT);
-        }
-    }
     let embedded = census.fragment.is_some() || census.embed.is_some();
     row_hooks.stable_focus = crate::active::focus_placement(plan, embedded) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
@@ -955,6 +944,7 @@ pub(crate) fn script(
     } else {
         &mut js
     };
+    row_hooks.hold = optional(panes, || crate::output::hold_size(plan, split));
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
         .unwrap_or_default();
@@ -1094,23 +1084,11 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if exits {
-        // List writers add arguments to the graph patch. The event guard renames both writers.
-        let start = if plan.facts.binding_graph.get() {
-            "if(parent._rows===rows)return;"
-        } else {
-            "function patch(parent,rows){"
-        };
-        dom.after(start, "if(parent._exits?.size)playExits(parent,rows);")?;
-        // A static color-scheme can also read a theme color from outside the copy.
-        let modes = crate::mode::retained(plan)
-            || matches!(f.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
-        js.push_str(&f.motion.exit_script(modes));
-    }
+    // The guard covers the whole patch, including placing and starting exits.
+    crate::projection::nodes::specialize(plan, page, &mut dom)?;
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
-    crate::projection::nodes::specialize(plan, page, &mut dom)?;
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
@@ -1204,12 +1182,14 @@ pub(crate) fn script(
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     // A guard may read a derive, so the caches and the scopes above must exist.
     let foreign = plan.facts.embed_non_doc.get();
-    let opening = pick(guards, crate::routes::requests::guard_opening(foreign));
-    // A guard can postpone mounting every pane until after the first commit.
+    let waits = crate::resource::sources::guards_wait(plan);
+    let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits));
+    let opening = opening.unwrap_or_default();
+    let asks = js.len();
+    js.push_if(!startup, &opening);
+    // A guard can name another first page, or postpone mounting every pane until after the first commit.
     let sheet_page = pick(sheets, "sheetPage=routeTop()[0];");
     js.push_if(!startup, sheet_page);
-    let asks = js.len();
-    js.push_if(!startup, opening);
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
@@ -1248,7 +1228,7 @@ pub(crate) fn script(
             restore_controls,
             page.cold.actions(),
             data_module && page.cold.shared,
-            (opening, sheet_page),
+            (&opening, sheet_page),
             first.as_ref(),
             locals,
             &controls,
@@ -1365,7 +1345,7 @@ pub(crate) fn script(
         }
     }
     tail::cold_links(plan, census, &mut head)?;
-    let encodes = tail::encodes(plan, launch, routed || standalone);
+    let encodes = tail::encodes(plan, page, launch, routed || standalone);
     let head_length = head.len();
     let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
     page.boot.root = activation.len() - head_length;
@@ -1385,7 +1365,7 @@ pub(crate) fn script(
         tail::split(page, start, &js, adopt, tail_remove, remove);
         if guards && !startup {
             // A continuation asks in the turn that follows the link.
-            (page.region_edits).push(Edit::at(start + asks, opening, String::new()));
+            (page.region_edits).push(Edit::at(start + asks, &opening, String::new()));
         }
     }
     page.edit_activation = edit_tables.map(|tables| {

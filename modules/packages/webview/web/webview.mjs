@@ -130,8 +130,7 @@ export function createWebViewSession({
       throw new DeclaredRefusalError("attachPartition");
     }
     const url = checkUrl(src);
-    nextViewId += 1;
-    const viewId = nextViewId;
+    const viewId = ++nextViewId;
     const iframe =
       typeof createIframe === "function"
         ? createIframe()
@@ -157,19 +156,18 @@ export function createWebViewSession({
     iframe.setAttribute("sandbox", safeSandbox);
     iframe.setAttribute("referrerpolicy", "no-referrer");
     iframe.src = url;
-    views.set(viewId, { iframe, url });
+    views.set(viewId, iframe);
     return { viewId, iframe, sandbox: safeSandbox };
   };
 
   const navigate = (viewId, url) => {
     ensureAlive();
-    const entry = views.get(viewId);
-    if (!entry) {
+    const iframe = views.get(viewId);
+    if (!iframe) {
       throw new Error(`unknown WebView handle ${viewId}`);
     }
     const nextUrl = checkUrl(url);
-    entry.iframe.src = nextUrl;
-    entry.url = nextUrl;
+    iframe.src = nextUrl;
     return nextUrl;
   };
 
@@ -186,18 +184,16 @@ export function createWebViewSession({
   };
 
   const unmount = (viewId) => {
-    const entry = views.get(viewId);
-    if (!entry) return false;
+    const iframe = views.get(viewId);
+    if (!iframe) return false;
     views.delete(viewId);
-    blank(entry.iframe);
+    blank(iframe);
     return true;
   };
 
   const destroy = () => {
     destroyed = true;
-    for (const entry of views.values()) {
-      blank(entry.iframe);
-    }
+    views.forEach(blank);
     views.clear();
   };
 
@@ -282,7 +278,7 @@ export function implementation(context = {}) {
       : typeof globalThis.document?.createElement === "function"
         ? () => globalThis.document.createElement("iframe")
         : null;
-  const session = createWebViewSession({
+  const { mount, navigate, unmount, listPartitions, clearPartition, deletePartition, destroy } = createWebViewSession({
     appId: typeof cfg.appId === "string" && cfg.appId.length > 0 ? cfg.appId : "exact.web",
     sessionId: Number.isInteger(cfg.sessionId) ? cfg.sessionId : 0,
     generation: Number.isInteger(cfg.generation) ? cfg.generation : 1,
@@ -290,13 +286,5 @@ export function implementation(context = {}) {
     sandbox: typeof cfg.sandbox === "string" ? cfg.sandbox : DEFAULT_SANDBOX,
     createIframe,
   });
-  return {
-    mount: (args) => session.mount(args),
-    navigate: (viewId, url) => session.navigate(viewId, url),
-    unmount: (viewId) => session.unmount(viewId),
-    listPartitions: () => session.listPartitions(),
-    clearPartition: () => session.clearPartition(),
-    deletePartition: () => session.deletePartition(),
-    destroy: () => session.destroy(),
-  };
+  return { mount, navigate, unmount, listPartitions, clearPartition, deletePartition, destroy };
 }

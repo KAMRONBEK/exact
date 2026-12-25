@@ -90,7 +90,7 @@ done
     tool(
         "codesign",
         r#"
-if [ -f "$4/Assets.car" ]; then
+if [ -f "$4/StandaloneIcon.png" ]; then
     name=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$4/Info.plist")
     test "$name" = AppIcon
 fi
@@ -111,8 +111,13 @@ case "$1" in
       esac
       shift
     done
-    cmp icon.png "$catalog/$name.appiconset/Icon.png"
-    touch "$bundle/StandaloneIcon.png"
+    if [ -d "$catalog/LaunchBackground.colorset" ]; then
+      cp "$catalog/LaunchBackground.colorset/Contents.json" "$bundle/colour.json"
+    fi
+    if [ -n "${name:-}" ]; then
+      cmp icon.png "$catalog/$name.appiconset/Icon.png"
+      touch "$bundle/StandaloneIcon.png"
+    fi
     if [ -f omit-catalog ]; then exit 0; fi
     echo "$platform $minimum" > "$bundle/Assets.car" ;;
   --sdk)
@@ -350,6 +355,44 @@ fn direct_links_publish_the_declared_icon_without_relaxing_image_transport() {
     write_icon("512x512");
     assert_eq!(build("simulator", "linker"), simulator);
     check_no_icon(&simulator);
+
+    let launch = |bundle: &Path| {
+        let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+        plist.contains("<key>UIColorName</key><string>LaunchBackground</string>")
+    };
+    assert!(!launch(&simulator));
+    fs::remove_file(app.join("omit-catalog")).unwrap();
+    let mut manifest = serde_json::json!({
+        "app": {"name":"Food", "id":"io.example.food"}, "background_color": "#1a1040"
+    });
+    let write = |manifest: &serde_json::Value| {
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    };
+    write(&manifest);
+    assert_eq!(build("simulator", "linker"), simulator);
+    assert!(launch(&simulator) && simulator.join("Assets.car").is_file());
+    let colours = fs::read_to_string(simulator.join("colour.json")).unwrap();
+    assert!(colours.contains("\"0x1A\""), "{colours}");
+    assert!(!fs::read_to_string(simulator.join("Info.plist"))
+        .unwrap()
+        .contains("CFBundleIcons"));
+    manifest["icons"] = serde_json::json!([{"src":"icon.png","sizes":"1024x1024"}]);
+    write(&manifest);
+    assert_eq!(build("device", "linker"), device);
+    assert!(launch(&device) && device.join("StandaloneIcon.png").is_file());
+
+    let archived = tools.join("Launch.xcassets");
+    let output = link_command(tools, &app, "xcode")
+        .env("EXACT_DEVICE_ICON_CATALOG", &archived)
+        .args(["build", "device", "core", "--app", "app.contract"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(launch(&device) && !device.join("Assets.car").exists());
+    assert!(archived
+        .join("LaunchBackground.colorset/Contents.json")
+        .is_file());
+    assert!(!archived.join("AppIcon.appiconset").exists());
 
     let mut manifest = serde_json::json!({
         "app": {"name":"Food", "id":"io.example.food"},

@@ -19,7 +19,7 @@ impl Step {
     pub fn modules(&self) -> &'static [&'static str] {
         match self.table {
             "calls" => &["calls"],
-            _ => &["op", "callback", "expressions"],
+            _ => &["op", "callback", "expressions", "strings"],
         }
     }
 }

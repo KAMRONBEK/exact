@@ -535,6 +535,63 @@ fn wheel_pan_and_keys_chain_to_ancestors_not_overlapping_siblings() {
     }
 }
 
+#[test]
+fn wheel_starts_at_the_visible_position_after_resize() {
+    let mut host = support::boot(
+        r#"component App
+  view
+    scroll testId="port" width=100 height="100%"
+      text "Rows" height=200
+"#,
+        (100, 100),
+    );
+    host.wheel(5., 5., 48.).unwrap();
+    for (height, shown) in [(100, 48.), (180, 20.), (100, 48.), (180, 20.)] {
+        host.resize((100, height)).unwrap();
+        host.frame().unwrap();
+        assert_eq!(port(&host, "port").offset, shown);
+    }
+    host.wheel(5., 5., -12.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(port(&host, "port").offset, 8.);
+}
+
+#[test]
+fn focus_keys_and_pan_use_the_visible_inner_offset_after_resize() {
+    let mut host = support::boot(
+        r#"component App
+  view
+    scroll testId="outer" width=100 height="100%"
+      text "Header" height=60
+      scroll testId="inner" height="100%"
+        text "Before" height=130
+        button "Target" testId="target" height=30
+        text "After" height=40
+"#,
+        (100, 100),
+    );
+    host.wheel(5., 70., 48.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (48., 0.));
+    host.resize((100, 180)).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 0.));
+    host.wheel(5., 70., 10.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 10.));
+
+    // The button ends at 200 in the outer content. Tab reveals the last 10 pixels.
+    host.stroke("Tab", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(focused(&host), "target");
+    assert_eq!(nested(&host), (20., 20.));
+    host.stroke("ArrowDown", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 38.));
+    finger(&mut host, (5., 70.), &[(5., 80.), (5., 92.)]);
+    assert_eq!(nested(&host), (8., 38.));
+}
+
 fn split() -> Host {
     support::boot(include_str!("split.contract"), (667, 200))
 }

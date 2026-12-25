@@ -93,7 +93,26 @@ Use `exact build macos --release --profile direct` to test locally. For distribu
 
 In Swift, use `Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/speech")` as the executable URL. Your module owns the process, its pipes and shutdown. Ship a new app build to change the helper.
 
-## Wait for a control in a background probe
+## Try the app from a script
+
+Run the executable in a built app with these flags to press, type and resize without showing a window, then read a report and look at a picture. This example types a name, presses **Save** and waits half a second for the reply.
+
+```sh
+.exact/build/macos/Notes.app/Contents/MacOS/Notes \
+  --exact-background --exact-probe report.json --exact-snapshot-png page.png \
+  --exact-exit-after-probe --exact-script 'type:name:Ada;press:save;wait:500'
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. |
+| `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
+| `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
+| `--exact-background` | Runs without showing a window. |
+| `--exact-exit-after-probe` | Quits after the report is written. |
+| `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
+
+### Wait for a control
 
 If a native view mounts a button after a callback, wait for its `testId` before pressing it. This example gives the `Step` button up to two seconds to appear.
 

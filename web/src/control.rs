@@ -649,6 +649,19 @@ impl Hooks {
         self.selected && self.text && !self.fresh_only
     }
 
+    /// Only a bound change reader can owe a write while it holds an offer.
+    fn input_writes(&self) -> bool {
+        let mixed = self.ordinary || self.other_rows;
+        self.text && self.change && !mixed && !self.bound_change && !self.editable
+    }
+
+    /// Whether a field records a write that it still owes.
+    fn tracks_debt(&self) -> bool {
+        !self.input_writes()
+            && !self.ordinary_inputs_only()
+            && (self.activates_early() || self.text && self.change || self.editable)
+    }
+
     fn text_reader_only(&self) -> bool {
         self.text
             && !self.general_events
@@ -719,8 +732,7 @@ impl Hooks {
         let text_offer = self.text && self.change;
         let mixed = self.ordinary || self.other_rows;
         let prior_offer = self.tracks_prior_offer();
-        // Only a bound change reader can owe a write while it holds an offer.
-        let input_writes = text_offer && !mixed && !self.bound_change && !self.editable;
+        let input_writes = self.input_writes();
         // These fields always settle on release, so there is no pending write to track.
         let plain = self.ordinary_inputs_only();
         let hold = self.activates_early();
@@ -737,7 +749,7 @@ impl Hooks {
         let click = pick(self.click, "if(n._click)return;");
         let range = self.range_paint();
         let record = pick(self.range, "n._painted=value;");
-        let has_debt = !input_writes && !plain && (hold || text_offer || self.editable);
+        let has_debt = self.tracks_debt();
         let clear_owed = pick(has_debt, "n._owed=false;");
         let invalidate = pick(self.range, "n._painted=undefined;");
         #[rustfmt::skip]
@@ -1198,10 +1210,7 @@ impl Hooks {
         let drop_offer = pick(self.change, "controlOffer(c,null);");
         let drop_prior = pick(self.tracks_prior_offer(), "c._prior=null;");
         let drop_hold = pick(self.activates_early(), "c._hold=false;");
-        let drop_owed = pick(
-            self.activates_early() || self.text && self.change || self.editable,
-            "c._owed=false;",
-        );
+        let drop_owed = pick(self.tracks_debt(), "c._owed=false;");
         let clear_node = if !self.ordinary && self.text_rows && !self.other_rows {
             // A retired editor cannot deliver or repair. Only its externally retained offer needs unlinking.
             format!("c._retired=true;{drop_offer}")

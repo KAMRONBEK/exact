@@ -670,7 +670,7 @@ component NotFound
         let start = rich_js.find("const routeGuards=").expect("routeGuards");
         let rest = &rich_js[start..];
         let last = rest
-            .find("function routeGuardEnforce()")
+            .find("function routeGuardEnforce(")
             .expect("end of routeGuards");
         let mut depth = 0;
         let end = rest[last..].char_indices().find_map(|(at, letter)| {
@@ -857,10 +857,14 @@ function makeRichEnv(extra = {}) {
     let st = routeMove('open', nav, '/browse/secret');
     st = routeMove('open', st, '/');
     s0 = false; s1 = false; s2 = false;
-    const afterSelect = routeMove('select', st, 'browse');
-    return { tab: afterSelect.tab, topUrl: afterSelect.stack.at(-1)[2] };
+    const before = nav;
+    nav = routeMove('select', st, 'browse');
+    routeGuardEnforce();
+    const topUrl = routeTop()[2];
+    nav = before;
+    return { topUrl };
   })()`, ctx);
-  eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'select enforces routeAdmit on target tab top');
+  eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'the turn that selects a tab asks the guard of its top');
 
   const visits = vm.runInContext(`(() => {
     s0 = true; s1 = true; s2 = true;

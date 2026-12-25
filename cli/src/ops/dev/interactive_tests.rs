@@ -131,11 +131,12 @@ component App:
         .replace("component App:\n", source)
         .replace("\"Read\"", "(pending(now) ? \"Wait\" : \"Read\")");
     fs::write(&entry, &body).unwrap();
-    // The simulator module SDK links neither a transport nor a runtime for app.ts.
-    let error = host(swift.path()).unwrap_err().to_string();
-    assert!(error.contains("HTTP source `weather`"), "{error}");
-    assert!(error.contains("build simulator"), "{error}");
-    assert!(!error.contains("example.org"), "{error}");
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
     fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
     let error = host(swift.path()).unwrap_err().to_string();
     assert!(
@@ -288,16 +289,37 @@ fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
 }
 
 #[test]
+fn seeded_ios_swift_links_beside_each_template_reader() {
+    let app = meter();
+    let entry = app.path().join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    for view in [
+        r#"image "assets/icon.png" alt="icon""#,
+        r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=start"#,
+        r#"view backgroundMaterial="glass""#,
+        r#"text "Brand" font-family="DejaVu Sans""#,
+    ] {
+        let views = format!("    column:\n      {view}\n      button");
+        fs::write(&entry, source.replace("    button", &views)).unwrap();
+        for sdk in ["simulator", "device"] {
+            let args = ["build", "ios", "--sdk", sdk, "--plan"].map(String::from);
+            let plan = crate::run(&args, app.path());
+            assert_eq!(plan.exit_code, 0, "{view}: {:?}", plan.findings);
+            assert_eq!(plan.result["module_link"], true, "{view}: {}", plan.result);
+        }
+    }
+}
+
+#[test]
 fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
     let app = meter();
     let dir = app.path();
     let entry = dir.join("app.contract");
     let source = fs::read_to_string(&entry).unwrap();
-    let with_image =
-        "    column:\n      image \"https://example.com/icon.png\" alt=\"icon\"\n      button";
-    fs::write(entry, source.replace("    button", with_image)).unwrap();
+    let unsupported = "    button touch-action=\"pan-left pan-y\"";
+    fs::write(entry, source.replace("    button", unsupported)).unwrap();
     let refusal = swift_refusal(dir);
-    assert!(refusal.findings[0].message.contains("image"));
+    assert!(refusal.findings[0].message.contains("touch-action"));
     let [inspect] = refusal.next.as_slice() else {
         panic!("{:?}", refusal.next);
     };

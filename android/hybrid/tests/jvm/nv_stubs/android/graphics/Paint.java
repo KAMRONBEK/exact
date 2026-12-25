@@ -7,6 +7,7 @@ public class Paint {
     public enum Join { ROUND }
     public void setStrokeCap(Cap cap) {}
     public void setStrokeJoin(Join join) {}
+    public Shader setShader(Shader shader) { return null; }
 
     public enum Style { FILL, STROKE, FILL_AND_STROKE }
 

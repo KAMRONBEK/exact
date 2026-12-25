@@ -166,6 +166,7 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    boundListDragHook(self, scroll)
     scrollTimelineMotionHook(self, id, scroll)
     moveIntersections(self, id)
     // A resting touch has no drag-end callback.
@@ -185,6 +186,7 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
     interruptEndReveal(scroll)
+    guard revealListStartHook(self, scroll) else { return false }
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
       reports.scrollingToTop.insert(id)
     }
@@ -256,6 +258,7 @@ extension SessionView: UIScrollViewDelegate {
     guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
     let (header, axis) = (snapshot.header, mainAxis(scroll))
     guard axis.valid else { return }
+    let movement = listMovementHook(self, scroll, active, ending)
     let listens = node.flags & SceneFlag.scrollCompletion != 0
     let offset = listens ? max(0, min(axis.maximum, axis.offset)) : axis.offset
     let port = Double(axis.across ? scroll.bounds.width : scroll.bounds.height)
@@ -329,7 +332,7 @@ extension SessionView: UIScrollViewDelegate {
     reports.pending[id] = ScrollReport(
       view: scroll, session: header.session, publicationGeneration: header.generation,
       target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
-      offset: reportOffset, maximum: axis.maximum, interactive: active, completed: completed)
+      offset: reportOffset, maximum: axis.maximum, interactive: movement, completed: completed)
     // A direct jump can follow an end callback before the run loop waits.
     if ending && completed { return flushReports(finishedOnly: true) }
     // Only a lone fast prefetch can bypass coalescing without reordering views.
@@ -438,6 +441,11 @@ private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { fal
 private func listCoastHook(_: some UIView, _: UInt32, _: UInt32, _: Double, _: Double) -> Bool {
   false
 }
+private func listMovementHook(_: some UIView, _: UIScrollView, _ active: Bool, _: Bool) -> Bool {
+  active
+}
+private func boundListDragHook(_: some UIView, _: UIScrollView) {}
+private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}

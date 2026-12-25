@@ -493,8 +493,9 @@ fn delivery_records_the_host_features_a_plan_selects() {
     let has = |list: &[String], name: &str| list.iter().any(|n| n == name);
     let view = |body: &str| features(&format!("component App:\n  view:\n    {body}\n"), &config);
     let text = view(r#"text "Hello""#);
-    let tooltip = view(r#"text "Hello" title="Greeting""#);
+    let tooltip = view(r#"text "Hello" href="/hello" title="Greeting""#);
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
+    assert!(!has(&tooltip, "link_titles"));
     for setting in ["menu_titles", "hidden_title", "window_background"] {
         assert!(!has(&text, setting), "{setting}");
     }
@@ -937,9 +938,9 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
             );
             assert_eq!(swift.contains("case 2: return 640.0"), width);
             if sized {
-                assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\","));
+                assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\")"));
                 assert!(!swift.contains("case 3: return MacSheetHeight("));
-                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\","));
+                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\")"));
             }
         }
         let (_, report) = super::compatibility::requirements(&app, &config, dir, false);

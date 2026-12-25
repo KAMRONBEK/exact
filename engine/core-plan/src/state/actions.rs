@@ -266,7 +266,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
         Ok(())
     }
 
-    fn intents(self) -> Result<ActionIntents, ActionError> {
+    pub(super) fn intents(self) -> Result<ActionIntents, ActionError> {
         if DATA {
             for send in &self.turn.sends {
                 send.check_arguments().map_err(ActionError::Trap)?;

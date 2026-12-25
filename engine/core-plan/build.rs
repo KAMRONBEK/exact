@@ -95,6 +95,7 @@ macro_rules! admission {
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
@@ -124,7 +125,8 @@ macro_rules! admission {
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (grid_rows || $key != "style.grid_template_rows")
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform") {
+                && (vectors || $key != "style.transform")
+                && (clips || !matches!($key, "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask")) {
                 emit($key, stringify!($lower));
             })*
             if native { $(emit($native, "Metadata");)* }
@@ -266,6 +268,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");

@@ -96,6 +96,8 @@ pub(crate) struct Scope {
     pub(crate) fixed_fields: bool,
     pub(crate) range_reads: Option<RangeReads>,
     pub(crate) instances: bool,
+    /// The visit whose own state a request reads, by name.
+    pub(crate) visit: Option<&'static str>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,
@@ -632,6 +634,15 @@ fn lower_checked(
                 }
                 Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
                 Opcode::LoadDerive
+                    if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
+                {
+                    let read = format!("visitDerives[{id}]([,{}])", scope.visit.unwrap());
+                    Some(Entry {
+                        option: is_option(plan.derives[id as usize].ty),
+                        ..entry(read, false)
+                    })
+                }
+                Opcode::LoadDerive
                     if scope
                         .component_def
                         .is_some_and(|(_, start, len, _)| id >= start && id < start + len) =>
@@ -860,6 +871,17 @@ fn lower_checked(
                         }),
                         ..entry(primitive(i.op, &args, scalar), true)
                     })
+                }
+                Opcode::CountScalars => {
+                    let arg = pop(&mut stack)?;
+                    if let Some(text) = arg.value.as_ref().and_then(Value::as_str) {
+                        known(Value::Number(exact_core_eval::strings::scalar_length(text)))
+                    } else {
+                        Helper::CountScalars.require(plan);
+                        let mut count = entry(primitive(i.op, &[arg], true), true);
+                        count.scalar_text = true;
+                        Some(count)
+                    }
                 }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);

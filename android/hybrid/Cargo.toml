@@ -97,6 +97,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_haptics)',
   'cfg(exact_android_share)',
   'cfg(exact_video)',
+  'cfg(exact_now_playing)',
   'cfg(exact_audio)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',

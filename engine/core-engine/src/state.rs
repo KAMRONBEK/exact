@@ -66,6 +66,8 @@ pub(super) struct WindowState {
     /// attached to a shared `ExactApp` (`LLP 1258.001` D3).
     #[cfg(not(exact_core_no_std))]
     pub(super) local_app_scheme: u8,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub(super) prevented_key: Option<u64>,
     /// The foreground interval of the press being dispatched, consumed by its first save.
     #[cfg(exact_mac_text_export)]
     pub(super) export_activation: u32,

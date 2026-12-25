@@ -29,6 +29,7 @@ component App:
         ("media.camera", "NSCameraUsageDescription", true),
         ("media.microphone", "NSMicrophoneUsageDescription", true),
         ("geolocation", "NSLocationWhenInUseUsageDescription", false),
+        ("local-auth", "NSFaceIDUsageDescription", false),
         ("device.health-read", "NSHealthShareUsageDescription", false),
         (
             "device.health-write",

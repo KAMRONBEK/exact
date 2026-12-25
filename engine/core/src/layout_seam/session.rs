@@ -650,10 +650,6 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
-    /// Whether the last layout placed this node, also with no size.
-    pub(crate) fn laid_out(&self, id: SlotId) -> bool {
-        self.layout.row(id).is_ok_and(|row| row.participates)
-    }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
     pub fn layout_extended(&self, id: SlotId) -> Option<crate::layout_seam::Extended> {
@@ -1050,6 +1046,16 @@ impl Turn<'_> {
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_covered(id, covered)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Take a covered page out of the flow in the box it has, or put it back.
+    pub fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_aside(page, aside)?;
             }
             s.layout.needs_flush = true;
             Ok(())

@@ -1,7 +1,7 @@
 check = "cargo test -p exact-android"
-measured_ms = 932
-budget_ms = 1900
-readings_ms = [841, 863, 575, 484, 932]
+measured_ms = 2182
+budget_ms = 4400
+readings_ms = [2168, 2182, 2026, 2018, 1887]
 
 gate = true
 
@@ -18,6 +18,7 @@ paths = [
     "contract/reference/docs/recipes/long-lists.md",
     "contract/types/src/url.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
+    "engine/core-engine/tests/scroll_placement/shown.rs",
 ]
 
 reason = "The Android hybrid host crate checks session lifecycle, layout, scene deltas, and scroll feedback on the host."

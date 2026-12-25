@@ -13,6 +13,8 @@ final class SessionView {
   var changes: [String] = []
   var ends: [String] = []
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
+  func mounts(_ field: any MacTextDraft) -> Bool { true }
+  func flushPendingFocusOut() {}
   @MainActor func deliverComposition(
     _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
   ) {

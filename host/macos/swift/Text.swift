@@ -616,6 +616,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
   var inlineHits = MacInlineHits()
+  private var inlineToolTips = MacInlineToolTips()
   private var lightInk: UInt32 = 0, darkInk: UInt32 = 0
   private var hasAuthoredInk = false, paintedBox = false
   var axHidden = false
@@ -680,6 +681,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   override func invalidateDisplay() {
     inlineHits = MacInlineHits()
+    inlineToolTips.textChanged(self)
     super.invalidateDisplay()
   }
 
@@ -713,7 +715,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
     if acceptsWheel { return super.hitTest(point) }
-    guard MacParagraph.reader(self)?.isSelectable == true else { return padHit(point) }
+    guard MacParagraph.reader(self)?.isSelectable == true else {
+      return appContextTextHit(self, point) ? self : padHit(point)
+    }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
   }
@@ -725,6 +729,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       if reader.frame != rect { reader.frame = rect }
       edgeLayers?.layout(self)
     }
+    inlineToolTips.sync(self)
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
@@ -791,6 +796,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       }
     }
     return (lines, origins)
+  }
+
+  func truncates(_ label: MacLabel, _ lines: [CTLine], _ limit: Int) -> Bool {
+    label.ellipsis && limit > 0
+      && (limit < lines.count
+        || CTLineGetTypographicBounds(lines[limit - 1], nil, nil, nil)
+          > Double(label.contentRect(bounds).width))
   }
 
   // Avoid shaping a long clamped paragraph just to discover that it wraps.
@@ -866,10 +878,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         : makeAttributed(label, NSColor(cgColor: ink) ?? NSColor.labelColor)
       let (lines, origins) = textLines(label, attr)
       let limit = origins.count
-      let truncates =
-        label.ellipsis && limit > 0
-        && (limit < lines.count
-          || CTLineGetTypographicBounds(lines[limit - 1], nil, nil, nil) > Double(rect.width))
+      let truncates = truncates(label, lines, limit)
       let right =
         limit > 0 && !truncates && ascii && (0..<limit).allSatisfy({ origins[$0].x == 0 })
         ? lines.prefix(limit).reduce(CGFloat.zero) { max($0, CTLineGetImageBounds($1, nil).maxX) }
@@ -894,14 +903,38 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     }
   }
 
+  // The runs that AppKit shortens into one line, and that line's metrics. AppKit tightens letters
+  // without spacing first.
+  func shortenedLine(
+    _ text: NSAttributedString, from start: Int, to end: Int, _ label: MacLabel
+  ) -> (text: NSAttributedString, ascent: CGFloat, descent: CGFloat, leading: CGFloat) {
+    let line = NSMutableAttributedString(
+      attributedString: text.attributedSubstring(
+        from: NSRange(location: start, length: end - start)))
+    let paragraph = NSMutableParagraphStyle()
+    (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
+      (label.alignment, .byTruncatingTail, label.spacing == 0)
+    // AppKit positions the baseline using every font before the first
+    // hard break, even those it later replaces with the ellipsis.
+    let first = (line.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+    var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+    line.enumerateAttributes(in: first) { attrs, _, _ in
+      if attrs[.kern] != nil { paragraph.allowsDefaultTighteningForTruncation = false }
+      guard let font = attrs[.font] as? NSFont else { return }
+      (asc, desc, lead) = (
+        max(asc, font.ascender), max(desc, -font.descender), max(lead, font.leading)
+      )
+    }
+    line.addAttribute(
+      .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: line.length))
+    return (line, asc, desc, lead)
+  }
+
   private func drawTruncatedTail(
     _ text: NSAttributedString, from start: Int, to end: Int, label: MacLabel, ink: CGColor,
     baseline: CGFloat, in context: CGContext
   ) {
     guard start >= 0 && start < text.length else { return }
-    let paragraph = NSMutableParagraphStyle()
-    (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
-      (label.alignment, .byTruncatingTail, label.spacing == 0)
     func lineRect(_ asc: CGFloat, _ desc: CGFloat, _ lead: CGFloat) -> CGRect {
       let h = ceil(asc) + ceil(desc) + ceil(lead)
       let rect = label.contentRect(bounds)
@@ -915,23 +948,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       .usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine,
     ]
     if label.runs.joined != nil {
-      let tail = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
-      // AppKit positions the baseline using every font before the first
-      // hard break, even those it later replaces with the ellipsis.
-      let first = (tail.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
-      var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
-      tail.enumerateAttributes(in: first) { attrs, _, _ in
-        if attrs[.kern] != nil { paragraph.allowsDefaultTighteningForTruncation = false }
-        guard let font = attrs[.font] as? NSFont else { return }
-        (asc, desc, lead) = (
-          max(asc, font.ascender), max(desc, -font.descender), max(lead, font.leading)
-        )
-      }
-      tail.addAttribute(
-        .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: tail.length))
-      tail.draw(with: lineRect(asc, desc, lead), options: options)
+      let tail = shortenedLine(text, from: start, to: end, label)
+      tail.text.draw(with: lineRect(tail.ascent, tail.descent, tail.leading), options: options)
       return
     }
+    let paragraph = NSMutableParagraphStyle()
+    (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
+      (label.alignment, .byTruncatingTail, label.spacing == 0)
     let font = label.font
     var attrs = text.attributes(at: start, effectiveRange: nil)
     (attrs[.paragraphStyle], attrs[.foregroundColor]) = (paragraph, NSColor(cgColor: ink))

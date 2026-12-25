@@ -1,8 +1,10 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { closeWindowsBrowser } from '../../tools/browser/launch.mjs';
 
 test('Bun discovers only the source test when target contains copies', () => {
   const root = mkdtempSync(join(tmpdir(), 'loop-bun-'));
@@ -16,8 +18,8 @@ test('Bun discovers only the source test when target contains copies', () => {
       writeFileSync(
         join(root, path),
         `import { test } from 'bun:test';
-import { relative } from 'node:path';
-test('fixture', () => console.log('fixture ran: ' + relative(process.cwd(), import.meta.path)));
+import { relative, sep } from 'node:path';
+test('fixture', () => console.log('fixture ran: ' + relative(process.cwd(), import.meta.path).split(sep).join('/')));
 `,
       );
     }
@@ -41,7 +43,12 @@ test('tool paths name real Cargo artifacts and refuse stale declared tools', () 
   try {
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'Cargo.toml'), '[package]\nname="fixture-tool"\nversion="0.0.0"\nedition="2021"\n[workspace]\n');
-    writeFileSync(join(root, 'src/main.rs'), 'fn main() { println!("tool works"); }\n');
+    // A copy of the tool under this name stands in for one of an older build.
+    writeFileSync(join(root, 'src/main.rs'), `fn main() {
+    let old = std::env::current_exe().unwrap().file_stem().unwrap() == "old-web-compiler";
+    println!("{}", if old { "older compiler" } else { "tool works" });
+}
+`);
     const script = `import {tool} from ${JSON.stringify(import.meta.dir + '/../../tools/browser/paths.mjs')}; console.log(tool(${JSON.stringify(root)},'fixture-tool'));`;
     const env = { ...process.env, CARGO_TARGET_DIR: join(root, 'private-build') };
     delete env.EXACT_TEST_TOOLS;
@@ -60,11 +67,27 @@ test('tool paths name real Cargo artifacts and refuse stale declared tools', () 
     expect(stale.status).not.toBe(0);
     expect(stale.stderr).toContain('tool fixture-tool is missing; run cargo build -p fixture-tool --bin fixture-tool');
 
-    const old = join(root, 'old-web-compiler');
-    writeFileSync(old, '#!/bin/sh\nprintf "older compiler\\n"\n', { mode: 0o700 });
+    const old = join(root, 'old-web-compiler' + extname(path));
+    copyFileSync(path, old);
     writeFileSync(old + '.d', `${old}: ${join(root, 'Cargo.toml')}\n`);
     const wrong = spawnSync(process.execPath, ['-e', script], { env: { ...env, EXACT_TEST_TOOLS: JSON.stringify({ 'CARGO_BIN_EXE_fixture-tool': old }) }, encoding: 'utf8' });
     expect(toolOutput(wrong)).toBe('older compiler\n');
     expect(accepts(wrong)).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a browser that the system no longer runs has exited, also before its exit is reported', async () => {
+  const ended = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' });
+  expect(ended.status, ended.stderr).toBe(0);
+  const child = { pid: Number(ended.stdout), exitCode: null, signalCode: null };
+  await closeWindowsBrowser(child, null, 'retained', () => { throw new Error('nothing is left to end'); });
+});
+
+test('a forced browser may take more than two seconds to exit', async () => {
+  const child = { pid: process.pid, exitCode: null, signalCode: null };
+  const terminate = () => {
+    setTimeout(() => { child.exitCode = 1; }, 2500);
+    return Object.assign(new EventEmitter(), { exitCode: 0, signalCode: null });
+  };
+  await closeWindowsBrowser(child, null, 'retained', terminate);
 });

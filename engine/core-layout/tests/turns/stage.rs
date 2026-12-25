@@ -220,6 +220,10 @@ fn text_and_environment_edits_roll_back_together() {
         .set_root_font(style_ir::BodyFont::from_points(19.).unwrap())
         .unwrap();
     driver.set_text_reservation(text, Some("0000")).unwrap();
+    for page in [1, 2] {
+        driver.set_aside(stage.rows[page], true).unwrap();
+    }
+    while !driver.unmount(stage.rows[2]).unwrap() {}
     assert!(driver.set_markdown(text, true).unwrap());
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     driver.remeasure_text();

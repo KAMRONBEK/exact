@@ -703,7 +703,7 @@ pub(crate) fn try_answer_empty_block(
     }
     let s = ctx.tree.style(ctx.node);
     if s.display != Display::Block
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.is_scroll_container()
         || s.uses_intrinsic_keyword(0)

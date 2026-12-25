@@ -521,6 +521,7 @@ fn custom_property_refusals_name_the_declaration_and_remedy() {
         ("--sheet-end", "1", "reserved"),
         ("--x-a", "2", "reserved"),
         ("--Name", "1", "lowercase"),
+        ("--", "1", "name after"),
         ("--bool", "true", "value ? 1 : 0"),
         ("--flag", "some(false)", "value ? 1 : 0"),
         ("--ink", r#""red;position:fixed""#, "one CSS value"),

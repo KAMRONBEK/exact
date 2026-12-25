@@ -1,0 +1,207 @@
+type ReportTag = {
+  key: string,
+  value: string,
+}
+
+type ReportFlag = {
+  key: string,
+  value: bool,
+}
+
+type ReportNumber = {
+  key: string,
+  value: number,
+}
+
+type ReportSection = {
+  name: string,
+  strings: ReportTag[],
+  flags: ReportFlag[],
+  numbers: ReportNumber[],
+}
+
+type ReportFields = {
+  strings: ReportTag[],
+  flags: ReportFlag[],
+  numbers: ReportNumber[],
+}
+
+type ReportBreadcrumb = {
+  category: string,
+  message: string,
+  kind: string?,
+  level: string?,
+  timestampMs: int?,
+  data: ReportFields?,
+}
+
+type ReportAttachment = {
+  filename: string,
+  contentType: string,
+  data: bytes,
+}
+
+type ReportBox = {
+  x: int,
+  y: int,
+  width: int,
+  height: int,
+  color: int,
+  radius: int,
+}
+
+type ReportLayout = {
+  width: int,
+  height: int,
+  boxes: ReportBox[],
+  hierarchy: bytes,
+}
+
+type ReportReplay = {
+  sessionSampleRate: number,
+  onErrorSampleRate: number,
+}
+
+type ReportAnr = {
+  nonFatalSampleRate: number,
+  profileSampleRate: number,
+  nonFatalThresholdMs: int?,
+}
+
+type ReportWebProfile = {
+  sampleRate: number,
+  asset: string,
+  bundleDebugId: string?,
+}
+
+type ReportDeployment = {
+  dsn: string,
+  environment: string,
+  release: string?,
+  dist: string?,
+  trackSessions: bool,
+  sessionTrackingIntervalMillis: int?,
+  shutdownTimeout: int,
+  maxBreadcrumbs: int,
+  enableAppLifecycleBreadcrumbs: bool,
+  maxCacheItems: int?,
+  maxQueueSize: int?,
+  webOfflineCache: bool,
+  sendClientReports: bool,
+  enableLogs: bool,
+  enableMetrics: bool,
+  errorSampleRate: number,
+  tracesSampleRate: number,
+  enableAppStartTracking: bool,
+  enablePreWarmedAppStartTracing: bool,
+  nativeProfileSampleRate: number,
+  manualProfiling: bool,
+  mobileViewHierarchy: bool,
+  reportAccessibilityIdentifier: bool,
+  iosScreenshots: bool,
+  appleMetricKit: bool,
+  enableMetricKitRawPayload: bool,
+  metricKitHangReportingMode: string?,
+  enableMemoryIntrospection: bool,
+  attachThreads: bool,
+  attachAllThreads: bool,
+  enableNativeCrashHandling: bool,
+  enableTombstone: bool,
+  enableHistoricalTombstoneReporting: bool,
+  enableAppHangTracking: bool,
+  appHangTimeoutInterval: number?,
+  enableWatchdogTerminationTracking: bool,
+  enableAnrFingerprinting: bool,
+  androidAnr: ReportAnr?,
+  webProfile: ReportWebProfile?,
+  webInteractions: bool,
+  mobileReplay: ReportReplay?,
+  replaysSessionQuality: string?,
+  webReplay: ReportReplay?,
+  tags: ReportTag[],
+  contexts: ReportSection[],
+}
+
+type ReportFrame = {
+  file: string,
+  functionName: string,
+  line: int,
+  column: int,
+}
+
+type ReportCause = {
+  name: string,
+  frames: ReportFrame[],
+}
+
+type ReportTrace = {
+  traceId: string,
+  spanId: string,
+  sampled: bool,
+}
+
+type ReportParent = {
+  traceId: string,
+  parentSpanId: string,
+  sampled: bool?,
+}
+
+type ReportHeaders = {
+  sentryTrace: string,
+  baggage: string?,
+}
+
+type ReportRequest = {
+  method: string,
+  route: string,
+}
+
+type ReportUser = {
+  id: string?,
+  username: string?,
+  email: string?,
+  ipAddress: string?,
+  data: ReportTag[],
+}
+
+type ReportContext = {
+  level: string?,
+  extra: ReportFields?,
+  tags: ReportTag[],
+  contexts: ReportSection[],
+  featureFlags: ReportFlag[],
+  attachments: ReportAttachment[],
+  layout: ReportLayout?,
+  excludeScreen: bool,
+  fingerprint: string[],
+  breadcrumbs: ReportBreadcrumb[],
+  user: ReportUser?,
+  trace: ReportTrace?,
+}
+
+module:
+  async initialize(deployment: ReportDeployment) -> unit
+  async isEnabled() -> bool
+  async lastEventId() -> string?
+  async shutdown() -> unit
+  async crashedLastRun() -> bool?
+  async flush(timeoutMs: int) -> unit
+  async addBreadcrumb(item: ReportBreadcrumb) -> unit
+  async addTap(item: ReportBreadcrumb, threshold: int, windowMs: int) -> bool
+  async getBreadcrumbs() -> ReportBreadcrumb[]
+  async clearBreadcrumbs() -> unit
+  async controlProfiler(running: bool) -> bool
+  async controlAppHangTracking(paused: bool) -> bool
+  async controlReplay(action: string) -> bool
+  async replayId() -> string?
+  async reportDisplay(name: string, epochAtZero: number, startedAt: number?, initialAt: number, fullAt: number) -> unit
+  async beginTrace(name: string, operation: string, parent: ReportTrace?, remote: ReportParent?, sampleRate: number?) -> ReportTrace
+  async setSpanAttributes(trace: ReportTrace, attributes: ReportFields) -> unit
+  async setMeasurement(trace: ReportTrace, name: string, value: number, unit: string?) -> unit
+  async traceHeaders(trace: ReportTrace) -> ReportHeaders
+  async finishTrace(trace: ReportTrace, status: string, attributes: ReportFields?) -> unit
+  async captureException(name: string, message: string, code: int, details: ReportContext, frames: ReportFrame[], causes: ReportCause[], bundleDebugId: string?, request: ReportRequest?) -> string
+  async captureMessage(message: string, details: ReportContext, frames: ReportFrame[], bundleDebugId: string?) -> string
+  async log(level: string, message: string, attributes: ReportFields?, trace: ReportTrace?) -> unit
+  async metric(kind: string, name: string, value: number, unit: string?, attributes: ReportFields?, trace: ReportTrace?) -> unit
+  async feedback(eventId: string?, message: string, name: string?, email: string?, attachments: ReportAttachment[]) -> unit

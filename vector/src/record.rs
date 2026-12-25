@@ -240,12 +240,22 @@ impl Geometry {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct Outline {
+    pub transform: [f32; 6],
+    pub even_odd: bool,
+    pub geometry: Geometry,
+}
+
+pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
+
 /// The binary form a host reads: little-endian, no padding.
 ///
 /// ```text
 /// record  := flags:u8 align:u8 nodes:u16 rows:u16 [viewBox:4f32] [label:u16 len, utf8]
-///            node* row*
-/// flags   := 1 viewBox | 2 slice | 4 label
+///            node* row* [clipCount:u16 clip*]
+/// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
+/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips (UIKit catalogue only)
 /// align   := 0 none | 1 + x + 3y (x, y in 0..3)
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
@@ -436,6 +446,24 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
     Ok(())
 }
 
+pub(crate) fn append_clips(o: &mut Vec<u8>, clips: &Clips) -> Result<(), String> {
+    if !clips.is_empty() {
+        o[0] |= 8;
+        o.extend(u16::try_from(clips.len()).map_err(|_| "too many clips")?.to_le_bytes());
+        for (&target, shapes) in clips {
+            o.extend(target.to_le_bytes());
+            o.extend(u16::try_from(shapes.len()).map_err(|_| "too many clip shapes")?.to_le_bytes());
+            for shape in shapes {
+                o.push(shape.geometry.wire_kind());
+                o.push(shape.even_odd as u8);
+                push_f32s(o, &shape.transform);
+                shape.geometry.write(o);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checked binary encoding; refuses any record that exceeds the wire format's integer limits.
 pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
     let mut o = Vec::new();
@@ -562,10 +590,10 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    let align = match u8r(&mut at)? {
-        0 => Align::None,
-        b @ 1..=9 => Align::Fit((b - 1) % 3, (b - 1) / 3),
-        _ => return Err("unknown alignment"),
+    let align = match (flags, u8r(&mut at)?) {
+        (0..=7, 0) => Align::None,
+        (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
+        _ => return Err("unknown flags or alignment"),
     };
     let (count, row_count) = (usize::from(u16r(&mut at)?), usize::from(u16r(&mut at)?));
     if count > RUNTIME_MAX_NODES {

@@ -89,22 +89,8 @@ fn usage() -> String {
   contract forma check <app> | eval <app> [--mode <axis>=<value>] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
 }
 
-#[cfg(windows)]
 fn main() -> ExitCode {
-    // @ref LLP 1035.005 D2 — the Windows executable's default 1 MiB stack
-    // cannot compile the supported 256-site depth in a debug build.
-    std::thread::Builder::new()
-        .name("contract-cli".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(run)
-        .expect("cannot start compiler worker")
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-}
-
-#[cfg(not(windows))]
-fn main() -> ExitCode {
-    run()
+    contract::stack::with_compiler_stack(run)
 }
 
 fn run() -> ExitCode {

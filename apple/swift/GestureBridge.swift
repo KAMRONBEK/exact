@@ -152,16 +152,10 @@ final class GestureSessionHost {
   func drainCommits() {
     guard raw != nil, let onCommit else { return }
     for (node, wire, payload) in gestureCommits() {
-      // UIKit can still send touchUpInside after a hold or swipe commits.
       if let event = SceneNativeEvent(rawValue: wire),
-        event == .longpress || event == .swipeleft || event == .swiperight,
-        let bridge = bridges[node], let root = bridge.view, let origin = bridge.pressOrigin,
-        let button = sequence(first: origin, next: \.superview).first(where: { $0 is UIControl })
-          as? UIControl,
-        button.isTracking, button.isDescendant(of: root),
-        button.actions(forTarget: sessionView, forControlEvent: .touchUpInside) != nil
+        event == .longpress || event == .swipeleft || event == .swiperight
       {
-        button.cancelTracking(with: nil)
+        bridges[node]?.cancelPress()
       }
       onCommit(node, wire, payload)
     }
@@ -266,7 +260,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private var currentTy: Double = 0
   private var dragOriginCenter: CGPoint?
   private var minimumDetent: Double?
-  fileprivate weak var pressOrigin: UIView?
+  private weak var pressOrigin: UIView?
   private weak var handoffScroll: UIScrollView?
   private var handoffLastY: Double = 0
   private var handoffConsumedY: Double = 0
@@ -545,7 +539,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
           raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
           $0.baseAddress, $0.count)
       }
-      applyState(nextState, phase: phase)
+      // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
+      if nextState & 8 != 0 { cancelPress() }
+      applyState(nextState & 7, phase: phase)
     }
     guard let latestTime else { return }
     if phase >= 2 && !hostSession.hasActiveTouches(for: self) {
@@ -562,6 +558,21 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     }
     hostSession.drainCommits()
     hostSession.scheduleDeadline(now: latestTime)
+  }
+
+  /// UIKit can still send touchUpInside after a gesture takes the contact.
+  fileprivate func cancelPress() {
+    guard let root = view, let origin = pressOrigin,
+      let button = sequence(first: origin, next: \.superview).first(where: { $0 is UIControl })
+        as? UIControl,
+      button.isTracking, button.isDescendant(of: root),
+      !(button is UISlider || button is UISwitch),
+      // A label and a date, time or file input are their own target.
+      button.allTargets.contains(button)
+        || button.actions(forTarget: hostSession.sessionView, forControlEvent: .touchUpInside)
+          != nil
+    else { return }
+    button.cancelTracking(with: nil)
   }
 
   private func applyState(_ code: UInt32, phase: UInt32) {
@@ -581,7 +592,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    if pressOrigin == nil { pressOrigin = touches.first?.view }
+    // Only the first finger can press. A view that leaves its touch to a nested one is not reset.
+    if event.touches(for: self)?.isSubset(of: touches) ?? true { pressOrigin = touches.first?.view }
     feed(touches, phase: 0)
   }
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {

@@ -458,10 +458,11 @@ impl SourceMap {
                 ));
             }
         }
-        if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
+        let character = sites.event_fields.get("PointerEvent.characterRange");
+        if let Some(read) = character.filter(|_| target != "macos") {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web or macOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {

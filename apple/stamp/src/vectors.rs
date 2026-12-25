@@ -24,13 +24,20 @@ pub fn has_templates(plan: &Plan) -> bool {
 }
 
 pub fn bake(plan: &Plan) -> Result<Vec<u8>, String> {
+    with_templates(plan, exact_vector::bake_uikit(plan)?)
+}
+
+pub fn bake_appkit(plan: &Plan) -> Result<Vec<u8>, String> {
+    with_templates(plan, exact_vector::bake_appkit(plan)?)
+}
+
+fn with_templates(plan: &Plan, mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     fn put(out: &mut Vec<u8>, value: &[u8]) -> Result<(), String> {
         let length = u32::try_from(value.len()).map_err(|_| "icon exceeds the catalogue limit")?;
         out.extend(length.to_le_bytes());
         out.extend(value);
         Ok(())
     }
-    let mut bytes = exact_vector::bake_uikit(plan)?;
     let mut named = BTreeMap::new();
     for (name, icon) in templates(plan) {
         if let Some(previous) = named.insert(name, icon) {

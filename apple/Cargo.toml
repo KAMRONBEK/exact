@@ -59,9 +59,10 @@ exact-kernel-style = { path = "../kernel/style" }
 exact-core-link = { path = "../engine/core-link" }
 
 # The stampable `dev-device` host links the dynamic core links (LLP 1242 D2.2).
-# Per-app core products (`exact_core_product` without `exact_core_dynamic`) never
-# pull `exact-core-link`, `exact-runner`, or `exact-kernel` (P9).
-[target.'cfg(all(exact_core_product, exact_core_dynamic))'.dependencies]
+# A per-app development product (`exact_core_development`) reads style values through them.
+# Per-app release products never pull `exact-core-link`, `exact-runner`, or
+# `exact-kernel` (P9).
+[target.'cfg(all(exact_core_product, any(exact_core_dynamic, exact_core_development)))'.dependencies]
 exact-core-link = { path = "../engine/core-link" }
 
 [target.'cfg(all(target_vendor = "apple", any(not(exact_core_product), exact_root_settings, exact_bundle_version, exact_core_dynamic), not(exact_core_no_std)))'.dependencies]

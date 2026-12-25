@@ -353,10 +353,14 @@ pub(super) struct Case {
 impl Case {
     pub(super) fn prepare(mut self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
         let mut table = self.faults.lock();
-        table.prepare_calls(match app {
-            AppPlan::Ordinary(plan, _) => plan,
+        let plan = match app {
+            AppPlan::Ordinary(plan, map) => {
+                table.prepare_streams(plan, map)?;
+                plan
+            }
             AppPlan::Collection(app) => app.plan(),
-        })?;
+        };
+        table.prepare_calls(plan)?;
         table.before_data = launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         let opening = table.active_step;
         for step in launch {

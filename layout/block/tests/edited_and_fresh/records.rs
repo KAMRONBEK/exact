@@ -360,7 +360,11 @@ fn an_edit_shows_where_a_column_passes_its_height_to_a_ratio() {
     };
     let (row, column) = (flex(FlexDirection::Row), flex(FlexDirection::Column));
     let (fixed, plain) = (sized(LengthValue::Auto, px(50.)), style(Display::Block));
-    for outer in [row.clone(), grid(Display::Grid, 1)] {
+    let wrap = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..row.clone()
+    };
+    for outer in [row.clone(), wrap, grid(Display::Grid, 1)] {
         let tree = |inner: &BoxStyle, item: &BoxStyle| {
             let content = block(vec![node(fixed.clone(), vec![])]);
             let inner = node(inner.clone(), vec![node(item.clone(), vec![content])]);
@@ -368,8 +372,12 @@ fn an_edit_shows_where_a_column_passes_its_height_to_a_ratio() {
         };
         for item in [&ratio, &limited, &of_grid] {
             let becomes = |s: &BoxStyle| Edit::Style(2, s.clone());
-            let edits = [becomes(&row), becomes(&fixed), becomes(&row)];
-            assert_fresh(tree(&fixed, item), &edits);
+            // The inner box is as wide before as after where it has both sizes. It then changes
+            // nothing for the column, which the outer box has kept at its content height.
+            for fixed in [&fixed, &sized(px(50.), px(50.))] {
+                let edits = [becomes(&row), becomes(fixed), becomes(&row)];
+                assert_fresh(tree(fixed, item), &edits);
+            }
             let edits = [&plain, item].map(|s| Edit::Style(3, s.clone()));
             assert_fresh(tree(&row, item), &edits);
         }

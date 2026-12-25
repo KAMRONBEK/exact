@@ -788,6 +788,26 @@ for (const name of ['surface', 'surface-dev']) test(`${name} preserves static an
   expect(await clip()).toBe(path);
 });
 
+test('a remote surface keeps a long compiled style before the first custom property', async () => {
+  const clip = "getComputedStyle(document.querySelector('[data-testid=plain]')).clipPath";
+  const cold = await propertyPage('surface', 'button', {cold: true});
+  const path = await cold.evaluate(clip);
+  expect(path.length).toBeGreaterThan(256);
+  const page = await propertyPage('surface', 'button');
+  expect(await page.evaluate(clip)).toBe(path);
+  await page.evaluate("document.querySelector('button').click()");
+  expect(await page.evaluate(clip)).toBe(path);
+});
+
+for (const name of ['surface-dev', 'surface-none', 'surface-baked']) test(`${name} releases the initial conditional style`, async () => {
+  const {evaluate} = await propertyPage(name, 'button');
+  const opacity = "getComputedStyle(document.querySelector('[data-testid=plain]')).opacity";
+  expect(await evaluate(opacity)).toBe('0.5');
+  await evaluate("document.querySelector('button').click()");
+  expect(await evaluate(opacity)).toBe('1');
+  expect(await evaluate("document.querySelector('[data-testid=plain]').hasAttribute('data-exact-style')")).toBe(false);
+});
+
 for (const name of ['recycle', 'surface-recycle', 'surface-plain']) test(`${name} drops custom properties owned by the previous row`, async () => {
   const page = await propertyPage(name, '[data-testid=list]');
   // The list installs its first window in an animation frame. Only later scrolls reuse rows.
@@ -799,7 +819,7 @@ for (const name of ['recycle', 'surface-recycle', 'surface-plain']) test(`${name
   }`);
   await fixtureReady(page, 'recycled rows', "[...firstRows].some(n=>n.isConnected && Number(n.textContent.slice(5)) >= 60)");
   const next = name === 'surface-plain'
-    ? "n.style.height==='32px'"
+    ? "n.style.height==='32px' && getComputedStyle(n).clipPath.length>256"
     : "n.style.getPropertyValue('--b')===n.textContent.slice(5)";
   expect(await page.evaluate(`[...firstRows].filter(n=>n.isConnected).every(n=>
     !n.style.getPropertyValue('--a') && ${next})`)).toBe(true);

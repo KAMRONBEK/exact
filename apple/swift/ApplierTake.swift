@@ -164,6 +164,8 @@ extension SessionView {
     let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
+      // The frame can refuse a part of itself, so only an earlier refusal ends here.
+      clearFailure()
       try loadVectorsIfNeeded()
       #if CANVAS
         if canvasFrame.drawingOnly, let snapshot {
@@ -176,12 +178,10 @@ extension SessionView {
         }
         guard hatchSessionAlive(self, session) else { return }
         canvasFrame.present(self, revision: revision.header.revision)
-        clearFailure()
         notifyCanvasPublished()
       #else
         autofocus = try withHatchApply(self) { try apply(revision) }
         guard hatchSessionAlive(self, session) else { return }
-        clearFailure()
         #if CAPTURED_SHOWN && !ALERTS && !HREFS && !FIELD_KEYS && !HOVER
           if let raw = exact_session_shown_identity(session) {
             snapshot?.authority = ShownAuthority(raw)

@@ -1069,6 +1069,51 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
 }
 
 #[test]
+fn only_a_continuing_video_selects_the_android_playback_service() {
+    use exact_core_link::android_background_playback;
+    let source = r#"
+component App:
+  state background = true
+  view:
+    video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(
+        android_background_playback(&plan, Some("playback")),
+        Ok(true)
+    );
+    for session in [None, Some("ambient"), Some("playback-mix")] {
+        let error = android_background_playback(&plan, session).unwrap_err();
+        assert!(
+            error.contains("audio_session")
+                && error.contains("audiovisualBackgroundPlaybackPolicy")
+        );
+    }
+    let foreground =
+        contract::compile(&source.replace("continuesIfPossible", "automatic")).unwrap();
+    assert_eq!(android_background_playback(&foreground, None), Ok(false));
+    assert_eq!(
+        android_background_playback(&foreground, Some("playback")),
+        Ok(false)
+    );
+}
+
+#[test]
+fn an_audio_takes_the_android_playback_service_from_the_playback_session() {
+    use exact_core_link::android_background_playback;
+    let audio = "component App:\n  view:\n    audio \"assets/chapter.mp3\"\n";
+    let plan = contract::compile(audio).unwrap();
+    for (session, linked) in [
+        (Some("playback"), true),
+        (Some("playback-mix"), false),
+        (Some("ambient"), false),
+        (None, false),
+    ] {
+        assert_eq!(android_background_playback(&plan, session), Ok(linked));
+    }
+}
+
+#[test]
 fn logical_bar_lengths_emit_distinct_controller_operands() {
     let source = r#"
 component App

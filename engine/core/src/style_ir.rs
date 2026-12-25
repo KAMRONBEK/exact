@@ -43,9 +43,6 @@ impl StylePropId {
     pub const BOX_SIZING: Self = Self(12);
     pub const SHRINK: Self = Self(13);
     pub const POSITION: Self = Self(14);
-    /// The `POSITION` keyword of a page that another covers. Its low byte is `fixed`, for the
-    /// solver. In paint order the page is no positioned box and stays below the page on top.
-    pub const ASIDE: u16 = 0x104;
     pub const TEXT_ALIGN: Self = Self(15);
     pub const WEIGHT: Self = Self(16);
     pub const APPEARANCE: Self = Self(17);
@@ -381,7 +378,7 @@ impl StylePropId {
             Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
             Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
             Self::APPEARANCE => matches!(v, Keyword(1..=2)),
-            Self::POSITION => matches!(v, Keyword(0..=4 | Self::ASIDE)),
+            Self::POSITION => matches!(v, Keyword(0..=4)),
             Self::FIXED_CONTAINER => matches!(v, Keyword(1)),
             Self::BOX_SIZING | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
@@ -1075,7 +1072,7 @@ impl ComputedStyle {
             (P::BOX_SIZING, StyleValue::Keyword(k)) => self.border_box = k == 1,
             (P::POSITION, StyleValue::Keyword(k)) => {
                 self.position = k as u8;
-                self.relative = matches!(k, 1..=4);
+                self.relative = k != 0;
             }
             (P::SHRINK, StyleValue::Factor(bits)) => self.shrink_bits = bits,
             (P::FLEX_GROW, StyleValue::Factor(bits)) => self.grow_bits = bits,

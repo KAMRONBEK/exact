@@ -78,3 +78,51 @@ fn seeded_alternate_icons_keep_their_names_in_the_catalog_and_plist() {
         assert!(String::from_utf8_lossy(&bad.stdout).contains("alternate_icons"));
     }
 }
+
+#[test]
+fn a_launch_colour_reaches_the_bundle_of_a_stamped_app() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    make_app(app.path());
+    make_host_pack(pack.path(), SdkTarget::Device);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // A prebuilt host shows this icon as it is, although the asset compiler refuses its size.
+    let png = fs::File::create(app.path().join("small.png")).unwrap();
+    let mut small = png::Encoder::new(png, 32, 32);
+    small.set_color(png::ColorType::Rgb);
+    let mut small = small.write_header().unwrap();
+    small.write_image_data(&[64; 3 * 32 * 32]).unwrap();
+    small.finish().unwrap();
+    manifest["icons"] = json!([{"src":"small.png","sizes":"1024x1024"}]);
+    manifest["background_color"] = "#1a1040".into();
+    manifest["color_scheme_dark"] = json!({"background_color":"#104020"});
+    fs::write(&path, manifest.to_string()).unwrap();
+    let built = Command::new(exact_bin())
+        .current_dir(app.path())
+        .args(["build", "ios", "--unsigned", "--json", "--host-pack"])
+        .arg(pack.path())
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let result: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+    let bundle = Path::new(result["result"]["bundle"].as_str().unwrap());
+    let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+    assert!(plist.contains("<key>UIColorName</key><string>LaunchBackground</string>"));
+    assert!(!plist.contains("CFBundleIconName"), "{plist}");
+    let car = Command::new("xcrun")
+        .args(["assetutil", "--info"])
+        .arg(bundle.join("Assets.car"))
+        .output()
+        .unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&car.stdout).unwrap();
+    let mut greens: Vec<_> = rows
+        .iter()
+        .filter(|row| row["Name"] == "LaunchBackground")
+        .map(|row| (row["Color components"][1].as_f64().unwrap() * 255.0).round() as u8)
+        .collect();
+    greens.sort_unstable();
+    assert_eq!(greens, [0x10, 0x40], "{rows:?}");
+}

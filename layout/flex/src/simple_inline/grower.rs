@@ -26,7 +26,7 @@ fn adds_up(tree: &dyn LayoutTree, node: NodeKey, levels: u8) -> bool {
         && s.flex_direction.is_column()
         && s.flex_wrap == FlexWrap::Nowrap
         && s.writing.mode == WritingMode::HorizontalTb
-        && s.aspect_ratio.is_none()
+        && !s.uses_ratio()
         && [s.flex_basis, s.size[1], s.max_size[1]] == [LengthValue::Auto; 3]
         && px_or_auto(s.min_size[1])
         && px(s.gap[1])
@@ -49,9 +49,7 @@ fn adds_up(tree: &dyn LayoutTree, node: NodeKey, levels: u8) -> bool {
             } else if automatic {
                 levels > 0 && adds_up(tree, ch, levels - 1)
             } else {
-                cs.aspect_ratio.is_none()
-                    && !cs.automatic_content_minimum(1)
-                    && cs.gutter_extent(1) == ZERO
+                !cs.uses_ratio() && !cs.automatic_content_minimum(1) && cs.gutter_extent(1) == ZERO
             }
         })
 }

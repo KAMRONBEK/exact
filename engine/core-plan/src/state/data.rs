@@ -412,6 +412,22 @@ impl Staging<'_> {
         Ok(())
     }
 
+    /// Settle an ended stream's flags and keep its last value.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn end(
+        &mut self,
+        turn: &mut Turn<'_>,
+        resource: usize,
+        failure: Option<Failure>,
+        current: bool,
+    ) -> Result<(), CoreFault> {
+        self.flags(turn, resource, false, failure.is_some(), current)?;
+        if let Some(index) = self.state.failure_cell(resource) {
+            self.stage(turn, index, Failure::option(failure.as_ref()))?;
+        }
+        Ok(())
+    }
+
     pub fn reply(
         &mut self,
         turn: &mut Turn<'_>,
@@ -446,6 +462,18 @@ impl Staging<'_> {
         }
         Ok(())
     }
+}
+
+/// What a turn commits to a subscription that it does not spend.
+#[cfg(feature = "app-modules")]
+#[derive(Clone)]
+pub(super) enum Sample {
+    Value(Value),
+    #[cfg(not(exact_core_product))]
+    End {
+        failure: Option<Failure>,
+        current: bool,
+    },
 }
 
 /// The committed writes at the carrier boundary. A continuation is a second turn and can
@@ -656,7 +684,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
                 None,
                 false,
                 [],
-                Some((index, value)),
+                Some((index, Sample::Value(value))),
             )
         })?;
         if let Some(data) = self.data_mut() {

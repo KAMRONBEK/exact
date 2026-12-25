@@ -41,6 +41,7 @@ function blockedScroller(blocked) {
 export class RouteNode extends Node {
   scrollLeft = 0;
   scrollTop = 0;
+  style = {};
   appendChild(node) {
     this.insertBefore(node, null);
     return node;

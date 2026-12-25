@@ -239,8 +239,30 @@ impl<'a> ColdContext<'a> {
             self.depth().saturating_sub(used),
             budget,
         )? {
-            FrameAnswer::Layout(id) => Some((id, self.last_serial())),
+            FrameAnswer::Layout(id) => {
+                self.answers_taken += 1;
+                Some((id, self.last_serial()))
+            }
             FrameAnswer::Intrinsic(_) => None,
+        }
+    }
+
+    /// The general solver's widths for a box whose own solver declines them. They depend on no
+    /// width around the box but the basis of `input`, so one that is not yet given does not
+    /// matter.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn general_widths(
+        &mut self,
+        node: NodeKey,
+        solver: Solver,
+        input: IntrinsicInput,
+        budget: &mut Budget,
+    ) -> Option<MinMaxSizes> {
+        let kind = QuestionKind::Intrinsic(input);
+        match self.answer_generally(node, solver, kind, self.depth(), budget)? {
+            FrameAnswer::Intrinsic(sizes) => Some(sizes),
+            FrameAnswer::Layout(_) => None,
         }
     }
 
@@ -277,7 +299,6 @@ impl<'a> ColdContext<'a> {
         budget: &mut Budget,
     ) -> Option<FrameAnswer> {
         let general = self.general?;
-        self.answers_taken += 1;
         core::mem::swap(self.leaf_memos, &mut self.state.leaf_memos);
         core::mem::swap(self.intrinsic_memos, &mut self.work.intrinsic_memos);
         let levels = core::mem::replace(&mut self.work.cold_depth, depth.saturating_sub(2));

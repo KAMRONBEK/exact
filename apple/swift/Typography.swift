@@ -38,13 +38,21 @@ func lineAttributes(
 }
 
 @MainActor
-func applyEditorLineMetrics(_ editor: UITextView, _ font: UIFont, _ height: CGFloat?) {
-  let attributes = lineAttributes(font, height, editor.textAlignment)
+func applyEditorLineMetrics(
+  _ editor: UITextView, _ font: UIFont, _ height: CGFloat?, _ spacing: CGFloat
+) {
+  let attributes = lineAttributes(font, height, editor.textAlignment, .byWordWrapping, spacing)
   let range = NSRange(location: 0, length: editor.textStorage.length)
   if let paragraph = attributes[.paragraphStyle] {
     editor.textStorage.addAttribute(.paragraphStyle, value: paragraph, range: range)
     editor.typingAttributes[.paragraphStyle] = paragraph
   }
+  if let kern = attributes[.kern] {
+    editor.textStorage.addAttribute(.kern, value: kern, range: range)
+  } else {
+    editor.textStorage.removeAttribute(.kern, range: range)
+  }
+  editor.typingAttributes[.kern] = attributes[.kern]
   // A baseline offset shortens TextKit's editor line fragment even with a fixed paragraph height.
   editor.textStorage.removeAttribute(.baselineOffset, range: range)
   editor.typingAttributes.removeValue(forKey: .baselineOffset)

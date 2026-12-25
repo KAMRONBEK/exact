@@ -35,22 +35,27 @@ internal class ExactVideoHost(
     private val scene: SceneState,
     private val canvasView: ExactCanvasView,
     private val address: (String) -> String,
-) {
+) : StoryHost() {
+
+    /** The sounds of the scene use the same transport. */
+    val stories: StoryHost get() = this
 
     internal data class VideoSpec(
         val flags: Int,
         val fit: Int,
-        val src: String,
+        val payload: String,
         val volume: Float = 1f,
         val rate: Float = 1f,
         /** The second to seek to, or -1 without a `currentTime`. */
         val position: Float = -1f,
     ) {
+        val src get() = if (BACKGROUND_PLAYBACK && flags and 128 != 0) payload.substringBefore('\u0000') else payload
         val positionMs: Int? get() = if (position >= 0f) (position * 1000.0).roundToInt() else null
         val paused: Boolean get() = (flags and (1 shl 0)) != 0
         val loop: Boolean get() = (flags and (1 shl 1)) != 0
         val muted: Boolean get() = (flags and (1 shl 2)) != 0
         val bundled: Boolean get() = (flags and (1 shl 4)) != 0
+        val background: Boolean get() = BACKGROUND_PLAYBACK && flags and 64 != 0
         val controls: Boolean get() = (flags and FLAG_CONTROLS) != 0
     }
 
@@ -130,6 +135,7 @@ internal class ExactVideoHost(
 
     /** Full reset used on decode failure before requesting a fresh snapshot. */
     fun resetAll() {
+        if (BACKGROUND_PLAYBACK) bindings.values.filter { owns(it.player) }.forEach { releasePlayer(it) }
         clear()
         savedPositions.clear()
     }
@@ -411,7 +417,7 @@ internal class ExactVideoHost(
         for (b in bindings.values) {
             b.appliedLifecyclePaused = true
             try {
-                if (b.started) pause(b)
+                if (b.started && !(BACKGROUND_PLAYBACK && owns(b.player))) pause(b)
             } catch (_: Throwable) {
             }
             b.controls?.onLifecyclePause()
@@ -474,7 +480,12 @@ internal class ExactVideoHost(
                 binding.surface?.release()
                 binding.surface = Surface(st)
                 if (!destroyed && bindings[id] === binding) {
-                    rebuildPlayer(binding)
+                    if (BACKGROUND_PLAYBACK && binding.player != null) {
+                        binding.player?.setSurface(binding.surface)
+                        updateTransform(binding, width, height)
+                    } else {
+                        rebuildPlayer(binding)
+                    }
                 }
             }
 
@@ -492,10 +503,12 @@ internal class ExactVideoHost(
                     liveNode.generation == binding.generation &&
                     liveSpec.src == binding.spec.src &&
                     liveSpec.bundled == binding.spec.bundled
-                if (retain) {
-                    capturePlaybackPosition(binding)
+                if (BACKGROUND_PLAYBACK && retain && owns(binding.player)) {
+                    binding.player?.setSurface(null)
+                } else {
+                    if (retain) capturePlaybackPosition(binding)
+                    releasePlayer(binding)
                 }
-                releasePlayer(binding)
                 binding.surface?.release()
                 binding.surface = null
                 return true
@@ -624,7 +637,7 @@ internal class ExactVideoHost(
                     binding.completed = false
                     mp.seekTo(0)
                 }
-                if (!pausedByLifecycle) start(binding, mp)
+                if (!pausedByLifecycle || (BACKGROUND_PLAYBACK && owns(mp))) start(binding, mp)
             }
         } catch (_: Throwable) {
         }
@@ -644,7 +657,10 @@ internal class ExactVideoHost(
         if (destroyed || bindings[binding.nodeId] !== binding) return
         val nextMuted = !effectiveMuted(binding)
         binding.userMutedOverride = nextMuted
-        withPreparedPlayer(binding, Unit) { mp -> applyVolume(binding, mp) }
+        withPreparedPlayer(binding, Unit) { mp ->
+            applyVolume(binding, mp)
+            if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
+        }
     }
 
     private fun applyVolume(binding: VideoBinding, mp: MediaPlayer) {
@@ -660,16 +676,51 @@ internal class ExactVideoHost(
         binding.appliedRate = rate
     }
 
+    private fun syncStory(b: VideoBinding, mp: MediaPlayer) {
+        if (!b.spec.background || effectiveMuted(b) || b.spec.volume <= 0f) {
+            releaseStory(mp)
+            if (pausedByLifecycle && b.started) pause(b)
+            return
+        }
+        if (!b.started && !owns(mp)) return
+        if (b.started && !owns(mp) && !claimStory(b, mp)) return
+        try {
+            publish(context, mp, b.spec.payload, b.spec.rate, b.started)
+        } catch (error: RuntimeException) {
+            releaseStory(mp)
+            b.userPausedOverride = true
+            pause(b)
+            android.util.Log.w("Exact", "Cannot start video service: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private fun claimStory(b: VideoBinding, mp: MediaPlayer): Boolean {
+        if (claim(context, mp) { play ->
+            if (b.player === mp && play != b.started && !b.ended) {
+                handleControlTogglePlayPause(b)
+                b.controls?.syncState()
+            }
+        }) return true
+        b.userPausedOverride = true
+        if (b.started) pause(b)
+        return false
+    }
+
     private fun start(binding: VideoBinding, mp: MediaPlayer) {
+        if (BACKGROUND_PLAYBACK && binding.spec.background && !effectiveMuted(binding) &&
+            binding.spec.volume > 0f && !claimStory(binding, mp)) return
         mp.start()
         binding.started = true
         binding.ended = false
         applyRate(binding, mp)
+        if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
     }
 
     private fun pause(binding: VideoBinding) {
         binding.started = false
-        binding.player?.pause()
+        val player = binding.player ?: return
+        player.pause()
+        if (BACKGROUND_PLAYBACK && owns(player)) syncStory(binding, player)
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
@@ -695,7 +746,7 @@ internal class ExactVideoHost(
             binding.controls?.detach()
             binding.controls = null
             val hadUserOverride = binding.userPausedOverride != null || binding.userMutedOverride != null
-            binding.userPausedOverride = null
+            if (!spec.background) binding.userPausedOverride = null
             binding.userMutedOverride = null
             if (hadUserOverride) binding.hasAppliedPlayback = false
         }
@@ -704,13 +755,13 @@ internal class ExactVideoHost(
     private fun syncPlayback(binding: VideoBinding, spec: VideoSpec, forceRebuild: Boolean) {
         val prev = binding.spec
         // A new binding has an empty source even when the same video is returning from offscreen.
-        val srcChanged = !forceRebuild && (prev.src != spec.src || prev.bundled != spec.bundled)
+        val srcChanged = !forceRebuild && prev !== spec && !binding.shows(spec)
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
         binding.spec = spec
         if (forceRebuild) holdRequestedTime(binding.nodeId, spec)
-        if (EXACT_VIDEO_CONTROLS_ENABLED && prev !== spec) {
-            if (forceRebuild && spec.controls) {
+        if ((BACKGROUND_PLAYBACK || EXACT_VIDEO_CONTROLS_ENABLED) && prev !== spec) {
+            if (forceRebuild && (spec.background || spec.controls)) {
                 val saved = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
                 binding.userPausedOverride = saved?.userPausedOverride
                 binding.userMutedOverride = saved?.userMutedOverride
@@ -722,12 +773,14 @@ internal class ExactVideoHost(
                 binding.controls?.detach()
                 binding.controls = null
             }
-            syncControlsAttachment(binding, spec)
+            if (EXACT_VIDEO_CONTROLS_ENABLED) syncControlsAttachment(binding, spec)
         }
         if (prev.fit != spec.fit) updateTransform(binding)
         if (forceRebuild || srcChanged) {
             if (binding.surfaceReady) {
                 rebuildPlayer(binding)
+            } else if (BACKGROUND_PLAYBACK && srcChanged) {
+                releasePlayer(binding)
             }
             return
         }
@@ -743,7 +796,8 @@ internal class ExactVideoHost(
         val pausedChanged = !binding.hasAppliedPlayback ||
             binding.appliedPaused != spec.paused ||
             binding.appliedLifecyclePaused != pausedByLifecycle
-        if (!loopChanged && !volumeChanged && !pausedChanged && seekToMs == null && prev.rate == spec.rate) return
+        if (!loopChanged && !volumeChanged && !pausedChanged && seekToMs == null && prev.rate == spec.rate &&
+            !(BACKGROUND_PLAYBACK && (prev.flags != spec.flags || prev.payload != spec.payload))) return
 
         try {
             if (loopChanged) {
@@ -770,6 +824,7 @@ internal class ExactVideoHost(
             binding.hasAppliedPlayback = true
             binding.controls?.syncState()
             applyRate(binding, mp)
+            if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
         } catch (_: Throwable) {
         }
     }
@@ -786,7 +841,7 @@ internal class ExactVideoHost(
                     mp.seekTo(0)
                 }
             }
-            if (pausedByLifecycle || effectivePaused(binding)) {
+            if ((pausedByLifecycle && !(BACKGROUND_PLAYBACK && owns(mp))) || effectivePaused(binding)) {
                 if (binding.started) pause(binding)
             } else if (!binding.ended && !binding.started) {
                 start(binding, mp)
@@ -829,7 +884,7 @@ internal class ExactVideoHost(
             completed = completed,
             ended = ended,
             durationMs = durationMs,
-            controls = EXACT_VIDEO_CONTROLS_ENABLED && spec.controls,
+            controls = spec.background || (EXACT_VIDEO_CONTROLS_ENABLED && spec.controls),
             userPausedOverride = binding.userPausedOverride,
             userMutedOverride = binding.userMutedOverride,
             authoredPaused = spec.paused,
@@ -868,9 +923,15 @@ internal class ExactVideoHost(
                 binding.videoHeight = h
                 updateTransform(binding)
             }
+            if (BACKGROUND_PLAYBACK) {
+                mp.setOnSeekCompleteListener { player ->
+                    if (owns(player)) syncStory(binding, player)
+                }
+            }
             mp.setOnCompletionListener { player ->
                 if (binding.player !== player || destroyed) return@setOnCompletionListener
                 if (!binding.spec.loop) {
+                    if (BACKGROUND_PLAYBACK) releaseStory(player)
                     binding.completed = true
                     binding.ended = true
                     binding.started = false
@@ -990,6 +1051,7 @@ internal class ExactVideoHost(
         binding.appliedRate = 1f
         binding.started = false
         val mp = binding.player ?: return
+        if (BACKGROUND_PLAYBACK) releaseStory(mp)
         binding.player = null
         try {
             mp.setOnPreparedListener(null)
@@ -1093,7 +1155,7 @@ internal class ExactVideoHost(
                 positions.remove(nodeId)
                 return
             }
-            if (!spec.controls || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
+            if ((!spec.background && !spec.controls) || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
             if (!spec.controls || saved.authoredMuted != spec.muted) saved.userMutedOverride = null
             if (saved.authoredPosition != spec.position) spec.positionMs?.let {
                 saved.positionMs = it

@@ -1,0 +1,27 @@
+routes nav:
+  home "/" Home
+  results "/results" ?q: string = "all" Results
+
+source lookup(term: string) -> string:
+  url "https://requests.example/hits?q={term}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    a "Results" href=path("results") testId="open"
+
+component Results:
+  props:
+    q: string
+    visitId: string
+  state query = q
+  derive term = query.trim()
+  resource hits = lookup(term) when term != "" as shape string
+  view:
+    column:
+      text query testId=`draft-${visitId}`
+      text hits testId=`hits-${visitId}`

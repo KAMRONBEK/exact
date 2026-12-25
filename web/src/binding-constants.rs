@@ -208,7 +208,7 @@ fn keeps(instruction: &Instruction) -> bool {
         Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat | Sub
         | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump | JumpIfFalse
         | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal | Return | Map | Filter
-        | CallFn => true,
+        | CallFn | CountScalars => true,
         Call => Stdlib::from_wire(instruction.args[0] as u8).is_some_and(pure),
         _ => false,
     }

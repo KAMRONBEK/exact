@@ -362,7 +362,7 @@ impl List {
         &mut self,
         height: f64,
         before: (f64, f64),
-        bands: [Range<usize>; 2],
+        bands: [Range<usize>; 4],
         handles_start: bool,
         handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {

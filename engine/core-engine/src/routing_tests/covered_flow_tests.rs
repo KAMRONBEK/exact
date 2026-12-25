@@ -118,6 +118,10 @@ fn a_covered_page_takes_no_room_and_keeps_its_box() {
         ("", "", ""),
         ("padding=20 margin=4", "margin=\"0 auto\" width=200", ""),
         ("height=600", "flex=1", "flex=1"),
+        ("", "flex-basis=1000", ""),
+        ("height=1200", "flex-grow=1", ""),
+        ("height=300", "overflow-y=\"scroll\"", ""),
+        ("height=1200 flex-direction=\"row\"", "", ""),
         ("height=600", "min-height=\"100%\"", "min-height=\"100%\""),
         ("align-items=\"center\"", "margin=8 padding=10", "margin=8"),
         (
@@ -251,7 +255,7 @@ fn a_resize_moves_the_presenter_into_the_flow_and_out() {
     let mut h = PLAIN.open_with(&routes, "push(nav, url)", "/");
     let narrow = frames(&mut h, ["home"]);
     press(&mut h, "go");
-    let mut resize = |h: &mut Host, width| {
+    let resize = |h: &mut Host, width| {
         h.apply(&Op::Resize(width));
         h.apply(&Op::Present);
     };
@@ -281,17 +285,31 @@ fn the_page_under_a_sheet_stays_in_place() {
 #[test]
 fn a_narrow_split_shows_the_detail_in_place() {
     let routes = "routes nav:\n  home \"/\" split Home width=320:\n    far \"/far\" Far\n    third \"/third\" Third\n";
-    let mut h = PLAIN.open_with(routes, "push(nav, url)", "/");
-    let home = frames(&mut h, ["home", "below"]);
-    press(&mut h, "go");
-    assert_eq!(frames(&mut h, ["far", "below"]), PLAIN.alone("Far"));
-    for width in [1000., 320.] {
-        h.apply(&Op::Resize(width));
-        h.apply(&Op::Present);
+    // The split reads the width of the other shells in the turn, where both pages share the height.
+    // With a written width, the page already has a pane of that width.
+    let shared = |shell| Case {
+        shell,
+        home: "flex=1 min-height=0",
+        far: "flex=1 min-height=0",
+    };
+    for case in [
+        PLAIN,
+        shared("height=600 max-width=300"),
+        shared("height=600 width=300"),
+    ] {
+        let mut h = case.open_with(routes, "push(nav, url)", "/");
+        let home = frames(&mut h, ["home", "below"]);
+        press(&mut h, "go");
+        assert_eq!(frames(&mut h, ["home"]), [home[0]]);
+        assert_eq!(frames(&mut h, ["far", "below"]), case.alone("Far"));
+        for width in [1000., 320.] {
+            h.apply(&Op::Resize(width));
+            h.apply(&Op::Present);
+        }
+        assert_eq!(frames(&mut h, ["far", "below"]), case.alone("Far"));
+        press(&mut h, "leave");
+        assert_eq!(frames(&mut h, ["home", "below"]), home);
     }
-    assert_eq!(frames(&mut h, ["far", "below"]), PLAIN.alone("Far"));
-    press(&mut h, "leave");
-    assert_eq!(frames(&mut h, ["home", "below"]), home);
 }
 
 /// A page that is out of the flow already follows the window while another covers it.
@@ -309,9 +327,186 @@ fn an_absolute_page_keeps_its_own_rule() {
     assert_eq!(home.unwrap().2, 500.);
 }
 
-/// A page with content only out of the flow takes no room, and its content keeps the shell.
+/// Content that a page places in the shell stays there while another page covers it.
 #[test]
-fn a_page_without_room_leaves_its_content_in_place() {
+fn content_out_of_the_flow_keeps_its_place() {
+    let source = r#"routes nav:
+  home "/" Home
+  far "/far" Far
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column position="relative" height=600 $align:
+      outlet
+      button "Go" press=go testId="go"
+      button "Leave" press=leave testId="leave"
+component Home:
+  view:
+    column testId="home":
+      view testId="list" position="absolute" inset=0
+      $heading
+component Far:
+  view:
+    text "Far" testId="far" height=40
+"#;
+    // The page takes room for its heading, only as wide as the shell, or has no size at all.
+    for (align, heading) in [
+        ("", "text \"Home\" height=50"),
+        ("", ""),
+        ("align-items=\"start\"", ""),
+    ] {
+        let source = source.replace("$align", align).replace("$heading", heading);
+        let plan = contract::compile(&source).unwrap();
+        let mut h = shown(&plan, "/");
+        let list = Some((0., 0., 320., 600.));
+        assert_eq!(frames(&mut h, ["list"]), [list]);
+        press(&mut h, "go");
+        assert_eq!(frames(&mut h, ["list"]), [list], "{align} {heading}");
+        assert_eq!(frames(&mut h, ["far"])[0].unwrap().1, 0.);
+        h.apply(&Op::Resize(500.));
+        press(&mut h, "leave");
+        let wide = Some((0., 0., 500., 600.));
+        assert_eq!(frames(&mut h, ["list"]), [wide], "{align} {heading}");
+
+        // Below the page of a direct entry, a page has no box yet. It fills the window.
+        let mut h = shown(&plan, "/far");
+        let [home, list, far] = frames(&mut h, ["home", "list", "far"]).map(Option::unwrap);
+        assert_eq!((far.1, home), (0., list), "{align} {heading}");
+        assert!(list.2 == 320. && list.3 >= 600., "{list:?}");
+    }
+}
+
+/// A list that opens in an empty page while another covers it reaches to the end of the shell, as
+/// it does after Back.
+#[test]
+fn a_list_that_arrives_below_another_page_fills_the_shell() {
+    let source = r#"routes nav:
+  home "/" Home
+  far "/far" Far
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column $shell:
+      $above
+      column:
+        outlet
+      button "Go" press=go testId="go"
+      button "Leave" press=leave testId="leave"
+component Home:
+  state ready = false
+  action fill:
+    ready = true
+  view:
+    column testId="home":
+      button "Fill" press=fill testId="fill" position="absolute" top=200
+      if ready:
+        view testId="list" position="absolute" inset=0
+component Far:
+  view:
+    text "Far" testId="far" height=40
+"#;
+    for (align, above, top) in [
+        ("", "", 0.),
+        ("align-items=\"start\"", "", 0.),
+        (
+            "padding=8 border=\"2px solid red\"",
+            "text \"Above\" height=50",
+            60.,
+        ),
+    ] {
+        let shell = format!("position=\"relative\" height=600 width=300 {align}");
+        let source = source.replace("$shell", &shell).replace("$above", above);
+        let mut h = shown(&contract::compile(&source).unwrap(), "/");
+        press(&mut h, "go");
+        press(&mut h, "fill");
+        let [list, far] = frames(&mut h, ["list", "far"]).map(Option::unwrap);
+        press(&mut h, "leave");
+        let after = frames(&mut h, ["list"])[0].unwrap();
+        assert_eq!((list.1, far.1), (top, top), "{align}");
+        assert_eq!(list.1 + list.3, after.1 + after.3, "{align}");
+        assert_eq!(list.2, 300., "{align}");
+    }
+}
+
+/// Nothing below a page moves it: neither an empty page and its gap nor what arrives in it.
+/// That still moves the rest of its own page.
+#[test]
+fn a_page_that_fills_below_another_moves_nothing() {
+    let source = r#"routes nav:
+  home "/"
+  far "/far"
+component App:
+  state ready = false
+  action go:
+    nav = push(nav, "/far")
+  action fill:
+    ready = true
+  action leave:
+    nav = back(nav)
+  view:
+    column gap=12 navigationKey=`${top(nav).id}`:
+      button "Go" press=go testId="go" height=20
+      button "Fill" press=fill testId="fill" height=20
+      button "Leave" press=leave testId="leave" height=20
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` testId=e.name:
+          if e.name == "far":
+            text "Far" height=40
+          elif ready:
+            text "Rows" height=300
+          $rest
+"#;
+    let mut h = shown(
+        &contract::compile(&source.replace("$rest", "")).unwrap(),
+        "/",
+    );
+    let at = |height| Some((0., 96., 320., height));
+    press(&mut h, "go");
+    assert_eq!(frames(&mut h, ["home", "far"]), [at(0.), at(40.)]);
+    press(&mut h, "fill");
+    assert_eq!(frames(&mut h, ["home", "far"]), [at(300.), at(40.)]);
+    press(&mut h, "leave");
+    assert_eq!(frames(&mut h, ["home"]), [at(300.)]);
+
+    let rest = r#"if e.name == "home":
+            column position="relative" height=20:
+              column:
+                view testId="badge" position="absolute" top=4 left=4 width=8 height=8
+            dialog id="note" testId="note":
+              if ready:
+                text "More" height=300
+              text "Note" height=20
+            table:
+              tr:
+                td testId="cell":
+                  text "Cell""#;
+    let source = source.replace("$rest", rest);
+    let mut h = shown(&contract::compile(&source).unwrap(), "/");
+    h.engine.session.as_mut().unwrap().open_modal("note");
+    h.apply(&Op::Present);
+    let names = ["badge", "cell", "note"];
+    let first = frames(&mut h, names).map(Option::unwrap);
+    press(&mut h, "go");
+    assert_eq!(frames(&mut h, names).map(Option::unwrap), first);
+    press(&mut h, "fill");
+    let after = frames(&mut h, names).map(Option::unwrap);
+    // The dialog has a place of its own and grows there.
+    let moved = [0, 1].map(|i| (first[i].0, first[i].1 + 300., first[i].2, first[i].3));
+    assert_eq!([after[0], after[1]], moved);
+    assert_eq!(after[2].3, first[2].3 + 300.);
+    press(&mut h, "leave");
+    assert_eq!(frames(&mut h, names).map(Option::unwrap), after);
+}
+
+/// A dialog has a place of its own in the window. The pages of an outlet in it stay there.
+#[test]
+fn pages_in_a_dialog_keep_their_place_in_it() {
     let source = r#"routes nav:
   home "/" Home
   far "/far" Far
@@ -319,27 +514,55 @@ component App:
   action go:
     nav = push(nav, "/far")
   view:
-    column position="relative" height=600 $align:
-      outlet
-      button "Go" press=go testId="go"
+    column:
+      dialog id="flow" border="2px solid red" padding=10:
+        button "Go" press=go testId="go" height=20
+        outlet
 component Home:
   view:
-    column:
-      view testId="list" position="absolute" inset=0
+    text "Home" testId="home" height=50
 component Far:
   view:
     text "Far" testId="far" height=40
 "#;
-    // The page is as wide as the shell, and then has no size at all.
-    for align in ["", "align-items=\"start\""] {
-        let source = source.replace("$align", align);
-        let mut h = shown(&contract::compile(&source).unwrap(), "/");
-        let list = frames(&mut h, ["list"]);
-        assert_eq!(list, [Some((0., 0., 320., 600.))]);
-        press(&mut h, "go");
-        assert_eq!(frames(&mut h, ["list"]), list, "{align}");
-        assert_eq!(frames(&mut h, ["far"])[0].unwrap().1, 0.);
-    }
+    let mut h = shown(&contract::compile(source).unwrap(), "/");
+    h.engine.session.as_mut().unwrap().open_modal("flow");
+    h.apply(&Op::Present);
+    let [home] = frames(&mut h, ["home"]).map(Option::unwrap);
+    let [go] = frames(&mut h, ["go"]).map(Option::unwrap);
+    press(&mut h, "go");
+    // The dialog is now lower, and stands in the middle of the window.
+    let [covered, far, button] = frames(&mut h, ["home", "far", "go"]).map(Option::unwrap);
+    let place = |(x, y, ..): (f32, f32, f32, f32), of: (f32, f32, f32, f32)| (x - of.0, y - of.1);
+    assert_eq!(place(covered, button), place(home, go));
+    assert_eq!(place(far, button), place(home, go));
+}
+
+/// A guard sends a launch to another page, which covers the page below as any page does.
+#[test]
+fn a_launch_that_a_guard_redirects_opens_in_place() {
+    let source = r#"routes nav:
+  home "/" Home
+  secret "/secret" Secret:
+    when signedIn else redirect login
+  login "/login" Login
+component App:
+  state signedIn = false
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    text "Home" testId="home" height=300
+component Secret:
+  view:
+    text "Secret"
+component Login:
+  view:
+    text "Login" testId="login" height=40
+"#;
+    let mut h = shown(&contract::compile(source).unwrap(), "/secret");
+    assert_eq!(frames(&mut h, ["login"]), [Some((0., 0., 320., 40.))]);
 }
 
 /// An app draws its own stack. A page that mounts after the router moved covers the page
@@ -369,9 +592,15 @@ component App:
       button "Leave" press=leave testId="leave" height=20
       for e in stack(nav) key=e.id:
         if e.name == "home" || ready:
-          column navigationKey=`${e.id}` testId=e.name height=(e.name == "home" ? 100 : 40) width=(wide ? 200 : 100) margin-left=(wide ? 20 : 0)
+          column navigationKey=`${e.id}` testId=e.name height=(e.name == "home" ? 100 : 40) width=(wide ? 200 : 100) $inset=(wide ? 20 : 0)
       text "Below" testId="below" height=20
 "#;
+    for inset in ["margin-left", "position=\"relative\" left"] {
+        late_page(&source.replace("$inset", inset));
+    }
+}
+
+fn late_page(source: &str) {
     let mut h = shown(&contract::compile(source).unwrap(), "/");
     // Home, the page that covers it, and the text after them. A wide page is set in by 20.
     let page = |width: f32, height| Some(((width - 100.) / 5., 80., width, height));

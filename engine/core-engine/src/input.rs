@@ -968,14 +968,19 @@ where
                         let sample = self.prepare_input();
                         let session = self.session.as_mut().expect("mounted target");
                         if let Some(result) = session.set_row_selected(id, selected, sample) {
-                            return self.finish_input(id, event_kind, result, writes);
+                            return self.finish_input(id, event_kind, None, result, writes);
                         }
                     }
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
                     #[cfg(exact_host_appkit)]
-                    return match gesture_commit::parse_core_gesture_commit(kind, value, [0.; 2]) {
+                    return match gesture_commit::parse_core_gesture_commit(
+                        kind,
+                        value,
+                        [0.; 2],
+                        self.names_character(),
+                    ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };
@@ -1015,11 +1020,36 @@ where
                     return Verdict::AppRefused;
                 };
                 value.clear();
-                #[cfg(any(exact_host_appkit, exact_key_routes))]
-                if self.view.sites.key_capture || !self.view.sites.bubbling_keys.is_empty() {
-                    return self.dispatch_routed_key(target, id, event, writes);
+                // A veto belongs to the entire key route, including capture handlers.
+                #[cfg(exact_host_appkit)]
+                let prior = self.session.as_mut().unwrap().drain_commands();
+                let deliver = |engine: &mut Self| {
+                    #[cfg(any(exact_host_appkit, exact_key_routes))]
+                    if engine.view.sites.key_capture || !engine.view.sites.bubbling_keys.is_empty()
+                    {
+                        return engine.dispatch_routed_key(target, id, event, writes);
+                    }
+                    engine.deliver_key(id, EventKind::Key, event, writes)
+                };
+                let verdict = deliver(self);
+                #[cfg(exact_host_appkit)]
+                {
+                    let session = self.session.as_mut().unwrap();
+                    let allowed = session.drain_named_commands("preventDefault").is_empty();
+                    if request == 0 {
+                        // Direct windows read the decision before returning to AppKit.
+                        self.view.native_decision = NativeDecision::new(
+                            request,
+                            target.node,
+                            target.generation,
+                            u32::from(allowed),
+                        );
+                    } else if !allowed {
+                        self.window.prevented_key = Some(request);
+                    }
+                    session.restore_commands(prior);
                 }
-                self.deliver_key(id, EventKind::Key, event, writes)
+                verdict
             }
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
                 let Some(id) = listener(event_kind) else {
@@ -1302,6 +1332,12 @@ where
         &self,
     ) -> Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>> {
         Some(check_key_bytes)
+    }
+
+    /// The ordered key whose handlers cancelled its native action.
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub fn take_prevented_key(&mut self) -> Option<u64> {
+        self.window.prevented_key.take()
     }
 
     #[cfg(exact_native)]

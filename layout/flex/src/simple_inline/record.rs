@@ -81,6 +81,12 @@ pub(super) fn record_flex_child_obs(
     let cross_ok = !given[b]
         || (!fitted_container
             && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
+    debug_assert!(
+        !it.is_container()
+            || given[1]
+            || a == 0 && !it.stretch()
+            || stands_at_content_height(ctx.tree, ctx.arena, it.node)
+    );
     let obs = ColdObs {
         parent: node,
         parent_solver: Solver::Flex,

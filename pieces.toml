@@ -547,12 +547,34 @@ grow = [
   [19, "A page whose routes have their own files has to find and load the route of the history entry it goes to before it can show it."],
   [14, "A request-rendered page that reads the fragment of its address starts with the full script, since the small one cannot follow it. The small script and its link loader hand on the fragment that a page opened with."],
   [3, "Leave the flex column of a native sheet out of a browser dialog (LLP 1245.000 S3)."],
+  [20, "Hide a closed dialog that sets its own display, which would replace the browser's rule."],
   [182, "Apps can convert colours, measure angles and model decay with matching digits on every host, and each page includes only the math routines it calls."],
   [12, "A published page that computes a task's delay reports a refused turn in the console."],
   [189, "After a sign-out every window of a web app asks the server again before a route guard decides, and drops the answers from before it."],
   [261, "The browser presents modal routes as resizable sheets that keep their forms and chosen height through edits and open as full pages on direct visits."],
   [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],
   [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
+  [3, "Reserve the data names of route sheets. A modal route that opens as a sheet marks its elements with `data-route-sheet`, `data-sheet-back` and `data-sheet-resize`."],
+  [3, "Apply an author's choice of text selection in Safari before 27.3."],
+  [39, "Remote surface pages preserve compiled styles on ordinary and recycled elements and release initial styles when a live condition ends."],
+  [31, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [241, "Web apps can animate departing rows and views on inert copies that follow their scroll area while replacements take input immediately."],
+  [106, "A page of a split app has to name each view its first draw needs, and that takes the visits it starts with, the loops that draw them and the panes that keep their content away."],
+  [45, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
+  [5, "Write a static page only the control rules it renders. Every page carried the hover, focus and pressed rules of all the controls in the app."],
+  [59, "Web sessions restore file-backed symbols when connectivity returns, including before the first press and after navigation to a deferred view."],
+  [5, "Pages whose module fails to load try again by themselves, when the person types or presses, and when the browser is back online."],
+  [65, "The web lowers a request that reads its own visit's state, which it refused before."],
+  [83, "An action moves a web player with fastSeek, also before the page's script has run and before the player knows its length."],
+  [1, "A route guard counts among the things that lay one page over another, so the page under the login page is hidden."],
+  [2, "Start a task that waits for the fragment a page opens with. A task whose `when` reads `fragment(top(nav))` never ran in a release build if the condition was false without a fragment."],
+  [15, "A page tells a stream that closed before its first event from one that brought a value."],
+  [299, "A dialog or popover plays its exit when it closes in place, and the dialog stays modal until the exit ends."],
+  [24, "Give a part of four web files near the line limit a file of its own; the next changes to them would not fit"],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [71, "A page that cannot draw another page's Markdown leaves a link to it to the browser."],
+  [46, "Load the reader's language where a component draws a translated text. A page without a script stayed in the base language if a component or a loop got the translation from its caller, as in `Badge(label=t(\"add\"))`."],
+  [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
 ]
 
 [[piece]]
@@ -748,6 +770,7 @@ grow = [
   [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
   [3, "A web build prints the size of its largest page, as it is and compressed."],
   [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
 ]
 
 [[piece]]
@@ -895,6 +918,10 @@ grow = [
   [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
   [26, "An iOS app that only copies text is stamped onto the prebuilt host, for a device and for the simulator, without a native build of its own."],
   [38, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
+  [5, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [6, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
 ]
 
 [[piece]]
@@ -1844,6 +1871,22 @@ grow = [
   [31, "Answer an iOS press with the turn that carries its event. `exact press ios <link>` could answer \"Dropped\" although the link had pushed its page."],
   [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [33, "Apps and their share and widget extensions can use declared iOS Keychain groups while keeping each bundle’s own group first for default writes."],
+  [2, "An Apple development build reads style values from the plan, so a new width or color compiles no Rust."],
+  [134, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [175, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [5, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [2, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [5, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
+  [23, "iOS development builds link Swift modules with UIKit readers and HTTP transport and tell app authors how to supply missing features in older host packs."],
+  [3, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
+  [39, "Give a hard scroll edge the scroller's own colour on iOS. On iOS 26 a bar over a hard scroll edge takes the new look of a light or dark change at once only where the scroll view has an opaque background of its own."],
+  [14, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
+  [51, "Announce the last of several quick status changes on iOS. A polite live region is announced at most every 350 ms, so that a streamed answer is not read word by word."],
+  [10, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [18, "An iOS app opens on the background colour and in the appearance that its app.json names."],
+  [7, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
 ]
 
 [[piece]]
@@ -1933,6 +1976,7 @@ grow = [
   [7, "A hostless test answers a standard package that app.ts imports."],
   [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
+  [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
 ]
 
 [[piece]]
@@ -2849,6 +2893,19 @@ grow = [
   [170, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [398, "A child can filter or sort a list once per evaluation pass while each reader keeps its subscriptions and execution limits."],
   [2, "Android plays a control's press paint while it is held, linked only into an app that declares it."],
+  [22, "An Apple development build reads style values from the plan, so a new width or color compiles no Rust."],
+  [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [141, "A page that another page covers leaves the flow in the layout driver and keeps the box and the styles it had, so that Back shows it as it was."],
+  [33, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [63, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [28, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [3, "Web guards are asked at the end of a turn, and a guarded document stays transparent until its guard is asked."],
+  [226, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
+  [10, "Run app tests again when an svg is turned or a box is clipped. `exact test` runs an app without a host and accepts styles that only a host paints."],
+  [37, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
+  [8, "Skip prop lookups in plans without component definitions. An unsettled derive can stand for a prop only if the plan defines a component."],
+  [23, "Apps can validate text against a Unicode scalar limit without changing its spelling, and apps that never count scalars omit the evaluator and browser helper."],
+  [34, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
 ]
 
 [[piece]]
@@ -3128,7 +3185,7 @@ path = "studio"
 check = "cargo test -p exact-studio"
 seeded = "cargo test -p exact-studio --lib seeded_"
 interface = "studio/api/src/lib.rs"
-ceiling = 2000
+ceiling = 2009
 
 [[piece]]
 path = "toolchain"
@@ -3189,6 +3246,7 @@ grow = [
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
+  [235, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -4085,6 +4143,8 @@ grow = [
   [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
   [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [292, "An app can install a module that reads notes from MIDI keyboards on iOS, Android and the web, with times on the clock of its scheduled sounds."],
+  [2, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [1, "A record that a local module imports brings the types that its ids name, so an app type of the same name cannot take their place."],
 ]
 
 [[piece]]
@@ -4244,6 +4304,7 @@ grow = [
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [14, "Android plays a control's press paint while it is held, linked only into an app that declares it."],
+  [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -4297,6 +4358,8 @@ grow = [
   [3, "An app with a `timeout` on a source links the code that keeps it."],
   [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
+  [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -5095,6 +5158,7 @@ grow = [
   [15, "A source's `timeout` replaces the transfer's shorter limits, on Linux and Windows."],
   [6, "A button or context menu on a page opens a menu that sits beside the navigation stack on Linux and Windows."],
   [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
 ]
 
 [[piece]]
@@ -5184,6 +5248,7 @@ grow = [
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
+  [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
 ]
 
 [[piece]]
@@ -5658,6 +5723,15 @@ grow = [
   [9, "Give a bordered box circular corners where two continuous ones do not fit on an edge (LLP 1252 D3)."],
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
+  [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [3, "Mount private browser tabs from Contract on macOS. Give each Browser its own history and temporary storage."],
+  [203, "A macOS app names the character under a click from the drawn line, and a menu on a paragraph has to keep what the reader selected."],
+  [132, "Tooltips over painted links and the geometry of a shortened line, with a window test."],
+  [63, "Keep the text of a macOS field that is disabled during an edit. AppKit edits single-line fields in one shared editor."],
+  [11, "Draw a growing text area with its letter-spacing. Layout counts the `letter-spacing` of a `textarea` with `field-sizing=\"content\"`, but the iOS and macOS editors drew the text without it."],
+  [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
+  [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
 ]
 
 [[piece]]
@@ -5764,11 +5838,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 900
+ceiling = 905
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 329
+ceiling = 371

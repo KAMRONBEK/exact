@@ -109,7 +109,7 @@ final class MacDialogOpening {
   weak var surface: NSView?
   var hiding = false
   var detach: (() -> Void)?
-  var height: MacSheetHeight = .automatic(0)
+  var height: MacSheetHeight = .automatic
 
   init(node: UInt32, generation: UInt32, kind: UInt32) {
     (self.node, self.generation, self.kind) = (node, generation, kind)
@@ -265,16 +265,12 @@ final class MacDialogHost {
       guard let sheet = openSheets[id], let surface = opening.surface else { continue }
       if let row = revision.dialogs.first(where: { $0.node == id }) {
         let (title, detents) = snapshot.dialogAttributes(row)
-        guard let height = MacSheetHeight(detents, initial: CGFloat(node.height)) else {
+        guard let height = MacSheetHeight(detents) else {
           host?.presentRefusal("Invalid sheet height. Publish the admitted navigationDetent.")
           continue
         }
         if sheet.title != title { sheet.title = title }
-        // A title or grabber change keeps the opening height.
-        if case .automatic = height, case .automatic = opening.height { continue }
         opening.height = height
-      } else if case .automatic = opening.height {
-        continue
       }
       if let scrim = openBackgroundOverlays[id], let content = host?.views[id],
         let card = content.superview
@@ -491,7 +487,7 @@ final class MacDialogHost {
 
     guard let parentWin = presenter, let content = host.views[dialogId] else { return }
     let w = max(240, spec.size.width > 0 ? spec.size.width : 360)
-    guard let height = MacSheetHeight(spec.detents, initial: spec.size.height) else {
+    guard let height = MacSheetHeight(spec.detents) else {
       host.presentRefusal("Invalid sheet height. Publish the admitted navigationDetent.")
       return
     }

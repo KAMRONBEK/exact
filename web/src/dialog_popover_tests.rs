@@ -182,6 +182,29 @@ fn closed_popover_css_follows_the_elements_that_can_open() {
     assert!(page(mixed).contains(dialog));
 }
 
+/// An inline display would show a closed dialog. A `scroll` alone in a dialog gives it a display
+/// on native hosts only.
+#[test]
+fn a_closed_dialog_with_its_own_display_stays_hidden() {
+    let rule = "dialog:not([open],:popover-open){display:none!important}";
+    let page = |attributes: &str| {
+        let view = format!(
+            "      dialog id=\"edit\" aria-label=\"Edit\"{attributes}\n        scroll height=\"100%\"\n          text \"Edit\"\n"
+        );
+        published(&source(&view), false, None)
+    };
+    assert!(!page("").contains(rule));
+    for display in [r#""flex""#, r#"(count == 1 ? "grid" : "flex")"#] {
+        assert!(
+            page(&format!(" display={display}")).contains(rule),
+            "{display}"
+        );
+    }
+    // A page without script never opens its dialog.
+    let still = "component App\n  view\n    dialog aria-label=\"Edit\" display=\"flex\"\n      text \"Edit\"\n";
+    assert!(crate::expr_tests::build(still).unwrap().contains(rule));
+}
+
 #[test]
 fn a_plain_static_popover_needs_no_visibility_rule() {
     let html =

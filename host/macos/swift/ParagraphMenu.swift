@@ -4,17 +4,22 @@ import AppKit
   private weak var host: SessionView?
   private(set) var node: UInt32 = 0
   private weak var handledClick: NSEvent?
+  private var menuWord: NSRange?
 
   func bindOwner(_ host: SessionView, _ id: UInt32) {
     self.host = host
     node = id
   }
 
-  // NSTextView selects the clicked word inside super.menu(for:).
-  private func request(_ event: NSEvent) -> Bool {
+  private var scene: Snapshot? {
     guard let host, host.views[node] === superview, let scene = host.snapshot,
       let owner = scene.node(node), appContextTarget(scene, owner)
-    else { return false }
+    else { return nil }
+    return scene
+  }
+
+  private func request(_ event: NSEvent) -> Bool {
+    guard let host, let scene else { return false }
     let text: ExactSceneText? = scene.row(node, .text)
     host.flushPendingFocusOut()
     let sent = host.triggerContextMenu(
@@ -31,9 +36,37 @@ import AppKit
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
-    guard event !== handledClick, request(event) else { return super.menu(for: event) }
+    guard event !== handledClick, request(event) else { return systemMenu(for: event) }
     handledClick = event
     return nil
+  }
+
+  /// NSTextView selects the clicked word inside super.menu(for:). Where the app takes the click,
+  /// a selection that the person made stays, and the menu is for it.
+  private func systemMenu(for event: NSEvent) -> NSMenu? {
+    let selected = selectedRange()
+    let fromMenu = selected.length == 0 || selected == menuWord
+    var place = event
+    if !fromMenu, scene != nil, let window {
+      let rect = firstRect(forCharacterRange: selected, actualRange: nil)
+      place =
+        NSEvent.mouseEvent(
+          with: event.type,
+          location: window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: rect.midY)),
+          modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+          windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+          clickCount: event.clickCount, pressure: event.pressure) ?? event
+    }
+    let menu = super.menu(for: place)
+    menuWord = fromMenu || selectedRange() != selected ? selectedRange() : nil
+    return menu
+  }
+
+  override func setSelectedRanges(
+    _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool
+  ) {
+    menuWord = nil
+    super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
   }
 
   override func mouseDown(with event: NSEvent) {

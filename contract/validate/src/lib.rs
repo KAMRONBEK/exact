@@ -3,9 +3,9 @@
 
 pub mod dag;
 
-use contract_syntax::{BinOp, Expanded, Expr, File, Stmt, TemplatePart, TypeExpr, UnOp};
+use contract_syntax::{BinOp, Expanded, Expr, File, Stmt, TemplatePart, UnOp};
 use dag::{BodyObs, DagArena, DagNode, EffectObs, NodeId};
-use exact_plan::{bytes::Reader, Code, Opcode, Plan, Stdlib, StrId, TypeKind};
+use exact_plan::{bytes::Reader, Code, Opcode, Plan, Stdlib, StrId, TypeKind, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,35 +70,28 @@ pub fn validate_plan(file: &File, expanded: &Expanded, plan: &Plan) -> PlanValid
 }
 
 struct PlanIdx<'a> {
+    plan: &'a Plan,
     fns: BTreeSet<&'a str>,
     slots: BTreeMap<String, u32>,
     derives: BTreeMap<String, u32>,
     resources: BTreeMap<String, u32>,
     mutations: BTreeMap<String, u32>,
-    str_slots: BTreeSet<u32>,
     format: Option<u32>,
 }
 
 impl<'f> PlanIdx<'f> {
-    fn new(file: &'f File, plan: &Plan) -> Self {
+    fn new(file: &'f File, plan: &'f Plan) -> Self {
         fn index<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, u32> {
             names.map(str::to_owned).zip(0..).collect()
         }
         Self {
+            plan,
             fns: file.fns.iter().map(|f| f.name.as_str()).collect(),
             slots: index(plan.slots.iter().map(|s| plan.str(s.name))),
             derives: index(plan.derives.iter().map(|d| plan.str(d.name))),
             resources: index(plan.resources.iter().map(|r| plan.str(r.name))),
             mutations: index(plan.mutations.iter().map(|m| plan.str(m.name))),
             format: plan.format.map(|slot| slot.0),
-            str_slots: plan
-                .slots
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| {
-                    matches!(plan.types[s.ty.0 as usize].kind, TypeKind::String).then_some(i as u32)
-                })
-                .collect(),
         }
     }
 }
@@ -117,7 +110,7 @@ pub fn validate_plan_with_mode(
         };
         let (mut arena, ctx) = (
             DagArena::new(hash_cons),
-            AstCtx::new(&px, BTreeMap::new(), BTreeSet::new()),
+            AstCtx::new(&px, BTreeMap::new(), Vec::new()),
         );
         let ast = eval_ast_expr(&mut arena, &ctx, &d.expr).map(|return_val| BodyObs {
             return_val,
@@ -147,17 +140,10 @@ pub fn validate_plan_with_mode(
             .enumerate()
             .map(|(i, p)| (p.name.clone(), i as u16))
             .collect();
-        let str_params = a
-            .params
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| {
-                matches!(&p.ty, Some(TypeExpr::Named(n, _)) if n == "string").then_some(i as u16)
-            })
-            .collect();
+        let param_types = row.params.iter().map(|p| plan.param(p).ty).collect();
         let (mut arena, mut ctx) = (
             DagArena::new(hash_cons),
-            AstCtx::new(&px, params, str_params),
+            AstCtx::new(&px, params, param_types),
         );
         let (cond, mut effects) = (arena.mk(DagNode::Bool(true)), Vec::new());
         let ast =
@@ -204,26 +190,38 @@ fn compare_verdict(
 struct AstCtx<'a> {
     px: &'a PlanIdx<'a>,
     params: BTreeMap<String, u16>,
-    str_params: BTreeSet<u16>,
+    param_types: Vec<TypesId>,
     locals: BTreeMap<String, NodeId>,
     slot_vals: BTreeMap<u32, NodeId>,
 }
 
 impl<'a> AstCtx<'a> {
-    fn new(px: &'a PlanIdx<'a>, params: BTreeMap<String, u16>, str_params: BTreeSet<u16>) -> Self {
+    fn new(px: &'a PlanIdx<'a>, params: BTreeMap<String, u16>, param_types: Vec<TypesId>) -> Self {
         Self {
             px,
             params,
-            str_params,
+            param_types,
             locals: BTreeMap::new(),
             slot_vals: BTreeMap::new(),
         }
     }
     fn is_str(&self, arena: &DagArena, id: NodeId) -> bool {
+        let plan = self.px.plan;
+        let string = |ty| plan.type_(ty).kind == TypeKind::String;
         match arena.node(id) {
             DagNode::Str(_) | DagNode::Concat(_, _) => true,
-            DagNode::Param(p) => self.str_params.contains(p),
-            DagNode::Slot(s) => self.px.str_slots.contains(s),
+            DagNode::Param(p) => self
+                .param_types
+                .get(*p as usize)
+                .is_some_and(|&ty| string(ty)),
+            DagNode::Slot(s) => string(plan.slots[*s as usize].ty),
+            DagNode::Derive(d) => string(plan.derives[*d as usize].ty),
+            DagNode::Ternary(_, then, _) => self.is_str(arena, *then),
+            // The checker types calls from the same table: `slice` keeps its subject's type.
+            DagNode::StdlibCall(f, args) => match Stdlib::ALL[*f as usize].returns() {
+                "any" => self.is_str(arena, args[0]),
+                returns => returns == "string",
+            },
             _ => false,
         }
     }

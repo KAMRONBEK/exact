@@ -330,3 +330,84 @@ fn a_ratio_that_an_item_stretches_widens_the_lanes() {
         &[[0., 0., 320., 87.], [0., 0., 0., 87.], [0., 0., 261., 87.]],
     );
 }
+
+/// The first lane is at the start edge, which is the right one in right-to-left text.
+#[test]
+fn right_to_left_grid_lanes_start_at_the_right_edge() {
+    fn right_to_left(mut root: Node) -> Node {
+        root.0.writing.direction = Direction::Rtl;
+        root.2 = root.2.into_iter().map(right_to_left).collect();
+        root
+    }
+    let item = |width, height| {
+        let mut s = style(Display::Block);
+        s.size = [width, px(height)];
+        s
+    };
+    let mut spanning = item(LengthValue::Auto, 10.);
+    spanning.grid_item.placement[0] = [GridLine::Span(2), GridLine::Auto];
+    spanning.position = Position::Relative;
+    spanning.inset[3] = px(5.);
+    let mut container = columns(Display::GridLanes, &[50., 50.]);
+    container.grid_container.flow_tolerance = GridFlowTolerance::Length(px(0.));
+    let root = || {
+        let items = [
+            item(LengthValue::Auto, 20.),
+            item(LengthValue::Auto, 30.),
+            item(px(20.), 10.),
+            spanning.clone(),
+        ];
+        let items = items.map(|s| node(s, vec![])).into();
+        node(
+            style(Display::Block),
+            vec![right_to_left(node(container.clone(), items))],
+        )
+    };
+    assert_boxes(
+        root(),
+        &[
+            [0., 0., 320., 40.],
+            [0., 0., 320., 40.],
+            [270., 0., 50., 20.],
+            [220., 0., 50., 30.],
+            [300., 20., 20., 10.],
+            [225., 30., 100., 10.],
+        ],
+    );
+    let mut narrower = root().2.remove(0).0;
+    narrower.size[0] = px(200.);
+    assert_edit(root(), &[0], narrower);
+    let mut taller = root().2.remove(0).2.remove(0).0;
+    taller.size[1] = px(45.);
+    assert_edit(root(), &[0, 0], taller);
+}
+
+/// Content past the left edge can be scrolled to, as the inline end is there.
+#[test]
+fn right_to_left_grid_lanes_scroll_to_the_left() {
+    let mut container = columns(Display::GridLanes, &[70., 70.]);
+    container.grid_container.flow_tolerance = GridFlowTolerance::Length(px(0.));
+    container.writing.direction = Direction::Rtl;
+    container.size = [px(100.), px(40.)];
+    container.padding = [px(5.); 4];
+    container.overflow = [Overflow::Hidden; 2];
+    let mut first = style(Display::Block);
+    first.writing = container.writing;
+    first.size[1] = px(20.);
+    let mut second = first.clone();
+    second.size[1] = px(60.);
+    second.margin = [px(3.); 4];
+    let items = vec![node(first, vec![]), node(second, vec![])];
+    let root = node(style(Display::Block), vec![node(container, items)]);
+    for budget in [u32::MAX, 1] {
+        let tree = solve(&root, budget);
+        let scroll = tree.fragments.iter().find_map(|f| f.scroll.as_deref());
+        let expected = LayoutRect {
+            x: units(-40),
+            y: units(0),
+            width: units(150),
+            height: units(76),
+        };
+        assert_eq!(scroll.unwrap().overflow, expected);
+    }
+}

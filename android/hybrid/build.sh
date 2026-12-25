@@ -411,6 +411,8 @@ for option in \
     "$has_wall_clock:--cfg exact_wall_clock" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_video_policy:--cfg exact_video_policy" \
+    "$has_background_playback:--cfg exact_now_playing" \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \
@@ -914,6 +916,11 @@ fi
 if [ "$has_video$has_audio" != "00" ]; then
     set -- "$@" "$host_dir/media/MediaSource.kt"
     [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
+    if [ "$has_background_playback" = "1" ]; then
+        set -- "$@" "$host_dir/media/PlaybackService.kt"
+    else
+        set -- "$@" "$host_dir/media/PlaybackServiceStub.kt"
+    fi
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
@@ -1213,8 +1220,8 @@ else
             app_module_cp="$app_module_cp:$lib"
         done
         set --
-        for nvf in "$nv_stage"/src/*.kt; do
-            [ -f "$nvf" ] || continue
+        for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
+            [ -e "$nvf" ] || continue
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \
@@ -1278,15 +1285,20 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, game, cleartext, minimum, icon = sys.argv[1:]
+source, output, package, label, game, cleartext, minimum, icon, playback = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if game:
     xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
+if playback == '1':
+    permissions = ''.join(f'<uses-permission android:name="android.permission.{name}" />\n    '
+                          for name in ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK'])
+    xml = xml.replace('<application', permissions + '<application', 1)
+    xml = xml.replace('</application>', '<service android:name="exact.android.PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" android:stopWithTask="true" /></application>')
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
 if icon:

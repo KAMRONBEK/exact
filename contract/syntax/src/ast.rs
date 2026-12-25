@@ -23,6 +23,8 @@ mod extent_tests;
 pub use expr::{BinOp, Expr, TemplatePart, UnOp};
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// The complete scalar count expression. Dots keep it distinct from authored function names.
+pub const ARRAY_FROM_LENGTH: &str = "Array.from(...).length";
 /// Internal call encoding one row key as a segment of a private target path.
 pub const LOCAL_ID_KEY: &str = "local id key";
 /// Implicit component argument carrying the path to a private focus target.
@@ -171,6 +173,9 @@ pub struct File {
     pub atoms: Vec<StyleDecl>,
     /// Loaded files' visible atom aliases, by source identity.
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
+    /// The shapes, enums and calls a loaded file sees under a name other than their
+    /// program-unique one, as `(local, unique)`, by source identity.
+    pub call_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// `keyframes` declarations, in order (LLP 1055 D5): CSS `@keyframes`,
     /// scoped to their file as in CSS Modules (LLP 1091 D5).
     pub keyframes: Vec<KeyframesDecl>,
@@ -998,7 +1003,7 @@ impl Stmt {
     }
 }
 
-/// `task name mount` (or `when cond [key=expr]`, or `key=expr`) with
+/// `task name mount` (or `when cond`, `key=expr` or both) with
 /// `every(ms, action)`, `every(frame, action)`, `after(ms, action)` or keyed `change(action)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task {

@@ -30,7 +30,7 @@ final class UIScrollView: UIView {
     let end = contentSize.height - bounds.height + adjustedContentInset.bottom
     contentOffset.y = min(contentOffset.y, max(-adjustedContentInset.top, end))
   }
-  let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+  var bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
   var adjustedContentInset = (top: CGFloat(0), bottom: CGFloat(0))
   var didScroll: (() -> Void)?
   func setContentOffset(_ point: CGPoint, animated: Bool) {
@@ -52,21 +52,34 @@ struct ExactSceneTarget {
   let generation: UInt32
 }
 struct ExactSceneScrollPlacement {
+  var node: UInt32 = 7
   let sequence: UInt32
   let kind: UInt32
   let input_epoch: UInt32
   let run: UInt32
   var total: Float = 25
 }
-struct Revision { let presented: [UInt32] = [7] }
+struct Revision {
+  let presented: [UInt32] = [7]
+  var scroll_placements: [ExactSceneScrollPlacement] = []
+}
 enum Table { case scrollplacement }
 final class Snapshot {
-  struct Node { var generation: UInt32 = 1 }
+  struct Node {
+    var generation: UInt32 = 1
+    var y: Float = 0
+    var height: Float = 0
+  }
+  var wrappers = [UInt32: Node]()
+  func children(_ id: UInt32) -> [UInt32] {
+    if id == 7 { return wrappers.keys.sorted { wrappers[$0]!.y < wrappers[$1]!.y } }
+    return wrappers[id] == nil ? [] : [id + 1]
+  }
   var header = (session: UInt64(1), generation: UInt32(1), revision: UInt64(1))
   var mounted: Node? = Node()
   var row: ExactSceneScrollPlacement?
   var size = CGSize(width: 200, height: 600)
-  func node(_ id: UInt32) -> Node? { mounted }
+  func node(_ id: UInt32) -> Node? { id == 7 ? mounted : wrappers[id] }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
 @MainActor final class SessionView {
@@ -106,12 +119,16 @@ final class Snapshot {
     finishListRestHook(self)
   }
 }
+var replaying = false
 var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]()
 @MainActor func exact_session_placed(
   _ session: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
   _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32,
   _ applied: Double, _ offset: Double, _ cancelled: Bool
 ) -> Bool {
+  if replaying {
+    print("ack", sequence, epoch, run, applied, offset, cancelled ? 1 : 0)
+  }
   answers.append((sequence, run, offset, cancelled))
   return true
 }
@@ -277,25 +294,36 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
     scroll.contentOffset.y = 300 + distance - to
     place(2, kind: 1)
     check(mainAxis(scroll).offset == 300 + distance, "placement interrupted the drag")
-    // Model the withdrawal exercised by the engine's adjusted-origin test.
-    let withdrew = abs(distance) > 100
-    view.removeAtTake = withdrew
     let before = answers.count
     resumeListPlacementsHook(view, scroll)
     DispatchQueue.main.drain()
     let rest = answers[before]
     check(rest.sequence == 0 && rest.offset == Double(300 + distance), "rest used the raw origin")
     check(mainAxis(scroll).offset == expected, "the top inset changed the anchor decision")
-    check(answers.last?.sequence == (withdrew ? 0 : 2), "answered a withdrawn correction")
+    check(answers.last?.sequence == 2, "lost the correction after a long drag")
     check(answers.last?.offset == Double(expected), "the answer used the raw origin")
     check(answers.last?.cancelled == false, "delivery overrode the placement decision")
   }
   move(40, 0, by: 90, expected: 415)
-  move(0, 40, by: 110, expected: 410)
+  move(0, 40, by: 110, expected: 435)
   move(40, 0, by: 100, expected: 425)
   move(0, 40, by: -90, expected: 235)
-  move(40, 0, by: -110, expected: 190)
+  move(40, 0, by: -110, expected: 215)
   move(0, 40, by: -100, expected: 225)
+
+  view.snapshot = Snapshot()
+  scroll.adjustedContentInset.top = 0
+  scroll.contentOffset.y = 100
+  beginListGestureHook(view, scroll)
+  place(1, kind: 1)
+  check(!listMovementHook(view, scroll, true, false), "a range update became movement")
+  check(revealListStartHook(view, scroll), "a tap below the start was refused")
+  scroll.contentOffset.y = 0
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(scroll.contentOffset.y == 0, "the passive correction overrode a trip to the start")
+  check(
+    answers.contains { $0.sequence == 1 && $0.offset == 125 }, "the reveal left a pending total")
 
   // A synchronous delegate can present another edit before the first write returns.
   view.snapshot = Snapshot()
@@ -381,3 +409,101 @@ exercise()
 shrink(duringDrag: true)
 shrink(duringDrag: false)
 shrink(duringDrag: true, recycle: true)
+
+// A delivery can arrive between two samples or while a reveal is animating.
+@MainActor func delivery() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let row = UIView(8)
+  scroll.subviews = [row]
+  view.views[8] = row
+  scroll.bounds.size.height = 200
+  scroll.contentSize.height = 8000
+  scroll.contentOffset.y = 400
+  for i in 0..<5 {
+    snapshot.wrappers[UInt32(i + 10)] = .init(y: 400 + 40 * Float(i), height: 40)
+  }
+  func apply(_ seq: UInt32, _ deltas: [Float], _ total: Float, paid: CGFloat = 0) {
+    let next = ExactSceneScrollPlacement(
+      sequence: seq, kind: 1, input_epoch: 1, run: 1, total: total)
+    captureListPlacementsHook(view, Revision(scroll_placements: [next]))
+    snapshot.row = next
+    for (i, shift) in deltas.enumerated() { snapshot.wrappers[UInt32(i + 10)]!.y += shift }
+    noteListPlacementsHook(view, Revision())
+    scroll.contentOffset.y += paid
+    stageListPlacementsHook(view)
+    applyListPlacementsHook(view)
+  }
+  var shown: CGFloat { scroll.contentOffset.y - row.layer.position.y }
+  scroll.adjustedContentInset.top = 98
+  apply(1, [0, 0, 0, 20, 20], 0)
+  check(shown == 420, "the first delivery counted rows under the bar")
+  apply(2, Array(repeating: 104, count: 5), 80, paid: 24)
+  check(shown == 524, "the native padding adjustment ran twice")
+  scroll.adjustedContentInset.top = 0
+  beginListGestureHook(view, scroll)
+  apply(3, [4000, 1600, 1600.00025, 1600.0005, 1600.00075], 1680)
+  check(abs(shown - 2124) < 0.01, "fractional rows split a majority")
+  scroll.contentOffset.y = -1620
+  boundListDragHook(view, scroll)
+  check(abs(shown + 20) < 0.01, "a prepend suppressed native overscroll")
+  scroll.contentOffset.y = 0
+  _ = revealListStartHook(view, scroll)
+  check(abs(shown - 1600) < 0.01 && row.layer.position.y == 0, "a reveal lost the shown origin")
+  check(answers.last?.offset == shown, "the reveal acknowledged the old offset")
+  scroll.contentOffset.y = 120
+  apply(4, Array(repeating: 80, count: 5), 1760)
+  check(shown == 120 && answers.last?.cancelled == true, "an edit interrupted a reveal")
+  scroll.contentOffset.y = 0
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(shown == 0, "the reveal failed to settle at the start")
+}
+delivery()
+
+// Deceleration can meet an edit that shortens the list below the clip.
+@MainActor func coast(total: Float, height: CGFloat) -> (SessionView, UIScrollView, UIView) {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let row = UIView(10)
+  scroll.subviews = [row]
+  view.views[10] = row
+  scroll.bounds.size.height = 300
+  scroll.contentSize.height = 1000
+  scroll.contentOffset.y = 440
+  snapshot.wrappers[10] = .init(y: 440, height: 300)
+  beginListGestureHook(view, scroll)
+  scroll.isDecelerating = true
+  let next = ExactSceneScrollPlacement(sequence: 1, kind: 1, input_epoch: 1, run: 1, total: total)
+  captureListPlacementsHook(view, Revision(scroll_placements: [next]))
+  snapshot.row = next
+  snapshot.wrappers[10]!.y += total
+  snapshot.size.height = height
+  noteListPlacementsHook(view, Revision())
+  scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  return (view, scroll, row)
+}
+@MainActor func shorten() {
+  // Forty points arrive above and 520 leave below. The list ends at 220.
+  var (view, scroll, row) = coast(total: 40, height: 520)
+  check(
+    scroll.contentOffset.y == 180 && row.layer.position.y == -40,
+    "the shorter end counted twice at \(scroll.contentOffset.y)")
+  scroll.contentOffset.y = 100
+  scroll.isDecelerating = false
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(scroll.contentOffset.y == 140, "the coast could not return from the shorter end")
+
+  (view, scroll, row) = coast(total: -320, height: 680)
+  scroll.contentOffset.y = 320
+  check(!revealListStartHook(view, scroll), "a tap animated away from the visible start")
+  view.snapshot = Snapshot()
+  scroll.contentOffset.y = 0
+  check(revealListStartHook(view, scroll), "a tap at the native start was refused")
+}
+shorten()

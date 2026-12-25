@@ -594,6 +594,10 @@ fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Res
             "flat+shared",
         ),
         (
+            ORIGIN.replace("text n.title", "text Array.from(n.title).length.toString()"),
+            "flat+scalars",
+        ),
+        (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
         ),

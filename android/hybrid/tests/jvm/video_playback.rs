@@ -1,4 +1,4 @@
-//! Runs `VideoPlaybackTest.kt` on the JVM against the real video host.
+//! Runs `VideoPlaybackTest.kt` and `AudioPlaybackTest.kt` on the JVM against the real hosts.
 
 use super::tools;
 use std::ffi::OsStr;
@@ -35,6 +35,10 @@ pub fn check(
             .arg(&out)
             .arg(app.join("video/ExactVideoHost.kt"))
             .arg(app.join("video/VideoGeometry.kt"))
+            .arg(app.join("media/PlaybackService.kt"))
+            .arg(app.join("audio/ExactAudioHost.kt"))
+            .arg(root.join("tests/jvm/playback"))
+            .arg(root.join("tests/jvm/AudioPlaybackTest.kt"))
             .arg(app.join("media/MediaSource.kt"))
             .arg(app.join("images/AppFiles.kt"))
             .arg(&test)
@@ -49,18 +53,21 @@ pub fn check(
         let path: Vec<PathBuf> = std::iter::once(out)
             .chain(std::env::split_paths(classes))
             .collect();
-        let run = jdk
-            .command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths(path).unwrap())
-            .arg("exact.android.VideoPlaybackTest")
-            .output()
-            .expect("invoke java");
-        assert!(
-            run.status.success()
-                && tools::diagnostic(&run.stdout).contains("VideoPlaybackTest passed"),
-            "controls {controls}: {}",
-            tools::diagnostic(&run.stderr)
-        );
+        let path = std::env::join_paths(path).unwrap();
+        for suite in ["VideoPlaybackTest", "AudioPlaybackTest"] {
+            let run = jdk
+                .command("java")
+                .arg("-cp")
+                .arg(&path)
+                .arg(format!("exact.android.{suite}"))
+                .output()
+                .expect("invoke java");
+            assert!(
+                run.status.success()
+                    && tools::diagnostic(&run.stdout).contains(&format!("{suite} passed")),
+                "{suite}, controls {controls}: {}",
+                tools::diagnostic(&run.stderr)
+            );
+        }
     }
 }

@@ -467,10 +467,10 @@ fn a_record_a_nested_option_is_told_to_declare_holds_it() {
             "option<Maybe2>",
         ),
         (
-            "type Maybe = { a: number }\nenum Maybe2 = Yes | No\n",
+            "type Maybe = { a: number }\nenum Maybe2 = Yes | No\nenum Maybe3 = \"a\" | \"b\"\nfn Maybe4() -> number = 1\n",
             "option<option<number>>",
             1,
-            "option<Maybe3>",
+            "option<Maybe5>",
         ),
     ] {
         let (mut declared, mut ty) = (taken.to_owned(), nested.to_owned());
@@ -489,8 +489,8 @@ fn a_record_a_nested_option_is_told_to_declare_holds_it() {
     }
     let e = refused(&row("string??"));
     assert_eq!(e.id, "syntax-nested-optional", "{e}");
-    // `T` stands for the author's type.
-    let declared = declaration(&e.message).replace("T?", "string?");
+    assert!(e.message.contains("write `string?`, or"), "{e}");
+    let declared = declaration(&e.message);
     contract::compile(&(declared + &row("Maybe?"))).unwrap_or_else(|e| panic!("{e}"));
     // What `some(none)` holds cannot be written.
     let e = refused("component App:\n  view:\n    text `${some(none) == none}`\n");
@@ -520,6 +520,8 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
         notes("key id origin:\n  order (updatedAt desc)"),
     );
     let hit = play("Hit(src=\"hat.wav\", at=0, gain=1, group=\"hat\")");
+    let mode = format!("enum Note = \"a\" | \"b\"\n{by_key}");
+    let action = by_key.replace(": Note", ": action");
     for (id, source, declared, repaired) in [
         (
             "type-collection-shape",
@@ -551,11 +553,150 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
             "type Hit = { src: string, at: number, gain: number, group: string }\n",
             &hit,
         ),
+        (
+            "type-collection-shape",
+            &mode,
+            "type Row = { id: string }\n",
+            &mode.replace(": Note", ": Row"),
+        ),
+        (
+            "type-collection-shape",
+            &action,
+            "type Row = { id: string }\n",
+            &action.replace(": action", ": Row"),
+        ),
     ] {
         let e = check(source).unwrap_err();
         assert_eq!(e.id, id, "{e}");
         assert_eq!(declaration(&e.message), declared);
         check(&format!("{declared}{repaired}")).unwrap_or_else(|e| panic!("{declared}: {e}"));
+    }
+}
+
+#[test]
+fn a_declaration_a_refusal_writes_out_has_a_free_name() {
+    let app = crate::diagnostics::App::new("free-names");
+    app.write("lib.contract", "type Address = { street: string }\n");
+    for taken in [
+        "type Hit = { a: number }",
+        "enum Hit = \"a\" | \"b\"",
+        "use Address as Hit from \"./lib.contract\"",
+    ] {
+        let source = |hit: &str| {
+            format!("{taken}\ncomponent App:\n  action hit:\n    playSounds([{hit}])\n  view:\n    button \"Hit\" press=hit\n")
+        };
+        let path = app.write("app.contract", &source("1"));
+        let e = contract::compile_path(&path).unwrap_err();
+        assert_eq!(e.id, "type-play-sound", "{e}");
+        assert!(e.message.ends_with("and a list `Hit2[]`"), "{e}");
+        let hit = "Hit2(src=\"hat.wav\", at=0, gain=1, group=\"hat\")";
+        app.write("app.contract", &(source(hit) + &declaration(&e.message)));
+        contract::compile_path(&path).unwrap_or_else(|e| panic!("{taken}: {e}"));
+    }
+}
+
+#[test]
+fn a_nested_option_is_named_as_its_file_names_it() {
+    let app = crate::diagnostics::App::new("local-names");
+    let lib = "type Address = { street: string }\nenum Kind = Home | Work(floor: number)\n";
+    app.write("lib.contract", lib);
+    let source = |held: &str| {
+        format!("use Address as Postal, Kind as Place from \"./lib.contract\"\ntype Address = {{ line: string }}\ntype Row = {{ v: option<{held}> }}\ncomponent App:\n  view:\n    text \"a\"\n")
+    };
+    for inner in [
+        "Postal",
+        "Place",
+        "Id<Postal, string>",
+        "Postal[]",
+        "Address",
+    ] {
+        let nested = format!("option<{inner}>");
+        let path = app.write("app.contract", &source(&nested));
+        let e = contract::compile_path(&path).unwrap_err();
+        assert_eq!(e.id, "type-option-option", "{e}");
+        let declared = declaration(&e.message);
+        assert_eq!(declared, format!("type Maybe = {{ value: {nested} }}\n"));
+        app.write("app.contract", &(source("Maybe") + &declared));
+        contract::compile_path(&path).unwrap_or_else(|e| panic!("{inner}: {e}"));
+    }
+    // The used file's own `Address` has another name in the whole program.
+    app.write(
+        "lib.contract",
+        &format!("{lib}type Row = {{ v: option<option<Address>> }}\n"),
+    );
+    let path = app.write("app.contract", &source("Postal"));
+    let e = contract::compile_path(&path).unwrap_err();
+    assert_eq!(
+        declaration(&e.message),
+        "type Maybe = { value: option<Address> }\n"
+    );
+}
+
+#[test]
+fn a_nested_optional_action_is_told_why_no_record_holds_it() {
+    let child = |ty: &str| {
+        format!("component App:\n  view:\n    Child()\ncomponent Child(run: {ty} = none):\n  view:\n    text \"a\"\n")
+    };
+    for (nested, id, once) in [
+        (
+            "option<option<action()>>",
+            "type-option-option",
+            "option<action()>",
+        ),
+        (
+            "option<action>??",
+            "syntax-nested-optional",
+            "option<action>",
+        ),
+    ] {
+        let e = refused(&child(nested));
+        assert_eq!(e.id, id, "{e}");
+        assert!(!e.message.contains("`type "), "{e}");
+        assert!(
+            e.message
+                .contains(&format!("write `{once}`: a record cannot hold an action")),
+            "{e}"
+        );
+        contract::compile(&child(once)).unwrap_or_else(|e| panic!("{once}: {e}"));
+    }
+}
+
+#[test]
+fn a_type_and_an_enum_cannot_share_a_name() {
+    let (shape, strings, tagged) = (
+        "type Maybe = { a: number }\n",
+        "enum Maybe = \"a\" | \"b\"\n",
+        "enum Maybe = Yes | No\n",
+    );
+    let app = "component App:\n  view:\n    text \"a\"\n";
+    for (first, second) in [
+        (shape, strings),
+        (strings, shape),
+        (shape, tagged),
+        (tagged, shape),
+        (strings, tagged),
+        (tagged, strings),
+    ] {
+        let e = refused(&format!("{first}{second}{app}"));
+        assert_eq!(
+            (e.id.as_str(), e.span.line),
+            ("type-duplicate-enum", 2),
+            "{e}"
+        );
+    }
+    let e = refused(&format!("{strings}{strings}{app}"));
+    assert_eq!(
+        (e.id.as_str(), e.span.line),
+        ("syntax-duplicate-declaration", 2),
+        "{e}"
+    );
+    let files = crate::diagnostics::App::new("one-name");
+    files.write("lib.contract", shape);
+    for own in [strings, tagged] {
+        let source = format!("use Maybe from \"./lib.contract\"\n{own}{app}");
+        let path = files.write("app.contract", &source);
+        let e = contract::compile_path(&path).unwrap_err();
+        assert_eq!(e.id, "contract-use-shadows", "{e}");
     }
 }
 

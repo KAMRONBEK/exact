@@ -142,3 +142,18 @@ fn seeded_text_export_needs_a_document_grant_and_a_standalone_window() {
         );
     }
 }
+
+#[test]
+fn a_keyed_loop_of_paths_offers_one_drawing_for_each_series() {
+    let chart = "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        path d=\"M0 0L10 10\" stroke=\"red\"\n";
+    let plan = contract::compile(chart).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let refusals = admit_plan(&plan, dir.path(), false).unwrap_err();
+    let hint = exact_vector::lower::SERIES_HINT;
+    assert!(
+        refusals
+            .iter()
+            .any(|r| r.guidance.as_deref() == Some(hint) && r.message.contains(hint)),
+        "{refusals:?}"
+    );
+}

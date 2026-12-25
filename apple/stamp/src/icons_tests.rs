@@ -97,3 +97,72 @@ fn an_icns_file_holds_one_centred_picture_of_1024_pixels() {
     assert_eq!([alpha(100), alpha(512), alpha(924)], [0, 255, 0]);
     assert!(icns(b"text").unwrap_err().contains("app.json icons"));
 }
+
+fn launch_sides(manifest: Value) -> Option<[String; 2]> {
+    let set = launch_colour(&manifest)?;
+    assert_eq!(set["colors"][1]["appearances"][0]["value"], "dark");
+    assert_eq!(set["colors"][0]["appearances"], json!([]));
+    Some([0, 1].map(|side| {
+        let parts = &set["colors"][side]["color"]["components"];
+        ["red", "green", "blue", "alpha"]
+            .map(|part| parts[part].as_str().unwrap().trim_start_matches("0x"))
+            .concat()
+    }))
+}
+
+#[test]
+fn a_launch_colour_fills_the_schemes_the_manifest_names() {
+    let sides = |light: &str, dark: &str| Some([light.to_owned(), dark.to_owned()]);
+    let night = json!({"background_color":"#104020"});
+    for (manifest, expected) in [
+        (
+            json!({"background_color":"#1a1040"}),
+            sides("1A1040FF", "000000FF"),
+        ),
+        (
+            json!({"background_color":"#1a4"}),
+            sides("11AA44FF", "000000FF"),
+        ),
+        (
+            json!({"background_color":"#1a104080"}),
+            sides("1A104080", "000000FF"),
+        ),
+        (
+            json!({"color_scheme_dark":night}),
+            sides("FFFFFFFF", "104020FF"),
+        ),
+        (
+            json!({"background_color":"#1a1040","color_scheme_dark":night}),
+            sides("1A1040FF", "104020FF"),
+        ),
+        (
+            json!({"background_color":"#1a1040","userInterfaceStyle":"dark"}),
+            sides("1A1040FF", "1A1040FF"),
+        ),
+        (
+            json!({"background_color":"#1a1040","color_scheme_dark":night,"userInterfaceStyle":"dark"}),
+            sides("104020FF", "104020FF"),
+        ),
+        (
+            json!({"background_color":"#1a1040","color_scheme_dark":night,"userInterfaceStyle":"light"}),
+            sides("1A1040FF", "1A1040FF"),
+        ),
+    ] {
+        assert_eq!(launch_sides(manifest.clone()), expected, "{manifest}");
+    }
+}
+
+#[test]
+fn a_launch_colour_ios_already_draws_adds_nothing() {
+    let black = json!({"background_color":"#000"});
+    for manifest in [
+        json!({}),
+        json!({"background_color":"#FFFFFF"}),
+        json!({"background_color":"#ffffffff","color_scheme_dark":black}),
+        json!({"background_color":"#fff","userInterfaceStyle":"light"}),
+        json!({"background_color":"#000000","userInterfaceStyle":"dark"}),
+        json!({"color_scheme_dark":{"theme_color":"#123456"}}),
+    ] {
+        assert_eq!(launch_colour(&manifest), None, "{manifest}");
+    }
+}

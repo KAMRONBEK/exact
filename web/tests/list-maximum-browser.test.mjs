@@ -642,7 +642,7 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
 });
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
-symbolTests(publish, visit);
+symbolTests(publish, visit, build);
 
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
 test('file and symbol alternatives follow state through an empty label', () => imageAlternatives(publish, visit));

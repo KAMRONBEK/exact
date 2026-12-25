@@ -1039,6 +1039,11 @@ impl GridFrame {
             let (offset, mut size) = sizing.area(self.range(item, axis));
             if matches!(self.phase, Phase::ReviewInline) {
                 size = sizing.review_extent(self.range(item, axis));
+            } else if sizing_axis == Some(0) {
+                // The columns come first, and rows of a fixed size count with it.
+                size = sizing
+                    .fixed_maximum(&self.range(item, axis))
+                    .unwrap_or(size);
             }
             if child.part == Some(BoxPart::TableCaption) {
                 return (offset, size + self.caption_extra(item, axis));

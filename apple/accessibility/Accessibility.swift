@@ -119,20 +119,6 @@ import UIKit
       view.accessibilityContainerType = .none
       view.accessibilityViewIsModal = false
     }
-    /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
-    /// announce on sentence boundaries, completion, or >= 350ms settle intervals.
-    func shouldAnnounceLiveText(
-      _ id: UInt32, _ text: String, settled: Bool, now: TimeInterval, forceDuplicate: Bool = false
-    ) -> Bool {
-      guard !text.isEmpty else { return false }
-      let previous = liveRegionCadence[id]
-      if !forceDuplicate && previous?.1 == text { return false }
-      let boundary = text.last.map { ".!?\n".contains($0) } ?? false
-      let elapsed = previous.map { now - $0.0 } ?? 1.0
-      guard settled || boundary || elapsed >= 0.35 else { return false }
-      liveRegionCadence[id] = (now, text)
-      return true
-    }
     func accessValue(_ id: UInt32) -> Float { Float(authored(id)?.value ?? 0) / 1_000_000 }
     func progressType(_ n: ExactSceneNode) -> UIView.Type? {
       guard n.kind == SceneKind.progress.rawValue else { return nil }
@@ -383,6 +369,103 @@ import UIKit
         return parts.isEmpty ? scene.name(id) : parts.joined(separator: " ")
       }
 
+      /// What a live region says now, or nil while people cannot reach it.
+      private func liveText(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?)
+        -> (generation: UInt32, text: String)?
+      {
+        guard let node = scene.node(id), covered?.contains(id) != true else { return nil }
+        let role = scene.role(id)
+        guard role == .status || role == .alert, statusExposed(id, role, in: scene),
+          accessState(id) & SceneState.liveOff == 0
+        else { return nil }
+        var parent = scene.parent(id)
+        while parent >= 0 {
+          let ancestor = UInt32(parent)
+          guard covered?.contains(ancestor) != true else { return nil }
+          guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }
+          #if ALERTS
+            if nativeDialogOwnsAccessibility(ancestor) {
+              guard let controller = dialogues.controllers[ancestor],
+                !(controller is UIAlertController),
+                controller.presentingViewController != nil, !controller.isBeingDismissed,
+                controller.viewIfLoaded?.window != nil
+              else { return nil }
+            }
+          #endif
+          parent = scene.parent(ancestor)
+        }
+        return (
+          node.generation,
+          role == .alert ? alertText(id, in: scene, covered: covered) : scene.text(id)
+        )
+      }
+      /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
+      /// announce on sentence boundaries, completion, or >= 350ms settle intervals.
+      func shouldAnnounceLiveText(
+        _ id: UInt32, _ text: String, settled: Bool, now: TimeInterval, forceDuplicate: Bool = false
+      ) -> Bool {
+        guard !text.isEmpty else {
+          // The same message is news again after a blank.
+          liveRegionCadence[id]?.1 = ""
+          return false
+        }
+        let previous = liveRegionCadence[id]
+        if !forceDuplicate && previous?.1 == text { return false }
+        let last = text.unicodeScalars.last
+        let boundary = last == "\n" || last?.properties.isSentenceTerminal == true
+        let elapsed = previous.map { now - $0.0 } ?? 1.0
+        guard settled || boundary || elapsed >= 0.35 else {
+          holdLiveText(id, for: 0.35 - elapsed)
+          return false
+        }
+        liveRegionCadence[id] = (now, text)
+        return true
+      }
+      /// Announces the newest text when the interval ends, so the last of several quick
+      /// updates is heard. One wait serves every update that arrives during it.
+      private func holdLiveText(_ id: UInt32, for wait: TimeInterval) {
+        guard liveRegionHeld.insert(id).inserted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+          guard let self, self.liveRegionHeld.remove(id) != nil, let scene = self.snapshot,
+            let (_, text) = self.liveText(id, in: scene, covered: coveredControllerRoots(self))
+          else { return }
+          let urgent = self.liveTextInterrupts(id, in: scene)
+          if self.shouldAnnounceLiveText(id, text, settled: urgent, now: CACurrentMediaTime()) {
+            self.postLiveText(text, urgent: urgent)
+          }
+        }
+      }
+      private func liveTextInterrupts(_ id: UInt32, in scene: Snapshot) -> Bool {
+        let state = accessState(id)
+        return state & SceneState.liveAssertive != 0
+          || (scene.role(id) == .alert && state & SceneState.livePolite == 0)
+      }
+      private func postLiveText(_ text: String, urgent: Bool) {
+        #if DEVELOPMENT || STATUS_OBSERVATION
+          let observation = argument("--observe-status")
+        #endif
+        let attributes: [NSAttributedString.Key: Any] =
+          if #available(iOS 17, *) {
+            [
+              .accessibilitySpeechAnnouncementPriority: urgent
+                ? UIAccessibilityPriority.high : UIAccessibilityPriority.low
+            ]
+          } else {
+            [.accessibilitySpeechQueueAnnouncement: !urgent]
+          }
+        #if !STATUS_POST_OMITTED
+          #if STATUS_OBSERVATION
+            let value = observeStatusArgument(observation, text, attributes)
+          #else
+            let value = NSAttributedString(string: text, attributes: attributes)
+          #endif
+          UIAccessibility.post(notification: .announcement, argument: value)
+          #if DEVELOPMENT && !STATUS_OBSERVATION
+            if let observation { NSLog("Exact status %@ post %@", observation, text) }
+          #endif
+        #endif
+      }
+
       func statusProjection(
         _ scene: Snapshot, _ revision: Revision, moved: [UInt32], entries: [UInt32], inert: [UInt32]
       ) -> ([UInt32]) -> Void {
@@ -439,33 +522,6 @@ import UIKit
           }
           return changed + alerts
         }
-        func status(_ id: UInt32, _ covered: Set<UInt32>?) -> (UInt32, String)? {
-          guard let node = scene.node(id), covered?.contains(id) != true else { return nil }
-          let role = scene.role(id)
-          guard role == .status || role == .alert, statusExposed(id, role, in: scene),
-            accessState(id) & SceneState.liveOff == 0
-          else { return nil }
-          var parent = scene.parent(id)
-          while parent >= 0 {
-            let ancestor = UInt32(parent)
-            guard covered?.contains(ancestor) != true else { return nil }
-            guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }
-            #if ALERTS
-              if nativeDialogOwnsAccessibility(ancestor) {
-                guard let controller = dialogues.controllers[ancestor],
-                  !(controller is UIAlertController),
-                  controller.presentingViewController != nil, !controller.isBeingDismissed,
-                  controller.viewIfLoaded?.window != nil
-                else { return nil }
-              }
-            #endif
-            parent = scene.parent(ancestor)
-          }
-          return (
-            node.generation,
-            role == .alert ? alertText(id, in: scene, covered: covered) : scene.text(id)
-          )
-        }
         let before = scene.subtree(roots)
         #if AUTHORED_INERT
           let beforeInert = !inert.isEmpty ? scene.subtree(inert) : []
@@ -476,7 +532,7 @@ import UIKit
         let previousCover = previous.isEmpty ? nil : coveredControllerRoots(self)
         let prior = Dictionary(
           uniqueKeysWithValues: previous.compactMap { id in
-            status(id, previousCover).map { (id, $0) }
+            liveText(id, in: scene, covered: previousCover).map { (id, $0) }
           })
         let priorAlerts = previous.filter { scene.node($0) != nil && scene.role($0) == .alert }
         return { inertNodes in
@@ -514,14 +570,11 @@ import UIKit
           let now = CACurrentMediaTime()
           let currentCover = visits.isEmpty ? nil : coveredControllerRoots(self)
           let changed = visits.compactMap { id -> (UInt32, String, Bool)? in
-            guard let (generation, text) = status(id, currentCover), !text.isEmpty,
+            guard let (generation, text) = self.liveText(id, in: scene, covered: currentCover),
               prior[id]?.0 != generation || prior[id]?.1 != text
             else { return nil }
             let revealed = prior[id] == nil || prior[id]?.0 != generation
-            let state = self.accessState(id)
-            let urgent =
-              state & SceneState.liveAssertive != 0
-              || (scene.role(id) == .alert && state & SceneState.livePolite == 0)
+            let urgent = self.liveTextInterrupts(id, in: scene)
             return self.shouldAnnounceLiveText(
               id, text, settled: revealed || urgent, now: now, forceDuplicate: revealed)
               ? (id, text, urgent) : nil
@@ -531,26 +584,7 @@ import UIKit
             (changed.count < 2 ? 0 : scene.place($0.0) ?? Int.max, $0.1, $0.2)
           }
           for (_, text, urgent) in placed.sorted(by: { $0.0 < $1.0 }) {
-            let attributes: [NSAttributedString.Key: Any] =
-              if #available(iOS 17, *) {
-                [
-                  .accessibilitySpeechAnnouncementPriority: urgent
-                    ? UIAccessibilityPriority.high : UIAccessibilityPriority.low
-                ]
-              } else {
-                [.accessibilitySpeechQueueAnnouncement: !urgent]
-              }
-            #if !STATUS_POST_OMITTED
-              #if STATUS_OBSERVATION
-                let value = self.observeStatusArgument(observation, text, attributes)
-              #else
-                let value = NSAttributedString(string: text, attributes: attributes)
-              #endif
-              UIAccessibility.post(notification: .announcement, argument: value)
-              #if DEVELOPMENT && !STATUS_OBSERVATION
-                if let observation { NSLog("Exact status %@ post %@", observation, text) }
-              #endif
-            #endif
+            self.postLiveText(text, urgent: urgent)
           }
         }
       }
@@ -602,6 +636,9 @@ import UIKit
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
+      #if STATUS_ANNOUNCEMENTS
+        liveRegionHeld.removeAll()
+      #endif
       containerAccess.removeAll()
       openModal = nil
     }

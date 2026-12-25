@@ -1,5 +1,7 @@
 #pragma once
-#include "Session.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 // These calls borrow Work<Exchange> and construct Reply; they define no second record vocabulary.
 void exact_carrier_poll(void *, void *, void (*)(void *, void *, uint32_t), void (*)(void *, uint64_t));
 void exact_carrier_release(void *);

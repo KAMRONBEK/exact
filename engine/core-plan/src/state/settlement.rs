@@ -63,7 +63,7 @@ impl MountedRegion {
 }
 
 impl State {
-    fn eval_binding<const DATA: bool>(
+    pub(super) fn eval_binding<const DATA: bool>(
         &self,
         plan: &Plan,
         index: usize,
@@ -159,7 +159,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: impl IntoIterator<Item = (usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, Value)>,
+        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -356,8 +356,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
-            if let Some((resource, value)) = sample {
-                staging.reply(turn, resource, Ok(value))?;
+            if let Some((resource, sample)) = sample {
+                match sample {
+                    data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
+                    #[cfg(not(exact_core_product))]
+                    data::Sample::End { failure, current } => {
+                        staging.end(turn, resource, failure, current)?
+                    }
+                }
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clear();

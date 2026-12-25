@@ -1027,6 +1027,7 @@ full_sources+=(
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/media/MediaSource.kt"
     "$java_dir/order/ChildOrder.kt"
+    "$java_dir/media/PlaybackServiceStub.kt"
     "$java_dir/video/VideoGeometry.kt"
     "$java_dir/video/ExactVideoHost.kt"
     "$java_dir/video/ExactVideoControls.kt"

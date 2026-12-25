@@ -5,6 +5,7 @@ use super::*;
 /// Concrete overloads that outrank the no-op stubs in the applier and the reports.
 pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func enableListPlacement(_ session: UnsafeMutableRawPointer) { let scale = UITraitCollection.current.displayScale; exact_session_place_lists(session, scale > 0 ? 1 / Double(scale) : 0) }
+@MainActor @inline(__always) func captureListPlacementsHook(_ view: SessionView, _ revision: Revision) { for row in revision.scroll_placements where row.kind == 1 { view.captureListRows(row.node, row.sequence) } }
 @MainActor @inline(__always) func noteListPlacementsHook(_ view: SessionView, _ revision: Revision) { view.noteListPlacements(revision.presented) }
 @MainActor @inline(__always) func listSizeHook(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) -> CGSize { view.listSize(scroll, id, size) }
 @MainActor @inline(__always) func stageListPlacementsHook(_ view: SessionView) { view.applyListPlacements(staging: true) }
@@ -12,6 +13,9 @@ pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func finishListRestHook(_ view: SessionView) { view.applyListPlacements(afterEmptyTake: true) }
 @MainActor @inline(__always) func listGestureHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32) -> Bool { view.hasListGesture(id, generation) }
 @MainActor @inline(__always) func listCoastHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ offset: Double, _ lead: Double) -> Bool { view.refillCoastingList(id, generation, offset, lead) { exact_session_list_coast($0, $1, &$2, &$3) } }
+@MainActor @inline(__always) func listMovementHook(_ view: SessionView, _ scroll: UIScrollView, _ active: Bool, _ ending: Bool) -> Bool { view.listMovement(scroll, active, ending) }
+@MainActor @inline(__always) func revealListStartHook(_ view: SessionView, _ scroll: UIScrollView) -> Bool { view.revealListStart(scroll) }
+@MainActor @inline(__always) func boundListDragHook(_ view: SessionView, _ scroll: UIScrollView) { view.boundListDrag(scroll) }
 @MainActor @inline(__always) func beginListGestureHook(_ view: SessionView, _ scroll: UIScrollView) { view.beginListGesture(scroll) }
 @MainActor @inline(__always) func resumeListPlacementsHook(_ view: SessionView, _ scroll: UIScrollView) { view.resumeListPlacements(scroll) }
 ";

@@ -369,9 +369,10 @@ fn inline_box(s: &BoxStyle, basis: Option<U>, calc: &CalcTable) -> Option<[U; 3]
 /// The min-content border-box width of a simple flex, grid, block or leaf subtree, or with
 /// `widest` its max-content width. It writes nothing to the arena. The min-content width of a
 /// box with children is that of its content, whatever its own width (CSS Flexbox 1 §4.5).
+/// `basis` is the width that its percentages refer to: a maximum counts a grid's repeats.
 pub(crate) fn simple_content_width(
     node: NodeKey,
-    env: EnvRevision,
+    (env, basis): (EnvRevision, Option<U>),
     widest: bool,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -389,7 +390,7 @@ pub(crate) fn simple_content_width(
             return Some(cached.max_content);
         }
     } else if s.writing != Writing::default()
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || s.has_intrinsic_bounds(0)
@@ -435,6 +436,7 @@ pub(crate) fn simple_content_width(
                 writing: Writing::default(),
                 epoch: info.epoch,
                 env,
+                percent_basis: [basis, None],
                 ignore_preferred_inline_size: !widest,
                 max_content_only: widest,
                 ..Default::default()
@@ -523,7 +525,7 @@ fn simple_flex_intrinsic(
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || s.has_intrinsic_bounds(0)
@@ -576,7 +578,9 @@ fn simple_flex_intrinsic(
             cs.display,
             Display::Flex | Display::Block | Display::Inline | Display::Grid
         ) || cs.writing != Writing::default()
-            || cs.aspect_ratio.is_some()
+            || cs.uses_ratio()
+            // Beside another basis than its own width, the ratio's minimum counts.
+            || (is_row && cs.aspect_ratio.is_some() && cs.flex_basis != LengthValue::Auto)
             || cs.block.is_some()
             || cs.uses_intrinsic_keyword(0)
             || cs.has_intrinsic_bounds(0)

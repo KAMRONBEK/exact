@@ -46,6 +46,19 @@ fn probe(name: &str) -> (Dir, Dir) {
     (app, root)
 }
 
+/// The compiler as a program in the build folder of `dir`. Cargo's own can lie outside
+/// every checkout.
+fn binary_in(dir: &Dir) -> PathBuf {
+    let built = Path::new(env!("CARGO_BIN_EXE_contract"));
+    let folder = dir.0.join("target/debug");
+    let binary = folder.join(built.file_name().unwrap());
+    std::fs::create_dir_all(folder).unwrap();
+    if std::fs::hard_link(built, &binary).is_err() {
+        std::fs::copy(built, &binary).unwrap();
+    }
+    binary
+}
+
 /// `contract build` of `app` with neither of the variables that name a
 /// checkout, then whatever `env` sets.
 fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
@@ -84,15 +97,10 @@ fn under_exact_root_a_standard_module_is_that_checkouts() {
     assert_eq!(missing.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("declarations"));
 
-    // Its own checkout, found from the binary's directory, has no such module.
-    let own = build(binary, &app.0, &[]);
-    let said = String::from_utf8_lossy(&own.stderr);
-    assert!(
-        said.contains("[contract-use-standard-unavailable]")
-            && said.contains("standard module `@exact/root-probe` is not available in this tree")
-            && said.contains("remove its import and uses"),
-        "{said}"
-    );
+    // With nothing named, a checkout is found from the binary's own directory.
+    let (app, own) = probe("own");
+    let built = build(&binary_in(&own), &app.0, &[]);
+    assert!(built.status.success(), "{built:?}");
 }
 
 #[test]
@@ -100,11 +108,7 @@ fn a_binary_outside_a_checkout_needs_exact_root() {
     let app = Dir::new("outside");
     app.write("app.contract", APP);
     // As the machine's cache holds a kept binary: a copy, under no checkout.
-    let binary = app.0.join("bin/contract");
-    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    if std::fs::hard_link(env!("CARGO_BIN_EXE_contract"), &binary).is_err() {
-        std::fs::copy(env!("CARGO_BIN_EXE_contract"), &binary).unwrap();
-    }
+    let binary = binary_in(&app);
 
     let refused = build(&binary, &app.0, &[]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
@@ -118,7 +122,8 @@ fn a_binary_outside_a_checkout_needs_exact_root() {
     let said = String::from_utf8_lossy(&named.stderr);
     assert!(
         said.contains("[contract-use-standard-unavailable]")
-            && said.contains("standard module `@exact/root-probe` is not available in this tree"),
+            && said.contains("standard module `@exact/root-probe` is not available in this tree")
+            && said.contains("remove its import and uses"),
         "{said}"
     );
 }

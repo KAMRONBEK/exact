@@ -1,0 +1,28 @@
+check = '''
+set -e
+unset CARGO_ENCODED_RUSTFLAGS
+RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --test all scroll_placement::
+RUSTFLAGS='--cfg exact_native --cfg exact_host_appkit --cfg exact_dialogs --cfg exact_localized' cargo test -p exact-core-engine --test all scroll_placement::
+RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_android_placement' cargo test -p exact-android --test jvm_regressions -- --ignored --exact android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions
+'''
+builds = "Compile the placement consumers and Core with each host's selection."
+exclusive = ["build-directory"]
+hourly_seconds = 156.0
+gate = false
+platform = "macos"
+package = "exact-core-engine"
+unavailable_exit = 77
+paths = [
+    "engine/core-engine",
+    "engine/core-plan",
+    "engine/list-index",
+    "engine/scroll-placement",
+    "apple/list-placement",
+    "apple/tool/src/build/list_placement.rs",
+    "apple/tool/tests/list",
+    "apple/swift/Reports.swift",
+    "apple/swift/ApplierApply.swift",
+    "android/hybrid",
+    "scene",
+]
+reason = "Replay Core publications through UIKit and the Android canvas across delivery, resize, movement and lift orders. Check the separate AppKit travel rule."

@@ -670,19 +670,14 @@ pub(super) fn fields(
 ) -> String {
     let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
     let attrs = attrs.join(",");
-    let mut fields = if scope.shared_press && attrs.is_empty() {
+    if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);
         format!("key:{key},attrs:{empty}")
     } else if scope.fixed_fields {
         format!("path:k,key:$prior?.key??{key},attrs:$prior?.attrs??{{{attrs}}}")
     } else {
         format!("key:{key},attrs:{{{attrs}}}")
-    };
-    if let Some(exit) = census.motion.exits.get(&id) {
-        fields.push_str(",exit:");
-        fields.push_str(&crate::resource::quote(exit));
     }
-    fields
 }
 
 pub(super) enum Output {

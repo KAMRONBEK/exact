@@ -121,7 +121,8 @@ impl Parser<'_> {
             is_launch(s)
                 && !matches!(
                     s,
-                    Step::AnswerFetch { .. }
+                    Step::AnswerEvents { .. }
+                        | Step::AnswerFetch { .. }
                         | Step::FailFetch { .. }
                         | Step::AnswerCall { .. }
                         | Step::FailCall { .. }
@@ -1056,6 +1057,7 @@ impl Parser<'_> {
                 }
                 Step::AnswerCall { source, body, span }
             }
+            "answer" if self.at_ident("events") => self.answer_events(span)?,
             "answer" => self.answer_fetch(span)?,
             "defer" | "release" => {
                 self.expect_word("send")?;
@@ -1381,6 +1383,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::Seed { .. } => "seed",
         Step::Fresh { .. } => "fresh",
         Step::BeforeData { .. } => "before data",
+        Step::AnswerEvents { .. } => "answer events",
         Step::AnswerFetch { .. } => "answer fetch",
         Step::FailFetch { .. } => "fail fetch",
         Step::AnswerCall { .. } => "answer call",
@@ -1417,6 +1420,7 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
         return x == y;
     }
     if let (Step::Prefer { name: x, .. }, Step::Prefer { name: y, .. })
+    | (Step::AnswerEvents { resource: x, .. }, Step::AnswerEvents { resource: y, .. })
     | (Step::Stored { name: x, .. }, Step::Stored { name: y, .. }) = (a, b)
     {
         return x == y;

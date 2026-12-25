@@ -707,7 +707,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         .chain(["--plan", "--json"])
         .map(String::from)
         .collect();
-    // An app can select the same provider and lose its link by adding an image.
+    // An app can select the same provider and lose its link by adding a video.
     let plan = crate::parse::parse(&crate::grammar(), &inspect[1..], app)
         .ok()
         .filter(|(_, request)| request.flag("plan"))

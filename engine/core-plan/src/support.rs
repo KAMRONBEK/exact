@@ -144,7 +144,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         #[cfg(any(not(exact_core_product), exact_native))]
         "prop.audiovisualBackgroundPlaybackPolicy"
-            if VIDEO_POLICY && host == crate::AdmissionHost::UIKit =>
+            if VIDEO_POLICY && (host == crate::AdmissionHost::UIKit || canvas) =>
         {
             Some(Column(
                 crate::vocab::PropId::AudiovisualBackgroundPlaybackPolicy as u16,
@@ -169,8 +169,15 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.toggle" if !appkit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" if !appkit => None,
+        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path"
+        | "style.svg_mask"
+            if host != crate::AdmissionHost::UIKit =>
+        {
+            None
+        }
         #[cfg(any(not(exact_core_product), exact_vectors))]
-        "style.transform" if !canvas => None,
+        "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
@@ -189,10 +196,19 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     }
 }
 
+/// A value that a host refuses when it draws. It moves no box.
+pub(crate) fn drawing_value(key: &str) -> bool {
+    matches!(
+        key,
+        "value.style.clip_path" | "value.style.svg_mask" | "value.style.transform"
+    )
+}
+
 /// A style that moves no box in a session with no presenter, which measures every font alike.
 /// A style that would move one stays refused, because an authored test can measure it.
 pub(crate) fn moves_no_box(key: &str) -> bool {
     key == "value.style.outline_style"
+        || drawing_value(key)
         || key
             .strip_prefix("style.")
             .and_then(crate::vocab::StyleId::from_name)

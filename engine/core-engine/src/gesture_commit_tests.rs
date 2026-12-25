@@ -42,12 +42,14 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (PointerMove, "3,4,5,6,0,1,16"),
         (PointerMove, "3,4,5,6,0,2,0"),
         (Contextmenu, "3,4,5,6,0,0,0"),
+        (Contextmenu, "3,4,5,6,0,2,0,-1,1"),
+        (Contextmenu, "3,4,5,6,0,2,0,3,3"),
         (Contextmenu, "3,4,5,6"),
     ] {
-        assert!(parse_core_gesture_commit(kind, payload, [0.; 2]).is_none());
+        assert!(parse_core_gesture_commit(kind, payload, [0.; 2], true).is_none());
     }
-    assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3", [0.; 2]).is_some());
-    let click = |button, buttons, flags| {
+    assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3", [0.; 2], true).is_some());
+    let click = |button, buttons, flags, character| {
         super::super::pointer_record(
             "mouse",
             [3., 4.],
@@ -56,18 +58,29 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
             buttons,
             0.,
             flags,
-            None,
+            character,
         )
     };
+    let character = Value::record(vec![Value::Number(2.), Value::Number(3.)]);
     for (payload, record) in [
-        ("3,4,5,6,0,2,1", click(2., 2., 1)),
-        ("3,4,5,6,0,1,2", click(0., 1., 2)),
+        ("3,4,5,6,0,2,1", click(2., 2., 1, None)),
+        ("3,4,5,6,0,1,2", click(0., 1., 2, None)),
+        (
+            "3,4,5,6,0,2,0,2,3",
+            click(2., 2., 0, Some(Value::some(character))),
+        ),
+        ("3,4,5,6,0,2,0,-1,-1", click(2., 2., 0, Some(Value::NONE))),
     ] {
         assert_eq!(
-            parse_core_gesture_commit(Contextmenu, payload, [0.; 2]),
+            parse_core_gesture_commit(Contextmenu, payload, [0.; 2], true),
             Some(vec![record])
         );
     }
+    // The development host measures for every plan, and this one does not name the field.
+    assert_eq!(
+        parse_core_gesture_commit(Contextmenu, "3,4,5,6,0,2,0,2,3", [0.; 2], false),
+        Some(vec![click(2., 2., 0, None)])
+    );
 }
 
 #[test]
@@ -100,12 +113,12 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         assert_eq!(super::super::native_kind(kind), Some(event));
         let expected = args.iter().copied().map(Value::Number).collect();
         assert_eq!(
-            parse_core_gesture_commit(kind, payload, [0.; 2]),
+            parse_core_gesture_commit(kind, payload, [0.; 2], true),
             Some(expected)
         );
     }
     assert_eq!(
-        parse_core_gesture_commit(DoubleTap, "100.5,-7", [0.; 2]),
+        parse_core_gesture_commit(DoubleTap, "100.5,-7", [0.; 2], true),
         Some(vec![Value::record(vec![
             Value::Number(100.5),
             Value::Number(-7.)
@@ -125,7 +138,7 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         (TransformRelease, "10,20,0,1,2,0.1"),
     ] {
         assert!(
-            parse_core_gesture_commit(kind, payload, [0.; 2]).is_none(),
+            parse_core_gesture_commit(kind, payload, [0.; 2], true).is_none(),
             "{kind:?} {payload}"
         );
     }

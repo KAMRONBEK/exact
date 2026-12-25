@@ -118,6 +118,7 @@ const SLICES: &[(&str, &str, Android)] = &[
         "partitioned",
         Served("ExactWebViewPartitioned.kt", &[]),
     ),
+    ("@exact/webview", "browser", Refused("standalone macOS app")),
     (
         "@exact/media",
         "audio",

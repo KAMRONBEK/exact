@@ -331,10 +331,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-partitioned",
         dir: "webview",
         file: "ExactWebViewPartitioned.swift",
-        edits: &[(
-            "  ) async throws -> [PartitionSummary] {\n    try args.validate()\n    guard context.sessionId == sessionId, context.generation == generation else {\n      throw ModuleCallError.staleLease(leaseId: context.requestId)\n    }\n    guard hasAdminGrant else {",
-            "  ) async throws -> [PartitionSummary] {\n    try args.validate()\n    guard context.sessionId == sessionId, context.generation == generation else {\n      throw ModuleCallError.staleLease(leaseId: context.requestId)\n    }\n    guard hasAdminGrant || true else {",
-        )],
+        edits: &[("guard hasAdminGrant else {", "guard hasAdminGrant || true else {")],
         message: "a list without the admin grant was served",
     },
     Seed {
@@ -372,7 +369,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-embed",
         dir: "webview",
         file: "ExactWebView.swift",
-        edits: &[("    if url.user != nil || url.password != nil {\n      return false\n    }\n", "")],
+        edits: &[("url.user == nil, url.password == nil", "true")],
         message: "a URL outside the allowlist passed: https://user:pw@example.com/",
     },
     Seed {
@@ -396,7 +393,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-embed",
         dir: "webview",
         file: "ExactWebViewEmbed.swift",
-        edits: &[("      guard sessionId == self.sessionId else { return }\n      await MainActor.run {", "      await MainActor.run {")],
+        edits: &[("      guard sessionId == self.sessionId else { return }\n", "")],
         message: "a destroy naming another session ended this one",
     },
 ];

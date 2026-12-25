@@ -332,10 +332,12 @@ fn a_character_range_requires_a_host_that_measures_text() {
   view
     text "Some text" contextmenu=inspect
 "#;
-    let web = check_focus("web", source);
-    assert_eq!(web.verdict, Verdict::Pass, "{:?}", web.findings);
+    for host in ["web", "macos"] {
+        let out = check_focus(host, source);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
     let plain = source.replace("e.characterRange?.start ?? -1", "e.offsetX");
-    for host in ["ios", "macos", "android", "linux", "windows"] {
+    for host in ["ios", "android", "linux", "windows"] {
         let out = check_focus(host, source);
         let error = finding(&out, "[character-range-target]").unwrap();
         let range = error.range.as_ref().unwrap();

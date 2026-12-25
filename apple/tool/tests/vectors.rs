@@ -473,6 +473,9 @@ precondition(record.rows.map { $0.what } == [3, 5, 6, 0, 4])
 let payload = try Data(contentsOf: URL(fileURLWithPath: "path"))
 let outline = try VectorRecord.decodeRuntime(payload)
 precondition(outline.nodes[0].shape?.path.currentPoint == CGPoint(x: 100, y: 100))
+for flags in [8, 16, 32, 64, 128] as [UInt8] {
+  precondition((try? VectorRecord.decodeRuntime(Data([flags, 0, 0, 0, 0, 0]))) == nil)
+}
 "#,
     );
     std::fs::write(dir.path().join("main.swift"), swift).unwrap();
@@ -493,3 +496,6 @@ precondition(outline.nodes[0].shape?.path.currentPoint == CGPoint(x: 100, y: 100
     )
     .unwrap();
 }
+
+#[path = "vectors/clips.rs"]
+mod clips;

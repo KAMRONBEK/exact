@@ -21,6 +21,8 @@ mod headers;
 mod menus;
 mod named;
 mod offline_images;
+mod streams;
+pub use streams::TestStream;
 mod unlaid;
 mod viewport;
 mod views;

@@ -988,6 +988,13 @@ private fun checkBoxClips(context: Context) {
     view.draw(Canvas(pixels))
     expectPixel(32, 24, Color.RED)
     expectPixel(32, 56, Color.TRANSPARENT)
+
+    // Once the window has no background, this canvas paints what no page covers.
+    view.becomeGround()
+    page.bgColor = 0
+    view.draw(Canvas(pixels))
+    expectPixel(32, 8, ExactThemeState().surfaceArgb(false))
+    expectPixel(32, 56, ExactThemeState().surfaceArgb(false))
 }
 
 @Suppress("DEPRECATION")

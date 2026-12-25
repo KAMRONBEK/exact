@@ -96,6 +96,89 @@ pub struct EventStream {
     pub idle_ms: Option<u64>,
 }
 
+/// A stream bound to the plan that issues the request.
+#[derive(Clone, Copy)]
+pub struct ResolvedStream {
+    /// Declared resource name.
+    pub resource: exact_plan::StrId,
+    /// Action that receives each decoded value.
+    pub on_event: exact_plan::ActionsId,
+    /// Optional action on opening the subscription.
+    pub on_open: Option<exact_plan::ActionsId>,
+    /// Optional action on a clean close or failure.
+    pub on_end: Option<exact_plan::ActionsId>,
+    /// Transport idle deadline in milliseconds.
+    pub idle: u64,
+}
+
+impl EventStream {
+    /// Bind one declaration for both web publication and hostless testing.
+    pub fn resolve(&self, plan: &exact_plan::Plan, name: &str) -> Result<ResolvedStream, String> {
+        use exact_plan::{ActionsId, Opcode, ResourcesId};
+        let matches = plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| plan.str(r.name) == name)
+            .collect::<Vec<_>>();
+        let &[(i, row)] = matches.as_slice() else {
+            return Err(format!(
+                "event_streams.{name} must select one declared resource"
+            ));
+        };
+        if plan.pagination(ResourcesId(i as u32)).is_some() {
+            return Err(format!("{name} is paginated and needs one reply per page"));
+        }
+        let fetch = plan
+            .fetch_named(plan.str(row.source))
+            .ok_or_else(|| format!("{name} needs a declared HTTP source"))?;
+        if !row.each.is_empty()
+            || row.keep
+            || row.args.len != 0
+            || plan.str(fetch.method) != "GET"
+            || !plan.str(fetch.body).is_empty()
+            || fetch.params.len != 0
+            || !plan.str(fetch.pointer).is_empty()
+            || plan
+                .fetch_parts(fetch.headers)
+                .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
+        {
+            return Err(format!(
+                "{name} needs a fixed GET without keep, pointer or an Accept override"
+            ));
+        }
+        let callback = |name: &str| -> Result<ActionsId, String> {
+            let mut candidates = plan
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| plan.str(a.name) == name);
+            let Some((id, action)) = candidates.next() else {
+                return Err(format!("Missing stream action {name}"));
+            };
+            if candidates.next().is_some()
+                || action.params.len != 0
+                || exact_plan::bytecode::instructions(&plan.code_at(action.body))
+                    .any(|op| op.is_ok_and(|i| i.op == Opcode::Refresh))
+            {
+                return Err(format!("Stream action {name} must be unique, take no arguments and never refresh resources"));
+            }
+            Ok(ActionsId(id as u32))
+        };
+        let idle = self.idle_ms.unwrap_or(60000);
+        if !(100..=3600000).contains(&idle) {
+            return Err(format!("{name} idle_ms must be between 100 and 3600000"));
+        }
+        Ok(ResolvedStream {
+            resource: row.name,
+            on_event: callback(&self.on_event)?,
+            on_open: self.on_open.as_deref().map(callback).transpose()?,
+            on_end: self.on_end.as_deref().map(callback).transpose()?,
+            idle,
+        })
+    }
+}
+
 /// The selected manifest bytes previously captured by a publication driver.
 #[derive(Clone, Copy)]
 pub struct CapturedManifest<'a> {

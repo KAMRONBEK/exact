@@ -125,6 +125,7 @@ final class SessionView: UIView {
   var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
   var presentedStates: [UInt32: UInt32] = [:]
   var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+  var liveRegionHeld: Set<UInt32> = []
   var containerAccess = Set<ObjectIdentifier>()
   var openModal: UInt32?
   var announcements: [[String: Any]] = []
@@ -285,6 +286,97 @@ struct AccessObsMain {
     check(button.isSelected, "overwrote native selection")
   }
 
+  /// The last of several quick updates is heard once, if its region still shows it.
+  static func checkHeldText(_ host: SessionView, _ applyToken: (String, UInt32) -> Void) {
+    let scene = host.snapshot!
+    func settle() {
+      let deadline = Date(timeIntervalSinceNow: 10)
+      while !host.liveRegionHeld.isEmpty, Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.liveRegionHeld.isEmpty, "a held update must end its wait")
+    }
+    func posts(_ update: () -> Void) -> [String] {
+      host.liveRegionCadence[1] = nil
+      applyToken("", 2)
+      host.postedStatuses = []
+      applyToken("Saving", 2)
+      update()
+      settle()
+      return host.postedStatuses
+    }
+    func expect(_ expected: [String], _ message: String, _ update: () -> Void) {
+      let actual = posts(update)
+      check(actual == expected, "\(message); got \(actual)")
+    }
+    expect(["Saving", "Saved"], "the last quick update must be heard once") {
+      applyToken("Almost saved", 2)
+      applyToken("Saved", 2)
+    }
+    expect(["Saving"], "a return to the announced text must stay silent") {
+      applyToken("Saved", 2)
+      applyToken("Saving", 2)
+    }
+    expect(["Saving", "Saving"], "a message must be heard again after a blank") {
+      applyToken("", 2)
+      applyToken("Saving", 2)
+    }
+    expect(["Saving", "Done.", "Closing"], "an update after a sentence waits its own interval") {
+      // The wait that starts here ends before the interval of the next sentence does.
+      host.liveRegionCadence[1]!.0 -= 0.1
+      applyToken("Sav", 2)
+      applyToken("Done.", 2)
+      let sentence = host.liveRegionCadence[1]!.0
+      applyToken("Closing", 2)
+      settle()
+      check(
+        host.liveRegionCadence[1]!.0 - sentence >= 0.35, "the interval must restart at a sentence")
+    }
+    expect(["Saving", "Failed"], "a status that turned assertive must be heard once") {
+      applyToken("Failed", 2)
+      scene.authoredRows[1] = ExactSceneAuthored(
+        node: 1, role: SceneRole.status.rawValue, state: SceneState.liveAssertive)
+    }
+    check(host.urgent.last == true, "a status that turned assertive must interrupt")
+    scene.authoredRows[1] = nil
+    expect(["Saving"], "a covered status must stay silent") {
+      applyToken("Saved", 2)
+      host.covered = [1]
+    }
+    host.covered = nil
+    expect(["Saving"], "a status turned off must stay silent") {
+      applyToken("Saved", 2)
+      scene.authoredRows[1] = ExactSceneAuthored(
+        node: 1, role: SceneRole.status.rawValue, state: SceneState.liveOff)
+    }
+    scene.authoredRows[1] = nil
+    expect(["Saving"], "a removed status must stay silent") {
+      applyToken("Saved", 2)
+      host.retireAccess(1)
+      scene.nodes[1] = nil
+    }
+    expect(["Saving", "Ready"], "a replaced status must not speak for the old one") {
+      applyToken("Saved", 2)
+      host.retireAccess(1)
+      applyToken("Ready", 3)
+    }
+    // Unicode names the marks that end a sentence. A comma does not.
+    expect(["Saving", "読みました。"], "a Japanese sentence must be heard at once and only once") {
+      applyToken("読みました、", 2)
+      check(host.postedStatuses == ["Saving"], "a Japanese comma ended a sentence")
+      applyToken("読みました。", 2)
+      check(host.postedStatuses == ["Saving", "読みました。"], "a Japanese full stop waited")
+      applyToken("読みました。", 2)
+    }
+    expect(["Saving"], "a closed session must stay silent") {
+      applyToken("Saved", 2)
+      disposeAccess(host)
+      var ended = false
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ended = true }
+      while !ended { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1)) }
+    }
+  }
+
   static func main() {
     checkButtonSelection()
     if #available(iOS 17.0, *) { checkSeparator() }
@@ -377,6 +469,8 @@ struct AccessObsMain {
     )
 
     check(host.urgent == [false, false, false], "status must queue")
+    checkHeldText(host, applyToken)
+    host.postedStatuses = ["", "", ""]
     s.roles[1] = .alert
     s.authoredRows[1] = ExactSceneAuthored(node: 1, role: SceneRole.alert.rawValue)
     applyToken("Offline", generation: 3)

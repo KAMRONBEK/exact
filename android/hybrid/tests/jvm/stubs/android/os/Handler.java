@@ -8,7 +8,18 @@ import java.util.Map;
 public class Handler {
     public static final ArrayList<Map.Entry<Runnable, Long>> delayed = new ArrayList<>();
 
+    /** Runs what the app posted. */
+    public static void settle() {
+        while (!posted.isEmpty()) posted.remove(0).run();
+    }
+
+    private static final ArrayList<Runnable> posted = new ArrayList<>();
+
     public Handler(Looper looper) {}
+
+    public final boolean post(Runnable r) {
+        return posted.add(r);
+    }
 
     public final boolean postDelayed(Runnable r, long delayMillis) {
         return delayed.add(new SimpleEntry<>(r, delayMillis));

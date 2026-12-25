@@ -363,6 +363,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) -> Option<FrameAnswer> {
         let base = work.stack.len();
         let outer = core::mem::replace(&mut work.nested, true);
+        let mut provisional = false;
         let mut next = Some(q);
         loop {
             let refused = match next.take() {
@@ -376,6 +377,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                         false
                     }
                     FrameStep::Finish(answer) => {
+                        provisional = work.stack[base].provisional.is_some();
                         self.finish_frame(work, answer);
                         false
                     }
@@ -395,11 +397,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         work.answer_proof = None;
         let answer = work.answer.take()?.ok()?;
         if let FrameAnswer::Layout(id) = answer {
-            if self.state.arena.with(id, |f| f.provisional.is_some()) {
+            provisional = self.state.arena.with(id, |f| f.provisional.is_some());
+            if provisional {
                 self.state.arena.release(id);
-                return None;
             }
         }
-        Some(answer)
+        (!provisional).then_some(answer)
     }
 }

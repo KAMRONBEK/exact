@@ -1482,15 +1482,16 @@ The pinned release determines available native features. If the required
 host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
 
-For iOS development builds, `exact build ios` cannot link a local module
-if the app also uses gestures, layout pans, `image` elements or custom
-fonts. This includes `.ttf` and `.otf` files under `assets/fonts`. Listing
-a module in `packages` alone does not link it.
+For iOS development builds, `exact build ios` links a local module in an
+app that also uses HTTP data sources, links, gestures, layout pans,
+`image` elements, UIKit glass or custom fonts. An older host pack can
+lack these features. The refusal then asks you to update the pack.
+Listing a module in `packages` alone does not link it.
 
 Run `exact build ios --plan --json` for a device or add `--sdk simulator`
 for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. To use these features together,
-[build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
+`native_reasons` for blockers. For a feature that `exact build ios`
+cannot link, [build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
 with `exact-apple-tool`.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
@@ -1702,8 +1703,8 @@ ffmpeg -re -f lavfi -i testsrc2=size=960x540:rate=60 -an -c:v mjpeg -f mpjpeg -l
 
 To use it in another app, copy [the module](../apps/live-video/modules/live-video/)
 to `modules/live-video/`, add `"local/live-video"` to `packages` in `app.json`
-and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
-after changing the provider. Other hosts refuse this import.
+and import `live-video`, `VideoSize` and `VideoInput` as in the viewer.
+Rebuild the app after changing the provider. Other hosts refuse this import.
 
 Point `source` at a trusted HTTPS endpoint. The view makes a GET
 request without shared credentials or cookies. The server must return
@@ -1732,6 +1733,47 @@ or three seconds without a picture. The view retries after half a second.
 Set `paused=true` to close the connection while keeping the view mounted.
 Set `paused=false` to reconnect and wait for `playing` before showing the
 stream as live. Hiding or removing the view also stops decoding.
+
+#### Send input from the picture
+
+Set `interactive=true` and handle `interaction(value: VideoInput)`. A click
+inside the picture focuses the view. Read `kind` to interpret the record.
+
+- `pointerdown`, `pointermove`, `pointerup` and `pointercancel` carry `x`
+  and `y` in the original, unrotated picture. Both range from 0 to 1 with
+  the origin at top left. Presses in the margins are ignored. A drag
+  outside the picture ends at the nearest edge.
+- `scroll` carries the same position and AppKit scroll deltas `dx` and
+  `dy` along the original picture axes. A wheel step counts as ten points.
+- `keydown` and `keyup` carry the macOS virtual key `code`. A key press
+  includes `text` and `repeated`. The `modifiers` bits are Shift (1),
+  Control (2), Option (4) and Command (8). Command shortcuts stay local.
+- `focus` and `blur` delimit keyboard input. Losing focus cancels the drag
+  and releases any held keys before `blur`. Pressing Command also releases
+  them, because macOS does not report a key that comes up while Command is
+  down.
+
+The viewer shows event names locally. To exercise a round trip, keep the
+generated stream running on port 8090. From `apps/live-video`, run the
+[example receiver](../apps/live-video/receiver.mjs) and the app from the
+same shell so they share a fresh token.
+
+```sh
+exact build macos --out build
+export VIEWER_INPUT_TOKEN="$(openssl rand -hex 32)"
+bun receiver.mjs &
+receiver=$!
+build/Viewer.app/Contents/MacOS/Viewer
+kill "$receiver"
+unset VIEWER_INPUT_TOKEN
+```
+
+Choose **Send input to loopback** and click the picture. The receiver
+prints event names. Choose **Stop sending** to disconnect. The example
+accepts only the local source shown above and connects to
+`ws://127.0.0.1:8091/input`. The receiver checks the host, origin and bearer
+token before accepting the socket. Keep `relay` off for other sources.
+Your app can send the typed events over its own authenticated connection.
 
 ### Recognize selected strokes on iPad
 
@@ -2107,6 +2149,105 @@ Press **Translate second**, dismiss the [system translation view](https://develo
 and press **Translate first**. On iPad or Mac, check the popover's
 sentence and attachment each time. Both paragraphs should stay unchanged.
 
+### Tell the system which rows are selected
+
+On iOS and macOS, a list with `bind` keeps the keys of selected rows after
+the rows scroll away. Pass those keys to a view in your module and let it
+map each one to your
+[App Entity](https://developer.apple.com/documentation/appintents/appentity).
+The system asks for the identifiers when it needs them, on iOS 18.4 and
+macOS 15.4 or later.
+
+Add `"local/library"` to `packages` and save this as
+`modules/library/module.contract`.
+
+```text
+module:
+  view article-selection:
+    prop keys: string[]
+```
+
+Put the list and the view in one positioned box. With `pointer-events="none"`
+the rows keep their taps and clicks.
+
+```contract
+use article-selection from "local/library"
+
+component App:
+  state articles: string[100] = ["A", "B", "C"]
+  state selected: string[100]? = some([])
+  derive keys = match selected { case some(ids) => ids, case none => [] }
+  view:
+    column position="relative":
+      list virtualized=true bind=selected height=290 estimated-item-height=48:
+        for article in articles key=article:
+          button article height=48
+      article-selection keys=keys position="absolute" inset=0 pointer-events="none"
+```
+
+In `modules/library/apple/Library.swift`, set the view's
+[`appEntityUIElementProvider`](https://developer.apple.com/documentation/uikit/uiview/appentityuielementprovider)
+whenever the keys change. Import UIKit or AppKit by name, because Swift adds
+this property only to a file that imports it beside App Intents. Replace
+the entity and its query with your own.
+
+```swift
+import AppIntents
+import ExactAppModules
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+struct ArticleEntity: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Article"
+  static let defaultQuery = ArticleQuery()
+  let id: String
+  var displayRepresentation: DisplayRepresentation { .init(title: "\(id)") }
+}
+
+struct ArticleQuery: EntityQuery {
+  func entities(for ids: [String]) async throws -> [ArticleEntity] {
+    ids.map(ArticleEntity.init)
+  }
+}
+
+final class LibraryModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Selection.tag: Selection.factory { _, events in Selection(events: events) }]
+  }
+}
+
+private final class Selection: LocalLibrary_ArticleSelection {
+  private let anchor = ExactNativeView()
+  override var view: ExactNativeView { anchor }
+
+  override func update(_ props: Props) {
+    guard #available(iOS 18.4, macOS 15.4, *) else { return }
+    let keys = props.keys
+    anchor.appEntityUIElementProvider = { view, context in
+      guard context.requests.contains(.selected) else { return [] }
+      return keys.map { key in
+        AppEntityUIElement(
+          identifier: EntityIdentifier(for: ArticleEntity.self, identifier: key),
+          bounds: view.bounds, state: .init(isSelected: true))
+      }
+    }
+  }
+}
+```
+
+The provider reports the selection only. Each element has the bounds of the
+list, because a selected row may have no view. For number keys, declare the
+prop as `int[]` and convert each key to your entity's identifier.
+
+On iOS, `bind` on a list needs a standalone app, so
+[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
+to try this in Simulator. Siri also needs your entity type in the app's App
+Intents metadata, which Exact does not extract from a module yet.
+
 ### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.
@@ -2385,6 +2526,7 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | `device.health-read` | `NSHealthShareUsageDescription` |
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
+| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) |
 
 Use `device.photos-add` alone to save photos without requesting library
 read access. When a selected iOS provider requires either health grant,
@@ -2527,7 +2669,7 @@ Build a standalone app. The builder writes `audio` once in
 Adding the mode requires a new binary. For the App Store, use
 `ios-archive` to import an externally signed archive.
 The built-in `audio` and `video` elements can also use this setting. They
-need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background-on-ios).
+need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background).
 
 The module owns the player and audio session. For playback, set the
 [`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),

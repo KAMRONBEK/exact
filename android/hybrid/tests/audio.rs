@@ -180,6 +180,24 @@ component NotFound
     assert_eq!(next(&mut session).0, Some(vec![wind.clone()]));
 }
 
+/// The system controls show the title, and the player opens only the source before it.
+#[cfg(all(exact_native, exact_audio, exact_now_playing))]
+#[test]
+fn a_sound_sends_its_title_after_its_source() {
+    let mut session = boot(
+        r#"component App
+  view
+    audio "assets/song.mp3" autoplay=true
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+"#,
+    )
+    .unwrap();
+    let frame = session.take_and_acknowledge_delta().unwrap();
+    let list = wire::Mirror::default().apply(&frame).audio.unwrap();
+    assert_eq!(list[0].src, "assets/song.mp3\0Chapter one\0Reader\0Stories");
+    assert_eq!(list[0].flags & exact_android::audio::AUDIO_COVERED, 0);
+}
+
 /// A frame that only moves nodes has a short form without the list.
 #[cfg(all(exact_native, exact_audio))]
 #[test]

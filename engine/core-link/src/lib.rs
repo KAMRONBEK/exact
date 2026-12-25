@@ -110,6 +110,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         live: plan.has_live_sources(),
         rereads: plan.has_http_context(),
         timeouts: plan.has_timeouts(),
+        scalars: plan.counts_scalars(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -380,7 +381,7 @@ fn link_product<const EMIT: bool>(
         Some(with) => format!("Some(exact_core_plan::{with}::<{rows}>(){options})"),
     };
     let mut edges = BTreeSet::new();
-    let (styles, rotation_calls) = style_entries::<true>(
+    let (mut styles, rotation_calls) = style_entries::<true>(
         p,
         &used_overflows,
         &mut edges,
@@ -473,7 +474,10 @@ fn link_product<const EMIT: bool>(
             )
         }
     };
-    let theme = linked_theme(p);
+    let mut theme = linked_theme(p);
+    if module_development {
+        native::read_values(host, with_images, &mut styles, &mut theme);
+    }
     use exact_core_plan as plan;
     let (native_mask, property_words) = match native_target.and_then(|t| t.scene_admission) {
         Some(admission) => (

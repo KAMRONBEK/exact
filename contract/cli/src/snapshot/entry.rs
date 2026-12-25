@@ -489,31 +489,33 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
 /// The synthesized `exactViewport()` resource is checked as a written one
 /// is at bake: every field of the inject's shape is one the viewport fact
 /// supplies, with its type (`runner::viewport::FIELDS`).
-fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+fn viewport_shape(
+    shape: &TypeExpr,
+    file: &File,
+    left_out: &[&str],
+    at: Span,
+) -> Result<(), Vec<CompileError>> {
     let fail = |m: String| vec![refusal("snapshot-viewport", m, at)];
     let named = match shape {
         TypeExpr::Named(name, _) => Some(name),
         _ => None,
     };
     let Some(declared) = file.shapes.iter().find(|s| Some(&s.name) == named) else {
-        // A primitive's or an enum's name cannot be the shape to declare.
-        let missing = named.filter(|name| {
-            !matches!(name.as_str(), "string" | "number" | "bool" | "unit")
-                && !file.enums.iter().any(|e| &e.name == *name)
-        });
-        return Err(fail(match missing {
-            Some(name) => format!("`{}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`", super::VIEWPORT_SLOT),
-            None => format!(
-                "`{}` takes a shape of the viewport's fields (`width`, `height`, …), not `{}`",
-                super::VIEWPORT_SLOT,
-                crate::modules::written(shape)
-            ),
+        let slot = super::VIEWPORT_SLOT;
+        let free = |name: &str| contract_types::free_type_name(file, left_out, name);
+        // Only a free name can be the one to declare.
+        return Err(fail(match named.filter(|name| free(name) == **name) {
+            Some(name) => format!("`{slot}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`"),
+            None => {
+                let (name, written) = (free("Viewport"), crate::modules::written(shape));
+                format!("`{slot}` takes a shape of the viewport's fields (`width`, `height`, …), not `{written}`; declare `type {name} = {{ width: number, height: number }}` and write `{slot}: {name}`")
+            }
         }));
     };
     let name = &declared.name;
     for field in &declared.fields {
         if field.name == "segments" {
-            viewport_segments(&field.ty, file, at)?;
+            viewport_segments(&field.ty, file, left_out, at)?;
             continue;
         }
         let expected = match field.name.as_str() {
@@ -550,7 +552,12 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
     Ok(())
 }
 
-fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+fn viewport_segments(
+    ty: &TypeExpr,
+    file: &File,
+    left_out: &[&str],
+    at: Span,
+) -> Result<(), Vec<CompileError>> {
     let fail = |message| vec![refusal("snapshot-viewport", message, at)];
     let record = match ty {
         TypeExpr::List(inner, _) => match inner.as_ref() {
@@ -560,7 +567,8 @@ fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
         _ => None,
     };
     let Some(record) = record else {
-        return Err(fail("`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: Segment[]` and `type Segment = { x: number, y: number, width: number, height: number }`".into()));
+        let name = contract_types::free_type_name(file, left_out, "Segment");
+        return Err(fail(format!("`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: {name}[]` and `type {name} = {{ x: number, y: number, width: number, height: number }}`")));
     };
     for field in &record.fields {
         if !["x", "y", "width", "height"].contains(&field.name.as_str()) {
@@ -951,7 +959,10 @@ pub(super) fn compile_file(
         }
     }
     if let Some((shape, at)) = viewport {
-        viewport_shape(&shape, &file, at)?;
+        let left_out: Vec<&str> = (functions.iter().map(|f| &*f.name))
+            .chain(shapes.iter().map(|s| &*s.name))
+            .collect();
+        viewport_shape(&shape, &file, &left_out, at)?;
         wrapper.resources.push(contract_syntax::ResourceDecl {
             name: super::VIEWPORT_SLOT.into(),
             source: exact_plan_analysis::viewport::SOURCE.into(),

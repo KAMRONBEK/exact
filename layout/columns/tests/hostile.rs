@@ -345,6 +345,32 @@ fn an_earlier_sibling_that_reaches_a_column_keeps_its_piece() {
 
 /// Automatic insets use the cut that contains the static position. Definite
 /// insets are relative to the container and read no column starts.
+/// The first break cuts the first box, and the second box, which does not divide, starts 20px above
+/// that break. The cuts would place it in the first column and again in the third. Chromium places it
+/// once, in the second, and Firefox in the third.
+#[test]
+fn a_box_that_starts_beside_the_rest_of_a_cut_one_is_refused() {
+    let lay = |margin| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, container(3, Some(45.), ColumnFill::Auto));
+        let mut first = block(Some(60.));
+        first.margin[2] = LengthValue::Px(margin);
+        tree.insert(Some(root), first);
+        let mut second = block(Some(80.));
+        second.overflow = [Overflow::Hidden; 2];
+        tree.insert(Some(root), second);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        run(&mut job, root).0
+    };
+    assert!(lay(0.).is_ok());
+    assert_eq!(
+        lay(-35.),
+        Err(LayoutRefusal::UnsupportedFragmentation(
+            "a box that starts beside the rest of a cut one"
+        ))
+    );
+}
+
 #[test]
 fn a_static_position_uses_the_cut_that_contains_it() {
     for count in [16u16, 128] {

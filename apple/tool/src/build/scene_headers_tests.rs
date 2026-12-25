@@ -35,7 +35,8 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         )
         .unwrap();
         hooks.alerts = crate::selection::alerts(&plan);
-        let mut bridge = String::new();
+        // Swift chains the transport header before the host's bridging header.
+        let mut bridge = String::from("#include \"Carrier.h\"\n");
         hooks.link_popover_side(&mut bridge, &mut sources);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("PopoverSide.swift")),
@@ -50,8 +51,14 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
             &format!("_Static_assert(sizeof(ExactSceneDialog) == {bytes}, \"Dialog layout\");\n");
         std::fs::write(&source, bridge).unwrap();
         let mut cc = std::process::Command::new("cc");
-        cc.args(["-fsyntax-only", "-DVECTORS", "-I../include", "-I"])
-            .arg(dir.path());
+        cc.args([
+            "-fsyntax-only",
+            "-DVECTORS",
+            "-I../include",
+            "-I../transport",
+            "-I",
+        ])
+        .arg(dir.path());
         if images {
             cc.arg("-DIMAGES");
         }

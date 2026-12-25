@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, resolve } from 'node:path';
-import { cdpBrowser } from '../../tools/browser/launch.mjs';
+import { cdpBrowser, suiteBrowser } from '../../tools/browser/launch.mjs';
+import { policyOf } from './route-loading/publication-host.mjs';
 import { fixtureReady } from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -397,7 +398,9 @@ export default {
           });
         }
         const bytes = readFileSync(full);
-        return new Response(bytes, { headers: { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' } });
+        const headers = { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' };
+        if (siteRoot === nativeSite && clean === 'index.html') headers['Content-Security-Policy'] = policyOf(bytes.toString());
+        return new Response(bytes, { headers });
       } catch {
         return new Response('not found', { status: 404 });
       }
@@ -825,6 +828,21 @@ test('a replaced provider never executes and the legacy widget stays interactive
   await evaluate(`document.querySelector('[data-testid="zoom"]').click()`);
   await fixtureReady({ evaluate }, 'legacy after refusal', `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`);
 }, 60000);
+
+// The page imports the provider. WebKit skips integrity for an import that a driver evaluates.
+for (const engine of ['firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])])
+  test(`${engine} runs an app-owned package and refuses a replaced one`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    for (const [path, platform] of [['native', 'web'], ['changed', 'Refused']]) {
+      await page.goto(`http://127.0.0.1:${server.port}/${path}/`);
+      await page.getByTestId('map').getByText('sf@10').waitFor();
+      await page.getByTestId('inspect').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="platform"]').textContent !== 'Waiting');
+      expect(await page.getByTestId('platform').textContent(), path).toBe(platform);
+      expect(await page.evaluate(() => 'replaced' in globalThis), path).toBe(false);
+    }
+    await page.close();
+  }, 60000);
 
 test('web app-owned native view mounts, updates props, emits events, destroys cleanly, and drops stale events', async () => {
   await openUrl(

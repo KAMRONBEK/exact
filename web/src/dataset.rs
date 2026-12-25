@@ -79,23 +79,42 @@ pub(crate) fn collect_native_props(
     errors.into_iter().next().map_or(Ok(js), Err)
 }
 
-// A route can mount rows from another arm in the same document. Check the
-// whole plan. NativeProps keys are sorted, so a custom name comes first.
+// NativeProps keys are sorted, so a custom name comes first.
+fn declares_custom(plan: &Plan, b: &exact_plan::BindingsRow) -> bool {
+    crate::projection::props::dataset(b)
+        && exact_plan::bytecode::instructions(plan.code(b.expr))
+            .next()
+            .and_then(Result::ok)
+            .is_some_and(|i| {
+                i.op == Opcode::Str
+                    && plan
+                        .str(exact_plan::StrId(i.args[0] as u32))
+                        .starts_with("--")
+            })
+}
+
+// The initial stylesheet and its retirement must agree across the whole app.
 pub(crate) fn has_custom_properties(plan: &Plan) -> bool {
-    *plan.facts.custom_properties.get_or_init(|| {
-        plan.bindings.iter().any(|b| {
-            crate::projection::props::dataset(&b)
-                && exact_plan::bytecode::instructions(plan.code(b.expr))
-                    .next()
-                    .and_then(Result::ok)
-                    .is_some_and(|i| {
-                        i.op == Opcode::Str
-                            && plan
-                                .str(exact_plan::StrId(i.args[0] as u32))
-                                .starts_with("--")
-                    })
+    *plan
+        .facts
+        .custom_properties
+        .get_or_init(|| plan.bindings.iter().any(|b| declares_custom(plan, &b)))
+}
+
+// A sibling can mount a different arm. Lower its published bindings once
+// in isolation so a folded property beside live data selects no writer.
+// Keep the writer if the expression needs its enclosing row to lower.
+pub(crate) fn split_custom_writer(plan: &Plan) -> bool {
+    has_custom_properties(plan)
+        && *plan.facts.split_custom_writer.get_or_init(|| {
+            let draft = Plan::new(plan);
+            plan.view_bindings()
+                .filter(|b| declares_custom(plan, b))
+                .any(|b| {
+                    let (_, errors) = collect_dataset(&draft, b.expr, &Default::default());
+                    !errors.is_empty() || Helper::Custom.needed(&draft)
+                })
         })
-    })
 }
 
 pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
@@ -202,6 +221,8 @@ fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
                 quote(&text)
             }
             Some(None) => return Ok(None),
+            // A folded custom value follows the same omission rule as a live one.
+            None if name.starts_with("--") => return Ok(None),
             None => {
                 return Err(format!(
                     "{name} needs text, a number or a boolean without NUL"

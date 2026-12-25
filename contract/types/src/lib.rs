@@ -81,7 +81,7 @@ mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
-pub use bounds::MAX_TYPE_DEPTH;
+pub use bounds::{free_type_name, MAX_TYPE_DEPTH};
 pub use holes::HoleInfo;
 pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
@@ -204,6 +204,10 @@ pub struct Shapes {
     pub route_tabs: std::collections::BTreeSet<String>,
     /// Root resource slot and record type behind the reserved media name.
     media_viewport: Option<Box<(u32, String)>>,
+    /// The names besides `map`'s and `tagged_enums`' that a new type could not take.
+    taken: std::collections::BTreeSet<String>,
+    /// Each loaded file's own names for others' types ([`File::call_scopes`]).
+    call_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Lazily populated field-name → position index per wide shape (`records::ShapeFieldIndexes`).
@@ -264,6 +268,7 @@ pub struct Shapes {
     /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
     pub(crate) reads_character: Arc<AtomicBool>,
     track_list_maxima: bool,
+    shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
     /// Declarations refused without stopping the check: each field of an origin
     /// collection's row the origin cannot hold. A full check reports them with its own;
@@ -723,6 +728,8 @@ pub fn check_declarations(
         view_events: file.view_events.clone(),
         track_list_maxima: list_maximum::declared_in(file),
         media_viewport: vnext::media_viewport(file),
+        taken: bounds::taken(file),
+        call_scopes: file.call_scopes.clone(),
         ..Shapes::default()
     };
     for c in &file.components {
@@ -838,6 +845,13 @@ pub fn check_declarations(
         let ret = shapes.resolve_value_with(&f.ret, || format!("the result of `fn {}`", f.name))?;
         shapes.fns.insert(f.name.clone(), (params, ret));
     }
+    shapes.shadows_array = shapes.data("Array").is_some()
+        || shapes.fns.contains_key("Array")
+        || shapes.tagged_enums.contains_key("Array")
+        || shapes.declared.contains("Array")
+        || file
+            .vnext()
+            .is_some_and(|v| v.enum_vocabs.contains_key("Array"));
     for f in &file.fns {
         let (params, ret) = &shapes.fns[&f.name];
         let mut scope = Scope::default();

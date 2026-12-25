@@ -82,6 +82,7 @@ fn constant_steps(bytes: &[u8]) -> Result<Vec<Step>, Trap> {
             | Opcode::Div
             | Opcode::Rem
             | Opcode::CallFn
+            | Opcode::CountScalars
             | Opcode::Neg
             | Opcode::Eq
             | Opcode::Ne

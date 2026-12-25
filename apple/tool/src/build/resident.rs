@@ -153,21 +153,16 @@ pub fn unlinked_sources(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
     let refused = (swift || draws).then(|| check_unlinked(plan, draws).err())??;
     Some(refused.to_string())
 }
-/// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
+/// Neither host runs app.ts. Only the module SDK links the HTTP transport.
 pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
     let app = "in an app that draws a canvas or has its own Swift";
     let build = crate::admit::STANDALONE_BUILD;
     reject_if!(exact_core_plan::has_app_sources(plan) =>
         Failure::environment(format!("`exact dev ios` cannot run `app.ts` {app}. {build}")));
-    return_if!(plan.fetches.is_empty() => Ok(()));
+    return_if!(!draws || plan.fetches.is_empty() => Ok(()));
     let name = plan.str(plan.source(plan.fetches[0].source).name);
-    // No iOS build sends requests from a canvas app.
-    let fix = match draws {
-        true => "Remove the canvas or the source.",
-        false => build,
-    };
     Err(Failure::environment(format!(
-        "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. {fix}"
+        "`exact dev ios` cannot send requests for HTTP source `{name}` in an app that draws a canvas. Remove the canvas or the source."
     )))
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {

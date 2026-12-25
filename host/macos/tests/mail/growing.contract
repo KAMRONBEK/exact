@@ -5,6 +5,9 @@ component App:
   action write(v: string):
     rich = v
   state saved = "A\nB"
+  state spaced = "Wave spaced"
+  action space(v: string):
+    spaced = v
   action open:
     visible = true
   action save(v: string):
@@ -49,8 +52,9 @@ component App:
       button "Open" press=open testId="open"
       if visible:
         textarea id="message" testId="message" aria-label="Message body" value=saved input=save field-sizing="content" max-height=(short ? 31 : 32) rows=1 resize="none" width="100%" box-sizing="border-box" flex="none" padding=0 border-width=0 font-size=13 line-height="16px"
-        textarea testId="rich" aria-label="Formatted draft" value=rich input=write markup="markdown" field-sizing="content" resize="none" width=240 max-height=(short ? 68 : 90) padding=0 border-width=0 font-size=15 line-height="22.75px"
+        textarea testId="rich" aria-label="Formatted draft" value=rich input=write markup="markdown" field-sizing="content" resize="none" width=240 max-height=(short ? 68 : 90) padding=0 border-width=0 font-size=15 line-height="22.75px" letter-spacing=1
         textarea testId="decimal" aria-label="Plain draft" value=rich input=write field-sizing="content" width=240 flex="none" padding=0 border-width=0 font-size=14 line-height=1.55
+        textarea testId="spaced" aria-label="Spaced draft" value=spaced input=space field-sizing="content" rows=1 position="absolute" left=260 top=0 width=130 padding=0 border-width=0 font-size=14 line-height="20px" letter-spacing=(narrow ? 0 : 3)
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

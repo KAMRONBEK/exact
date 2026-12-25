@@ -482,7 +482,9 @@ pub(super) fn try_patch_prev_grid(
     let mut dirty_flags = [(false, false); MAX_DIRTY];
     for (k, &di) in dirty.iter().enumerate() {
         let cinfo = tree.node_info(kids[di]);
-        dirty_flags[k] = solvers.eligible(tree, s, calc, kids[di], &cinfo)?.0;
+        dirty_flags[k] = solvers
+            .eligible((tree, ctx.arena), s, calc, kids[di], &cinfo)?
+            .0;
     }
 
     let env = PatchEnv {

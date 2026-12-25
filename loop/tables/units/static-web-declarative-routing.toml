@@ -1,0 +1,10 @@
+check = "cargo test -p exact-static-web --test declarative_routing_1209"
+measured_ms = 647
+budget_ms = 1300
+readings_ms = [588, 629, 540, 581, 647]
+
+gate = true
+
+paths = ["web/src", "web/Cargo.toml", "web/tests/declarative_routing_1209.rs", "apps/hello"]
+
+reason = "Publishes small routed apps: the compiled route codec, requests that belong to a visit, an outlet that only links reach, and Hello without a byte of routing (LLP 1209 D4)."

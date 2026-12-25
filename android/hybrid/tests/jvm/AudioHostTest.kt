@@ -34,7 +34,7 @@ object AudioHostTest {
         override fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter): Intent? = null
         override fun unregisterReceiver(receiver: BroadcastReceiver) {}
     }
-    private val host = ExactAudioHost(context) { it }
+    private val host = ExactAudioHost(context, StoryHost()) { it }
 
     @JvmStatic
     fun main(args: Array<String>) {

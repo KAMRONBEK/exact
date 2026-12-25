@@ -24,6 +24,8 @@ import AppKit
       if let opening, let window = pane.window,
         let snapshot = host.snapshot, opening.matches(snapshot), let node = snapshot.node(id.node)
       {
+        pane.room = nil
+        if case .automatic = opening.height { pane.room = host.bounds.height }
         (host.dialogHostStorage as? MacDialogHost)?.resizeSheet(
           window, opening, content: CGFloat(node.height))
       }

@@ -499,6 +499,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(list.prepare_current(&index))
     }
 
+    /// The offset that a host shows for `saved`, if the list's rows are placed for a
+    /// smaller one. A host rounds its offsets, so a difference of one pixel is none.
+    #[cfg(any(test, not(exact_core_no_std)))]
+    pub fn window_short_of(&self, id: SlotId, saved: f64) -> Option<f64> {
+        let list = self.list(id).filter(|list| list.port.is_some())?;
+        let port = self.core.scroll_port(id)?;
+        let index = list.index.borrow();
+        let shown = saved.min(physical_max(&index, &port));
+        (shown > list.offset + index.leading() + 1.).then_some(shown)
+    }
+
     /// The event names the authored key, never an index identity or an overscan row.
     pub fn first_visible_row(&self, id: SlotId, offset: f64, height: f64) -> Option<(Value, f64)> {
         let list = self.list(id)?;
@@ -843,8 +854,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let anchor = index.capture_anchor(
                 offset - previous_leading,
                 old.port.map_or(height, |s| s.0),
-                old.options.follow_end,
+                old.follow_anchor(),
             )?;
+            if report {
+                // The edit's rows were visible at an earlier offset.
+                next.placement.shown = None;
+            } else if old.remeasure && !anchor.follows_end {
+                next.remember_rows(&index, offset - previous_leading);
+            }
             index.set_padding(leading, trailing);
             // Two invalidations. At another width the mounted rows were laid out for the
             // old one, and their heights are discarded with the rest. At another body
@@ -875,7 +892,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else {
-                let restored = index.restore_anchor(&anchor, height, Some)?;
+                let restored =
+                    next.restore_edit(&index, offset - previous_leading, height, &anchor, Some)?;
                 if matches!(target, WindowTarget::NativeEnd { .. }) {
                     // Use the restored row to select the next window. Sending its
                     // displacement to AppKit would override the end on release.

@@ -1,5 +1,5 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
-use super::{node_props, node_styles};
+use super::{has_prop, node_props, node_styles};
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
@@ -16,6 +16,12 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
                     .and_then(|b| b.direct_text(plan))
                     .is_none_or(str::is_empty)
         })
+}
+
+pub fn titled_links(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|n| has_prop(plan, &n, PropId::Href) && has_prop(plan, &n, PropId::Title))
 }
 
 pub fn plan_uses_form_controls(plan: &Plan) -> bool {

@@ -276,6 +276,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_insets",
             "set_env",
             "set_covered",
+            "set_aside",
             "constrain_root",
         ],
     ),

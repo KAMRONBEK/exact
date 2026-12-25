@@ -628,7 +628,11 @@ impl Item {
         c.main == 1
             && self.axis == 1
             && (s.has_intrinsic_bounds(0)
-                || self.metrics.has_ratio() && s.size[0] == LengthValue::Auto)
+                || self.metrics.has_ratio() && self.has_automatic_width(s))
+    }
+    /// A percentage that nothing resolves behaves as `auto` (CSS Sizing 3 §5.2.1).
+    fn has_automatic_width(&self, s: &BoxStyle) -> bool {
+        self.metrics.size[0].is_none() && !matches!(s.size[0], LengthValue::Keyword(_))
     }
     // A column's intrinsic width precedes distribution. Measure the content
     // at the preferred height before fitting the item's width to its bounds.
@@ -649,7 +653,7 @@ impl Item {
         let intrinsic = c.inner[0].is_none();
         if intrinsic {
             if let Some(width) = self.preferred_ratio_width(s) {
-                let auto = s.size[0] == LengthValue::Auto && s.ratio_can_grow_to_content(0);
+                let auto = self.has_automatic_width(s) && s.ratio_can_grow_to_content(0);
                 let floor = if auto { sizes.min_content } else { ZERO };
                 sizes = MinMaxSizes::fixed(width.max(floor));
             }
@@ -1352,7 +1356,7 @@ fn natural_width_flex(
             || !matches!(cs.position, Position::Static | Position::Relative)
             || cs.float != FloatSide::None
             || cs.writing.mode != WritingMode::HorizontalTb
-            || cs.aspect_ratio.is_some()
+            || cs.uses_ratio()
             || cs.has_item_keywords()
             || !non_scrolling_overflow(cs)
             || cs.block.is_some()

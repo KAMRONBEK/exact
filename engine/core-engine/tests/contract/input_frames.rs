@@ -152,3 +152,72 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
     assert_eq!(replay.run(), Verdict::Accepted);
     assert_eq!(replay.turns(1)[0].writes, turn.writes);
 }
+
+#[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+#[test]
+fn a_key_says_whether_its_handlers_prevented_the_editors_action() {
+    let plan = contract::compile(
+        r#"component App:
+  state last = ""
+  action capture(k: string):
+    if k == "End":
+      preventDefault()
+  action field(k: string):
+    last = k
+    if k == "ArrowUp":
+      preventDefault()
+    if k == "Tab":
+      stopPropagation()
+  view:
+    column keycapture=capture:
+      input testId="search" aria-label="Search" keydown=field
+      text last
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.install_key_receiver();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    for (request, key, prevented) in [
+        (1, "ArrowUp", true),
+        (2, "ArrowDown", false),
+        (3, "End", true),
+        (4, "Tab", false),
+    ] {
+        let node = find(&mut engine, "search").unwrap();
+        let generation = scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, node, generation),
+            kind: NativeEvent::Key,
+            request,
+            value: format!("{key}\n{key}\nfalse\nfalse"),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(
+            engine.take_prevented_key(),
+            prevented.then_some(request),
+            "{key}"
+        );
+        assert_eq!(engine.take_prevented_key(), None);
+        present(&mut engine, &mut scene);
+    }
+    let node = find(&mut engine, "search").unwrap();
+    let generation = scene.item(node).unwrap().node.generation;
+    for (request, value, verdict) in [
+        (5, "ArrowUp\nArrowUp\nfalse\nfalse", Verdict::Accepted),
+        (6, "", Verdict::AppRefused),
+    ] {
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, node, generation),
+            kind: NativeEvent::Key,
+            request,
+            value: value.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), verdict);
+    }
+    assert_eq!(engine.take_prevented_key(), None);
+}

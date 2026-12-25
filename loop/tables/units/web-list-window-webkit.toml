@@ -1,4 +1,4 @@
-check = "EXACT_WINDOW_BROWSER=webkit bun test --timeout 60000 web/tests/list-window-browser.test.mjs"
+check = "EXACT_WINDOW_BROWSER=webkit bun test --timeout 60000 web/tests/list-window-browser.test.mjs web/tests/timeouts-browser.test.mjs"
 
 build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
 
@@ -10,8 +10,8 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/list-window", "cli/src/static_web.rs", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
+paths = ["web", "engine/core-engine/tests/timeouts", "apps/web-fixture/list-window", "cli/src/static_web.rs", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 
-reason = "Published windows check first-paint spacing, realized rows, retained position and focus, paging, and work bounds in both publication modes."
+reason = "Published windows check first-paint spacing, realized rows, retained position and focus, paging, and work bounds in both publication modes. A page also passes the engine's cases for `timeout` on a source, because WebKit reports an aborted request in its own way."

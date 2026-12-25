@@ -833,8 +833,8 @@
     "background_color": {
       "type": "string",
       "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
-      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS systemBackground, or the grouped background where the first route scrolls a grouped list; on Android the theme's surface.",
-      "x-ios-impact": "metadata-only"
+      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS white, or black in a dark scheme; on Android the theme's surface. On iOS this colors the light launch screen and color_scheme_dark.background_color the dark one; where userInterfaceStyle is dark, this colors the dark one if no dark colour is set.",
+      "x-ios-impact": "stamp-payload"
     },
     "lang": {
       "description": "BCP 47 tag for the page's initial <html lang> and the macOS bundle's development region. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
@@ -1992,7 +1992,7 @@
             },
             "launchImage": {
               "type": "object",
-              "description": "Launch screen image asset compiled into Assets.car on macOS.",
+              "description": "Launch screen image. iOS builds do not draw it yet.",
               "x-ios-impact": "native-binary"
             },
             "appClip": {

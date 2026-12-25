@@ -47,7 +47,8 @@ fn activity_wires_launch_workers_and_platform_exit_before_content_attachment() {
     assert!(frame.contains(
         "dialogHost.topWindow()?.decorView?.viewTreeObserver?.registerFrameCommitCallback(frame)"
     ));
-    assert!(before_create.contains("window.setBackgroundDrawable(null)"));
+    assert!(before_create
+        .contains("window.setBackgroundDrawable(null)\n            canvasView.becomeGround()"));
     assert!(!create.contains("window.setBackgroundDrawable(null)"));
 }
 

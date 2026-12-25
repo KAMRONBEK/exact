@@ -125,7 +125,8 @@ fn wheel_preserves_phases_units_modifiers_and_momentum() {
                 parse_core_gesture_commit(
                     Wheel,
                     &format!("1,2,-3.5,4,0,9,{phase},{momentum}"),
-                    [0.; 2]
+                    [0.; 2],
+                    false
                 ),
                 Some(vec![Value::record(vec![
                     Value::Number(1.),

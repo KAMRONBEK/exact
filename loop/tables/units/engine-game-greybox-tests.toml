@@ -1,7 +1,7 @@
 check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-greybox"
-measured_ms = 493
-budget_ms = 1000
-readings_ms = [493, 318, 302, 297, 310]
+measured_ms = 2790
+budget_ms = 5600
+readings_ms = [2740, 2716, 2718, 2790, 2753]
 
 gate = true
 

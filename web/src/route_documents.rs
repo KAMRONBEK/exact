@@ -47,6 +47,7 @@ pub(crate) struct Out {
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
+    pub(crate) mask_retries: BTreeSet<String>,
     pub(crate) route_records: Vec<native_route::RouteRecord>,
     pub(crate) readonly_sites: BTreeSet<usize>,
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
@@ -135,7 +136,11 @@ pub(crate) fn sheets(
     );
     plan.facts.replies.style(&mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
-    for rule in census.control_paint.values() {
+    // A script can show any other control later: in another arm, or on the next route.
+    let scripted = !page.activation.is_empty();
+    let shown = |site: &usize| scripted || page.control_sites.contains(site);
+    let rules = census.control_paint.iter().filter(|(site, _)| shown(site));
+    for (_, rule) in rules {
         layout_css.push_str(html_css(rule, HtmlCss::StyleElement).as_ref());
     }
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
@@ -312,10 +317,12 @@ pub(crate) fn project(
                     && !native
                     && publishes_runtime
                     && base_live
-                    && (routes::input(plan) || shared.request_regions)
-                    && (!shared.request_regions
-                        || pattern_shell
-                        || regions::continues(plan, &runner).map_err(projection::unsupported)?);
+                    && (regions::guarded_page(plan, &runner)
+                        || (routes::input(plan) || shared.request_regions)
+                            && (!shared.request_regions
+                                || pattern_shell
+                                || regions::continues(plan, &runner)
+                                    .map_err(projection::unsupported)?));
                 let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
                 let tabs = if all_tabs.script.is_some()
                     && plan.router.is_some()
@@ -348,6 +355,7 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
+                let mut undrawn = std::collections::BTreeSet::new();
                 let arms = if split || local_actions {
                     Some(route_arms.clone())
                 } else {
@@ -355,18 +363,22 @@ pub(crate) fn project(
                         .then(|| regions::own_selection(plan, &runner))
                         .flatten()
                         .or_else(|| {
-                            static_pages::live_route_arms(
+                            let (arms, others) = static_pages::live_route_arms(
                                 plan,
                                 &runner,
                                 live_page,
                                 options.development,
-                            )
+                                shared.routes,
+                            )?;
+                            undrawn = others;
+                            Some(arms)
                         })
                 };
                 let own_selection = arms.is_some();
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
                     projection_plan.facts.route_arms = arms;
+                    projection_plan.facts.undrawn_routes = undrawn;
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {
@@ -433,6 +445,12 @@ pub(crate) fn project(
                     ),
                 )?;
                 census.css_sheet.enabled = classes;
+                if !census.native
+                    && options.fragment.is_none()
+                    && regions::guarded_page(plan, &runner)
+                {
+                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
                         regions::Draft::settled(plan, &runner).map_err(projection::unsupported)?,
@@ -541,6 +559,9 @@ pub(crate) fn project(
                 || json!({"route":url}),
             );
             continue;
+        }
+        if census.embed.is_none() && page.retry_masks() {
+            out.mask_retries.insert(file.clone());
         }
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
@@ -889,6 +910,7 @@ impl Out {
         self.statuses.extend(part.statuses);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
+        self.mask_retries.extend(part.mask_retries);
         self.route_records.extend(part.route_records);
         self.readonly_sites.extend(part.readonly_sites);
         self.control_needs.extend(part.control_needs);

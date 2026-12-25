@@ -17,30 +17,43 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
         format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
     };
     let script = format!(
-        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_image_data=$5\n\
-         has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
+         has_image_data=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}{}{}printf '%s\\n' \"$@\"",
         block(r#""$has_video" = "1""#),
         block(r#""$has_audio" = "1""#),
         block(r#""$has_video$has_audio" != "00""#),
         block(r#""$has_images" = "1""#)
     );
-    for (video, audio, images, data, expected) in [
+    for (video, audio, images, service, data, expected) in [
         (
             "1",
             "0",
             "0",
             "0",
-            &["ExactVideoHost.kt", "MediaSource.kt", "AppFiles.kt"][..],
+            "0",
+            &[
+                "ExactVideoHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ][..],
         ),
         (
             "0",
             "1",
             "0",
             "0",
-            &["ExactAudioHost.kt", "MediaSource.kt", "AppFiles.kt"],
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ],
         ),
         (
+            "1",
             "1",
             "1",
             "1",
@@ -49,6 +62,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
                 "ExactVideoHost.kt",
                 "ExactAudioHost.kt",
                 "MediaSource.kt",
+                "PlaybackService.kt",
                 "AppFiles.kt",
                 "AppImages.kt",
                 "ImageData.kt",
@@ -62,6 +76,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             "0",
             "1",
             "0",
+            "0",
             &[
                 "AppFiles.kt",
                 "AppImages.kt",
@@ -71,12 +86,12 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
                 "ImageStore.kt",
             ],
         ),
-        ("0", "0", "0", "0", &[]),
+        ("0", "0", "0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
             .args(["-euc", &script, "sh"])
             .arg(format!("{hybrid}/../.."))
-            .args([video, audio, images, data])
+            .args([video, audio, images, service, data])
             .output()
             .unwrap();
         assert!(run.status.success(), "{run:?}");
@@ -85,7 +100,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .lines()
             .filter_map(|path| path.rsplit('/').next())
             .filter(|name| {
-                ["App", "Image", "Media"]
+                ["App", "Image", "Media", "Playback"]
                     .iter()
                     .any(|start| name.starts_with(start))
                     || name.ends_with("Host.kt")
@@ -93,7 +108,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .collect();
         assert_eq!(
             names, expected,
-            "video {video}, audio {audio}, images {images}, inline {data}"
+            "video {video}, audio {audio}, images {images}, service {service}"
         );
     }
 }
@@ -402,6 +417,32 @@ component App
             0,
             "file:// URI must never be classified as bundled"
         );
+    }
+
+    #[cfg(exact_now_playing)]
+    #[test]
+    fn a_story_sends_the_policy_and_title_with_the_same_item() {
+        let plan = compile_plan(
+            r#"
+component App:
+  view:
+    video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+"#,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
+        let item = &video.upserts[0];
+        assert_eq!(item.flags, 16 | 64 | 128);
+        assert_eq!(item.src, "assets/clip.mp4\0Chapter one\0Reader\0Stories");
     }
 
     #[cfg(exact_android_canvas)]

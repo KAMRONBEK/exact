@@ -187,7 +187,7 @@ fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
     }
 }
 
-#[cfg(all(exact_native, exact_android_canvas))]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
 fn opacity_and_translate_timings_reach_the_canvas() {
     use exact_engine_api::{SafeAreaInsets, Viewport};
@@ -219,7 +219,7 @@ fn opacity_and_translate_timings_reach_the_canvas() {
     assert_eq!((float(24), float(112), float(116)), (4., 0., 25.));
 }
 
-#[cfg(all(exact_native, exact_android_canvas))]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
 fn none_disables_all_three_canvas_timings_until_the_next_choice() {
     use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};

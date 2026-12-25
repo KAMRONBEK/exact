@@ -62,21 +62,42 @@ pub(crate) fn picture_target(
     from: Option<usize>,
     argument: &str,
 ) -> Result<(), String> {
-    let literal = serde_json::from_str::<String>(argument).ok();
-    if let Some(id) = &literal {
-        crate::focus::validate(plan, from, id, "requestPictureInPicture")?;
-    }
-    if plan.view_nodes().any(|(site, node)| {
-        url_video(plan, site, &node)
-            && props::has_prop(plan, site, PropId::Id)
-            && literal.as_ref().is_none_or(|id| {
-                props::literal(plan, site, PropId::Id).is_none_or(|target| &target == id)
-            })
-    }) {
+    let command = "requestPictureInPicture";
+    if has_target(plan, from, argument, command, url_video)? {
         Ok(())
     } else {
         Err("requestPictureInPicture needs a URL video. Pass the id of a video with a src.".into())
     }
+}
+
+pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> Result<(), String> {
+    let player = |_: &Plan, _, node: &NodesRow| node.node_type == NodeType::Video as u8;
+    if has_target(plan, from, argument, "fastSeek", player)? {
+        Ok(())
+    } else {
+        Err("fastSeek needs a player. Pass the id of a video or audio.".into())
+    }
+}
+
+/// Whether an element that `takes` the command can have the id in `argument`.
+fn has_target(
+    plan: &Plan,
+    from: Option<usize>,
+    argument: &str,
+    command: &str,
+    takes: impl Fn(&Plan, usize, &NodesRow) -> bool,
+) -> Result<bool, String> {
+    let literal = serde_json::from_str::<String>(argument).ok();
+    if let Some(id) = &literal {
+        crate::focus::validate(plan, from, id, command)?;
+    }
+    Ok(plan.view_nodes().any(|(site, node)| {
+        takes(plan, site, &node)
+            && props::has_prop(plan, site, PropId::Id)
+            && literal.as_ref().is_none_or(|id| {
+                props::literal(plan, site, PropId::Id).is_none_or(|target| &target == id)
+            })
+    }))
 }
 
 /// Emit the `,media:{...}` live row field for a `NodeType::Video` (`<video>` / `<audio>`) node
@@ -177,10 +198,22 @@ impl Needs {
     }
 }
 
+fn seeks(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Video as u8 && crate::commands::selected(plan).media_seek
+}
+
+/// The events of an element that the document records. Before a command seeks, it needs to know
+/// whether the person did later, also where no action hears that.
+fn kinds(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
+    let mut kinds = crate::active::events::media(plan, node);
+    kinds.extend(seeks(plan, node).then_some("seeking"));
+    kinds
+}
+
 impl Early {
     /// `props` are what the document prints for the element.
     pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList, census: &Census) {
-        let heard = crate::active::events::media(plan, node);
+        let heard = kinds(plan, node);
         // A module of its own fills a managed frame, after an inline script has run.
         let frame = !heard.is_empty() && crate::preview::managed(plan, node);
         self.frames |= frame;
@@ -200,7 +233,7 @@ impl Early {
         needs.autoplay |= props.bool(PropId::Autoplay) == Some(true)
             && (props.bool(PropId::Paused) == Some(true) || changes(PropId::Paused));
         // A metadata or image action can control a player with no actions of its own.
-        let times = changes(PropId::CurrentTime);
+        let times = changes(PropId::CurrentTime) || seeks(plan, node);
         needs.sources |= sources && (!silent || paused || times);
         if node.node_type == NodeType::Video as u8 {
             needs.recorded.time |= heard.contains(&"timeupdate");
@@ -247,7 +280,7 @@ impl ColdControls {
             *early = Early::default();
         }
 
-        let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
+        let hears = |node: &NodesRow| !kinds(plan, node).is_empty();
         self.shared = census.data_regions
             && plan.facts.cold_region.is_none()
             && plan.view_nodes().any(|(_, node)| hears(&node));
@@ -379,7 +412,8 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
         return String::new();
     }
     let early = cold.early;
-    let commands = crate::commands::selected(plan).picture;
+    let selected = crate::commands::selected(plan);
+    let commands = selected.picture;
     let picture = commands || plan.facts.media.picture_events;
     // The part for early events contains parts for pictures and for `autoplay`, so choose
     // those first.
@@ -389,6 +423,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
         .replace("/*media.user-start*/", &user_start("el"));
     let source = crate::routes::select_template(&source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
+    let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     crate::events::compact_script(&source)
 }
@@ -525,6 +560,39 @@ mod tests {
                 .any(|f| f.starts_with("poster.") && f.ends_with(".svg")),
             "{assets:?}"
         );
+    }
+
+    #[test]
+    fn fast_seek_needs_a_player() {
+        let built = |command: &str, id: &str| {
+            let source = format!(
+                r#"component App:
+  state other = "song"
+  action start:
+    {command}
+  view:
+    column:
+      audio "https://example.com/song.mp3" id="{id}"
+      box id="box"
+      button "Start" press=start
+"#
+            );
+            let manifest = r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"}}"#;
+            let (dir, result) = crate::tests::build_app(manifest, &source, false);
+            let html = std::fs::read_to_string(dir.path().join("out/index.html"));
+            (html.unwrap_or_default(), format!("{:?}", result.findings))
+        };
+        for target in [r#""song""#, "other"] {
+            let (html, findings) = built(&format!("fastSeek({target}, 60)"), "song");
+            assert!(html.contains("function mediaSeek("), "{findings}");
+        }
+        for (target, id) in [(r#""box""#, "song"), (r#""song""#, "box2")] {
+            let (_, findings) = built(&format!("fastSeek({target}, 60)"), id);
+            assert!(findings.contains("fastSeek needs a player"), "{findings}");
+        }
+        let (html, findings) = built(r#"other = "clip""#, "song");
+        assert!(html.contains("mediaSync("), "{findings}");
+        assert!(!html.contains("mediaSeek"));
     }
 
     #[test]

@@ -1453,3 +1453,6 @@ fn hybrid_entry_diagnostics() {
         "assets/launch.exls is empty (violates P9)"
     );
 }
+
+#[path = "hybrid_verify/playback_tests.rs"]
+mod playback_tests;

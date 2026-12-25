@@ -71,6 +71,10 @@ struct MacInlineRuns: Hashable {
     nil
   }
 }
+struct MacInlineToolTips {
+  func textChanged(_ view: SceneTextView) {}
+  func sync(_ view: SceneTextView) {}
+}
 struct MacInlineHits {
   func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
@@ -86,6 +90,7 @@ struct ExactScenePaint {}
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
+func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 protocol MacBorderSurface: NSView {}
 extension MacBorderSurface {
   func applySurfacePaint(_ paint: ExactScenePaint?, dark: Bool, clampRadius: Bool = false) {}

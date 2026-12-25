@@ -32,8 +32,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit and [translate text](#exacttranslation) on the device. On iOS,
-the app must also omit Canvas drawers and `worlds`.
+with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation)
+on the device. On iOS, the app must also omit Canvas drawers and `worlds`.
 
 On **Windows**, Contract cannot call any standard package.
 
@@ -70,11 +70,12 @@ Check each package's entry for browser requirements.
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
-| [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
+| [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the `audioLevel` stream from `@exact/media` and, on the web,
-the `pushEvents` stream from `@exact/notifications`.
+`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
+`audioLevel` stream from `@exact/media` and, on the web, the `pushEvents`
+stream from `@exact/notifications`.
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
@@ -926,6 +927,41 @@ fresh ID per visit, clear the previous translation when switching cards
 and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
+
+A standalone macOS app can mount a separate browser for each tab. Give each
+mount an ID and keep it mounted to preserve its page and history. The
+[two-page example](packages/webview/tests/panel/app.contract) uses a local
+HTTP server on port 8080.
+
+```contract
+use Browser as browser-tab, BrowserState from "@exact/webview"
+
+component App:
+  state title = ""
+  action changed(page: BrowserState):
+    title = page.title
+  action back:
+    browser-tab.back(target="article")
+  view:
+    column:
+      button "Back" press=back
+      text title
+      browser-tab id="article" src="https://example.org/" onstate=changed height=320
+```
+
+Change `src` to navigate. Use HTTPS or HTTP on `127.0.0.1`. Each tab has private
+storage and admits navigation only to origins the app has supplied through
+`src`. A repeated value preserves the page after a history move. Use
+`back`, `forward`, `reload`, `stop` and `focus` with the same `target`.
+`zoom` takes a `factor` from 0.25 through 5. `find` takes a `query` and
+`backwards` flag and reports a match through `onfind`.
+
+`onstate` reports `url`, `title`, `icon`, `loading`, `canGoBack` and
+`canGoForward`. An absent or disallowed icon has an empty URL. Handle
+`onpopup` to offer an allowed link in another tab and `onfailure` to show a
+load error or a `src` that the tab refuses. A refused `src` leaves the page
+in place, or opens an empty tab, and the next address loads. An empty `src`
+does the same without an event. The app owns the tab bar.
 
 All six targets refuse the storage partition operations.
 

@@ -225,6 +225,19 @@ source check() -> Auth:
     });
   });
 
+  test('a sheet that a guard opens instead of the first page is a page', async () => {
+    const source = sheetSource.replace('large" Settings', `large" Settings
+    locked "/locked" Home
+      when "yes" == "no" else redirect settings`);
+    await open('sheet-guard-names',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(new URL('/locked',url).href);
+      await page.waitForURL('**/settings');
+      expect((await page.getByTestId('sheet').boundingBox()).height).toBe(823);
+      expect(await page.getByRole('dialog').count()).toBe(0);
+    });
+  });
+
   test('split routes share sheet stops and omit unused resizing', () => {
     const others = Array.from({length:5}, (_,i) => `    more${i} "/more${i}" Home`).join('\n');
     const source = sheetSource.replace('medium,large" Settings', `medium" Settings

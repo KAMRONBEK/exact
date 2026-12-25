@@ -3,14 +3,16 @@
 //! or completing a call. Dropping the call releases its realm and pending work.
 
 use super::{IbexAppCarrier, IbexEngine, LocalAllowedMap, Reply, RuntimeFault};
+use crate::faults::{observed_exc_facts, observed_unwrap_promise};
 use crate::{
-    call_with_rooted_args, decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, exc_facts,
-    exc_fault, is_callable, turn_host, unwrap_promise, JsValue, PumpStop, ReplyDecodeErr, TurnHost,
+    call_with_rooted_args, decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, exc_fault,
+    is_callable, turn_host, JsValue, PumpStop, ReplyDecodeErr, TurnHost,
 };
 use exact_engine_api::{valid_call_failure_code, CallFailure, CallFailureKind};
 use exact_js_api::JsEngine;
 use exact_js_value::{from_json_text, to_json, PlanShapes, Shape};
 use exact_plan::{Plan, Value};
+use ibex_vm::inspect_hooks::{ProfilerSink, ResolvedFrame};
 use ibex_vm::object::get_prop_result;
 use ibex_vm::{Vm, VmError};
 use std::cell::RefCell;
@@ -154,7 +156,7 @@ impl Drop for Invocation {
 
 impl IbexAppCarrier {
     pub fn start_local_call(&self, source: &str, args: &[u8]) -> LocalCall {
-        self.start_issued(None, source, args)
+        self.start_issued(None, source, args, None, |_| {})
     }
 
     /// Start an [`exact_engine_api::Call`] as a local call. As with [`IbexAppCarrier::answer`],
@@ -168,11 +170,33 @@ impl IbexAppCarrier {
             super::one_shot(Some((&call.target, kind))),
             &call.source,
             &call.args,
+            None,
+            |_| {},
         )
     }
 
-    fn start_issued(&self, target: Option<&str>, source: &str, args: &[u8]) -> LocalCall {
-        let mut call = match Invocation::start(self, target, source, args) {
+    /// Profile one invocation after realm preparation, including provider continuations.
+    /// Pass the same frame collector to `complete_observed` for later turns.
+    pub fn start_profiled_local_call(
+        &self,
+        source: &str,
+        args: &[u8],
+        profiler: Box<dyn ProfilerSink>,
+        on_throw: impl FnMut(&[ResolvedFrame]),
+    ) -> LocalCall {
+        self.start_issued(None, source, args, Some(profiler), on_throw)
+    }
+
+    fn start_issued(
+        &self,
+        target: Option<&str>,
+        source: &str,
+        args: &[u8],
+        profiler: Option<Box<dyn ProfilerSink>>,
+        mut on_throw: impl FnMut(&[ResolvedFrame]),
+    ) -> LocalCall {
+        let mut call = match Invocation::start(self, target, source, args, profiler, &mut on_throw)
+        {
             Ok(invocation) => LocalCall {
                 running: Some(Box::new(invocation)),
                 reply: None,
@@ -184,7 +208,7 @@ impl IbexAppCarrier {
                 }
             }
         };
-        call.resume();
+        call.resume(on_throw);
         call
     }
 }
@@ -210,15 +234,25 @@ impl LocalCall {
         id: u64,
         result: Result<Vec<u8>, CallFailure>,
     ) -> Result<(), String> {
+        self.complete_observed(id, result, |_| {})
+    }
+
+    /// Resume the call with a throw observer for this turn only.
+    pub fn complete_observed(
+        &mut self,
+        id: u64,
+        result: Result<Vec<u8>, CallFailure>,
+        on_throw: impl FnOnce(&[ResolvedFrame]),
+    ) -> Result<(), String> {
         let state = self.running.as_ref().ok_or("app call is no longer live")?;
         state.host.borrow_mut().complete(id, result)?;
-        self.resume();
+        self.resume(on_throw);
         Ok(())
     }
 
-    fn resume(&mut self) {
+    fn resume(&mut self, on_throw: impl FnOnce(&[ResolvedFrame])) {
         let state = self.running.as_mut().unwrap();
-        let result = match state.pump() {
+        let result = match state.pump(on_throw) {
             Ok(Some(bytes)) => Ok(bytes),
             Ok(None) => return,
             Err(fault) => Err(state
@@ -299,6 +333,8 @@ impl Invocation {
         target: Option<&str>,
         source: &str,
         args: &[u8],
+        profiler: Option<Box<dyn ProfilerSink>>,
+        on_throw: impl FnMut(&[ResolvedFrame]),
     ) -> Result<Self, RuntimeFault> {
         let signature = carrier.local_signature(source, args)?;
         let host = Host::open(carrier)?;
@@ -322,10 +358,18 @@ impl Invocation {
         let vm = engine.pooled_vm.as_mut().unwrap();
         let exports = vm.push_root(initial);
         let params = decode_plan_bytes_args_to_vm(vm, args, Some(&signature.args))?;
+        // A profiled VM owns its sink until it drops. Keep it out of the pool so
+        // ordinary calls have no profiler cleanup on completion or cancellation.
+        let shell_pool = if let Some(profiler) = profiler {
+            vm.set_profiler(Some(profiler));
+            Weak::new()
+        } else {
+            Rc::downgrade(pool)
+        };
         let ret = {
             let _gate = engine.http_gate(target, source);
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke(vm, &engine.config, exports, source, params)?
+            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)?
         };
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
@@ -337,11 +381,14 @@ impl Invocation {
             result: signature.result.clone(),
             exports,
             promise,
-            shell_pool: Rc::downgrade(pool),
+            shell_pool,
         })
     }
 
-    fn pump(&mut self) -> Result<Option<Vec<u8>>, RuntimeFault> {
+    fn pump(
+        &mut self,
+        on_throw: impl FnOnce(&[ResolvedFrame]),
+    ) -> Result<Option<Vec<u8>>, RuntimeFault> {
         let engine = &mut self.engine;
         let _gate = engine.http_gate(self.target.as_deref(), &self.source);
         let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
@@ -360,21 +407,27 @@ impl Invocation {
         }
         let value = match outcome {
             Ok(value) => value,
-            Err(PumpStop::Thrown(e)) => return Err(thrown(vm, e, &engine.config)),
+            Err(PumpStop::Thrown(e)) => return Err(thrown(vm, e, &engine.config, on_throw)),
             Err(PumpStop::Vm(VmError::Thrown(_))) => {
-                return Err(thrown(vm, vm.roots.pending_exception, &engine.config))
+                return Err(thrown(
+                    vm,
+                    vm.roots.pending_exception,
+                    &engine.config,
+                    on_throw,
+                ))
             }
             Err(PumpStop::Vm(err)) => return Err(engine.map_vm_error(err, None)),
         };
-        let settled = match unwrap_promise(vm, value, &self.source, &engine.config) {
-            Err(RuntimeFault::UnsettledMicrotask { .. })
-                if !self.host.borrow().pending.is_empty() =>
-            {
-                vm.set_deadline(None);
-                return Ok(None);
-            }
-            result => result?,
-        };
+        let settled =
+            match observed_unwrap_promise(vm, value, &self.source, &engine.config, on_throw) {
+                Err(RuntimeFault::UnsettledMicrotask { .. })
+                    if !self.host.borrow().pending.is_empty() =>
+                {
+                    vm.set_deadline(None);
+                    return Ok(None);
+                }
+                result => result?,
+            };
         Host::encode(vm, &engine.config, settled, self.result.as_ref()).map(Some)
     }
 }
@@ -387,15 +440,27 @@ impl Host {
         source: &str,
         params: std::ops::Range<usize>,
     ) -> Result<JsValue, RuntimeFault> {
+        Self::invoke_observed(vm, config, exports, source, params, |_| {})
+    }
+
+    fn invoke_observed(
+        vm: &mut Vm,
+        config: &crate::EngineConfig,
+        exports: usize,
+        source: &str,
+        params: std::ops::Range<usize>,
+        mut on_throw: impl FnMut(&[ResolvedFrame]),
+    ) -> Result<JsValue, RuntimeFault> {
         let atom = vm.roots.atoms.intern(source);
         let live = vm.root_at(exports);
-        let callee = get_prop_result(vm, live, atom, None).map_err(|e| thrown(vm, e, config))?;
+        let callee = get_prop_result(vm, live, atom, None)
+            .map_err(|e| thrown(vm, e, config, &mut on_throw))?;
         if !is_callable(vm, callee) {
             return Err(RuntimeFault::UnknownExport {
                 name: source.into(),
             });
         }
-        call_with_rooted_args(vm, callee, params).map_err(|e| thrown(vm, e, config))
+        call_with_rooted_args(vm, callee, params).map_err(|e| thrown(vm, e, config, on_throw))
     }
 
     pub(crate) fn encode(
@@ -419,8 +484,13 @@ impl Host {
     }
 }
 
-fn thrown(vm: &mut Vm, e: JsValue, config: &crate::EngineConfig) -> RuntimeFault {
-    let facts = exc_facts(vm, e);
+fn thrown(
+    vm: &mut Vm,
+    e: JsValue,
+    config: &crate::EngineConfig,
+    on_throw: impl FnOnce(&[ResolvedFrame]),
+) -> RuntimeFault {
+    let facts = observed_exc_facts(vm, e, on_throw);
     exc_fault(config, facts)
 }
 
@@ -655,10 +725,10 @@ mod tests {
     fn numeric_reply_needs_no_host_access() {
         let c = open("export function run(id: number) { return id; }");
         let args = Value::list(vec![Value::Number(1.)]).to_bytes();
-        let mut job = Invocation::start(&c, None, "run", &args).unwrap();
+        let mut job = Invocation::start(&c, None, "run", &args, None, |_| {}).unwrap();
         let host = job.host.clone();
         let _held = host.borrow_mut();
-        assert!(job.pump().unwrap().is_some());
+        assert!(job.pump(|_| {}).unwrap().is_some());
     }
 
     /// `exact test` runs every call of an app with an async local operation on this worker.

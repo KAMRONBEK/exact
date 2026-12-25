@@ -10,13 +10,17 @@ To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` 
 
 A `scale` keyframe can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
-To shrink a departing box and its contents together, give it a literal `-exact-exit-animation` with unequal scale factors and optional opacity. Put the box directly inside an outer `if` that changes with local state on a standalone page without a router. A page that only reads a GET resource cannot play the exit.
+Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
-Keep the box and its parents free of other animations and transforms. Place it outside `scroll` and `list` containers and parents that clip, mask, filter, set opacity or use `backgroundMaterial`. Its children can include plain boxes, text, buttons and text fields. A passive copy plays at the box’s last position while the replacement takes input. Reduced motion skips the exit.
+A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-Other exits and `-exact-layout-transition` take effect immediately. The declarations keep their layout consequences as on every host. A node with either effect is a containing block for absolutely positioned descendants. For example, a default button with a layout transition or a color-changing exit is drawn by Exact instead of by the platform. Only the motion is missing.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 
-Use values the publisher can check, such as a choice between literal strings. Both `exact check web` and the web build give one notice per app with motion that will be skipped. It counts each kind in the source files before shared components expand. Exact still computes the resources, derives and props the expressions read. Passing either style through a prop expands the shared component for each use. In a release build with 500 uses of one row, omitting the exit or writing it literally produced 31,936 bytes. Passing the exit through a prop produced 44,153 bytes.
+An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
+
+Keep the box and its parents free of transforms and the box free of video, canvas, embedded frames and custom views. A parent with a clip, mask, filter, opacity or `backgroundMaterial` can change how a copy looks. In these cases the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
+
+The web applies `-exact-layout-transition` immediately. Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
 
 On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
 
@@ -71,6 +75,8 @@ Keep links, buttons and other labels outside the `label`. Put conditions, loops,
 If the title sits elsewhere, give that `text` an `id` and set `aria-labelledby` on the field to that ID. The browser uses `aria-labelledby` first, then a nonempty `aria-label`, then the wrapping label’s title.
 
 To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
+
+Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web; the native iOS host refuses the value.
 
 Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
 
@@ -184,7 +190,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-mode` | Forma mode selection |
 | `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `::placeholder color` | Literal color on the control’s CSS state or part |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
-| `-exact-exit-animation` | Plays two-factor scale exits on plain boxes leaving an `if` branch |
+| `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-additional-safe-area`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-glass-tint`, `-exact-hover-effect`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity-to`, `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |

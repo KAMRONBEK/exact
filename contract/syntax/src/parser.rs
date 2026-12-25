@@ -185,6 +185,8 @@ struct Parser<'src> {
     retired: Vec<SyntaxError>,
     edits: Vec<crate::migrate::Edit>,
     canonical_option_edits: Option<Vec<crate::migrate::Edit>>,
+    /// The types whose nested optional was refused, in order.
+    nested_optionals: Vec<String>,
     /// Method calls (`s.trim()`, `xs.length`): refused at the end of the file
     /// when it declares a `fn`, shape or action of that name, which the
     /// rewritten call would reach where TypeScript's method never would
@@ -1285,6 +1287,12 @@ impl Parser<'_> {
                     let TokenKind::Ident(name) = self.peek_kind() else {
                         unreachable!()
                     };
+                    if name == "--" {
+                        return self.err(
+                            "syntax-expected-attr",
+                            "A custom property needs a name after `--`. Write `--progress=1`, for example.",
+                        );
+                    }
                     let name = name.clone();
                     let aspan = self.bump();
                     self.bump();

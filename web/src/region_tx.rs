@@ -499,6 +499,7 @@ fn split_tx(
             )?;
             any_hoisted_mutations |= !mut_install.is_empty();
             let rows = selected_plan.facts.live_rows.take();
+            outcome.file_mask |= rows.file_mask;
             if rows.has_artwork() {
                 artwork.insert(name.clone());
             }

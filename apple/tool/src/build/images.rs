@@ -72,7 +72,7 @@ impl core_product::Selected {
         resident: bool,
         canvas: Option<canvas::Configuration>,
     ) -> (bool, bool, ImageEvents) {
-        let shared = resident || self.is_stamp_device();
+        let shared = resident || self.is_dynamic_core();
         let images =
             canvas.map_or_else(|| shared || selection::native(plan, "Image"), |c| c.images);
         let control_hit = images && (shared || selection::image_control_hit(plan));
@@ -308,7 +308,7 @@ let titles: @convention(c) (
             (BuildAction::LinkOwn(Own::DynamicCore), false, true),
             (BuildAction::Compile, true, true),
             (BuildAction::LinkOwn(Own::Core), false, false),
-            (BuildAction::ModuleHost(Path::new("kit")), false, false),
+            (BuildAction::ModuleHost(Path::new("kit")), false, true),
         ] {
             let host = Selected::of(&action);
             let (images, hit, events) = host.image_readers(&plan, resident, None);

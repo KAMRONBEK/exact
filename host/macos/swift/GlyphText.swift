@@ -23,7 +23,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   private var wireString: String = "", ink: (UInt32, UInt32)?
   private var document = ExglWire.DecodedDocument.empty
   var decodedLines: [ExglWire.DecodedLine] { document.lines }
-  private var sourceText: String { document.sourceText }
+  var sourceText: String { document.sourceText }
   private(set) var selectedRange: Range<Int>? {
     didSet { if oldValue != selectedRange { invalidateDisplay() } }
   }
@@ -82,6 +82,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) {
+      selectionAnchor = nil
+      return super.rightMouseDown(with: event)
+    }
     guard let offset = document.hitTestCharacter(at: convert(event.locationInWindow, from: nil))
     else {
       selectedRange = nil

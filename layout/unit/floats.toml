@@ -160,6 +160,7 @@ reason = "The flex factors are tested against zero and one, and an authored perc
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
 "natural_height_column_item" = "comparison 2, constant 2, field 2"
+"stretches_a_ratio" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/shaper.rs"]
 class = "advance"

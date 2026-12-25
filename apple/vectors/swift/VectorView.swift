@@ -168,6 +168,19 @@ public final class VectorView: UIView {
         if Self.seed == "nonzero" { shape.fillRule = .nonZero }
       #endif
     }
+    #if VECTOR_CLIPS
+      l.mask = node.clip.map { path in
+        let mask = CAShapeLayer()
+        mask.path = path
+        mask.anchorPoint = .zero
+        let box = path.boundingBoxOfPath
+        if !box.isNull {
+          mask.bounds = box
+          mask.position = box.origin
+        }
+        return mask
+      }
+    #endif
     l.setAffineTransform(node.transform ?? .identity)
     l.opacity = node.opacity
   }

@@ -21,11 +21,6 @@ internal interface SceneView {
 abstract class ControlCanvas(context: Context) : ScrollCanvas(context) {
     internal var buttons: NativeButtons? = null
 
-    init {
-        // The canvas has a window's first focus. The platform would highlight the whole page.
-        defaultFocusHighlightEnabled = false
-    }
-
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         buttons?.attach()

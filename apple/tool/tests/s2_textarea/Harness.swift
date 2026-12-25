@@ -1321,15 +1321,22 @@ struct TextAreaProbeMain {
       (area.textStorage.attribute(.paragraphStyle, at: 4, effectiveRange: nil) as? NSParagraphStyle)?
         .minimumLineHeight
     }
+    func kerns() -> [CGFloat?] {
+      let stored = area.textStorage.attribute(.kern, at: 4, effectiveRange: nil)
+      return [stored as? CGFloat, area.typingAttributes[.kern] as? CGFloat]
+    }
     let markedHeight = lineHeight()
     s.header.revision += 1
     s.texts[2] = host.posts.last?.1
     s.styles[2]!.line_height_set = 1
     s.styles[2]!.line_height = 36
+    s.styles[2]!.spacing = 2
     host.fieldFace(2)
     host.settleFields()
     checkBidi("after echo")
-    check(markedHeight != 36 && lineHeight() == markedHeight, "restyled marked textarea text")
+    check(
+      markedHeight != 36 && lineHeight() == markedHeight && kerns() == [nil, nil],
+      "restyled marked textarea text")
     area.unmarkText()
     host.textViewDidChangeSelection(area)
     host.textViewDidChange(area)
@@ -1351,9 +1358,11 @@ struct TextAreaProbeMain {
     host.fieldFace(2)
     checkCommittedArea()
     check(lineHeight() == 36, "the next style pass missed the new line height")
+    check(kerns() == [2, 2], "the editor missed its letter-spacing")
     s.styles[2] = nil
     s.nodes[2]!.flags &= ~SceneFlag.layoutRtl
     host.fieldFace(2)
+    check(kerns() == [nil, nil], "the editor kept its old letter-spacing")
   }
 
   private static func checkMixedField(_ host: SessionView, _ s: Snapshot, _ single: UITextField) {

@@ -22,45 +22,11 @@ use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState,
 use exact_module_schema::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const PACKAGE_ID: &str = "@exact/webview";
-
-/// Implementation files of each native slice, relative to the package directory and
-/// declared in the slice's `AdapterSources`. Both slices of a target share its profile
-/// helpers, so a standalone build of either slice compiles them.
-pub const ANDROID_EMBED_SOURCES: [&str; 2] = [
-    "android/ExactWebView.kt",
-    "android/ExactWebViewProfileHelpers.kt",
-];
-pub const ANDROID_PARTITIONED_SOURCES: [&str; 2] = [
-    "android/ExactWebViewPartitioned.kt",
-    "android/ExactWebViewProfileHelpers.kt",
-];
-pub const IOS_EMBED_SOURCES: [&str; 3] = [
-    "swift/ExactWebView.swift",
-    "swift/ExactWebViewEmbed.swift",
-    "swift/ExactWebViewProfileHelpers.swift",
-];
-pub const IOS_PARTITIONED_SOURCES: [&str; 2] = [
-    "swift/ExactWebViewPartitioned.swift",
-    "swift/ExactWebViewProfileHelpers.swift",
-];
-
-fn adapter_sources(target: Target, paths: &[&str]) -> BundleContribution {
-    BundleContribution::AdapterSources {
-        target,
-        paths: paths.iter().map(|p| (*p).into()).collect(),
-    }
-}
-pub const GRANT_ATTACH: &str = "webview.partition.attach";
-pub const GRANT_ADMIN: &str = "webview.partition.admin";
-
-/// Declared refusal of the `partitioned` slice on Web (LLP 1209.003 D1 row 8,
-/// LLP 1172.008.000 §3.1). The `embed` slice stays supported there.
-pub const WEB_PARTITIONED_REFUSAL: &str = "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1).";
+pub use exact_module_schema::local::webview::*;
 
 /// Stable persistent partition identity surviving relaunch (LLP 1172.008.000 §3.1).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -81,15 +47,6 @@ pub struct WebViewHandle {
     pub session_id: u64,
     pub generation: u64,
     pub view_id: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DelegatedPermission {
-    Camera,
-    Microphone,
-    Geolocation,
-    ProtectedMediaId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +74,12 @@ pub enum WebViewError {
     DeclaredRefusal(String),
     Destroyed,
     Io(String),
+}
+
+impl From<std::io::Error> for WebViewError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
 }
 
 fn validate_segment(label: &str, value: &str) -> Result<(), WebViewError> {
@@ -149,12 +112,20 @@ impl PartitionStore {
         }
     }
 
-    fn check_app_equality(caller_app: &str, target_app: &str) -> Result<(), WebViewError> {
+    fn authorize(
+        caller_app: &str,
+        target_app: &str,
+        grants: &SessionGrants,
+        capability: &'static str,
+    ) -> Result<(), WebViewError> {
         if caller_app != target_app {
             return Err(WebViewError::CrossAppPartitionRefused {
                 caller_app: caller_app.into(),
                 target_app: target_app.into(),
             });
+        }
+        if !grants.capabilities.contains(capability) {
+            return Err(WebViewError::GrantDenied(capability));
         }
         Ok(())
     }
@@ -173,12 +144,9 @@ impl PartitionStore {
         grants: &SessionGrants,
         key: &PartitionKey,
     ) -> Result<PathBuf, WebViewError> {
-        Self::check_app_equality(caller_app, &key.app_id)?;
-        if !grants.capabilities.contains(GRANT_ATTACH) {
-            return Err(WebViewError::GrantDenied(GRANT_ATTACH));
-        }
+        Self::authorize(caller_app, &key.app_id, grants, GRANT_ATTACH)?;
         let dir = self.partition_dir(key)?;
-        fs::create_dir_all(&dir).map_err(|e| WebViewError::Io(e.to_string()))?;
+        fs::create_dir_all(&dir)?;
         Ok(dir)
     }
 
@@ -190,18 +158,15 @@ impl PartitionStore {
         grants: &SessionGrants,
         target_app: &str,
     ) -> Result<Vec<String>, WebViewError> {
-        Self::check_app_equality(caller_app, target_app)?;
-        if !grants.capabilities.contains(GRANT_ADMIN) {
-            return Err(WebViewError::GrantDenied(GRANT_ADMIN));
-        }
+        Self::authorize(caller_app, target_app, grants, GRANT_ADMIN)?;
         validate_segment("app_id", target_app)?;
         let app_dir = self.root.join(target_app);
         if !app_dir.exists() {
             return Ok(vec![]);
         }
         let mut names = Vec::new();
-        for entry in fs::read_dir(&app_dir).map_err(|e| WebViewError::Io(e.to_string()))? {
-            let entry = entry.map_err(|e| WebViewError::Io(e.to_string()))?;
+        for entry in fs::read_dir(&app_dir)? {
+            let entry = entry?;
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 if let Some(name) = entry.file_name().to_str() {
                     names.push(name.to_string());
@@ -212,6 +177,20 @@ impl PartitionStore {
         Ok(names)
     }
 
+    fn admin_dir(
+        &self,
+        caller_app: &str,
+        grants: &SessionGrants,
+        partition: &PartitionKind,
+    ) -> Result<PathBuf, WebViewError> {
+        let key = match partition {
+            PartitionKind::Persistent(k) => k,
+            PartitionKind::Ephemeral { .. } => return Err(WebViewError::EphemeralAdminRefused),
+        };
+        Self::authorize(caller_app, &key.app_id, grants, GRANT_ADMIN)?;
+        self.partition_dir(key)
+    }
+
     /// Clears stored site data inside a persistent partition (keeping the partition itself).
     /// Refuses ephemeral partitions, cross-app callers, and missing `webview.partition.admin`.
     pub fn clear_partition_data(
@@ -220,26 +199,14 @@ impl PartitionStore {
         grants: &SessionGrants,
         partition: &PartitionKind,
     ) -> Result<(), WebViewError> {
-        let key = match partition {
-            PartitionKind::Persistent(k) => k,
-            PartitionKind::Ephemeral { .. } => return Err(WebViewError::EphemeralAdminRefused),
-        };
-        Self::check_app_equality(caller_app, &key.app_id)?;
-        if !grants.capabilities.contains(GRANT_ADMIN) {
-            return Err(WebViewError::GrantDenied(GRANT_ADMIN));
-        }
-        let dir = self.partition_dir(key)?;
+        let dir = self.admin_dir(caller_app, grants, partition)?;
         if dir.exists() {
-            for entry in fs::read_dir(&dir).map_err(|e| WebViewError::Io(e.to_string()))? {
-                let entry = entry.map_err(|e| WebViewError::Io(e.to_string()))?;
-                let p = entry.path();
-                let file_type = entry
-                    .file_type()
-                    .map_err(|e| WebViewError::Io(e.to_string()))?;
-                if file_type.is_dir() {
-                    fs::remove_dir_all(&p).map_err(|e| WebViewError::Io(e.to_string()))?;
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    fs::remove_dir_all(entry.path())?;
                 } else {
-                    fs::remove_file(&p).map_err(|e| WebViewError::Io(e.to_string()))?;
+                    fs::remove_file(entry.path())?;
                 }
             }
         }
@@ -254,17 +221,9 @@ impl PartitionStore {
         grants: &SessionGrants,
         partition: &PartitionKind,
     ) -> Result<(), WebViewError> {
-        let key = match partition {
-            PartitionKind::Persistent(k) => k,
-            PartitionKind::Ephemeral { .. } => return Err(WebViewError::EphemeralAdminRefused),
-        };
-        Self::check_app_equality(caller_app, &key.app_id)?;
-        if !grants.capabilities.contains(GRANT_ADMIN) {
-            return Err(WebViewError::GrantDenied(GRANT_ADMIN));
-        }
-        let dir = self.partition_dir(key)?;
+        let dir = self.admin_dir(caller_app, grants, partition)?;
         if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(|e| WebViewError::Io(e.to_string()))?;
+            fs::remove_dir_all(&dir)?;
         }
         Ok(())
     }
@@ -273,8 +232,6 @@ impl PartitionStore {
 struct LiveWebView {
     partition: PartitionKind,
     current_origin: String,
-    zoom: u32,
-    allowed_permissions: BTreeSet<DelegatedPermission>,
     inbox: Vec<IsolatedMessage>,
 }
 
@@ -303,6 +260,14 @@ impl WebViewSession {
         }
     }
 
+    fn check_live(&self) -> Result<(), WebViewError> {
+        if self.destroyed {
+            Err(WebViewError::Destroyed)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Creates a live WebView attached to a persistent `(app_id, partition_id)` partition.
     pub fn attach_persistent(
         &mut self,
@@ -311,27 +276,9 @@ impl WebViewSession {
         key: PartitionKey,
         initial_origin: &str,
     ) -> Result<WebViewHandle, WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
+        self.check_live()?;
         store.ensure_persistent_for_attach(&self.app_id, grants, &key)?;
-        self.next_view_id += 1;
-        let handle = WebViewHandle {
-            session_id: self.session_id,
-            generation: self.generation,
-            view_id: self.next_view_id,
-        };
-        self.views.insert(
-            handle,
-            LiveWebView {
-                partition: PartitionKind::Persistent(key),
-                current_origin: initial_origin.into(),
-                zoom: 100,
-                allowed_permissions: BTreeSet::new(),
-                inbox: Vec::new(),
-            },
-        );
-        Ok(handle)
+        Ok(self.mount(PartitionKind::Persistent(key), initial_origin))
     }
 
     /// Creates a live WebView with a session-owned ephemeral partition.
@@ -339,31 +286,37 @@ impl WebViewSession {
         &mut self,
         initial_origin: &str,
     ) -> Result<(WebViewHandle, PartitionKind), WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
-        self.next_view_id += 1;
+        self.check_live()?;
         self.next_ephemeral_id += 1;
+        let partition = PartitionKind::Ephemeral {
+            session_id: self.session_id,
+            ephemeral_id: self.next_ephemeral_id,
+        };
+        Ok((self.mount(partition.clone(), initial_origin), partition))
+    }
+
+    fn mount(&mut self, partition: PartitionKind, initial_origin: &str) -> WebViewHandle {
+        self.next_view_id += 1;
         let handle = WebViewHandle {
             session_id: self.session_id,
             generation: self.generation,
             view_id: self.next_view_id,
         };
-        let partition = PartitionKind::Ephemeral {
-            session_id: self.session_id,
-            ephemeral_id: self.next_ephemeral_id,
-        };
         self.views.insert(
             handle,
             LiveWebView {
-                partition: partition.clone(),
+                partition,
                 current_origin: initial_origin.into(),
-                zoom: 100,
-                allowed_permissions: BTreeSet::new(),
                 inbox: Vec::new(),
             },
         );
-        Ok((handle, partition))
+        handle
+    }
+
+    fn view_mut(&mut self, handle: WebViewHandle) -> Result<&mut LiveWebView, WebViewError> {
+        self.views
+            .get_mut(&handle)
+            .ok_or(WebViewError::UnknownHandle(handle))
     }
 
     /// Updates the current frame origin after an allowed navigation commits.
@@ -372,10 +325,7 @@ impl WebViewSession {
         handle: WebViewHandle,
         origin: &str,
     ) -> Result<(), WebViewError> {
-        let view = self
-            .views
-            .get_mut(&handle)
-            .ok_or(WebViewError::UnknownHandle(handle))?;
+        let view = self.view_mut(handle)?;
         view.current_origin = origin.into();
         Ok(())
     }
@@ -388,10 +338,7 @@ impl WebViewSession {
         channel: &str,
         payload: Json,
     ) -> Result<(), WebViewError> {
-        let view = self
-            .views
-            .get_mut(&handle)
-            .ok_or(WebViewError::UnknownHandle(handle))?;
+        let view = self.view_mut(handle)?;
         if view.current_origin != expected_origin {
             return Err(WebViewError::MessageOriginRefused {
                 expected: expected_origin.into(),
@@ -403,28 +350,6 @@ impl WebViewSession {
             channel: channel.into(),
             payload,
         });
-        Ok(())
-    }
-
-    pub fn set_zoom(&mut self, handle: WebViewHandle, percent: u32) -> Result<(), WebViewError> {
-        let view = self
-            .views
-            .get_mut(&handle)
-            .ok_or(WebViewError::UnknownHandle(handle))?;
-        view.zoom = percent.clamp(25, 500);
-        Ok(())
-    }
-
-    pub fn delegate_permission(
-        &mut self,
-        handle: WebViewHandle,
-        perm: DelegatedPermission,
-    ) -> Result<(), WebViewError> {
-        let view = self
-            .views
-            .get_mut(&handle)
-            .ok_or(WebViewError::UnknownHandle(handle))?;
-        view.allowed_permissions.insert(perm);
         Ok(())
     }
 
@@ -447,275 +372,6 @@ impl WebViewSession {
     }
 }
 
-pub fn schema() -> ModuleSchema {
-    ModuleSchema {
-        package_id: PACKAGE_ID.into(),
-        kind: ModuleKind::FirstParty,
-        version: "0.1.0".into(),
-        doc: "Partitioned embedded WebView with stable (appId, partitionId) persistence and isolated messaging.".into(),
-        allowed_profiles: vec![],
-        coordinators: vec![],
-        shapes: vec![ShapeDecl {
-            name: "PartitionSummary".into(),
-            fields: vec![FieldDecl {
-                name: "partitionId".into(),
-                ty: TypeRef::String {
-                    max_bytes: Some(128),
-                },
-                optional: false,
-                doc: "Stable partition identifier scoped to calling appId.".into(),
-            }],
-            doc: "Persistent WebView partition summary.".into(),
-        }],
-        enums: vec![],
-        slices: vec![
-            SliceDecl {
-                name: "embed".into(),
-                link_unit: "exact_pkg_webview_embed".into(),
-                shared_rust_core: Some("exact-pkg-webview".into()),
-                host_services: vec![],
-                grants: vec![],
-                contributions: vec![
-                    BundleContribution::AndroidPermission {
-                        name: "android.permission.INTERNET".into(),
-                    },
-                    adapter_sources(Target::Android, &ANDROID_EMBED_SOURCES),
-                    adapter_sources(Target::Ios, &IOS_EMBED_SOURCES),
-                ],
-                required_config_keys: vec![],
-                doc: "Basic embedded WebView surface.".into(),
-            },
-            SliceDecl {
-                name: "partitioned".into(),
-                link_unit: "exact_pkg_webview_partitioned".into(),
-                shared_rust_core: Some("exact-pkg-webview".into()),
-                host_services: vec![],
-                grants: vec![
-                    GrantSpec::Capability {
-                        name: GRANT_ATTACH.into(),
-                    },
-                    GrantSpec::Capability {
-                        name: GRANT_ADMIN.into(),
-                    },
-                ],
-                contributions: vec![
-                    adapter_sources(Target::Android, &ANDROID_PARTITIONED_SOURCES),
-                    adapter_sources(Target::Ios, &IOS_PARTITIONED_SOURCES),
-                ],
-                required_config_keys: vec![],
-                doc: "Persistent (appId, partitionId) storage and cross-session partition admin."
-                    .into(),
-            },
-        ],
-        providers: vec![ProviderDecl {
-            name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Macos, Target::Android, Target::Web],
-            targets: vec![
-                TargetSupport {
-                    target: Target::Ios,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("WKWebView".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Macos,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("WKWebView".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Android,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("AndroidXWebViewProfileStore".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Web,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: Some(WEB_PARTITIONED_REFUSAL.into()),
-                    binding: Some("SandboxedIframe".into()),
-                    predicates: vec![SupportPredicate {
-                        field: SLICE_PREDICATE.into(),
-                        allowed_values: vec!["embed".into()],
-                    }],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Windows,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "Embedded WebView2 cell is gated on LLP 1185.003 E1 DirectComposition settlement."
-                            .into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Linux,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "Embedded WebKitGTK cell is gated on LLP 1185.003 E1 GTK 4 Ink composition settlement."
-                            .into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-                TargetSupport {
-                    target: Target::Tvos,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("WKWebView is unavailable on tvOS.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Unattended,
-                },
-            ],
-            contributions: vec![],
-            required_config_keys: vec![],
-        }],
-        operations: vec![
-            OperationDecl {
-                name: "listPartitions".into(),
-                slice: "partitioned".into(),
-                affinity: ExecutionAffinity::Pool,
-                sync_from_owner: false,
-                args: vec![],
-                result: TypeRef::List {
-                    item: Box::new(TypeRef::Named {
-                        name: "PartitionSummary".into(),
-                    }),
-                    max_len: Some(1024),
-                },
-                errors: vec!["GrantDenied".into()],
-                resources: vec![],
-                coordinators: vec![],
-                contention: ContentionPolicy::Queue,
-                retain_lease_across_callbacks: false,
-                callbacks: vec![],
-                durable: None,
-                grants: vec![GrantSpec::Capability {
-                    name: GRANT_ADMIN.into(),
-                }],
-                read_only: false,
-                requires_user_activation: false,
-                requires_foreground: false,
-                doc: "List persistent partitions owned by calling appId on disk.".into(),
-            },
-            OperationDecl {
-                name: "deletePartition".into(),
-                slice: "partitioned".into(),
-                affinity: ExecutionAffinity::Pool,
-                sync_from_owner: false,
-                args: vec![FieldDecl {
-                    name: "partitionId".into(),
-                    ty: TypeRef::String {
-                        max_bytes: Some(128),
-                    },
-                    optional: false,
-                    doc: "Persistent partition ID to remove.".into(),
-                }],
-                result: TypeRef::Unit,
-                errors: vec![
-                    "GrantDenied".into(),
-                    "EphemeralAdminRefused".into(),
-                    "PartitionDeleteRefused".into(),
-                ],
-                resources: vec![ResourceKey::new(PACKAGE_ID, "partition-store")],
-                coordinators: vec![],
-                contention: ContentionPolicy::Queue,
-                retain_lease_across_callbacks: false,
-                callbacks: vec![],
-                durable: None,
-                grants: vec![GrantSpec::Capability {
-                    name: GRANT_ADMIN.into(),
-                }],
-                read_only: false,
-                requires_user_activation: false,
-                requires_foreground: false,
-                doc: "Delete a persistent partition owned by calling appId.".into(),
-            },
-        ],
-        published_values: vec![],
-        streams: vec![],
-        views: vec![ViewDecl {
-            name: "WebView".into(),
-            slice: "embed".into(),
-            props: vec![
-                FieldDecl {
-                    name: "src".into(),
-                    ty: TypeRef::String {
-                        max_bytes: Some(4096),
-                    },
-                    optional: false,
-                    doc: "Initial URL to navigate to.".into(),
-                },
-                FieldDecl {
-                    name: "partition".into(),
-                    ty: TypeRef::Option {
-                        inner: Box::new(TypeRef::String {
-                            max_bytes: Some(128),
-                        }),
-                    },
-                    optional: true,
-                    doc: "Optional persistent partition ID (ephemeral when omitted).".into(),
-                },
-            ],
-            commands: vec![
-                ViewCommandDecl {
-                    name: "navigate".into(),
-                    args: vec![FieldDecl {
-                        name: "url".into(),
-                        ty: TypeRef::String {
-                            max_bytes: Some(4096),
-                        },
-                        optional: false,
-                        doc: "Destination URL.".into(),
-                    }],
-                    replay: ViewReplayPolicy::CoalesceLatest,
-                    doc: "Navigate WebView to a URL.".into(),
-                },
-                ViewCommandDecl {
-                    name: "postMessage".into(),
-                    args: vec![FieldDecl {
-                        name: "channel".into(),
-                        ty: TypeRef::String {
-                            max_bytes: Some(128),
-                        },
-                        optional: false,
-                        doc: "Isolated-world message channel.".into(),
-                    }],
-                    replay: ViewReplayPolicy::Once,
-                    doc: "Send an isolated-world message to the guest frame.".into(),
-                },
-            ],
-            events: vec![ViewEventDecl {
-                name: "load".into(),
-                payload: TypeRef::String {
-                    max_bytes: Some(4096),
-                },
-                doc: "Fired when navigation commits or finishes loading.".into(),
-            }],
-            grants: vec![],
-            doc: "Embedded native WebView element.".into(),
-        }],
-        activation_roots: vec![],
-    }
-}
-
 #[derive(Clone, Default)]
 pub struct WebViewReducer;
 
@@ -734,54 +390,45 @@ impl L1Reducer for WebViewReducer {
         env: &StepEnv,
     ) -> (ReducerState, Vec<ReducerEffect>) {
         let mut next = state.clone();
-        match input {
-            ReducerInput::Call { request_id, .. } if env.target == Target::Web => (
-                next,
-                vec![ReducerEffect::Reply {
-                    request_id: *request_id,
-                    result: Err(WEB_PARTITIONED_REFUSAL.into()),
-                }],
-            ),
-            ReducerInput::Call {
-                request_id,
-                operation,
-                ..
-            } if operation == "listPartitions" => {
-                let list: Vec<Json> = next.durable["partitions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|p| json!({ "partitionId": p }))
-                    .collect();
-                (
-                    next,
-                    vec![ReducerEffect::Reply {
-                        request_id: *request_id,
-                        result: Ok(json!(list)),
-                    }],
-                )
-            }
-            ReducerInput::Call {
-                request_id,
-                operation,
-                args,
-            } if operation == "deletePartition" => {
-                let id = args
-                    .get("partitionId")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+        let ReducerInput::Call {
+            request_id,
+            operation,
+            args,
+        } = input
+        else {
+            return (next, vec![]);
+        };
+        let result = match operation.as_str() {
+            _ if env.target == Target::Web => Err(WEB_PARTITIONED_REFUSAL.into()),
+            "listPartitions" => Ok(partition_list(
+                next.durable["partitions"].as_array().into_iter().flatten(),
+            )),
+            "deletePartition" => {
+                let id = partition_arg(args);
                 if let Some(arr) = next.durable["partitions"].as_array_mut() {
                     arr.retain(|v| v.as_str() != Some(id));
                 }
-                (
-                    next,
-                    vec![ReducerEffect::Reply {
-                        request_id: *request_id,
-                        result: Ok(Json::Null),
-                    }],
-                )
+                Ok(Json::Null)
             }
-            _ => (next, vec![]),
-        }
+            _ => return (next, vec![]),
+        };
+        (
+            next,
+            vec![ReducerEffect::Reply {
+                request_id: *request_id,
+                result,
+            }],
+        )
     }
+}
+
+fn partition_list(ids: impl IntoIterator<Item = impl Serialize>) -> Json {
+    Json::Array(
+        ids.into_iter()
+            .map(|id| json!({ "partitionId": id }))
+            .collect(),
+    )
+}
+fn partition_arg(args: &BTreeMap<String, Json>) -> &str {
+    args.get("partitionId").and_then(Json::as_str).unwrap_or("")
 }

@@ -404,6 +404,10 @@ impl Scope for DevScope<'_> {
         })
     }
 
+    fn indexes_derives(&self) -> bool {
+        !self.state.index.lookups.is_empty()
+    }
+
     fn routes(&self) -> Option<&Routes> {
         self.state.routes.as_deref()
     }

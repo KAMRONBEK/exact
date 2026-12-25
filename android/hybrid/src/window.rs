@@ -142,6 +142,7 @@ impl Session {
 
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
     pub(crate) fn resize_window(
         &mut self,
         window: Viewport,

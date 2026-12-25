@@ -10,11 +10,16 @@ use contract_syntax::{Expr, Span, UnOp};
 use std::collections::BTreeSet;
 
 const PLAY: &str = "`playSound(\"assets/kit/hat.wav\", at=performanceNow() + 100, gain=0.8, group=\"hat\", playbackRate=1.5, pan=-0.5)`: a declared sound, then `at=` (runner milliseconds, now if left out), `gain=` (0–1, 1 if left out), `group=`, `playbackRate=` (0.25–4, 1 if left out) and `pan=` (−1 left to 1 right, 0 if left out) by name";
-const HITS: &str = "`playSounds(hits)` takes a list of a shape whose fields are, in order, `src: string`, `at: number`, `gain: number` and `group: string`, then optionally `playbackRate: number` and then `pan: number`, such as `type Hit = { src: string, at: number, gain: number, group: string }`";
 const STOP: &str = "`stopSounds()` ends every voice still sounding or waiting; `stopSounds(group=\"hat\")` ends that group's";
 const SET: &str = "`setSounds(group=\"drag\", gain=0.5, playbackRate=1.2, pan=-0.3, ramp=20)` moves what sounds and waits (in the group, when given) to the values given, by name: `gain=` (0–1), `playbackRate=` (0.25–4), `pan=` (−1–1), at least one of the three, each reached linearly over `ramp=` ms (20 if left out)";
 
 const HAPTIC: &str = "`haptic(kind)` plays \"selection\", \"impact-light\", \"impact-medium\", \"impact-heavy\", \"impact-soft\" or \"impact-rigid\", or an outcome, \"success\", \"warning\" or \"error\"; a press plays one of the first six at touch-down, with no round trip, by `-exact-press-haptic`";
+
+/// What `playSounds` takes, with a declaration under a name the app leaves free.
+fn hits_form(shapes: &Shapes) -> String {
+    let name = shapes.free_name("Hit");
+    format!("`playSounds(hits)` takes a list of a shape whose fields are, in order, `src: string`, `at: number`, `gain: number` and `group: string`, then optionally `playbackRate: number` and then `pan: number`, such as `type {name} = {{ src: string, at: number, gain: number, group: string }}` and a list `{name}[]`")
+}
 
 /// The four commands' arguments.
 pub(super) fn args(
@@ -236,10 +241,10 @@ fn set(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), 
 
 fn hits(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), TypeError> {
     let [list] = args else {
-        return err("type-play-sound", HITS, span);
+        return err("type-play-sound", hits_form(shapes), span);
     };
     if matches!(list, Expr::NamedArg(..)) {
-        return err("type-play-sound", HITS, list.span());
+        return err("type-play-sound", hits_form(shapes), list.span());
     }
     let shape = match infer(list, scope, shapes)? {
         Ty::List(item) | Ty::BoundedList(item, _) => match *item {
@@ -248,7 +253,7 @@ fn hits(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(),
             other => {
                 return err(
                     "type-play-sound",
-                    format!("the list holds `{other}`: {HITS}"),
+                    format!("the list holds `{other}`: {}", hits_form(shapes)),
                     list.span(),
                 )
             }
@@ -257,7 +262,10 @@ fn hits(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(),
             return crate::err_for_type(
                 &other,
                 "type-play-sound",
-                format!("`playSounds` takes a list, not `{other}`: {HITS}"),
+                format!(
+                    "`playSounds` takes a list, not `{other}`: {}",
+                    hits_form(shapes)
+                ),
                 list.span(),
             )
         }
@@ -291,7 +299,11 @@ fn hits(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(),
             .join(", ");
         return err(
             "type-play-sound",
-            format!("`{shape}` has the fields ({has}): {HITS}"),
+            format!(
+                "`{}` has the fields ({has}): {}",
+                shapes.local_name(&shape, list.span()),
+                hits_form(shapes)
+            ),
             list.span(),
         );
     }

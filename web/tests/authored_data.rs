@@ -483,16 +483,19 @@ fn absent_custom_property_needs_no_writer_beside_live_data() {
         &data_manifest(&["tone"], false),
         r#"component App:
   state count = 1
+  derive invalid = "a\u{0}b"
   action change:
     count = 2
   view:
     box --unused=none data-tone=count:
+      box --ink=invalid
       button "Change" press=change
 "#,
         false,
     );
     let html = index(&request);
     assert!(html.contains("$dataValue") && !html.contains("$customWrite"));
+    assert!(!html.contains("--ink"));
 }
 
 #[test]
@@ -614,7 +617,11 @@ fn publish_browser_fixtures() {
     publish_fixtures(Path::new(&root), &origin);
 }
 
+#[path = "support/surface_styles.rs"]
+mod surface_styles;
+
 fn publish_fixtures(root: &Path, origin: &str) {
+    surface_styles::publish(root);
     let routes = r##"routes nav:
   home "/" render=build
   order "/order" render=build
@@ -643,6 +650,16 @@ component App:
 "##;
     // A large sibling gets a route module instead of sharing the opening script.
     let split = routes.replace("Order items", &"Order items ".repeat(130));
+    let absent = split
+        .replace("--qty=qty", "--qty=none data-count=qty")
+        .replace("--progress=42", "--progress=none");
+    let request = prepare(
+        &root.join("split-none"),
+        &data_manifest(&["count"], false),
+        &absent,
+        false,
+    );
+    assert!(!index(&request).contains("$customWrite"));
     let large = format!(
         r#"component App:
   state on = true
@@ -655,23 +672,6 @@ component App:
         "      box width=32 height=12 opacity=(on ? 0.5 : none) --n=1\n".repeat(50)
     );
     let repeated = format!("{large}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
-    let surface = r#"component App:
-  state wide = false
-  action toggle:
-    wide = !wide
-  view:
-    main:
-      column testId="pane" height=40 width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
-      box testId="clip" clip-path="path('M 0 0 PATH Z')" --ink=(wide ? none : some("blue"))
-      button "Toggle" press=toggle
-      list listStyle="grouped":
-        section:
-          row:
-            text "Item"
-      remote-surface testId="slot":
-        text "Slot"
-"#;
-    let surface = surface.replace("PATH", &"L 30 40 L 50 60 ".repeat(24));
     let shell = r#"routes nav:
   home "/" render=build
   item "/items/:id" render=request
@@ -681,19 +681,6 @@ component App:
       if top(nav).name == "item":
         box testId="pane" --item=top(nav).params.id
 "#;
-    let rows = r#"component App:
-  view:
-    main:
-      list virtualized=true estimated-item-height=40 listStyle="none" height=120 display="block" overflow-y="auto" testId="list":
-        for i in range(120) key=i:
-          row height=40 --idx=i:
-            if i < 60:
-              text `item ${i}` height=(i >= 0 ? 40 : 20) --a=1
-            else:
-              text `item ${i}` height=(i >= 0 ? 40 : 20) --b=i
-"#;
-    let recycled = format!("{rows}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
-    let plain_row = recycled.replace("40 : 20) --b=i", "32 : 20)");
     let viewport = r#"type Viewport = {
   width: number,
   height: number,
@@ -744,11 +731,6 @@ component App:
         ("surface-repeated", repeated.as_str(), false),
         ("split", split.as_str(), false),
         ("shell", shell, false),
-        ("surface", &surface, false),
-        ("surface-dev", &surface, true),
-        ("recycle", rows, false),
-        ("surface-recycle", &recycled, false),
-        ("surface-plain", &plain_row, false),
         ("range", RANGE, false),
         ("inset", inset, false),
         ("live-inset", live_inset, false),

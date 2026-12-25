@@ -1123,11 +1123,11 @@ component App:
           column navigationKey=`${entry.id}`:
             button "Edit" press=edit
 "#;
-    let opening = crate::routes::requests::guard_opening(false);
+    let opening = crate::routes::requests::guard_opening(false, false);
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
-        (guarded, opening, true),
+        (guarded, opening.as_str(), true),
     ] {
         for development in [false, true] {
             let (_dir, mut request) = crate::regressions_tests::fixture(app);
@@ -1155,7 +1155,7 @@ component App:
     let (_dir, request) = crate::regressions_tests::fixture(APP);
     let site = crate::prepare(&request).unwrap();
     let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
-    assert!(page.contains(crate::routes::requests::guard_opening(false)));
+    assert!(page.contains(&crate::routes::requests::guard_opening(false, false)));
 }
 
 #[test]

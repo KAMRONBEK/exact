@@ -555,6 +555,8 @@ component App:
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
+    let clip_keys = admission_tests::clip_rows();
+    keys.extend(clip_keys.map(String::from));
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");
@@ -575,6 +577,7 @@ component App:
     positive.insert("table.page_targets".into());
     positive.insert("table.functions".into());
     positive.insert("table.time_zones".into());
+    positive.insert("table.scalar_counts".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -609,11 +612,16 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        if host != AdmissionHost::UIKit {
+            for key in clip_keys {
+                expected.remove(key);
+            }
+        }
         assert!(expected.remove("style.writing_mode"));
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }
-        if host == AdmissionHost::UIKit
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
             && cfg!(any(
                 not(exact_core_product),
                 all(exact_native, exact_video_policy)
@@ -622,7 +630,8 @@ component App:
             expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
+        if (apple || host == AdmissionHost::AndroidCanvas)
+            && cfg!(any(not(exact_core_product), exact_vectors))
         {
             assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
         } else {

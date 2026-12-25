@@ -68,7 +68,7 @@ pub(super) fn solve_simple_flex(
         return None;
     }
     if let Some(pf) = cold.prev {
-        if kids.len() >= 16 && s.aspect_ratio.is_none() {
+        if kids.len() >= 16 && !s.uses_ratio() {
             let mark = cold.obs_mark();
             let patched =
                 try_patch_prev_flex(node, s, space, key, info, pf, ctx, cold, budget, depth);
@@ -119,7 +119,7 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    if s.aspect_ratio.is_some() {
+    if s.uses_ratio() {
         return None;
     }
 

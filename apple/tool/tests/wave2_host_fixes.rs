@@ -20,10 +20,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use own_simulator::{acquire_simulator, SimulatorLease};
+
 #[path = "navigation/bar_title_arrangement.rs"]
 mod bar_title_arrangement;
 #[path = "appearance/native_appearance.rs"]
 mod native_appearance;
+#[path = "support/own_simulator.rs"]
+mod own_simulator;
 #[path = "navigation/readout_bar_seeds.rs"]
 mod readout_bar_seeds;
 #[path = "navigation/spring_link.rs"]
@@ -36,99 +40,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    // Prefer newest iOS runtime first so booted simulators match the installed SDK.
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-    let mut fallback_iphone: Option<String> = None;
-    for (_, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                    _guard: guard,
-                });
-            }
-            if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success()
-        && !String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted")
-    {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: true,
-        _guard: guard,
-    })
 }
 
 fn sim_sdk() -> String {
@@ -240,8 +151,8 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 
     // W1 seed 2: bypassing shouldAnnounceLiveText in Accessibility.swift must fail debounce test.
     let seeded_acc = acc_src.replacen(
-        "self.shouldAnnounceLiveText(",
-        "true || self.shouldAnnounceLiveText(",
+        "return self.shouldAnnounceLiveText(",
+        "return true || self.shouldAnnounceLiveText(",
         1,
     );
     assert_ne!(
@@ -252,6 +163,13 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let seeded_acc_bin = tmp.path().join("access_obs_seed_live");
     fs::write(&seeded_acc_path, &seeded_acc).unwrap();
     compile(&obs_path, &seeded_acc_path, &seeded_acc_bin);
+
+    let dropped = acc_src.replacen("holdLiveText(id, for: 0.35 - elapsed)", "", 1);
+    assert_ne!(dropped, acc_src);
+    let dropped_path = tmp.path().join("Dropped.swift");
+    let dropped_bin = tmp.path().join("dropped");
+    fs::write(&dropped_path, dropped).unwrap();
+    compile(&obs_path, &dropped_path, &dropped_bin);
 
     let ungrouped = acc_src.replace("return changed + alerts", "return changed");
     assert_ne!(ungrouped, acc_src);
@@ -272,6 +190,13 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
         "Observation + Accessibility test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 
+    let silent = run_on_sim(&sim, &dropped_bin);
+    assert!(
+        !silent.status.success()
+            && String::from_utf8_lossy(&silent.stderr)
+                .contains("the last quick update must be heard once"),
+        "expected a lost last update, got {silent:?}"
+    );
     let missing = run_on_sim(&sim, &ungrouped_bin);
     assert!(
         !missing.status.success()

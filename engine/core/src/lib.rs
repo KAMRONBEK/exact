@@ -788,23 +788,6 @@ impl Turn<'_> {
             )
         })
     }
-    /// The box a node had in its document when this open turn began, or nothing if it was
-    /// not laid out.
-    pub fn settled_rect(&self, id: SlotId) -> Option<layout_seam::Rect> {
-        if !self.session.laid_out(id) {
-            return None;
-        }
-        let (mut rect, mut parent) = self.session.geometry_box(id)?;
-        while let Some(at) = parent {
-            let (next, above) = self.session.geometry_box(at)?;
-            // A box in the top layer has a document of its own.
-            if above.is_some() || self.layout_parent(at).is_none() {
-                (rect.x, rect.y) = (rect.x + next.x, rect.y + next.y);
-            }
-            parent = above;
-        }
-        Some(rect)
-    }
     /// Whether `id` is live and has not been removed in this open turn.
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)

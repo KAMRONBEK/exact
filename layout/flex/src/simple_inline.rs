@@ -183,7 +183,13 @@ fn solve_simple_flex_items(
                 let max_w = held_max_content_width(it, m, space.env, ctx, cold, budget, depth);
                 match max_w {
                     Some(w) if w > offer => crate::intrinsic::simple_content_width(
-                        ch, space.env, false, ctx, cold, budget, depth,
+                        ch,
+                        (space.env, m.item_basis[0]),
+                        false,
+                        ctx,
+                        cold,
+                        budget,
+                        depth,
                     )
                     .map(|min_w| it.clamp(0, min_w.max(offer))),
                     w => w,
@@ -214,13 +220,27 @@ fn solve_simple_flex_items(
             }
         }
         it.set_basis_definite(opt_base.is_some());
-        let automatic_min = cs.automatic_content_minimum(a);
+        let mut automatic_min = cs.automatic_content_minimum(a);
         let mut bound = None;
         let mut min_content_main = if automatic_min {
             ZERO
         } else {
             min[a] - edges[a]
         };
+        // The automatic minimum of a box with a ratio and both sizes is at least the size that
+        // the other gives, and at most its own. Only between the two does its content count.
+        if automatic_min && (has_kids || leaf_src.is_some()) && cs.aspect_ratio.is_some() {
+            if let (Some(own), Some(other)) = (size[a], size[b]) {
+                cold_path();
+                if let Some(r) = AspectRatio::preferred(cs.aspect_ratio).ok()? {
+                    if ratio_transfer(r, cs, edges, a, other) < own {
+                        return None;
+                    }
+                    automatic_min = false;
+                    min_content_main = own - edges[a];
+                }
+            }
+        }
         if let Some(r) = pref_ratio {
             cold_path();
             if opt_base.is_none()
@@ -342,8 +362,7 @@ fn solve_simple_flex_items(
                     return None;
                 }
                 // A row item with bounds, or whose subtree reads percentages of its width,
-                // is laid out once at its hypothetical width: its max-content width, read
-                // without a layout, held to its bounds.
+                // starts from its max-content width, read without a layout, held to its bounds.
                 let measured = if a == 0
                     && (max[0].is_some() || px_min || cdeps.percentage[0] != 0)
                     && cdeps.calc[0] == 0
@@ -377,60 +396,58 @@ fn solve_simple_flex_items(
                 {
                     return None;
                 }
-                let mut probe_space = ConstraintSpace {
-                    writing: Writing::default(),
-                    env: space.env,
-                    new_formatting_context: true,
-                    percent_basis: item_basis,
-                    ..Default::default()
-                };
-                if let Some(cb) = cross_known {
-                    probe_space.fixed[b] = Some((cb, Definite(true)));
-                    probe_space.available[b] = Available::Definite(cb);
-                } else if let Some(v) = offer {
-                    // A non-stretched column item needs its fitted width before layout.
-                    if b == 0 && !stretch {
-                        return None;
-                    }
-                    probe_space.ignore_own_size[b] = b == 0;
-                    probe_space.available[b] = Available::Definite(v);
-                }
                 if let Some(content) = measured {
                     // The measure holds pixel bounds already: reaching the maximum counts as
                     // held. An item held at its minimum ends there in a line that shrinks.
-                    let width = max[0].map_or(content, |m| content.min(m));
                     it.set_base_clamped(max[0].is_some_and(|m| content >= m));
-                    probe_space.fixed[0] = Some((width, Definite(true)));
-                    probe_space.available[0] = Available::Definite(width);
+                    (max[0].map_or(content, |m| content.min(m)) - edges[0]).max(ZERO)
+                } else {
+                    let mut probe_space = ConstraintSpace {
+                        writing: Writing::default(),
+                        env: space.env,
+                        new_formatting_context: true,
+                        percent_basis: item_basis,
+                        ..Default::default()
+                    };
+                    if let Some(cb) = cross_known {
+                        probe_space.fixed[b] = Some((cb, Definite(true)));
+                        probe_space.available[b] = Available::Definite(cb);
+                    } else if let Some(v) = offer {
+                        // A non-stretched column item needs its fitted width before layout.
+                        if b == 0 && !stretch {
+                            return None;
+                        }
+                        probe_space.ignore_own_size[b] = b == 0;
+                        probe_space.available[b] = Available::Definite(v);
+                    }
+                    let child_id = resolve_flex_child_container(
+                        it,
+                        n,
+                        &probe_space,
+                        prev,
+                        None,
+                        ctx,
+                        calc,
+                        cold,
+                        budget,
+                        depth,
+                    )?;
+                    guard.set(n, child_id);
+                    let settled = it.read_layout(ctx.arena, child_id, cs);
+                    if !settled || (a == 1 && it.prebuilt_proof == HeightProof::Unproved) {
+                        return None;
+                    }
+                    // The probe holds the item to its maximum, so its flex base size is unknown.
+                    let sz = it.prebuilt_size;
+                    if a == 1 && max[1].is_some_and(|m| sz[1] >= m) {
+                        it.set_base_clamped(true);
+                    }
+                    if a == 1 && automatic_min && pref_ratio.is_none() {
+                        min_content_main = content_minimum(sz[1], size[1], max[1], edges[1]);
+                        it.set_needs_auto_min(false);
+                    }
+                    (sz[a] - edges[a]).max(ZERO)
                 }
-                let child_id = resolve_flex_child_container(
-                    it,
-                    n,
-                    &probe_space,
-                    prev,
-                    None,
-                    ctx,
-                    calc,
-                    cold,
-                    budget,
-                    depth,
-                )?;
-                let settled = it.read_layout(ctx.arena, child_id, cs);
-                if !settled || (a == 1 && it.prebuilt_proof == HeightProof::Unproved) {
-                    ctx.arena.release(child_id);
-                    return None;
-                }
-                // The probe holds the item to its maximum, so its flex base size is unknown.
-                let sz = it.prebuilt_size;
-                if a == 1 && max[1].is_some_and(|m| sz[1] >= m) {
-                    it.set_base_clamped(true);
-                }
-                guard.set(n, child_id);
-                if a == 1 && automatic_min && pref_ratio.is_none() {
-                    min_content_main = content_minimum(sz[1], size[1], max[1], edges[1]);
-                    it.set_needs_auto_min(false);
-                }
-                (sz[a] - edges[a]).max(ZERO)
             }
         } else if let Some(src) = leaf_src {
             it.set_obs_content_main(true);
@@ -721,7 +738,12 @@ fn solve_simple_flex_items(
                     } else {
                         None
                     };
-                    let child_space = child_layout_space(space.env, m, it, true, interim);
+                    let mut child_space = child_layout_space(space.env, m, it, true, interim);
+                    // The fast path declines a box of an indefinite width.
+                    if a == 0 && !m.c_definite[0] && !reads_main(it, 0, ctx, cold) {
+                        cold_path();
+                        child_space.fixed[0] = Some((main_border, Definite(true)));
+                    }
                     let held = cold.hold_general(interim.is_some());
                     let child_id = resolve_flex_child_container(
                         it,
@@ -737,11 +759,10 @@ fn solve_simple_flex_items(
                     );
                     cold.general_held = held;
                     let child_id = child_id?;
+                    guard.set(idx, child_id);
                     if !it.read_layout(ctx.arena, child_id, tree.style(it.node)) {
-                        ctx.arena.release(child_id);
                         return None;
                     }
-                    guard.set(idx, child_id);
                     it.cross_used = it.prebuilt_size[b];
                 }
             } else if !it.is_leaf() {
@@ -872,12 +893,11 @@ fn solve_simple_flex_items(
                 depth,
             )?;
             let content = it.prebuilt_size[1];
+            guard.set(idx, child_id);
             let settled = it.read_layout(ctx.arena, child_id, tree.style(it.node));
             if !settled || (content_height && it.prebuilt_size[1] != content) {
-                ctx.arena.release(child_id);
                 return None;
             }
-            guard.set(idx, child_id);
         }
     }
 
@@ -1140,7 +1160,7 @@ fn solve_simple_flex_items(
 
     if m.abs_count > 0 {
         cold_path();
-        place_simple_abs_children(
+        let done = place_simple_abs_children(
             node,
             my_serial,
             s,
@@ -1154,7 +1174,11 @@ fn solve_simple_flex_items(
             depth,
             &mut placed,
             &mut bounds,
-        )?;
+        );
+        if done.is_none() {
+            cold.keep_children(tree, placed.iter().take(n).map(|c| c.fragment));
+            return None;
+        }
     }
     let total_children = n + m.abs_count;
     budget.charge((total_children as u32).saturating_mul(3).saturating_add(3));

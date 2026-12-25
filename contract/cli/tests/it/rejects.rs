@@ -214,7 +214,6 @@ const NOT_DIAGNOSTICS: &[&str] = &[
     "app-param",
     "app-token",
     "button-context",
-    "contract-cli",
     "forma-check",
     "forma-dtcg",
     "module-schema",

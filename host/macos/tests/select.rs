@@ -272,6 +272,23 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
 }
 
 #[test]
+fn a_field_without_a_value_links_the_flags_that_say_so() {
+    let config = MacosAppConfig::defaults_for("Draft");
+    for (attrs, needed) in [
+        ("value=note input=hear", false),
+        ("input=hear", true),
+        ("", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state note = \"\"\n  action hear(value: string):\n    note = value\n  view:\n    input aria-label=\"Note\" {attrs}\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(selected.native_hints, needed, "{attrs}");
+    }
+}
+
+#[test]
 fn local_drop_loads_without_a_field() {
     let config = MacosAppConfig::defaults_for("apple-navigation");
     let plan = contract::compile(r#"
@@ -788,6 +805,25 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
                 links.contains(include_str!("../swift/InlineRuns.swift")),
                 expected
             );
+        }
+    }
+}
+
+#[test]
+fn tooltips_on_inline_links_link_for_a_titled_link_beside_runs() {
+    let config = MacosAppConfig::defaults_for("Inline");
+    let link = r#"text "A" href="https://example.test/""#;
+    for (view, expected) in [
+        (format!("text:\n      {link} title=\"More\"\n      text \"B\""), true),
+        (format!("text:\n      {link}\n      text \"B\""), false),
+        (format!("column:\n      text \"B\" title=\"More\"\n      text:\n        {link}\n        text \"C\""), false),
+        (format!("{link} title=\"More\""), false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        for release in [false, true] {
+            let (_, links) = emit_links(&select_for_plan(&plan, &config, release));
+            let tooltips = include_str!("../swift/InlineToolTips.swift");
+            assert_eq!(links.contains(tooltips), expected, "{view}");
         }
     }
 }

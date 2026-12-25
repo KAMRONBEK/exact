@@ -248,6 +248,8 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
+#[cfg(all(feature = "app-modules", not(exact_core_product)))]
+mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
     geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,

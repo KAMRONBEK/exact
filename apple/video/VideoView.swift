@@ -10,6 +10,7 @@ import UIKit
 /// `volume` / `playbackRate` / `currentTime` updates, rounded-corner clipping from the painted
 /// layer, foreground resume, and clean teardown on retirement/disposal.
 final class SceneVideoView: UIView {
+  private let story = StoryPlayback()
   private let playerLayer = AVPlayerLayer()
   private var player: AVQueuePlayer?
   private var controls: UIViewController?
@@ -53,10 +54,15 @@ final class SceneVideoView: UIView {
     layer.addSublayer(playerLayer)
     if MediaPlayback.background {
       NotificationCenter.default.addObserver(
+        self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification,
+        object: AVAudioSession.sharedInstance())
+      NotificationCenter.default.addObserver(
         self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification,
         object: nil)
     }
   }
+
+  @objc private func interrupted() { audioSessionActivated = false }
 
   // AVFoundation can keep an audio-only file playing even with the pauses policy.
   @objc private func backgrounded(_ notification: Notification) {
@@ -114,6 +120,7 @@ final class SceneVideoView: UIView {
     source: String, flags: UInt32, fit: UInt32, label: String, volume: Float = 1, rate: Float = 1,
     position: Float = -1
   ) {
+    let source = story.source(source, flags)
     let paused = (flags & (1 << 0)) != 0
     let loop = (flags & (1 << 1)) != 0
     let muted = (flags & (1 << 2)) != 0
@@ -168,6 +175,7 @@ final class SceneVideoView: UIView {
       }
       if seeks { seek(player, to: requested) }
       if pausedChanged {
+        audioSessionActivated = false
         waitsForPlay = false
         if paused {
           player.pause()
@@ -191,6 +199,7 @@ final class SceneVideoView: UIView {
     let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
       continues ? .continuesIfPossible : .pauses
     if !continues && scene == .background && player.rate != 0 { player.pause() }
+    story.follow(continues ? player : nil)
     guard player.audiovisualBackgroundPlaybackPolicy != policy else { return false }
     player.audiovisualBackgroundPlaybackPolicy = policy
     return true
@@ -203,7 +212,7 @@ final class SceneVideoView: UIView {
 
     // AVKit can change the player without a scene update.
     guard MediaPlayback.background || MediaPlayback.videoPolicy else { return }
-    guard wantsControls else {
+    guard wantsControls || continuesInBackground else {
       transportObservers = []
       return
     }
@@ -265,6 +274,7 @@ final class SceneVideoView: UIView {
   }
 
   func stop(keepingDisplay: Bool = false) {
+    story.follow(nil)
     transportObservers = []
     if let obs = foregroundObserver {
       NotificationCenter.default.removeObserver(obs)
@@ -476,10 +486,15 @@ final class SceneVideoView: UIView {
     installForegroundObserverIfNeeded()
     if let seekTo { seek(queuePlayer, to: seekTo) }
     if !isPaused { queuePlayer.play() }
+    if continuesInBackground { story.follow(queuePlayer) }
   }
 
   func ensurePlaybackAudioSessionIfAudible() {
-    guard !audioSessionActivated, isAudiblyPlaying else { return }
+    guard isAudiblyPlaying else {
+      audioSessionActivated = false
+      return
+    }
+    guard !audioSessionActivated else { return }
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])

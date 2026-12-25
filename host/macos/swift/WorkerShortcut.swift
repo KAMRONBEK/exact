@@ -3,9 +3,13 @@ struct AppShortcutInput {
   private var next: UInt64 = 0
   private var pending: UInt64?
   private var focusPending = false
+  private var keyPending = false
+  // The worker missed the time limit. Input passes until it has caught up.
+  private var late = false
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
+    case editor(NSEvent, ObjectIdentifier, ExactSceneTarget, UInt64)
     case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
   }
@@ -13,22 +17,42 @@ struct AppShortcutInput {
 
   private mutating func waiting(_ session: UnsafeMutableRawPointer) -> Bool {
     guard let request = pending else { return false }
-    if exact_worker_key_needs_wake(session, request) { return true }
+    if exact_worker_key_needs_wake(session, request) { return !late }
     pending = nil
+    late = false
     return false
+  }
+
+  // A worker that stops answering must not keep the keyboard. At the limit AppKit
+  // gets the held input in order, as if no handler had cancelled anything.
+  @MainActor private func limitWait(_ host: SessionView) {
+    let request = pending
+    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(1)) { [weak host] in
+      guard let host, let request, host.shortcutInput.pending == request,
+        !host.shortcutInput.events.isEmpty, let window = Self.keyWindow(host)
+      else { return }
+      host.shortcutInput.late = true
+      Self.replay(host, window, request, prevented: false)
+    }
+  }
+
+  @MainActor private mutating func queue(_ input: Input, _ host: SessionView) {
+    if events.isEmpty { limitWait(host) }
+    events.append(input)
   }
 
   private mutating func didPost(_ session: UnsafeMutableRawPointer, focus: Bool = false) {
     if macFocusEvents { focusPending = focus }
+    keyPending = false
     pending = next
     // During replay there can already be input behind this action.
     if !events.isEmpty { _ = waiting(session) }
   }
 
-  @MainActor private static func keyWindow(_ host: SessionView) -> NSWindow? {
+  @MainActor static func keyWindow(_ host: SessionView) -> NSWindow? {
     guard let window = macInputWindow(host) else { return nil }
-    if window === host.window { return host.isWindowKey ? window : nil }
-    return window === host.routeSheets.front ? window : nil
+    if window === host.window && !host.isWindowKey { return nil }
+    return window
   }
 
   mutating func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool {
@@ -37,9 +61,10 @@ struct AppShortcutInput {
 
   // The new owner may not be mounted yet. Preserve AppKit's fallback if the
   // settled scene has no command for this key.
-  mutating func holdEquivalent(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool {
-    guard event.type == .keyDown, waitingForFocus(session) else { return false }
-    events.append(.equivalent(event))
+  @MainActor mutating func holdEquivalent(_ event: NSEvent, _ host: SessionView) -> Bool {
+    guard event.type == .keyDown, let session = host.session, waitingForFocus(session)
+    else { return false }
+    queue(.equivalent(event), host)
     return true
   }
 
@@ -62,22 +87,35 @@ struct AppShortcutInput {
     _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false
   ) -> Bool {
     let ordered = Self.keyWindow(host) != nil
-    if ordered && hold(event, session) { return true }
+    if ordered && hold(event, host) { return true }
     next &+= 1
     let payload = macKeyboardPayload(event, composing: composing)
     guard postAppNativeEventWithRequest(session, target, 6, ordered ? next : 0, payload, snapshot)
     else { return false }
-    if ordered { didPost(session) }
+    if ordered {
+      didPost(session)
+      keyPending = true
+    }
     return true
   }
 
-  mutating func post(
-    _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot,
+  @MainActor mutating func holdEditorAction(
+    _ host: SessionView, _ event: NSEvent, _ editor: NSTextView, _ target: ExactSceneTarget
+  ) -> Bool {
+    guard pending == next, let session = host.session, waiting(session) else { return false }
+    if events.isEmpty { limitWait(host) }
+    // During replay the rest of the keystrokes are already in the queue.
+    events.insert(.editor(event, ObjectIdentifier(editor), target, next), at: events.startIndex)
+    return true
+  }
+
+  @MainActor mutating func post(
+    _ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot,
     _ activation: UInt64 = 0
   ) -> Bool {
-    guard let authority = snapshot.authority else { return false }
+    guard let session = host.session, let authority = snapshot.authority else { return false }
     if waiting(session) {
-      events.append(.shortcut(target.node, target.generation))
+      queue(.shortcut(target.node, target.generation), host)
       return true
     }
     var t = target
@@ -96,15 +134,22 @@ struct AppShortcutInput {
 
   mutating func cancel() {
     pending = nil
+    late = false
     events.removeAll()
   }
 
-  mutating func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool {
-    guard pending != nil else { return false }
+  @MainActor mutating func hold(_ event: NSEvent, _ host: SessionView) -> Bool {
+    guard pending != nil, let session = host.session else { return false }
     switch event.type {
     case .keyDown, .keyUp:
+      // Marked text belongs to the input method. With nothing held there is no input to overtake.
+      if keyPending, events.isEmpty,
+        (Self.keyWindow(host)?.firstResponder as? NSTextView)?.hasMarkedText() == true
+      {
+        return false
+      }
       guard waiting(session) else { return false }
-      events.append(.key(event))
+      queue(.key(event), host)
       return true
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       if macFocusEvents && focusPending { events.removeAll() } else { cancel() }
@@ -115,7 +160,7 @@ struct AppShortcutInput {
   }
 
   // Let the window-update drain unwind before an editor can publish another change.
-  @MainActor mutating func finish(_ host: SessionView, _ request: UInt64) {
+  @MainActor mutating func finish(_ host: SessionView, _ request: UInt64, prevented: Bool) {
     guard pending == request else { return }
     guard !events.isEmpty, let window = Self.keyWindow(host) else {
       cancel()
@@ -123,28 +168,60 @@ struct AppShortcutInput {
     }
     DispatchQueue.main.async { [weak host, weak window] in
       guard let host, let window, host.shortcutInput.pending == request else { return }
-      host.shortcutInput.pending = nil
-      // Stop as soon as a key posts another action. Keep the tail in place across worker turns.
-      defer {
-        if host.shortcutInput.pending == nil { host.shortcutInput.cancel() }
+      // The limit can pass between the answer and this turn.
+      host.shortcutInput.late = false
+      Self.replay(host, window, request, prevented: prevented)
+    }
+  }
+
+  @MainActor private static func replay(
+    _ host: SessionView, _ window: NSWindow, _ request: UInt64, prevented: Bool
+  ) {
+    if !host.shortcutInput.late { host.shortcutInput.pending = nil }
+    var blocked: Bool { host.shortcutInput.pending != nil && !host.shortcutInput.late }
+    // Stop as soon as a key posts another action. Keep the tail in place across worker turns.
+    defer {
+      if !blocked {
+        host.shortcutInput.events.removeAll()
+      } else if !host.shortcutInput.events.isEmpty {
+        host.shortcutInput.limitWait(host)
       }
-      while host.shortcutInput.pending == nil, let input = host.shortcutInput.events.popFirst() {
-        guard !host.retired, Self.keyWindow(host) === window else { return }
-        switch input {
-        case .key(let event), .equivalent(let event):
-          guard event.window == nil || event.window === window else { return }
-          if replayMacEdit(host, window, event) { continue }
-          if macFocusEvents, case .equivalent = input,
-            window.performKeyEquivalent(with: event)
+    }
+    while !blocked, let input = host.shortcutInput.events.popFirst() {
+      guard !host.retired, keyWindow(host) === window else { return }
+      switch input {
+      case .editor(let event, let owner, let target, let key):
+        // AppKit can share a single field editor between two controls.
+        guard key == request, !prevented, host.editorData.delivered === event,
+          let sender = macKeyRecipient(host, window, event),
+          let editor = window.firstResponder as? NSTextView, ObjectIdentifier(editor) == owner,
+          !editor.hasMarkedText(), host.activeFocusedMacNodeId() == target.node,
+          host.snapshot?.node(target.node)?.generation == target.generation
+        else { continue }
+        sender.sendEvent(event)
+      case .key(let event), .equivalent(let event):
+        guard let sender = macKeyRecipient(host, window, event) else { return }
+        if replayMacEdit(host, window, event) { continue }
+        if macFocusEvents, case .equivalent = input,
+          window.performKeyEquivalent(with: event)
+            || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+        {
+          continue
+        }
+        // Sending to an AppKit sheet or popover bypasses the local event monitor and the menu bar.
+        if sender !== host.window && sender !== host.routeSheets.front {
+          if routeAppEditorKey(host, sender, event) { continue }
+          if event.modifierFlags.contains(.command),
+            sender.performKeyEquivalent(with: event)
               || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
           {
             continue
           }
-          window.sendEvent(event)
-        case .shortcut(let node, let generation):
-          guard host.performAccessiblePress(node, shortcut: true, queuedGeneration: generation)
-          else { return }
         }
+        sender.sendEvent(event)
+      case .shortcut(let node, let generation):
+        guard host.performAccessiblePress(node, shortcut: true, queuedGeneration: generation)
+        else { return }
       }
     }
   }

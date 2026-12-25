@@ -258,7 +258,20 @@ impl Libraries {
     pub(super) fn publish(
         &mut self,
         dir: &Path,
+        permissions: BTreeSet<String>,
+        playback: bool,
     ) -> Result<(Vec<BundleContribution>, Option<String>)> {
+        self.approvals.selected.extend(
+            permissions
+                .into_iter()
+                .map(|name| BundleContribution::AndroidPermission { name }),
+        );
+        // Packaging supplies and verifies the shared permissions with the video service.
+        if playback {
+            self.approvals
+                .selected
+                .retain(|item| !approvals::playback_permission(item));
+        }
         let package = self
             .approvals
             .has_components()

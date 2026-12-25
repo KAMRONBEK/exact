@@ -20,35 +20,32 @@ pub(crate) fn eligible_indices(plan: &Plan, census: &Census) -> Vec<usize> {
     {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    for (i, row) in plan.resources.iter().enumerate() {
-        if !row.keep || row.transient || row.placeholder.is_some() || !row.each.is_empty() {
-            continue;
-        }
-        if crate::resource::sources::bypasses_request(plan, row) {
-            continue;
-        }
-        let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
-            continue;
-        };
-        let forbidden_header = plan.fetch_parts(fetch.headers).any(|(k, v)| {
-            v.contains('{')
-                || k.eq_ignore_ascii_case("authorization")
-                || k.eq_ignore_ascii_case("cookie")
-        });
-        if !forbidden_header {
-            out.push(i);
-        }
-    }
-    out
+    let rows = 0..plan.resources.len();
+    rows.filter(|&i| stored(plan, i)).collect()
 }
 
-/// The `keep` resources that a route guard reads from a server.
+fn stored(plan: &Plan, index: usize) -> bool {
+    let row = &plan.resources[index];
+    if !row.keep || row.transient || row.placeholder.is_some() || !row.each.is_empty() {
+        return false;
+    }
+    if crate::resource::sources::bypasses_request(plan, row) {
+        return false;
+    }
+    let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
+        return false;
+    };
+    !plan.fetch_parts(fetch.headers).any(|(k, v)| {
+        v.contains('{')
+            || k.eq_ignore_ascii_case("authorization")
+            || k.eq_ignore_ascii_case("cookie")
+    })
+}
+
+/// The stored resources that a route guard reads from a server.
 pub(crate) fn guarded(plan: &Plan) -> Vec<u32> {
     let sources = crate::resource::sources::guard_sources(plan).into_iter();
-    sources
-        .filter(|&id| plan.resources[id as usize].keep)
-        .collect()
+    sources.filter(|&id| stored(plan, id as usize)).collect()
 }
 
 /// Stable 12-hex prefix identifying this plan's resource/shape layout for `exact:kept:v1:<digest>:`.

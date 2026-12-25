@@ -1,5 +1,30 @@
+@MainActor private var toolTips: [(view: NSView, tag: NSView.ToolTipTag, rect: NSRect)] = []
+
+extension NSView {
+  @objc fileprivate dynamic func recordToolTip(
+    _ rect: NSRect, owner: Any, userData: UnsafeMutableRawPointer?
+  ) -> ToolTipTag {
+    let tag = recordToolTip(rect, owner: owner, userData: userData)
+    if self is SceneTextView { toolTips.append((self, tag, rect)) }
+    return tag
+  }
+
+  @objc fileprivate dynamic func forgetToolTip(_ tag: ToolTipTag) {
+    forgetToolTip(tag)
+    toolTips.removeAll { $0.view === self && $0.tag == tag }
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    for (original, recording) in [
+      (#selector(NSView.addToolTip(_:owner:userData:)), #selector(NSView.recordToolTip)),
+      (#selector(NSView.removeToolTip(_:)), #selector(NSView.forgetToolTip)),
+    ] {
+      method_exchangeImplementations(
+        class_getInstanceMethod(NSView.self, original)!,
+        class_getInstanceMethod(NSView.self, recording)!)
+    }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing pointer window or wrong engine")
@@ -66,6 +91,37 @@ extension ExactMacAppDelegate {
     checkCursor("wrapped", 8, .pointingHand, y: 8)
     checkCursor("wrapped", 8, .pointingHand, y: 24)
     checkCursor("wrapped", 68, .arrow, y: 24)
+    // Read the title at each point of a line, as AppKit does while the pointer rests there.
+    func titles(_ name: String, y: CGFloat = 8) -> [String] {
+      let view = host.views[find(name)!]! as! SceneTextView
+      view.layoutSubtreeIfNeeded()
+      return stride(from: 0.5, to: view.bounds.width, by: 1).map { x in
+        let point = NSPoint(x: x, y: y)
+        let tips = toolTips.filter { $0.view === view && $0.rect.contains(point) }
+        precondition(tips.count < 2, "overlapping tooltips in \(name)")
+        guard let tag = tips.first?.tag else { return "" }
+        return view.view(view, stringForToolTip: tag, point: point, userData: nil)
+      }
+    }
+    // The window can lay out these lines before it runs this test and its recorder.
+    let titled = ["paragraph", "wrapped", "cut", "broken", "held", "shifted", "unlinked"]
+    for name in titled { host.views[find(name)!]!.needsLayout = true }
+    let details = titles("paragraph")
+    guard details[8] == "All details", details[95].isEmpty,
+      (titles("wrapped") + titles("wrapped", y: 24) + titles("held")).allSatisfy(\.isEmpty)
+    else { fatalError("wrong inline tooltip \(details)") }
+    // The line shows "Open a long me…". The other link is behind the ellipsis.
+    let cut = titles("cut")
+    let letters = cut.indices.filter { cut[$0] == "A long message" }
+    guard !cut.contains("Another one"), letters.count == letters.last! - letters.first! + 1,
+      (33...40).contains(letters.first!), (80...90).contains(letters.last!)
+    else { fatalError("wrong tooltip in a shortened line \(cut)") }
+    // The area ends with the word before a hard break, not at the end of the line.
+    let broken = titles("broken")
+    guard broken[8] == "Read it", (24...44).contains(broken.lastIndex(of: "Read it")!)
+    else { fatalError("wrong tooltip before a hard break \(broken)") }
+    let more = titles("shifted")
+    guard titles("unlinked")[8] == "An old title" else { fatalError("no tooltip on the old link") }
 
     func checkRotation(_ name: String, _ direction: CGFloat) {
       guard let id = find(name), let view = host.views[id], let snapshot = host.snapshot else {
@@ -287,6 +343,27 @@ extension ExactMacAppDelegate {
       !frame.contains(window.convertPoint(toScreen: prefix)),
       frame.contains(window.convertPoint(toScreen: moved))
     else { fatalError("stale inline link frame or reading order") }
+    let updated = titles("paragraph")
+    guard updated[8].isEmpty, updated[48] == "Read them" else {
+      fatalError("stale inline tooltip \(updated)")
+    }
+    // Other words before a link move it in a paragraph that keeps its size.
+    let further = titles("shifted")
+    guard more.count == further.count, let end = more.lastIndex(of: "More"),
+      let start = further.firstIndex(of: "More"), let last = further.lastIndex(of: "More"),
+      last > end + 10, abs((last - start) - (end - more.firstIndex(of: "More")!)) < 2
+    else { fatalError("stale tooltip area \(more) \(further)") }
+    // The same words without their link keep no area.
+    _ = titles("unlinked")
+    let unlinked = host.views[find("unlinked")!]! as! SceneTextView
+    guard unlinked.label?.text == "Old words", !toolTips.contains(where: { $0.view === unlinked })
+    else { fatalError("a tooltip area outlived its link") }
+    // One link gains a title, one gets other words before it, and one is no longer inert.
+    let both = [titles("wrapped"), titles("wrapped", y: 24)]
+    let pushed = titles("cut").firstIndex(of: "A long message")
+    guard both.allSatisfy({ $0[8] == "This day" }), pushed! > letters.first! + 10,
+      titles("held")[8] == "Not yet"
+    else { fatalError("stale tooltip \(both) \(pushed ?? -1) \(titles("held"))") }
 
     // The toolbar can take the hit between mouse down and mouse up.
     window.styleMask.insert(.fullSizeContentView)

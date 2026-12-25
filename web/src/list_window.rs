@@ -743,7 +743,8 @@ pub(crate) fn recycle_styles(
     if census.sdui_document {
         windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
         if !census.development {
-            step.push_str("if(name==='style'){$sduiStyle(node,value);continue;}");
+            let write = crate::sdui::publish::ROW_STYLE;
+            step.push_str(&format!("if(name==='style'){{{write}continue;}}"));
         }
     }
     windows.after("const value=attrs[name];", &step)

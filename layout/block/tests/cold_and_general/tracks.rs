@@ -523,3 +523,106 @@ fn a_column_holds_an_image_at_the_height_its_row_has_in_the_end() {
         );
     }
 }
+
+/// A box around one with a ratio is as wide as its row's height makes it. A row of a fixed size
+/// gives that height when the columns are sized first (CSS Grid 2 §12.1), as it does in Chromium.
+#[test]
+fn a_fixed_row_counts_when_the_columns_are_sized_first() {
+    let ratio = |ratio| {
+        let mut s = style(Display::Block);
+        s.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        node(s, vec![])
+    };
+    let rows = |height| {
+        let mut s = style(Display::Grid);
+        s.grid.rows = vec![GridTrackSize::Length(px(height))];
+        s
+    };
+    let from = |display, line| {
+        let mut s = style(display);
+        s.grid_item.placement[0][0] = line;
+        s
+    };
+    let around = node(from(Display::Flex, GridLine::Line(3)), vec![ratio(0.5)]);
+    assert_boxes(
+        node(rows(47.), vec![around, ratio(0.5)]),
+        &[
+            [0., 0., 320., 244.65625],
+            [230.60938, 0., 89.390625, 47.],
+            [0., 0., 23.5, 47.],
+            [0., 47., 164.71875, 329.4375],
+        ],
+    );
+    let first = node(style(Display::Flex), vec![ratio(1.)]);
+    let empty = node(from(Display::Block, GridLine::Line(-3)), vec![]);
+    assert_boxes(
+        node(rows(35.), vec![first, empty, ratio(1.5)]),
+        &[
+            [0., 0., 320., 130.],
+            [0., 0., 106.25, 35.],
+            [0., 0., 35., 35.],
+            [0., 35., 106.25, 142.5],
+            [106.25, 35., 213.75, 142.5],
+        ],
+    );
+    // A row with only a fixed maximum can be lower in the end.
+    let mut low = style(Display::Grid);
+    low.size[1] = px(12.);
+    low.grid.rows = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::MinContent,
+        GridTrackSize::Length(px(51.)),
+    )))];
+    let mut full = style(Display::Block);
+    full.size[1] = LengthValue::Percent(1.);
+    assert_boxes(
+        node(style(Display::Flex), vec![node(low, vec![image(full)])]),
+        &[[0., 0., 320., 12.], [0., 0., 40., 12.], [0., 0., 40., 20.]],
+    );
+}
+
+/// A grid that its flex container fits to its content counts its repeats from the width that
+/// its own percentage gives, as it does from pixels (CSS Grid 2 §7.2.3.2).
+#[test]
+fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
+    let (auto, half) = (LengthValue::Auto, LengthValue::Percent(0.5));
+    for direction in [FlexDirection::Column, FlexDirection::Row] {
+        for (fit, size, max, [width, column]) in [
+            (true, &auto, &half, [60., 30.]),
+            (true, &auto, &px(120.), [60., 30.]),
+            (true, &half, &auto, [120., 60.]),
+            (false, &auto, &half, [120., 30.]),
+            (false, &auto, &px(120.), [120., 30.]),
+            (false, &half, &auto, [120., 30.]),
+        ] {
+            let mut outer = style(Display::Flex);
+            outer.size[0] = px(240.);
+            outer.flex_direction = direction;
+            outer.align_items = AlignItems::FlexEnd;
+            let mut grid = style(Display::Grid);
+            grid.size[0] = size.clone();
+            grid.max_size[0] = max.clone();
+            let track = (GridTrackSize::Length(px(30.)), GridTrackSize::Fr(1.));
+            grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+                at: 0,
+                tracks: vec![GridTrackSize::MinMax(Box::new(track))],
+                fit,
+            });
+            let mut filled = style(Display::Block);
+            filled.size[1] = px(10.);
+            let items = vec![node(style(Display::Block), vec![]), node(filled, vec![])];
+            let left = match direction {
+                FlexDirection::Column => 240. - width,
+                _ => 0.,
+            };
+            assert_boxes(
+                node(outer, vec![node(grid, items)]),
+                &[
+                    [0., 0., 240., 10.],
+                    [left, 0., width, 10.],
+                    [0., 0., column, 10.],
+                    [column, 0., column, 10.],
+                ],
+            );
+        }
+    }
+}

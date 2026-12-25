@@ -197,7 +197,6 @@ pub(super) struct DialogEntries {
     pub(super) prefix: &'static str,
     pub commands: bool,
     pub guards: bool,
-    resident: bool,
 }
 
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
@@ -211,25 +210,29 @@ impl DialogEntries {
     pub fn for_plan(
         plan: &exact_plan::Plan,
         canvas: bool,
-        resident: bool,
+        shared: bool,
         companion: bool,
     ) -> Option<Self> {
         return_if!(canvas => None);
-        // The resident executable is shared by stamped plans. Its constructor selects
-        // the carrier from the delivered plan before the first open.
-        let commands = resident || exact_core_plan::dialog_commands_required(plan);
-        let guards = resident || exact_core_plan::back_guards_required(plan);
+        let commands = shared || exact_core_plan::dialog_commands_required(plan);
+        let guards = shared || exact_core_plan::back_guards_required(plan);
         (commands || guards).then_some(Self {
             prefix: CapturedInputs::publisher(companion),
             commands,
             guards,
-            resident,
         })
     }
 
-    pub fn emit(self, create: &mut String, header: &mut String, swift: &mut String) {
+    pub fn emit(
+        self,
+        create: &mut String,
+        header: &mut String,
+        swift: &mut String,
+        resident: bool,
+    ) {
         let prefix = self.prefix;
-        if !self.resident {
+        // Only the resident constructor selects its carrier from the delivered plan.
+        if !resident {
             create.push_str(link_or(self.commands, "_dialogs", "_back_guards"));
         }
         if self.commands {

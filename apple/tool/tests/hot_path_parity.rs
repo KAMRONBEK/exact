@@ -86,6 +86,7 @@ fn apple_host_hot_path_parity_and_edge_cases() {
             .arg(root.join("list-placement/ListPlacement.swift"))
             .arg(root.join("list-placement/AppliedPlacement.swift"))
             .arg(root.join("scroll-edge/ScrollEdgeHost.swift"))
+            .arg(root.join("scroll-edge/ScrollGround.swift"))
             .arg(root.join("border/BorderPatterns.swift"))
             .arg(root.join("shadow/BoxShadowHost.swift"))
             .arg(root.join("motion/ShadowKeyframes.swift"))
@@ -482,12 +483,46 @@ final class MeasuredScroll: UIScrollView {
     ScrollEdgeHost.sync(1, on: host)
     require(scrollB.topEdgeEffect.style == .hard, "changed uniform style was cached")
 
+    // A bar over a hard edge reads the scroll view's own colour, not the layer's under it.
+    var box = ExactSceneNode()
+    (box.node, box.width, box.height) = (1, 40, 40)
+    snap.nodes[1] = box
+    func ground(_ light: UInt32, _ dark: UInt32, radius: Float = 0) -> [CGColor?] {
+      var paint = ExactScenePaint()
+      (paint.node, paint.background_light, paint.background_dark) = (1, light, dark)
+      (paint.top_left_x, paint.top_left_y) = (radius, radius)
+      snap.paints[1] = paint
+      host.style(1)
+      return [UIUserInterfaceStyle.light, .dark].map {
+        scrollB.backgroundColor?.resolvedColor(with: UITraitCollection(userInterfaceStyle: $0))
+          .cgColor
+      }
+    }
+    let white = host.dynamicColor(0xFFFF_FFFF, 0xFFFF_FFFF).cgColor
+    let black = host.dynamicColor(0x0000_00FF, 0x0000_00FF).cgColor
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [white, black], "hard edge missed its ground")
+    require(ground(0x0000_00FF, 0x0000_00FF) == [black, black], "hard edge kept its old ground")
+    require(ground(0xFFFF_FF80, 0x0000_00FF) == [nil, nil], "translucent ground")
+    require(ground(0xFFFF_FFFF, 0x0000_00FF, radius: 8) == [nil, nil], "ground outside a corner")
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [white, black], "square again")
+    snap.boxShadows[1] = ExactSceneBoxShadow(node: 1, wire_offset: 0, wire_count: 0)
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [nil, nil], "ground over an inset shadow")
+    snap.boxShadows[1] = nil
+    let edges = snap.scrollEdges[1]
+    snap.scrollEdges[1] = ExactSceneScrollEdge(node: 1, effect: 1, soft: 0, hard: 0, hidden: 0)
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [nil, nil], "a soft edge needs no ground")
+    snap.scrollEdges[1] = edges
+    require(ground(0xFFFF_FFFF, 0x0000_00FF) == [white, black], "hard again")
+
     snap.scrollEdges.removeValue(forKey: 1)
+    host.style(1)
     ScrollEdgeHost.sync(1, on: host)
     require(ScrollEdgeHost.attached(to: host)?.isTracking(1) == false, "row removal must untrack")
     require(
       scrollB.rightEdgeEffect.style == .automatic && !scrollB.leftEdgeEffect.isHidden,
       "row removal must reset")
+    require(scrollB.backgroundColor == nil, "row removal must clear the ground")
+    (snap.nodes[1], snap.paints[1]) = (nil, nil)
   }
   ScrollEdgeHost.detach(from: host)
   require(ScrollEdgeHost.attached(to: host) == nil, "detach must clear host")
@@ -496,6 +531,7 @@ final class MeasuredScroll: UIScrollView {
 final class TrackCompletion: NSObject, CAAnimationDelegate {}
 
 @MainActor func boxShadowFaceHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }
+@MainActor func scrollGroundHook(_ view: SessionView, _ id: UInt32) { paintScrollGround(view, id) }
 
 @MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {
   BoxShadowHost.attached(to: view)?.outerLayers(for: id) ?? []

@@ -7,6 +7,11 @@ gate = true
 
 package = "exact-toolchain"
 
-paths = ["toolchain", "modules/AUTHORING.md"]
+paths = [
+    "toolchain",
+    "modules/AUTHORING.md",
+    "modules/packages/webview/swift/ExactWebView.swift",
+    "modules/packages/webview/swift/BrowserProvider.swift",
+]
 
 reason = "The packer's own suite: complete records, shared parts, retention, host linkage and signatures, and the refusal of incomplete inputs."

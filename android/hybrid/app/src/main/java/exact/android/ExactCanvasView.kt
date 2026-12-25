@@ -169,6 +169,8 @@ class ExactCanvasView(
         addView(rippleLayer)
         isFocusable = true
         isFocusableInTouchMode = true
+        // The canvas takes the focus when a field goes. The platform would darken the whole page.
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
@@ -664,6 +666,16 @@ class ExactCanvasView(
     var videoAncestorCheck: ((Int) -> Boolean)? = null
     var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
 
+    private var isGround = false
+
+    /** The window gave up its background, so this canvas paints wherever no page does. */
+    fun becomeGround() {
+        // A world behind this canvas is the ground.
+        if (passThroughUnclaimedTouches) return
+        isGround = true
+        if (!primitives.pageFillsWindow) invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         onMotion?.invoke()
         if (gestures.isAnimating()) ax.markGeometryStale()
@@ -721,12 +733,17 @@ class ExactCanvasView(
     }
 
     private fun drawPage(canvas: Canvas) {
+        // A blur's recording starts from the ground.
+        val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
+        if (drawPbFrame != null) {
+            primitives.drawGround(canvas, 0, width, height, ground)
+        } else {
+            val page = if (scene.roots.isEmpty()) null else scene.nodeById(scene.roots[0])
+            val moving = page != null && gestureTransform(page.id) != null
+            primitives.drawBelowPage(canvas, scene, page, width, height, moving, ground)
+        }
         for (rootId in scene.roots) {
-            val root = scene.nodeById(rootId) ?: continue
-            if (rootId == scene.roots[0] && drawPbFrame == null) {
-                primitives.drawBelowPage(canvas, scene, root, width, height, gestures.transformFor(root.id) != null)
-            }
-            drawNode(canvas, root, canCache = true)
+            drawNode(canvas, scene.nodeById(rootId) ?: continue, canCache = true)
         }
     }
 

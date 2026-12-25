@@ -217,7 +217,7 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && s.float == FloatSide::None
         && s.writing.mode == WritingMode::HorizontalTb
         && matches!(s.leaf_sizing, LeafSizing::Intrinsic | LeafSizing::BlockText)
-        && s.aspect_ratio.is_none()
+        && !s.uses_ratio()
         && (s.size[1] == LengthValue::Auto || s.size[1].is_nonneg_finite_px())
         && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_nonneg_finite_px())
         && (s.max_size[1] == LengthValue::Auto || s.max_size[1].is_nonneg_finite_px())
@@ -338,7 +338,7 @@ fn natural_box(
         // A row gives the grid a width that depends on the height of a column that breaks, or of
         // a box with a ratio.
         return !finds_wrapping_column(tree, node, &mut 64, false, |_, _| true)
-            && !stretches_a_ratio(tree, node)
+            && !stretches_a_ratio(tree, None, node)
             && s.grid_container.auto_repeat[1].is_none()
             && !s.gap[1].reads_basis(calc)
             && row_basis_independent(tree.deps(node))
@@ -412,7 +412,7 @@ fn natural_box(
         if col_flex && cs.flex_basis != LengthValue::Auto && !col_px_basis {
             return false;
         }
-        let fixed_block_isolated = cs.aspect_ratio.is_none()
+        let fixed_block_isolated = !cs.uses_ratio()
             && (matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)
                 // A wrapping column in it can still take its width from a percentage height.
                 || (col_px_basis
@@ -429,7 +429,7 @@ fn natural_box(
         let child_ok = if tree.has_measured_leaf(c) {
             tree.leaf_source(c).flatten().is_some_and(|src| {
                 !own_reads_block_basis(cs, col_flex, calc)
-                    && cs.aspect_ratio.is_none()
+                    && !cs.uses_ratio()
                     && (cs.size[1] == LengthValue::Auto
                         || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO))
                     && (cs.min_size[1] == LengthValue::Auto
@@ -449,7 +449,7 @@ fn natural_box(
                 && !cs.has_gutter()
                 && cs.block.is_none()
                 && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
-                && (cs.aspect_ratio.is_none()
+                && (!cs.uses_ratio()
                     || (col_flex
                         && cs.size[0] != LengthValue::Auto
                         && cs.size[1] == LengthValue::Auto
@@ -589,34 +589,60 @@ pub fn breaks_at_content_height(
     wrapping_column(tree, arena, node, 7, breaks_at_own_height)
 }
 
-/// Whether the height of `node`, once definite, stretches a box in it whose ratio then gives a
-/// width that widens `node`. Rows and grids pass their height on. A column passes it to an item
-/// that grows, but is not widened by it, and a block passes on none.
-pub fn stretches_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
-    reaches_a_ratio(tree, node, false)
-}
-
-/// As [`stretches_a_ratio`]. `in_columns` counts every box the height can widen, though it does
-/// not widen `node`: also one with a width of its own, whose minimum follows its ratio, and one
-/// in a row or grid of a column.
-pub(crate) fn reaches_a_ratio(tree: &dyn LayoutTree, node: NodeKey, in_columns: bool) -> bool {
+/// Whether the height of `node`, once definite, can widen a box with a ratio in it. Rows, grids
+/// and columns pass their height on, a column only to its rows and grids. A block passes on none.
+/// `arena` keeps the answers.
+pub fn stretches_a_ratio(
+    tree: &dyn LayoutTree,
+    arena: Option<&FragmentArena>,
+    node: NodeKey,
+) -> bool {
     let info = tree.node_info(node);
     let s = info.style;
     let flex = matches!(s.display, Display::Flex | Display::InlineFlex);
-    let column = flex && s.flex_direction.is_column();
     // The hint includes every ratio.
-    info.hints.intrinsic_depends_on_block != 0
-        && (flex && (in_columns || !column) || s.display.is_grid_like())
-        && info.children.iter().any(|&child| {
-            let cs = tree.style(child);
-            in_flow(cs)
-                && cs.display != Display::None
-                && cs.size[1] == LengthValue::Auto
-                && (!column
-                    && (cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced())
-                    && (in_columns || cs.size[0] == LengthValue::Auto)
-                    || reaches_a_ratio(tree, child, in_columns))
-        })
+    if info.hints.intrinsic_depends_on_block == 0 || !flex && !s.display.is_grid_like() {
+        return false;
+    }
+    let column = flex && s.flex_direction.is_column();
+    // An item keeps a width of its own, unless its flex basis or a minimum that follows its ratio
+    // gives it another. A percentage gives none while the content width of `node` is found.
+    let keeps_width = |cs: &BoxStyle| {
+        cs.size[0] != LengthValue::Auto
+            && !cs.size[0].reads_basis(tree.calc_table())
+            && !cs.uses_intrinsic_keyword(0)
+            && !(flex
+                && (cs.flex_basis != LengthValue::Auto
+                    || cs.flex_shrink != 0. && cs.automatic_content_minimum(0)))
+    };
+    let widens = |&child: &NodeKey| {
+        let cs = tree.style(child);
+        let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
+        in_flow(cs)
+            && cs.display != Display::None
+            && cs.size[1] == LengthValue::Auto
+            && (!column && ratio() && !keeps_width(cs) || stretches_a_ratio(tree, arena, child))
+    };
+    let find = || info.children.iter().any(widens);
+    match arena {
+        Some(arena) => arena.known(tree, node, 8, find),
+        None => find(),
+    }
+}
+
+/// Whether the content of `node`, laid out at its content height, is the same once that height
+/// is definite. A box that keeps an item's layout at a height it then gives the item goes by
+/// this, or by a rule such as [`natural_height_item`], which can keep more: this one also counts
+/// a wrapping column in a box of fixed height. An edit inside the item asks this again.
+#[inline]
+pub fn stands_at_content_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    tree.hints(node).intrinsic_depends_on_block == 0
+        || !stretches_a_ratio(tree, Some(arena), node)
+            && !breaks_at_content_height(tree, arena, node)
 }
 
 /// Whether an item can be shorter in its layout than while its content width is found, which

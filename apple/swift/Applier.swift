@@ -466,6 +466,9 @@ final class SessionView: UIView {
     var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:],
       presentedStates: [UInt32: UInt32] = [:],
       liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+    #if STATUS_ANNOUNCEMENTS
+      var liveRegionHeld: Set<UInt32> = []
+    #endif
     var openModal: UInt32?
     #if DEVELOPMENT
       var announcements: [[String: Any]] = []

@@ -73,7 +73,9 @@
   }
   if field.isEditable != editable { field.isEditable = editable }
   field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
-  if macFieldSettled(host, node) { field.applyControlledValue(scene.text(spec.nodeId)) }
+  if macFieldHasValue(flags), macFieldSettled(host, node) {
+    field.applyControlledValue(scene.text(spec.nodeId))
+  }
   return item
 }
 
@@ -87,7 +89,12 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   var leavingFocus = false
   var pendingValue: String?
   var lastAuthoredValue = ""
+  var interruptedSelection: NSRange?
   var changeOnly = false
+
+  override var isEnabled: Bool {
+    willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
+  }
 
   var host: SessionView? {
     guard let owner, appSearchField(owner, nodeId) === self else { return nil }

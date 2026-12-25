@@ -166,11 +166,12 @@ fn the_document_states_the_base_tables_language() {
 }
 
 /// A document that shows a translated text loads the reader's language, also if it has only links.
+/// A page that gives the same component a fixed text has no script.
 #[test]
 fn a_translated_page_asks_for_the_readers_language() {
     let source = r#"routes nav:
-  home "/" render=request
-  about "/about" render=request
+  home "/" render=MODE
+  about "/about" render=MODE
 component App:
   state message = ""
   action say:
@@ -180,28 +181,76 @@ component App:
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
       if top(nav).name == "home":
-        text t("add")
+        SHOWN
         link "About" href="/about"
       if top(nav).name == "about":
-        text "About"
+        Badge(label="About")
+        Labels(items=["About"])
+component Badge(label: string):
+  view:
+    text label
+component Labels(items: string[]):
+  view:
+    column:
+      for item in items key=item:
+        text item
+"#;
+    let press = "text message\n        button \"Say\" press=say";
+    for shown in [
+        r#"text t("add")"#,
+        r#"Badge(label=t("add"))"#,
+        r#"Labels(items=[t("add")])"#,
+        press,
+    ] {
+        for mode in ["request", "build"] {
+            let source = source.replace("SHOWN", shown).replace("MODE", mode);
+            let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+            request.development = false;
+            install_tables(&request.app);
+            let site = crate::prepare(&request).unwrap();
+            let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
+            let home = page("index.html");
+            assert!(home.contains("fetch('/exact-texts/'"), "{mode} {shown}");
+            let about = page("about/index.html");
+            assert!(!about.contains("<script"), "{mode} {shown}");
+        }
+    }
+}
+
+/// A detail page shows the list of a split beside it, and the list can take a translated text.
+#[test]
+fn a_detail_page_asks_for_the_language_of_its_list() {
+    let source = r#"routes nav:
+  tab home "/" render=build:
+    first "/first" render=build
+  notfound render=build
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` position="relative":
+      if top(nav).name == "notfound":
+        text "Missing"
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0:
+            header:
+              text "List" role="heading"
+            Badge(label=LABEL)
+        if visit.name == "first":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
+            header:
+              text "Detail" role="heading"
+            Badge(label="Fixed")
 component Badge(label: string):
   view:
     text label
 "#;
-    // Two calls share the component, so its text reads the argument of the call.
-    let badges = "Badge(label=t(\"add\"))\n        Badge(label=\"fixed\")";
-    let press = "text message\n        button \"Say\" press=say";
-    for shown in ["text t(\"add\")", badges, press] {
-        let source = source.replace("text t(\"add\")", shown);
+    for (label, asks) in [(r#"t("add")"#, true), (r#""Add""#, false)] {
+        let source = source.replace("LABEL", label);
         let (_temp, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;
         install_tables(&request.app);
         let site = crate::prepare(&request).unwrap();
-        let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
-        assert!(
-            page("index.html").contains("fetch('/exact-texts/'"),
-            "{shown}"
-        );
-        assert!(!page("about/index.html").contains("<script"), "{shown}");
+        let detail = std::str::from_utf8(&site.files["first/index.html"]).unwrap();
+        assert_eq!(detail.contains("fetch('/exact-texts/'"), asks, "{label}");
     }
 }

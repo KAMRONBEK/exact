@@ -395,6 +395,40 @@ fn a_number_fills_the_count_and_none_the_fill_mode() {
 }
 
 #[test]
+fn only_visible_array_declarations_shadow_the_scalar_count() {
+    let dir = Dir::new("array-scope");
+    for declaration in [
+        "type Array = { n: number }",
+        "enum Array = \"one\" | \"two\"",
+        "enum Array = One | Two(value: number)",
+        "fn Array() -> string = \"one\"",
+        "data Array: string = \"one\"",
+    ] {
+        let body = "component App:\n  state draft = \"𠮷\"\n  view:\n    text Array.from(draft).length.toString()\n";
+        assert_eq!(
+            contract::compile(&format!("{declaration}\n{body}"))
+                .unwrap_err()
+                .id,
+            "type-argument"
+        );
+        dir.write(
+            "ui.contract",
+            &format!("{declaration}\ncomponent Card:\n  view:\n    text \"Card\"\n"),
+        );
+        let compile = |imports| {
+            let root = dir.write(
+                "app.contract",
+                &format!("use {imports} from \"./ui.contract\"\n{body}"),
+            );
+            contract::compile_path(&root)
+        };
+        compile("Card").unwrap();
+        compile("Card, Array as Other").unwrap();
+        assert_eq!(compile("Card, Array").unwrap_err().id, "syntax-method-call");
+    }
+}
+
+#[test]
 fn a_root_shape_named_like_a_roster_function_does_not_capture_a_librarys_call() {
     let dir = Dir::new("root-roster-shape");
     dir.write(

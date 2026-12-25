@@ -26,6 +26,10 @@ pub(super) struct Approvals {
     pub(super) pending_sdk: bool,
 }
 
+pub(super) fn playback_permission(item: &BundleContribution) -> bool {
+    matches!(item, AndroidPermission { name } if crate::hybrid_verify::PLAYBACK_PERMISSIONS.contains(&name.as_str()))
+}
+
 impl Approvals {
     pub(super) fn rtl(&mut self, source: &str) -> Result<(), String> {
         let key = "application/supportsRtl";
@@ -43,10 +47,10 @@ impl Approvals {
 
     pub(super) fn has_components(&self) -> bool {
         self.startup.is_some()
-            || self
-                .selected
-                .iter()
-                .any(|item| matches!(item, AndroidComponent(_) | AndroidSupportsRtl))
+            || self.selected.iter().any(|item| {
+                matches!(item, AndroidComponent(_) | AndroidSupportsRtl)
+                    || playback_permission(item)
+            })
     }
 
     pub(super) fn check(&mut self, package: &str, errors: &mut Vec<String>) {

@@ -31,6 +31,7 @@ if(globalThis.navigation)globalThis.navigation.addEventListener('currententrycha
 },true);
 else addEventListener('popstate',()=>{/*guards{*/if(published)/*}else{*//*}guards*/turn.waits=null},true);
 addEventListener('pagehide',({persisted})=>{
+  /*guards{*/if(!published)return;/*}else{*//*}guards*/
   const resume=persisted&&!!turn.waits?.arrival;
   turn.waits=null;
   if(resume)addEventListener('pageshow',event=>{

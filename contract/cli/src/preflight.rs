@@ -296,6 +296,7 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
+        || (package, group, name) == (local::webview::PACKAGE_ID, "views", local::webview::VIEW)
         || group == "streams"
             && matches!(
                 (package, name),
@@ -698,9 +699,13 @@ impl ModuleRequirements {
                 return;
             }
         }
+        let browser = name == local::webview::PACKAGE_ID
+            && package.operations.contains_key(local::webview::VIEW);
         for target in targets {
             if let Some(reason) = self.target_refusals.get(*target) {
-                let remedy = if name == local::media::PACKAGE_ID
+                let remedy = if browser {
+                    crate::module_targets::browser_refusal(target)
+                } else if name == local::media::PACKAGE_ID
                     && package.operations.contains_key(local::media::LEVEL)
                 {
                     format!(
@@ -734,9 +739,11 @@ impl ModuleRequirements {
                                 code: "contract-module-target-unsupported".into(),
                                 file: issues.path.into(),
                                 pointer: pointer.into(),
-                                remedy: format!(
-                                    "`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}"
-                                ),
+                                remedy: if browser && slice_name == local::webview::BROWSER {
+                                    crate::module_targets::browser_refusal(target)
+                                } else {
+                                    format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}")
+                                },
                                 name: Some(name.into()),
                                 call: call.map(|(file, span)| Box::new((file.into(), span))),
                             });

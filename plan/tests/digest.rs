@@ -16,14 +16,17 @@ fn opcode_diagnostics_use_the_declared_wire_names() {
     let schema = table();
     let opcodes = schema["opcodes"].as_array().unwrap();
     let functions = cfg!(exact_functions);
+    let scalars = cfg!(exact_count_scalars);
     assert_eq!(exact_plan::table_id::FUNCTION_MASK != 0, functions);
     assert_eq!(
         opcodes.len(),
-        exact_plan::Opcode::ALL.len() + usize::from(!functions)
+        exact_plan::Opcode::ALL.len() + usize::from(!functions) + usize::from(!scalars)
     );
     for (byte, row) in opcodes.iter().enumerate() {
         let op = exact_plan::Opcode::from_wire(byte as u8);
-        if !functions && row["format_extension"] == "functions" {
+        if !functions && row["format_extension"] == "functions"
+            || !scalars && row["format_extension"] == "scalar_counts"
+        {
             assert!(op.is_none());
             continue;
         }
@@ -144,7 +147,7 @@ fn paginated_opcodes_negotiate_with_their_table() {
 #[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     use exact_plan::code_links::Archive;
-    for bits in 0..128 {
+    for bits in 0..256 {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -153,6 +156,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             rereads: bits & 16 != 0,
             shared_derives: bits & 32 != 0,
             timeouts: bits & 64 != 0,
+            scalars: bits & 128 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }
@@ -408,4 +412,59 @@ fn field_defaults_validate_enum_members_and_optional_empty_lists() {
     bad.field_defaults[0].kind = TypeKind::Option;
     bad.field_defaults[0].literal = bad.field_defaults[1].literal;
     assert!(Plan::decode(&bad.encode()).is_err());
+}
+
+#[test]
+#[cfg(exact_count_scalars)]
+fn scalar_counts_require_their_extension_and_leave_unused_digests_alone() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, table_id, Plan, TypeKind};
+    let mut before = table();
+    let marker = before["tables"][table_id::SCALAR_COUNTS as usize].clone();
+    assert_ne!(
+        format_digest::table_digest(&marker, &serde_json::json!([])),
+        table_id::table_digest(table_id::SCALAR_COUNTS)
+    );
+    before["opcodes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|op| op["name"] != "CountScalars");
+    before["tables"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|t| t["name"] != "scalar_counts");
+    assert_eq!(
+        format_digest::core_abi_digest(before.clone()),
+        exact_plan::FORMAT_DIGEST
+    );
+    for (i, row) in before["tables"].as_array().unwrap().iter().enumerate() {
+        if table_id::ALL_MASK & (1 << i) != 0 {
+            assert_eq!(
+                format_digest::table_digest(row, &before["opcodes"]),
+                table_id::table_digest(i as u8)
+            );
+        }
+    }
+    let mut b = PlanBuilder::new(0, 0);
+    let ty = b.primitive(TypeKind::Number);
+    let mut asm = Asm::new();
+    asm.str(b.str("𠮷"));
+    b.count_scalars(&mut asm);
+    let code = b.code(asm);
+    b.slot("count", ty, code);
+    let mut plan = b.finish().unwrap();
+    assert!(plan.counts_scalars());
+    let bytes = plan.encode();
+    assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+    const WITHOUT: u128 = table_id::ALL_MASK & !(1 << table_id::SCALAR_COUNTS);
+    assert!(matches!(
+        Plan::decode_admitted::<WITHOUT>(&bytes),
+        Err(exact_plan::PlanError::UnadmittedTable {
+            id: table_id::SCALAR_COUNTS,
+            ..
+        })
+    ));
+    plan.scalar_counts.push(exact_plan::ScalarCountsRow {});
+    assert!(Plan::decode(&plan.encode()).is_err());
+    plan.scalar_counts.clear();
+    assert!(Plan::decode(&plan.encode()).is_err());
 }

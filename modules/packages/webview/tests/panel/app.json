@@ -1,0 +1,4 @@
+{
+  "app": { "id": "example.panel", "name": "Reading room" },
+  "packages": ["@exact/webview"]
+}

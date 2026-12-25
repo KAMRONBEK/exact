@@ -11,9 +11,31 @@ struct MacInlineHits {
     fragments.removeAll(keepingCapacity: true)
     guard let label = view.label, label.runs.hasLinks else { return [] }
     let content = label.contentRect(view.bounds)
-    let (lines, origins) = view.textLines(label, view.readerText(label))
-    for (line, origin) in zip(lines, origins) {
-      for run in CTLineGetGlyphRuns(line) as! [CTRun] where CTRunGetGlyphCount(run) > 0 {
+    let text = view.readerText(label)
+    let (lines, origins) = view.textLines(label, text)
+    let shortened = view.truncates(label, lines, origins.count) ? origins.indices.last : nil
+    func add(_ rect: CGRect, _ id: UInt32) {
+      let visible = rect.intersection(content)
+      if !visible.isEmpty { fragments.append((visible, id)) }
+    }
+    for (i, origin) in origins.enumerated() {
+      if i == shortened {
+        let start = CTLineGetStringRange(lines[i]).location
+        guard start < text.length, content.width > 0 else { break }
+        let end = macTruncationEnd(
+          lines, from: i, width: content.width, text: text.string as NSString)
+        Self.shortenedLinks(
+          view.shortenedLine(text, from: start, to: end, label).text, content.width
+        ) {
+          x, font, id in
+          add(
+            CGRect(
+              x: content.minX + x.lowerBound, y: origin.y - font.ascender,
+              width: x.upperBound - x.lowerBound, height: font.ascender - font.descender), id)
+        }
+        continue
+      }
+      for run in CTLineGetGlyphRuns(lines[i]) as! [CTRun] where CTRunGetGlyphCount(run) > 0 {
         let attrs = CTRunGetAttributes(run) as NSDictionary
         guard let id = attrs[MacInlineRuns.linkKey] as? UInt32 else { continue }
         var start = CGPoint.zero
@@ -21,13 +43,48 @@ struct MacInlineHits {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         let width = CTRunGetTypographicBounds(run, CFRange(), &ascent, &descent, nil)
-        let rect = CGRect(
-          x: origin.x + start.x, y: origin.y - ascent, width: width, height: ascent + descent)
-        let visible = rect.intersection(content)
-        if !visible.isEmpty { fragments.append((visible, id)) }
+        add(
+          CGRect(
+            x: origin.x + start.x, y: origin.y - ascent, width: width, height: ascent + descent), id
+        )
       }
     }
     return fragments
+  }
+
+  // AppKit tightens a line before it shortens it. Its layout manager places the same glyphs.
+  private static func shortenedLinks(
+    _ text: NSAttributedString, _ width: CGFloat,
+    _ add: (ClosedRange<CGFloat>, NSFont, UInt32) -> Void
+  ) {
+    let (storage, manager) = (NSTextStorage(attributedString: text), NSLayoutManager())
+    let line = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    (line.lineFragmentPadding, line.maximumNumberOfLines, line.lineBreakMode) = (
+      0, 1, .byTruncatingTail
+    )
+    manager.addTextContainer(line)
+    storage.addLayoutManager(manager)
+    var shown = manager.glyphRange(for: line)
+    let hidden = shown.length > 0 ? manager.truncatedGlyphRange(inLineFragmentForGlyphAt: 0) : shown
+    if hidden.location != NSNotFound { shown.length = hidden.location - shown.location }
+    // The glyph of a hard break reaches to the end of the container.
+    let used =
+      shown.length > 0 ? manager.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil) : .zero
+    storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) {
+      attrs, range, _ in
+      guard let id = attrs[MacInlineRuns.linkKey] as? UInt32, let font = attrs[.font] as? NSFont
+      else { return }
+      let glyphs = NSIntersectionRange(
+        manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), shown)
+      guard glyphs.length > 0 else { return }
+      // Text in the other direction can stand between two parts of a link.
+      var places: [CGRect] = []
+      manager.enumerateEnclosingRects(
+        forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+        in: line
+      ) { place, _ in places.append(place.intersection(used)) }
+      for place in places where !place.isEmpty { add(place.minX...place.maxX, font, id) }
+    }
   }
 
   @MainActor mutating func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? {

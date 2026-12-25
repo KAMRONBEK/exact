@@ -40,6 +40,14 @@ function tapPosition(el, e) {
 }
 /*}else{*//*}tap*/
 
+/*surface{*/
+// A view update can write the whole style, and with it remove the runtime's value.
+function holdTouchAction(el) {
+  const own = el.$touchAction;
+  if (own !== undefined && el.style.touchAction !== own) el.style.touchAction = own;
+}
+/*}else{*//*}surface*/
+
 function touchActionCss(mask) {
   const m = mask & 0x3f;
   if (m === 0) return 'none';
@@ -301,6 +309,20 @@ export async function engine({
 
   const gpResult = (status = 0) => ({ status, events: status & 2 ? readGpEvents() : [] });
 
+  /*surface{*/
+  // A mouse sends a click when it lets go of a drag. The next press ends the wait for it.
+  let dragged;
+  const endDrag = (event) => {
+    if (!event.isTrusted) return;
+    const {el, pointer} = dragged;
+    event.currentTarget.removeEventListener('click', endDrag, true);
+    event.currentTarget.removeEventListener('pointerdown', endDrag, true);
+    if (event.type !== 'click' || !event.detail || (event.pointerId ?? pointer) !== pointer ||
+        !event.composedPath().includes(el)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  /*}else{*//*}surface*/
   const gestureProgram = {
     registerDsl(node, dsl) {
       return w.m_gp_register_dsl?.(node, put(dsl ?? '')) ?? 0;
@@ -345,6 +367,11 @@ export async function engine({
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
       if (!handleBinding && el.style) el.style.touchAction = gestureProgram.touchAction(id);
+      /*surface{*/
+      // Keep the browser's own spelling, or what it kept of a value that it refuses.
+      if (!handleBinding && el.style) el.$touchAction = el.style.touchAction;
+      let press;
+      /*}else{*//*}surface*/
       const hitChainOf = (start) => {
         const chain = [];
         for (let cur = start; cur; cur = cur.parentElement) {
@@ -367,6 +394,11 @@ export async function engine({
           if (ev.type === 'lifecycle') {
             if (ev.kind === 'began') {
               if (move?.isTrusted && ev.node === id) el.setPointerCapture(move.pointerId);
+              /*surface{*/
+              // The surface inside another one can be the first to hear of the other's drag.
+              const surface = ev.node === id ? el : targetEl;
+              if (surface) surface.$began = true;
+              /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
@@ -396,7 +428,6 @@ export async function engine({
               else if (ev.wireKind === 14 && targetEl.$dblclick) {
                 targetEl.$dblclick(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
                 if (targetEl.isConnected && views.get(ev.node) === targetEl) {
-                  targetEl.style.touchAction ||= gestureProgram.touchAction(ev.node);
                   observe(ev.node, transformValues(targetEl));
                 }
               }
@@ -438,7 +469,11 @@ export async function engine({
         const point = handleBinding ? handleBinding.sample(e, phase) : e;
         if (!point) return;
         if (phase === 0) {
-          if (!contacts) {
+          /*surface{*/if (e.isPrimary) {
+            press = {pointer, x: e.clientX, y: e.clientY};
+            el.$began = false;
+          }
+          /*}else{*//*}surface*/if (!contacts) {
             contacts = new Set();
             for (const type of GP_SAMPLES) scope.addEventListener(type, onPointer, true);
           }
@@ -463,6 +498,15 @@ export async function engine({
         /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null);
+        /*surface{*/
+        // An unsteady press moves a little.
+        if (e.isTrusted && el.$began && pointer === press?.pointer &&
+            Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) {
+          dragged = {el, pointer};
+          scope.addEventListener('click', endDrag, true);
+          scope.addEventListener('pointerdown', endDrag, true);
+        }
+        /*}else{*//*}surface*/
         handleBinding?.afterSample(e, phase);
         scheduleDeadline(timeS);
       };
@@ -474,7 +518,8 @@ export async function engine({
         if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         el.removeEventListener('pointerdown', onPointer);
         if (contacts) stopTracking();
-        if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
+        /*surface{*/if (!handleBinding) el.$touchAction = undefined;
+        /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
         else if (programId) gestureProgram.remove(programId);
         const set = gpDetachers.get(id);
@@ -725,7 +770,6 @@ export async function mountMotion(root, options = {}) {
       },
       onCommit({node, wireKind}) {
         if (node !== record.id || wireKind !== 13 || !current()) return;
-        el.style.touchAction ||= mo.gestureProgram.touchAction(node);
         mo.observe(node, transformValues(el));
       },
     };
@@ -767,7 +811,11 @@ export async function mountMotion(root, options = {}) {
     if (closed) return;
     const removed = new Set(), touched = new Set();
     for (const mutation of mutations) {
-      if (mutation.type === 'attributes') {
+      /*surface{*/if (mutation.attributeName === 'style') {
+        holdTouchAction(mutation.target);
+        continue;
+      }
+      /*}else{*//*}surface*/if (mutation.type === 'attributes') {
         if (records.has(mutation.target) || mutation.target.matches(selector)) touched.add(mutation.target);
         /*photo{*/if (mutation.attributeName === 'id' || mutation.attributeName === 'data-k') {
           for (const el of mutation.target.querySelectorAll('[data-transformdragfor]')) touched.add(el);
@@ -782,7 +830,7 @@ export async function mountMotion(root, options = {}) {
     if (touched.size) mo.flush();
   }
   const observer = typeof MutationObserver === 'function' && root?.nodeType ? new MutationObserver(changed) : null;
-  observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});
+  observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*surface{*/'style',/*}else{*//*}surface*//*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});
   sync();
   return {engine:mo, sync, close() {
     if (closed) return;

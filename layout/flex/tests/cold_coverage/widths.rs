@@ -360,3 +360,50 @@ fn an_item_under_its_minimum_leaves_the_shrinking_to_the_others() {
         assert_eq!(sizes, expected, "case {case}");
     }
 }
+
+/// An item narrower than its content is laid out at that width only, not at its content's first.
+#[test]
+fn a_line_that_shrinks_its_item_costs_what_one_with_room_does() {
+    let px = LengthValue::Px;
+    let work = |width| {
+        declined::check(|| {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, row(|s| s.size[0] = px(width)));
+            let mut at = root;
+            for level in 1..=4 {
+                let limited = row(|s| {
+                    (s.flex_shrink, s.min_size[0]) = (1., LengthValue::Auto);
+                    s.max_size[0] = px(2000.);
+                    if level == 4 {
+                        s.flex_wrap = FlexWrap::Wrap;
+                    }
+                });
+                at = tree.insert(Some(at), limited);
+            }
+            for _ in 0..4 {
+                tree.insert(Some(at), row(|s| s.size = [px(90.), px(10.)]));
+            }
+            (tree, root)
+        })
+    };
+    assert_eq!(work(200.), work(1000.));
+}
+
+/// The width that a line of indefinite width gives an item is indefinite. The column takes the
+/// fast path at it, since nothing in it reads a percentage of that width.
+#[test]
+fn an_item_that_keeps_its_width_in_a_line_of_indefinite_width_takes_the_fast_path() {
+    let steps = |definite| {
+        let mut tree = SimpleTree::default();
+        let line = tree.insert(None, row(|_| ()));
+        let limited = column(|s| s.max_size[0] = LengthValue::Px(2000.));
+        let item = tree.insert(Some(line), limited);
+        tree.insert(Some(item), row(|s| s.size = [LengthValue::Px(90.); 2]));
+        let space = ConstraintSpace {
+            fixed: [Some((px(600.), Definite(definite))), None],
+            ..Default::default()
+        };
+        declined::works_in(space, tree, line, &[])[0].1
+    };
+    assert_eq!(steps(false), steps(true));
+}

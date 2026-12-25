@@ -632,7 +632,7 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) 
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // Only the native scene catalogue declares the margin tables these writers read.
-    let universal = hooks.resident || hooks.development;
+    let universal = hooks.universal_readers();
     let reloaded_margins = hooks.native_hints && universal;
     let policy = hooks.owner;
     let insets = policy.insets;

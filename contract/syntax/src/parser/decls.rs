@@ -479,8 +479,8 @@ impl Parser<'_> {
     pub(super) fn task(&mut self) -> R<Task> {
         let span = self.expect_word("task")?;
         let name = self.named_ident(span)?;
-        // @ref LLP 1092 D7 — `mount`, or a gate: `when cond [key=expr]`, or
-        // `key=expr` alone (`when true`), spelled as `for` spells its key.
+        // @ref LLP 1092 D7 — `mount`, or a gate: `when cond`, `key=expr`
+        // or both, spelled as `for` spells its key.
         let Some((gate, key)) = self.gate()? else {
             return self.err(
                 "syntax-task-start",

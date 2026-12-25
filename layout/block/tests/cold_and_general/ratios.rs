@@ -1336,3 +1336,37 @@ fn a_stretched_ratio_with_a_percentage_width_widens_its_column() {
         ],
     );
 }
+
+/// The outer box stretches the row to its content's height, 12px. That widens the item in the
+/// row: the box in it is 36px wide by its ratio, where its percentage counts as automatic, and
+/// takes half of that. The boxes are Chromium's.
+#[test]
+fn a_ratio_with_a_percentage_width_widens_an_item_of_a_stretched_row() {
+    let half = BoxStyle {
+        size: [LengthValue::Percent(0.5), LengthValue::Auto],
+        ..ratio(Display::Block, 3., 1.)
+    };
+    let sized = BoxStyle {
+        size: [px(15.), px(12.)],
+        ..style(Display::Block)
+    };
+    let mut outer = style(Display::Grid);
+    outer.grid.columns = vec![GridTrackSize::Fr(1.)];
+    for (inside, height) in [(Display::Grid, 6.), (Display::Flex, 12.)] {
+        let item = node(style(inside), vec![node(half.clone(), vec![])]);
+        let row = node(
+            style(Display::Flex),
+            vec![node(sized.clone(), vec![]), item],
+        );
+        assert_boxes(
+            node(outer.clone(), vec![row]),
+            &[
+                [0., 0., 320., 12.],
+                [0., 0., 320., 12.],
+                [0., 0., 15., 12.],
+                [15., 0., 36., 12.],
+                [0., 0., 18., height],
+            ],
+        );
+    }
+}

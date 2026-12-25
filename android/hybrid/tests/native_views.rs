@@ -1048,6 +1048,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             }
         }
         collect_java_files(&root.join("tests/jvm/nv_stubs"), &mut java_stubs);
+        collect_java_files(&root.join("tests/jvm/stubs/android/os"), &mut java_stubs);
         java_stubs.sort();
         let mut javac = jdk.command("javac");
         javac

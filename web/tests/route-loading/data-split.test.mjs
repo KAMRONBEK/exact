@@ -6,7 +6,8 @@
 // A held press sends the field values at that press and keeps what it wrote into them.
 // Each held checkbox click delivers one change. A held press on an icon reaches its button.
 // A failed fetch refuses held presses and the next press fetches again and lands once
-// (LLP 1177.022 I1, I2).
+// (LLP 1177.022 I1, I2). The page also fetches again by itself, when the person types and when
+// the browser is back online, and keeps the typed text.
 // A navigation waiting for its route's module is dropped when Back or a new visit supersedes it.
 // A cold entry reads its query as the monolithic publication does, and an app that only reads
 // data splits and navigates the same way, drawing both branches of its item route and a home
@@ -443,6 +444,43 @@ async function heldPress(browser, module, seed) {
   return reading;
 }
 
+// Refuses the first fetch of `module`, then lets time pass, types or comes back online: what the
+// typed field holds and the titles saved once the page activates. Only `act` moves the clock.
+async function fetchedAgain(browser, module, act, seed) {
+  let reading;
+  await withPublicationHost(sites.notes.out, async origin => {
+    const {page, modules, errors} = await openPage(browser);
+    const saves = [], title = page.getByTestId('title');
+    await serveNotes(page, saves);
+    await seed?.(page);
+    await page.clock.install({time: 0});
+    await page.clock.pauseAt(1000);
+    await page.route('**' + module, route => route.abort(), {times: 1});
+    const refused = page.waitForEvent('console', m => m.type() === 'error' && m.args().length > 0);
+    await page.goto(`${origin}notes/1`, {waitUntil: 'domcontentloaded'});
+    await refused;
+    if (act === 'type') await title.fill('Typed early');
+    else await title.evaluate(n => { n.value = 'Typed early'; });
+    if (act === 'wait') await page.clock.runFor(500);
+    if (act === 'online') await page.evaluate(() => { dispatchEvent(new Event('online')); });
+    // Activation removes the import map. The data is requested before it, so a read shows nothing.
+    const mapped = () => page.locator('script[type=importmap]').count();
+    for (let wait = 0; wait < 60 && await mapped(); wait++) await page.waitForTimeout(50);
+    const activated = !await mapped();
+    await page.clock.resume();
+    await page.waitForTimeout(300);
+    const value = await title.inputValue();
+    await page.getByTestId('save').click();
+    for (let wait = 0; wait < 40 && !saves.length; wait++) await page.waitForTimeout(50);
+    reading = {activated, value, saved: saves.map(s => s.title),
+      fetches: modules.filter(path => path === module).length, errors};
+    await page.close();
+  });
+  return reading;
+}
+
+const adoptedAgain = reading => assert.deepEqual(reading,
+  {activated: true, value: 'Typed early', saved: ['Typed early'], fetches: 2, errors: []});
 const typedKept = ({value, saved, errors}) => assert.deepEqual({value, saved, errors}, {value: 'Typed early', saved: ['Typed early'], errors: []});
 const savedInOrder = reading => assert.deepEqual(reading, {saved: ['A'], value: 'B', errors: []});
 const stayedCleared = reading => assert.deepEqual(reading, {value: '', errors: []});
@@ -941,6 +979,13 @@ for (const engine of Object.keys(engines)) {
       landedOnce(await heldPress(browser, module));
   }, 120000);
 
+  for (const act of ['wait', 'type', 'online'])
+    test(`${engine} a failed fetch is tried again and keeps the typed text (${act})`, async () => {
+      const browser = await suiteBrowser(engine, engines[engine]);
+      for (const module of [sites.notes.regions.templates.note, sites.notes.regions.continuation])
+        adoptedAgain(await fetchedAgain(browser, module, act));
+    }, 120000);
+
   test(`${engine} an app that only reads data splits and navigates`, async () => {
     const {out, regions} = sites.read;
     const {continuation: runtime, templates} = regions;
@@ -1160,4 +1205,10 @@ test('the held-press check refuses a boot that keeps the presses of a failed fet
   const reading = await heldPress(await suiteBrowser('chromium', engines.chromium), regions.templates.item, page => seedDocument(page, html =>
     replaceOnce(html, 'd.held=[];console.error(e)', 'console.error(e)')));
   assert.throws(() => landedOnce(reading));
+}, 120000);
+test('the retry check refuses a boot that waits for a press', async () => {
+  const reading = await fetchedAgain(await suiteBrowser('chromium', engines.chromium), sites.notes.regions.templates.note, 'type',
+    page => seedDocument(page, html => replaceOnce(html, 'addEventListener(n,go,{once:1})', '0')));
+  assert.equal(reading.activated, false);
+  assert.throws(() => adoptedAgain(reading));
 }, 120000);

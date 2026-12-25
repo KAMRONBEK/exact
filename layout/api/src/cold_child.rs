@@ -399,8 +399,9 @@ pub fn leaf_baseline(
     }
 }
 
-/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
-/// sizes an item by them records that it reads more of the item than its layout.
+/// The intrinsic widths of a child in a cold run, from the general solver where the child's
+/// own declines. The question is not recorded: the container that sizes an item by them
+/// records that it reads more of the item than its layout.
 pub fn cold_child_intrinsic(
     ctx: &StepContext<'_>,
     node: NodeKey,
@@ -415,9 +416,12 @@ pub fn cold_child_intrinsic(
     }
     let q = QuestionKind::Intrinsic(input);
     let child = ctx.cold_child(node);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget))?;
-    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
-        return None;
-    };
-    Some(sz)
+    match cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget)) {
+        Some(Ok(FrameAnswer::Intrinsic(sizes))) => Some(sizes),
+        Some(_) => None,
+        // Widths that read a height are asked for again when a row or a line gives one. Only the
+        // general solver of the box around does that.
+        None if ctx.tree.hints(node).intrinsic_depends_on_block != 0 => None,
+        None => cold.general_widths(node, solver, input, budget),
+    }
 }

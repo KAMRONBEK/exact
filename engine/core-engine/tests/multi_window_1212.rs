@@ -573,7 +573,8 @@ fn a_background_tab_reset_does_not_fence_the_next_press() {
 routes nav:
   tab home "/"
   tab other "/other":
-    when page.hasFocus else redirect home
+    when page.hasFocus else redirect away
+  away "/away"
 
 component App:
   resource page = exactPage() as shape Page

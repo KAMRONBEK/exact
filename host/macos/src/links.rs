@@ -157,7 +157,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
-                "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }";
+                "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }; typing[.kern] = area.typingAttributes[.kern]";
         }
         swift.push_str(
             &include_str!("../swift/Markdown.swift").replace("$schemes", &href_schemes()),
@@ -404,13 +404,17 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#);
         if captured.shown && selected.native_hints {
+            let key = optional(
+                selected.editor_keys && !selected.worker_engine,
+                " || kind == 6",
+            );
             let accept = optional(
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
                 ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
             );
             swift.push_str(&format!(
                 r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{
-  postShownInput(session, target, snapshot, requireRun: requireRun{accept}) {{ t, authority, queued in
+  postShownInput(session, target, snapshot, requireRun: requireRun{key}{accept}) {{ t, authority, queued in
     Array(value.utf8).withUnsafeBufferPointer {{
       exact_session_native(session, &t, authority, kind, request, $0.baseAddress, $0.count, &queued)
     }}
@@ -922,6 +926,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   let policy = node.flags & SceneFlag.fieldPolicy != 0
   let enabled = !disabled && !inert
   let editable = enabled && macFieldAllowsEditing(node.flags)
+  let hasValue = macFieldHasValue(node.flags)
   draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
@@ -943,7 +948,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
-        r#"    if macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
+        r#"    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }
   } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
@@ -960,7 +965,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)
-    if macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
+    if hasValue, macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)

@@ -294,6 +294,21 @@ impl<'a> SuitePlan<'a> {
         }
     }
 
+    pub fn has_streams(&self) -> Result<bool, String> {
+        let Source::Shared(plan, map) = &self.source else {
+            return Err("missing suite plan".into());
+        };
+        let streams = map.event_streams()?;
+        for (name, spec) in streams {
+            spec.resolve(plan, name)?;
+        }
+        Ok(!streams.is_empty()
+            || plan
+                .resources
+                .iter()
+                .any(|r| crate::test_faults::local_stream(plan, plan.str(r.source))))
+    }
+
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
         let Source::Shared(plan, map) = &self.source else {
             return Err("missing suite plan".into());

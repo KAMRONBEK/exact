@@ -13,7 +13,7 @@ use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, Wait
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor, SessionGrants};
 use exact_module_schema::Target;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value as Json};
+use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
@@ -103,15 +103,10 @@ impl NavigationPolicy {
 /// Session-scoped native WebView host bridging `PartitionStore`, `WebViewSession`,
 /// navigation policies, and `ModuleDoor` (`Binding::Real`).
 pub struct NativeWebViewHost {
-    app_id: String,
-    session_id: u64,
-    generation: u64,
     target: Target,
     store: PartitionStore,
     session: WebViewSession,
-    policies: BTreeMap<WebViewHandle, NavigationPolicy>,
-    current_urls: BTreeMap<WebViewHandle, String>,
-    destroyed: bool,
+    pages: BTreeMap<WebViewHandle, (NavigationPolicy, String)>,
     queued: BTreeMap<u64, (String, BTreeMap<String, Json>)>,
     resumed: Vec<(u64, Result<Json, DoorError>)>,
 }
@@ -124,33 +119,26 @@ impl NativeWebViewHost {
         target: Target,
         partition_root: impl AsRef<Path>,
     ) -> Self {
-        let app_id = app_id.into();
-        let session = WebViewSession::new(app_id.clone(), session_id, generation);
         Self {
-            app_id,
-            session_id,
-            generation,
             target,
             store: PartitionStore::new(partition_root),
-            session,
-            policies: BTreeMap::new(),
-            current_urls: BTreeMap::new(),
-            destroyed: false,
+            session: WebViewSession::new(app_id, session_id, generation),
+            pages: BTreeMap::new(),
             queued: BTreeMap::new(),
             resumed: Vec::new(),
         }
     }
 
     pub fn session_id(&self) -> u64 {
-        self.session_id
+        self.session.session_id
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.session.generation
     }
 
     pub fn is_destroyed(&self) -> bool {
-        self.destroyed
+        self.session.destroyed
     }
 
     pub fn live_count(&self) -> usize {
@@ -158,7 +146,19 @@ impl NativeWebViewHost {
     }
 
     pub fn current_url(&self, handle: WebViewHandle) -> Option<&str> {
-        self.current_urls.get(&handle).map(String::as_str)
+        self.pages.get(&handle).map(|(_, url)| url.as_str())
+    }
+
+    fn partition_key(&self, id: &str) -> Result<PartitionKey, WebViewError> {
+        if self.target == Target::Web {
+            return Err(WebViewError::DeclaredRefusal(
+                WEB_PARTITIONED_REFUSAL.into(),
+            ));
+        }
+        Ok(PartitionKey {
+            app_id: self.session.app_id.clone(),
+            partition_id: id.into(),
+        })
     }
 
     pub fn mount_persistent(
@@ -168,24 +168,13 @@ impl NativeWebViewHost {
         initial_url: &str,
         policy: NavigationPolicy,
     ) -> Result<WebViewHandle, WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
-        if self.target == Target::Web {
-            return Err(WebViewError::DeclaredRefusal(
-                WEB_PARTITIONED_REFUSAL.into(),
-            ));
-        }
+        self.session.check_live()?;
+        let key = self.partition_key(partition_id)?;
         let origin = policy.validate_url(initial_url)?;
-        let key = PartitionKey {
-            app_id: self.app_id.clone(),
-            partition_id: partition_id.into(),
-        };
         let handle = self
             .session
             .attach_persistent(&self.store, grants, key, &origin)?;
-        self.policies.insert(handle, policy);
-        self.current_urls.insert(handle, initial_url.into());
+        self.pages.insert(handle, (policy, initial_url.into()));
         Ok(handle)
     }
 
@@ -194,28 +183,22 @@ impl NativeWebViewHost {
         initial_url: &str,
         policy: NavigationPolicy,
     ) -> Result<(WebViewHandle, PartitionKind), WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
+        self.session.check_live()?;
         let origin = policy.validate_url(initial_url)?;
         let (handle, kind) = self.session.create_ephemeral(&origin)?;
-        self.policies.insert(handle, policy);
-        self.current_urls.insert(handle, initial_url.into());
+        self.pages.insert(handle, (policy, initial_url.into()));
         Ok((handle, kind))
     }
 
     pub fn navigate(&mut self, handle: WebViewHandle, url: &str) -> Result<String, WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
-        let policy = self
-            .policies
-            .get(&handle)
-            .ok_or(WebViewError::UnknownHandle(handle))?
-            .clone();
+        self.session.check_live()?;
+        let (policy, current) = self
+            .pages
+            .get_mut(&handle)
+            .ok_or(WebViewError::UnknownHandle(handle))?;
         let origin = policy.validate_url(url)?;
         self.session.set_current_origin(handle, &origin)?;
-        self.current_urls.insert(handle, url.into());
+        url.clone_into(current);
         Ok(origin)
     }
 
@@ -227,9 +210,7 @@ impl NativeWebViewHost {
         channel: &str,
         payload: Json,
     ) -> Result<(), WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
+        self.session.check_live()?;
         self.session
             .post_isolated_message(handle, expected_origin, channel, payload)
     }
@@ -245,20 +226,13 @@ impl NativeWebViewHost {
         grants: &SessionGrants,
         partition_id: &str,
     ) -> Result<(), WebViewError> {
-        if self.destroyed {
-            return Err(WebViewError::Destroyed);
-        }
-        if self.target == Target::Web {
-            return Err(WebViewError::DeclaredRefusal(
-                WEB_PARTITION_ADMIN_REFUSAL.into(),
-            ));
-        }
-        let key = PartitionKey {
-            app_id: self.app_id.clone(),
-            partition_id: partition_id.into(),
-        };
-        self.store
-            .clear_partition_data(&self.app_id, grants, &PartitionKind::Persistent(key))
+        self.session.check_live()?;
+        let key = self.partition_key(partition_id)?;
+        self.store.clear_partition_data(
+            &self.session.app_id,
+            grants,
+            &PartitionKind::Persistent(key),
+        )
     }
 
     /// Executes partitioned admin operations through `ModuleDoor` under `Binding::Real`,
@@ -277,9 +251,9 @@ impl NativeWebViewHost {
         owner: u64,
         origin: CallOrigin,
     ) -> Result<DoorCallOutcome, DoorError> {
-        if self.destroyed {
+        if self.session.destroyed {
             return Err(DoorError::SessionDestroyed {
-                session_id: self.session_id,
+                session_id: self.session.session_id,
             });
         }
         let (ctx, admission) = door.admit_call(
@@ -294,8 +268,8 @@ impl NativeWebViewHost {
             });
         }
         let outcome = self.run_operation(grants, operation, &args);
-        let woken = door.deliver_reply(coords, ctx.request_id, &settled(&outcome))?;
-        let elsewhere = self.drain_woken(door, coords, grants, woken);
+        let elsewhere =
+            self.settle_through_door(door, coords, grants, ctx.request_id, &settled(&outcome))?;
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
 
@@ -333,23 +307,18 @@ impl NativeWebViewHost {
         match operation {
             "listPartitions" => self
                 .store
-                .list_partitions(&self.app_id, grants, &self.app_id)
-                .map(|list| {
-                    Json::Array(
-                        list.into_iter()
-                            .map(|id| json!({ "partitionId": id }))
-                            .collect(),
-                    )
-                })
+                .list_partitions(&self.session.app_id, grants, &self.session.app_id)
+                .map(crate::partition_list)
                 .map_err(admin_err),
             "deletePartition" => {
-                let partition_id = args.get("partitionId").and_then(Json::as_str).unwrap_or("");
-                let key = PartitionKey {
-                    app_id: self.app_id.clone(),
-                    partition_id: partition_id.into(),
-                };
+                let partition_id = crate::partition_arg(args);
+                let key = self.partition_key(partition_id).map_err(admin_err)?;
                 self.store
-                    .delete_partition(&self.app_id, grants, &PartitionKind::Persistent(key))
+                    .delete_partition(
+                        &self.session.app_id,
+                        grants,
+                        &PartitionKind::Persistent(key),
+                    )
                     .map(|()| Json::Null)
                     .map_err(admin_err)
             }
@@ -380,9 +349,9 @@ impl NativeWebViewHost {
                 }
                 continue;
             };
-            let outcome = if self.destroyed {
+            let outcome = if self.session.destroyed {
                 Err(DoorError::SessionDestroyed {
-                    session_id: self.session_id,
+                    session_id: self.session.session_id,
                 })
             } else {
                 self.run_operation(grants, &operation, &args)
@@ -442,9 +411,7 @@ impl NativeWebViewHost {
 
     /// Destroys all live WebViews, policies, and ephemeral partitions owned by this session.
     pub fn destroy(&mut self) {
-        self.destroyed = true;
-        self.policies.clear();
-        self.current_urls.clear();
+        self.pages.clear();
         self.session.destroy();
     }
 }

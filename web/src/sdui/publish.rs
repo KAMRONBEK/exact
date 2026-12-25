@@ -193,15 +193,49 @@ fn document_styles(html: &str, custom: bool) -> String {
     out
 }
 
-pub(crate) const STYLE_BODY: &str = "const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}";
-
-/// The base style and a row with custom properties share one CSSOM writer.
-pub(crate) fn style_write(plan: &crate::plan::Plan) -> String {
-    let body = if crate::expr::Helper::Custom.needed(plan) {
-        "node.removeAttribute('data-exact-style');$sduiStyle(node,value);"
+// A compiled prefix can contain a long path or an asset URL. Only the live
+// suffix passes through the declaration filter.
+pub(crate) fn style_body(compiled: bool) -> String {
+    let (reset, live) = if compiled {
+        ("node.style.cssText=base||'';", "sv.slice(base?.length||0)")
     } else {
-        STYLE_BODY
+        (
+            "for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);",
+            "sv",
+        )
     };
+    [
+        "const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;",
+        reset,
+        "for(const d of ",
+        live,
+        ".split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}",
+    ].concat()
+}
+
+pub(crate) fn shared_style(plan: &crate::plan::Plan) -> bool {
+    plan.facts.development || crate::expr::Helper::Custom.needed(plan)
+}
+
+pub(crate) const ROW_STYLE: &str =
+    "$sduiStyle(node,value,value.slice(0,row.attrs[$staticLength]||0));";
+
+/// Retire the markers selected by `document_styles` even if the only property
+/// folded to none and the document has no custom property writer.
+pub(crate) fn style_write(plan: &crate::plan::Plan) -> String {
+    let marked = crate::expr::dataset::has_custom_properties(plan);
+    let mut body = String::new();
+    if marked {
+        body.push_str("node.removeAttribute('data-exact-style');");
+    }
+    if marked && shared_style(plan) {
+        body.push_str(ROW_STYLE);
+    } else {
+        if marked {
+            body.push_str("const base=value.slice(0,row.attrs[$staticLength]||0);");
+        }
+        body.push_str(&style_body(marked));
+    }
     format!("if(name==='style'){{{body}}}else ")
 }
 

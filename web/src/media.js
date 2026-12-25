@@ -98,6 +98,22 @@ function exitCurrentPicture() {
 }
 /*}else{*//*}picture-command*/
 
+/*media.seek{*/
+// Moves a player each time an action asks. One without metadata moves when it has them.
+function mediaSeek([id, seconds], key) {
+  focusById(id, key, el => {
+    const st = mediaStates.get(el);
+    if (!st || !Number.isFinite(seconds)) return;
+    /*media.times{*/
+    // The person moved the player after the press that the log now replays.
+    if (el._load?.moves) return;
+    /*}else{*//*}media.times*/
+    st.seek = Math.max(0, seconds);
+    if (el.readyState) st.onMeta();
+  });
+}
+/*}else{*//*}media.seek*/
+
 function mediaInactive(el) {
   return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
 }

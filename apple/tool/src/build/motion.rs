@@ -22,7 +22,8 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
             "@inline(__always) func presentsTransforms(_: SessionView) -> Bool { true }\n"
         ];
         hooks.scroll_edge => [super::swift_hooks::window_hooks::SCROLL_EDGE_HOOKS];
-        hooks.scroll_edge && hooks.appearance => [r#"@MainActor func restoreBarEdge(_ nav: UINavigationController) {
+        hooks.scroll_edge && hooks.appearance => [r#"@MainActor @inline(__always) func scrollGroundHook(_ view: SessionView, _ id: UInt32) { paintScrollGround(view, id) }
+@MainActor func restoreBarEdge(_ nav: UINavigationController) {
   guard #available(iOS 26.0, *), let page = nav.topViewController,
     let scroll = page.contentScrollView(for: .top) as? SceneScroll,
     scroll.topEdgeEffect.style == .soft else { return }

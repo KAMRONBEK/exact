@@ -43,17 +43,36 @@ fn work((tree, root): (SimpleTree, NodeKey)) -> (u32, usize) {
 
 /// As [`work`], followed by the same for each width then given to the root.
 fn works(tree: SimpleTree, root: NodeKey, widths: &[f32]) -> Vec<(u32, usize)> {
+    works_in(ConstraintSpace::default(), tree, root, widths)
+}
+
+/// As [`works`], in `space`.
+pub(super) fn works_in(
+    space: ConstraintSpace,
+    tree: SimpleTree,
+    root: NodeKey,
+    widths: &[f32],
+) -> Vec<(u32, usize)> {
     let resized = |&width| {
         let mut style = tree.style(root).clone();
         style.size[0] = LengthValue::Px(width);
         (root, style)
     };
     let edits: Vec<_> = widths.iter().map(resized).collect();
-    works_of(tree, root, &edits)
+    works_after(space, tree, root, &edits)
 }
 
 /// As [`work`], followed by the same for each edit.
 fn works_of(tree: SimpleTree, root: NodeKey, edits: &[(NodeKey, BoxStyle)]) -> Vec<(u32, usize)> {
+    works_after(ConstraintSpace::default(), tree, root, edits)
+}
+
+fn works_after(
+    space: ConstraintSpace,
+    tree: SimpleTree,
+    root: NodeKey,
+    edits: &[(NodeKey, BoxStyle)],
+) -> Vec<(u32, usize)> {
     let mut registry = SolverRegistry::new(|node, q| {
         let block = exact_layout_block::block_factory_with_measured_leaves(node, q)?;
         Ok(Box::new(Counted(block)))
@@ -71,7 +90,7 @@ fn works_of(tree: SimpleTree, root: NodeKey, edits: &[(NodeKey, BoxStyle)]) -> V
             job.txn_set_style(*node, style.clone());
         }
         let slices = LayoutCheckpoints::default();
-        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let roots = [(root, space.clone(), Solver::Flex)];
         let mut budget = Budget::new(u32::MAX);
         STEPS.with(|s| s.set(0));
         let mut task = job.txn_revalidate_roots(&roots, &slices);
@@ -89,7 +108,7 @@ fn works_of(tree: SimpleTree, root: NodeKey, edits: &[(NodeKey, BoxStyle)]) -> V
         .collect()
 }
 
-fn check(build: impl Fn() -> (SimpleTree, NodeKey)) -> (u32, usize) {
+pub(super) fn check(build: impl Fn() -> (SimpleTree, NodeKey)) -> (u32, usize) {
     let (fast, reference, _) = solve(&build);
     assert_eq!(shapes(&fast), shapes(&reference));
     work(build())
@@ -103,6 +122,23 @@ fn a_declined_box_leaves_the_boxes_above_it_on_the_fast_path() {
         steps
     };
     assert_eq!(columns(4), columns(16));
+}
+
+/// The fast path has no widths for a grid with a column in `fr`. Where the column takes its
+/// minimum from its item, the general solver gives the item's, in two steps for each grid.
+#[test]
+fn a_declined_box_leaves_the_grids_above_it_on_the_fast_path() {
+    let zero = GridTrackSize::Length(LengthValue::Px(0.));
+    let given = GridTrackSize::MinMax(Box::new((zero, GridTrackSize::Fr(1.))));
+    for (column, each) in [(given, 0), (GridTrackSize::Fr(1.), 2)] {
+        let mut grid = BoxStyle {
+            display: Display::Grid,
+            ..Default::default()
+        };
+        grid.grid.columns = vec![column];
+        let steps = |depth| work(nest((1..=depth).map(|i| (grid.clone(), i == depth)))).1;
+        assert_eq!(steps(16) - steps(4), 12 * each, "{:?}", grid.grid.columns);
+    }
 }
 
 /// A box can begin and stop being declined by an edit, and be edited while it is, with the
@@ -764,5 +800,62 @@ fn an_item_of_full_height_fills_a_column_that_grew() {
             tree.insert(Some(full), sized([40., 16.].map(Px)));
             (tree, root)
         });
+    }
+}
+
+/// The box lays out its item, then declines at its absolute child, whose width a wrapping
+/// column sets. The general solver finds the item's layout and does not repeat it.
+#[test]
+fn a_box_that_declines_at_its_absolute_child_keeps_the_layouts_of_its_items() {
+    let charges = |depth, wrap| {
+        let (charges, _) = check(|| {
+            let (mut tree, root) = nest((0..depth).map(|_| (plain(FlexDirection::Column), false)));
+            let absolute = BoxStyle {
+                position: Position::Absolute,
+                ..plain(FlexDirection::Column)
+            };
+            let mut positioned = tree.style(root).clone();
+            positioned.position = Position::Relative;
+            tree.set_style(root, positioned);
+            let absolute = tree.insert(Some(root), absolute);
+            let wrapping = BoxStyle {
+                flex_wrap: wrap,
+                ..plain(FlexDirection::Column)
+            };
+            let wrapping = tree.insert(Some(absolute), wrapping);
+            tree.insert(Some(wrapping), sized([LengthValue::Px(20.); 2]));
+            (tree, root)
+        });
+        charges
+    };
+    let inside = |wrap| charges(16, wrap) - charges(4, wrap);
+    assert_eq!(inside(FlexWrap::Wrap), inside(FlexWrap::Nowrap));
+}
+
+/// The general solver takes no step for an item whose ratio agrees with its two sizes.
+#[test]
+fn a_ratio_that_both_sizes_agree_with_declines_nothing() {
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        let build = || {
+            let narrow = BoxStyle {
+                size: [LengthValue::Px(50.); 2],
+                ..plain(direction)
+            };
+            let square = BoxStyle {
+                size: [LengthValue::Px(40.); 2],
+                min_size: [LengthValue::Auto; 2],
+                flex_shrink: 1.,
+                aspect_ratio: Some(AspectRatio::new(1., 1.)),
+                ..plain(direction)
+            };
+            let (mut tree, root) = flat(narrow, &[]);
+            for _ in 0..2 {
+                let square = tree.insert(Some(root), square.clone());
+                tree.insert(Some(square), sized([LengthValue::Px(20.); 2]));
+            }
+            (tree, root)
+        };
+        let (_, steps) = check(build);
+        assert_eq!(steps, 0, "{direction:?}");
     }
 }

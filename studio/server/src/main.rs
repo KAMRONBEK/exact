@@ -18,8 +18,8 @@
 //!   component-by-component with `O_DIRECTORY | O_NOFOLLOW` and `O_NONBLOCK`.
 //!
 //! The scheduler ticks on its own thread while a refresh is stale or running. Otherwise it
-//! waits on a condition variable that only an operation signals, so an idle board ticks no
-//! more: `Exact-Ticks` stays put.
+//! waits on a condition variable. An operation signals it, and so does a read of the board
+//! that finds a stale card, so an idle board ticks no more: `Exact-Ticks` stays put.
 #![forbid(unsafe_code)]
 use exact_studio::api::{Bounds, Op, Said, Scenario, Studio};
 use exact_studio::{Board, Hosts};
@@ -511,10 +511,18 @@ impl Server {
         match (method, path.strip_prefix("/board")) {
             ("POST", _) => self.operate(path, body),
             ("GET", Some(pointer)) if pointer.is_empty() || pointer.starts_with('/') => {
-                let said = self.state.lock().unwrap().board.call(Op::Read);
-                let Ok(Said::Board(board)) = said else {
+                let mut state = self.state.lock().unwrap();
+                let Ok(Said::Board(board)) = state.board.call(Op::Read) else {
                     unreachable!("a read answers the board")
                 };
+                // The app's files can change without an operation. The canvas then reads the
+                // board until no card waits for a refresh.
+                let mut cards = board.cards.iter();
+                if cards.any(|c| !(c.current || c.live || c.refreshing) && c.refused.is_none()) {
+                    state.busy = true;
+                    self.wake.notify_one();
+                }
+                drop(state);
                 let board = serde_json::to_value(board).expect("a board serializes");
                 match board.pointer(pointer) {
                     Some(part) => (200, "application/json", part.to_string().into_bytes()),
@@ -990,8 +998,8 @@ mod tests {
             )
             .unwrap();
             std::fs::write(site.join("404.html"), "missing").unwrap();
-            let board =
-                Board::new(&app, &scratch, Arc::new(Hosts::default()), Bounds::DECLARED).unwrap();
+            let hosts = Hosts::default().carrier("none", Arc::new(|_, _| Err("no host".into())));
+            let board = Board::new(&app, &scratch, Arc::new(hosts), Bounds::DECLARED).unwrap();
             let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let addr = listener.local_addr().unwrap();
             let server = Arc::new(Server {
@@ -1053,6 +1061,26 @@ mod tests {
             let _ = &self.server;
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn a_read_wakes_the_scheduler_when_a_card_waits() {
+        let fixture = Fixture::new("read-wakes");
+        let get = format!("GET /board HTTP/1.1\r\nHost: {}\r\n\r\n", fixture.host());
+        let busy = || {
+            assert!(fixture.send(get.as_bytes()).starts_with("HTTP/1.1 200"));
+            fixture.server.state.lock().unwrap().busy
+        };
+        assert!(!busy());
+        let card = json!([{
+            "name": "card", "host": "none", "url": "/",
+            "prefix": [], "fixture": [], "reads": []
+        }]);
+        let declare = Op::Declare(serde_json::from_value(card).unwrap());
+        let mut state = fixture.server.state.lock().unwrap();
+        state.board.call(declare).unwrap();
+        drop(state);
+        assert!(busy());
     }
 
     #[test]

@@ -436,6 +436,33 @@ component App:
   await shows('first');
 });
 
+published('a task starts on a page that opens with the fragment it waits for', 'fragment-task', `routes nav:
+  home "/" render=request
+  about "/about" render=request
+component App:
+  state shown = false
+  action show:
+    shown = true
+  task reveal when !shown && fragment(top(nav)) == "show":
+    after(10, show)
+  view:
+    column:
+      text \`Shown \${shown}\`
+      link "About" href="/about"
+`, '/#show', page => page.getByText('Shown true', {exact: true}).waitFor());
+
+published('a page without other actions follows its fragment', 'fragment-move', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  action open:
+    nav = push(nav, "/about")
+  task leave when fragment(top(nav)) == "about":
+    after(10, open)
+  view:
+    h1 top(nav).name
+`, '/#about', page => heading(page, 'about'));
+
 published('a link of a small page opens a page with its fragment', 'fragment-opened', `routes nav:
   home "/" render=request
   item "/item/:id" render=request
@@ -470,3 +497,63 @@ component App:
       if top(nav).name == "home":
         text fragment(top(nav)) testId="part"
 `, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+
+for (const [what, name, routes] of [
+  ['', 'markdown-link', ''],
+  [', beside a guarded page', 'markdown-link-guard', `  account "/account" render=client
+    when "no" == "yes" else redirect home
+`],
+]) {
+  published(`a link opens a page whose Markdown the live page beside it cannot draw${what}`, name, `type Article = {
+  slug: string,
+  body: string,
+}
+data articles: Article[] = [
+  Article(slug="intro", body="Hello **world**"),
+  Article(slug="guide", body="Read *more*"),
+]
+routes nav:
+  home "/" render=build
+  article "/articles/:slug" render=build pages=["intro", "guide"]
+  counter "/counter" render=build
+  total "/total" render=build
+${routes}component App:
+  state count = 0
+  state draft = ""
+  action add:
+    count = count + 1
+  action edit(value: string):
+    draft = value
+  derive open = articles.find(a => a.slug == top(nav).params.slug)
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      elif top(nav).name == "article":
+        match open:
+          some(a):
+            h1 a.slug
+            text a.body markup="markdown"
+          none:
+            h1 "Missing"
+      else:
+        h1 top(nav).name
+        text \`\${count}\` testId="count"
+        button "Add" press=add
+        textarea aria-label="Draft" value=draft markup="markdown" input=edit
+        link "Total" href="/total"
+        link "Home" href="/"
+        link "Guide" href="/articles/guide"
+`, '/counter', async page => {
+    for (const [link, to] of [['Home', 'home'], ['Guide', 'guide']]) {
+      await press(page, 'Add');
+      // The two pages with actions have one view, so the second one opens in place.
+      await page.getByRole('link', {name: 'Total'}).click();
+      await heading(page, 'total');
+      expect(await text(page, 'count')).toBe('1');
+      await page.getByRole('link', {name: link}).click();
+      await heading(page, to);
+      await page.goto(new URL('/counter', page.url()).href);
+    }
+  });
+}

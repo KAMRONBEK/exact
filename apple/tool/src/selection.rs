@@ -12,7 +12,7 @@ use exact_core_plan::{
 use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_plan::{BindingKind, Code, EventKind, NodesId, NodesRow, Plan};
+use exact_plan::{BindingKind, BindingsRow, Code, EventKind, NodesId, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
@@ -599,8 +599,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    alert_default, bare_field, date_picker, field_submit, growing_textarea, header_default,
-    markdown_editor, password_field, prompt_fields, search_field, textarea,
+    alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
+    header_default, markdown_editor, password_field, prompt_fields, search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -977,8 +977,25 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
         .map(|name| name.as_str().unwrap())
         .collect();
     !names.is_empty()
-        && property_values(plan, PropId::AccessibilityRole)
-            .any(|code| names_role(plan, code, &names))
+        && plan
+            .bindings
+            .iter()
+            .filter(|b| b.is_prop(PropId::AccessibilityRole))
+            .any(|b| may_name_role(plan, &b, &names))
+}
+
+/// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
+fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
+    let mut named = false;
+    let closed = exact_core_plan::closed_string_words(plan, binding, |text| {
+        named |= has_role_token(text, roles);
+    });
+    named || !closed
+}
+
+fn has_role_token(text: &str, roles: &[&str]) -> bool {
+    text.split_ascii_whitespace()
+        .any(|token| roles.iter().any(|r| r.eq_ignore_ascii_case(token)))
 }
 
 /// Whether a role binding's code can name one of `roles`: a string it pushes has one as a
@@ -988,10 +1005,7 @@ fn names_role(plan: &Plan, code: Code, roles: &[&str]) -> bool {
     instructions_of(plan.code_at(code)).any(|decoded| {
         let Ok(i) = decoded else { return true };
         match i.op {
-            Opcode::Str => plan
-                .str(StrId(i.args[0] as u32))
-                .split_ascii_whitespace()
-                .any(|token| roles.iter().any(|r| r.eq_ignore_ascii_case(token))),
+            Opcode::Str => has_role_token(plan.str(StrId(i.args[0] as u32)), roles),
             Opcode::Number | Opcode::Bool | Opcode::Return => false,
             _ => true,
         }

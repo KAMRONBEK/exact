@@ -144,6 +144,7 @@ the roster spells them: their calls never produce a value here. `map`,
 `filter`, `sortBy`, `pending`, `failed`, `failure` and `path` are typed by rules of their own. -/
 def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   if name = "performanceNow" then match ts with | [] => .some .number | _ => .none
+  else if name = "Array.from(...).length" then match ts with | [.string] => .some .number | _ => .none
   else if name = "length" then match ts with | [.string] | [.list _] => .some .number | _ => .none
   else if name = "isEmpty" then match ts with | [.string] | [.list _] => .some .bool | _ => .none
   else if name = "toString" then

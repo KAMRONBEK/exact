@@ -131,8 +131,8 @@ impl StyleSite {
                         let edge = P(i as u16 + 1).physical(direction);
                         let target = usize::from(edge.0 - 1);
                         // Lowering refuses both kinds of side on one element, so an explicit
-                        // left, right or left margin is the place the engine gives a native pane.
-                        if matches!(edge, P::LEFT | P::RIGHT | P::MARGIN_LEFT)
+                        // left or right is the place the engine gives a native pane.
+                        if matches!(edge, P::LEFT | P::RIGHT)
                             && matches!(winners[target], Some(StyleOperand::Value(_)))
                         {
                             continue;

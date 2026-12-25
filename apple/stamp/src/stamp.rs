@@ -316,15 +316,21 @@ pub fn assemble(
         write_file_mode(&executable, &verified.executable, true)?;
     }
     drop(verified.executable);
-    if crate::icons::has_alternates(&compiled.manifest.json) {
-        let compile = tools.icons.ok_or_else(|| {
-            StampError::new(
-                "stamp.not-stampable",
-                "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
-            )
-        })?;
+    let alternates = crate::icons::has_alternates(&compiled.manifest.json);
+    // Only Xcode compiles a colour. Without it the app keeps the launch screen iOS draws.
+    let colour = req.host_target == Target::MacArm64
+        && req.host_env.has_xcode
+        && !plist_opts.launch_colour
+        && crate::icons::launch_colour(&compiled.manifest.json).is_some();
+    if let Some(compile) = tools.icons.filter(|_| alternates || colour) {
         compile(req, &compiled.manifest, &bundle_path, &mut plist_opts)?;
-    } else if plist_opts.asset_icon.is_none() {
+    } else if alternates {
+        return Err(StampError::new(
+            "stamp.not-stampable",
+            "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
+        ));
+    }
+    if plist_opts.asset_icon.is_none() {
         plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     }
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);

@@ -1139,6 +1139,14 @@ impl Loader<'_, '_> {
                 .collect();
             atoms.sort();
             unit.file.atom_scopes.insert(index as u32, atoms);
+            let mut calls: Vec<_> = scope
+                .names
+                .iter()
+                .filter(|((kind, local), target)| *kind == Kind::Call && local != *target)
+                .map(|((_, local), target)| (local.clone(), target.clone()))
+                .collect();
+            calls.sort();
+            unit.file.call_scopes.insert(index as u32, calls);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
@@ -1295,6 +1303,10 @@ impl Loader<'_, '_> {
             atom_scopes: files
                 .iter_mut()
                 .flat_map(|file| std::mem::take(&mut file.atom_scopes))
+                .collect(),
+            call_scopes: files
+                .iter_mut()
+                .flat_map(|file| std::mem::take(&mut file.call_scopes))
                 .collect(),
             keyframes: all!(keyframes),
             timelines: all!(timelines),

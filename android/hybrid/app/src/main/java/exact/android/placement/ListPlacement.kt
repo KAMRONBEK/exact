@@ -1,6 +1,8 @@
 package exact.android
 
 import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal const val LIST_PLACEMENT = true
 
@@ -44,11 +46,16 @@ internal data class ListReport(
 internal class ListPlacement {
     private data class Request(
         val sequence: Int, val epoch: Int, val end: Boolean, val run: Int, val total: Float,
+        val shownShift: Double? = null,
     )
 
     private object RestOnCommit
 
+    private class OldRow(val generation: Int, val y: Float, val height: Float)
+
     private class Mount(val generation: Int) {
+        var viewport = 0f
+        var before: HashMap<Int, OldRow>? = null
         var offset = 0f
         var top: Float? = null
         var latest = 0
@@ -66,7 +73,46 @@ internal class ListPlacement {
         fun current(next: Request?): Request? =
             if (next != null && Integer.compareUnsigned(next.sequence, latest) <= 0) request else next
 
-        fun unapplied(request: Request) = request.total.toDouble() - if (run == request.run) applied else 0f
+        fun unapplied(request: Request) =
+            request.shownShift ?: (request.total.toDouble() - if (run == request.run) applied else 0f)
+
+        fun held() = request?.takeUnless { it.end }?.let(::unapplied) ?: 0.0
+
+        // At delivery the reader can be looking at different rows from
+        // those at publication. Only a new correction needs a vote.
+        fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
+            if (!holding || next.end || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
+            val held = held()
+            val start = (list.scrollY + held).coerceAtLeast(0.0)
+            val votes = HashMap<Int, Int>()
+            var count = 0
+            var top = Float.POSITIVE_INFINITY
+            var first = 0
+            for (id in list.children) {
+                val row = scene.nodes[id] ?: continue
+                if (row.children.isEmpty()) continue
+                val prior = before?.get(id)
+                if (prior == null && row.mountedAt == scene.revision) continue
+                if (prior != null && prior.generation != row.generation) continue
+                val y = prior?.y ?: row.y
+                val h = prior?.height ?: row.height
+                if (h <= 0 || y >= start + viewport || y + h <= start) continue
+                val delta = row.y - y
+                val shift = (abs(delta) * 64).roundToInt() * if (delta < 0) -1 else 1
+                if (y < top) {
+                    top = y
+                    first = shift
+                }
+                votes[shift] = (votes[shift] ?: 0) + 1
+                count++
+            }
+            if (count == 0) {
+                val old = before ?: return next
+                if (old.values.none { it.y < start + viewport && it.y + it.height > start }) return next
+            }
+            val shift = votes.entries.firstOrNull { it.value > count / 2 }?.key ?: first
+            return next.copy(shownShift = start - list.scrollY + shift / 64.0)
+        }
     }
 
     private val mounts = HashMap<Int, Mount>()
@@ -76,6 +122,18 @@ internal class ListPlacement {
     private var sessionGeneration = 0
     private lateinit var send: (ListReport) -> Unit
     private lateinit var moved: (SceneNode) -> Unit
+
+    fun remember(node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {
+        val state = mounts[node.parentId] ?: return
+        if (!state.holding || node.children.isEmpty()) return
+        // Scrolling recycles offscreen wrappers without editing the rows.
+        if (retiring) {
+            val start = state.offset + state.held()
+            if (y + height <= start || y >= start + state.viewport) return
+        }
+        val rows = state.before ?: HashMap<Int, OldRow>().also { state.before = it }
+        rows[node.id] = OldRow(node.generation, y, height)
+    }
 
     /** Decode a complete set, including mounts whose previous request was withdrawn.
      * Commit only after the rest of the publication has passed validation. */
@@ -108,7 +166,11 @@ internal class ListPlacement {
                     val run = buf.int
                     val total = buf.float
                     check(total.isFinite() && (kind == 0 && run == 0 && total == 0f || kind == 1 && run != 0))
-                    Request(sequence, epoch, kind == 0, run, total)
+                    val nextRequest = Request(sequence, epoch, kind == 0, run, total)
+                    val state = mounts[id]
+                    if (state?.generation == generation && id !in renewed && sessionGeneration == scene.generation) {
+                        state.resolve(scene, node, nextRequest)
+                    } else nextRequest
                 }
                 next[id] = generation to request
             }
@@ -121,6 +183,7 @@ internal class ListPlacement {
     // restores each surviving mount without replaying its answered sequence.
     fun resetOnDecodeFailure() {
         incoming = null
+        for (state in mounts.values) state.before = null
         recovering = true
     }
 
@@ -140,7 +203,12 @@ internal class ListPlacement {
             if (sessionGeneration != scene.generation || node.id in renewals) return node.scrollY
             state.current(rows[node.id]?.second)
         }
-        if (request == null || request.end) return node.scrollY
+        if (request == null) return node.scrollY
+        // A pinned End can supersede a translated prepend while its rest
+        // report is in flight. Draw the destination until the native write.
+        if (request.end) {
+            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else node.scrollY
+        }
         return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
     }
 
@@ -169,6 +237,8 @@ internal class ListPlacement {
         for ((id, row) in rows) {
             val state = mounts[id]?.takeIf { it.generation == row.first }
                 ?: Mount(row.first).also { mounts[id] = it }
+            state.before = null
+            state.viewport = scene.nodes.getValue(id).height
             state.top = scene.scrollRequests?.get(id)?.top
             val request = state.current(row.second)
             if (request != null) state.latest = request.sequence
@@ -260,14 +330,13 @@ internal class ListPlacement {
         // report. Wait for the UI to receive that decision, even on an empty drain.
         val finish = last.copy(sequence = 0, epoch = state.epoch, resting = true)
         state.restReport = finish
-        send(last.copy(completed = state.scrolled))
+        send(last.copy(live = state.scrolled, completed = state.scrolled))
         send(finish)
     }
 
     private fun settle(scene: SceneState, node: SceneNode, state: Mount, wroteTop: Boolean = false) {
         val request = state.request
         if (state.restReport != null && request != null) return
-        // Core measures travel from the edit. Delivery can be several samples later.
         val cancelled = request != null && request.end && Integer.compareUnsigned(request.epoch, state.epoch) < 0
         if (state.gesture != null && !cancelled) return
         val maximum = node.maxScrollY

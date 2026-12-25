@@ -633,9 +633,12 @@ impl Links {
             {
                 return None;
             }
-            // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
-            // still has to implement each capability.
-            if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
+            // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
+            // native presenter still has to implement each capability.
+            if authored
+                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
+                    || support::drawing_value(key))
+            {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
@@ -682,6 +685,10 @@ impl Links {
             }
             #[cfg(exact_live_reads)]
             if self.decoder.tables.lives && key == "table.lives" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_count_scalars)]
+            if key == "table.scalar_counts" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]
@@ -870,8 +877,8 @@ pub use style_selection::{
     binds_focus_or_link, grid_binding, grid_guard_in_scope, grid_style_links, grid_template_id,
     grid_templates, grid_track_count, measures_typography, needs_offset_bases, needs_paint_order,
     paragraph_context_menu, paragraph_menu_veto, position_choices, reads_runs, selectable_group,
-    selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
-    unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
+    selectable_text, selection_binding, style_operand, suppress_focus_ring, text_context_menu,
+    typography_style, unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
     uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };

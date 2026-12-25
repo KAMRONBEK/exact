@@ -61,6 +61,7 @@ struct ActivationOutput {
     emitted_handlers: usize,
     local_insets: u32,
     row_tables: BTreeSet<u32>,
+    covered: BTreeSet<usize>,
     list_windows: crate::list_window::Selection,
     selections: [bool; 11],
     // Plan fact flags toggled during script generation
@@ -297,6 +298,7 @@ impl ActivationCache {
                     .saturating_sub(prev_emitted_handlers),
                 local_insets: census.local_insets,
                 row_tables: census.row_tables.clone(),
+                covered: census.covered.clone(),
                 list_windows: census.list_windows,
                 expr_helpers: plan.facts.expr_helpers.get(),
                 flags: script_flags(&plan.facts).map(Cell::get),
@@ -359,6 +361,7 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     census.emitted_handlers += out.emitted_handlers;
     census.local_insets |= out.local_insets;
     census.row_tables.extend(out.row_tables.iter().copied());
+    census.covered.extend(out.covered.iter().copied());
     census.list_windows.merge_from(&out.list_windows);
 
     let facts = &plan.facts;

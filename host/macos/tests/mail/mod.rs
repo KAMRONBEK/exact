@@ -3,6 +3,7 @@ mod bar;
 mod blank;
 pub(super) mod clipboard;
 mod dialog;
+mod interrupted;
 mod leaves;
 mod load;
 mod network;

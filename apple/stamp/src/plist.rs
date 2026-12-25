@@ -225,6 +225,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ImageIO",
     "LinkPresentation",
     "MapKit",
+    "MediaPlayer",
     "Metal",
     "MetalKit",
     "ObjectiveC",
@@ -380,6 +381,7 @@ pub struct PlistOptions {
     pub status_bar_hidden: bool,
     pub orientations: Vec<String>,
     pub user_interface_style: Option<String>,
+    pub launch_colour: bool,
     pub app_accent: Option<[u32; 2]>,
     pub category: Option<String>,
     pub query_schemes: Vec<String>,
@@ -467,10 +469,15 @@ impl PlistOptions {
             .with_background_tasks(manifest)
     }
 
-    /// Read the app's status bar, orientation and spoken names.
+    /// Read the app's status bar, appearance, orientation and spoken names.
     pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
         let ios = &manifest.json["host"]["ios"];
         self.status_bar_hidden = ios["statusBarHidden"].as_bool().unwrap_or(false);
+        self.user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
+            Some("light") => Some("Light".into()),
+            Some("dark") => Some("Dark".into()),
+            _ => None,
+        };
         self.orientations = phone_orientations(manifest.json["orientation"].as_str())
             .iter()
             .map(|word| (*word).to_owned())
@@ -635,7 +642,14 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     for fam in &opts.device_family {
         let _ = write!(w.0, "<integer>{fam}</integer>");
     }
-    w.0.push_str("</array>\n<key>UILaunchScreen</key><dict/>");
+    w.0.push_str("</array>\n<key>UILaunchScreen</key>");
+    if opts.launch_colour {
+        w.0.push_str("<dict>");
+        w.str_entry("UIColorName", crate::icons::LAUNCH_COLOUR);
+        w.0.push_str("</dict>");
+    } else {
+        w.0.push_str("<dict/>");
+    }
     if opts.status_bar_hidden {
         w.bool_entry("UIStatusBarHidden", true);
         w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);
@@ -1094,11 +1108,6 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let user_interface_style = match manifest.json["userInterfaceStyle"].as_str() {
-        Some("light") => Some("Light".into()),
-        Some("dark") => Some("Dark".into()),
-        _ => None,
-    };
     let category = strings(&manifest.json["categories"]).find_map(apple_category);
     let game_mode = ios["gameMode"]
         .as_bool()
@@ -1109,7 +1118,6 @@ pub(crate) fn options_from_manifest(
         short_version,
         build_version,
         minimum_os: minimum_os(manifest, host_minimum)?,
-        user_interface_style,
         category,
         high_refresh: game_mode,
         game_mode,

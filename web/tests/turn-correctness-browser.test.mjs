@@ -3,7 +3,8 @@ import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {blurRedirectTests} from './support/blur-redirects.mjs';
+import {blurModeTests} from './support/blur-modes.mjs';
+import {blurRedirectTests,rejectTimer} from './support/blur-redirects.mjs';
 import {captureColdPanels,enclosed,repeatedVisit,wantedEnclosed} from './support/enclosed.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {seedChunk} from './route-loading/literal-browser.mjs';
@@ -394,14 +395,8 @@ function timerBlur(refuse){
  fire();
  return [location.pathname,armed,before,get('ticks').textContent,pageErrors];
 }
-function rejectTimer(focus=true){
- const refused=new TypeError('timer refused'),set=exactClock.set,log=console.error;
- window.reports=0;
- console.error=error=>{if(error===refused)reports++;else log(error)};
- exactClock.set=()=>{exactClock.set=set;throw refused};
- if(focus)get('modal-blur').focus();
-}
-for(const name of ['blur-timer','blur-timer-release','blur-delay','blur-delay-release']){
+// A published page that computes a delay tells the console why it refused a turn.
+for(const [name,told] of [['blur-timer',0],['blur-timer-release',0],['blur-delay',0],['blur-delay-release',1]]){
  test(name+' keeps an accepted redirect when the clock refuses its first deadline',async()=>{
   const run=mutate=>page(name,async e=>{
    await e(`click('push');(${rejectTimer})();navigation.back().finished.catch(e=>{if(e.name!=='AbortError')throw e})`);
@@ -410,12 +405,12 @@ for(const name of ['blur-timer','blur-timer-release','blur-delay','blur-delay-re
    await e("click('list');fire()");
    return [saved,await e("[location.pathname,get('ticks').textContent,armed,pageErrors]")];
   },mutate,"!!navigation.currentEntry?.getState()?.router",`(${singleTimer})();`);
-  const arrival=count=>['/other','/other',count,'/other',true,1];
+  const arrival=(count,reports=1)=>['/other','/other',count,'/other',true,reports];
   expect(await run()).toEqual([arrival('1'),['/','1',[[300,'/']],[]]]);
   const rollback=s=>once(s,'if(beforeRoute===','if(true||beforeRoute===');
-  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,0],['/','0',[],[]]]);
+  expect(await run(rollback)).toEqual([['/other','/detail','0','/other',true,told],['/','0',[],[]]]);
   const replay=await run(s=>once(rollback(s),'||routeBlur.arrival!==arrival',''));
-  expect(replay).toEqual([arrival('0'),['/detail','0',[],[]]]);
+  expect(replay).toEqual([arrival('0',1+told),['/detail','0',[],[]]]);
  });
  test(name+' arms the final timer only after the browser accepts the redirect',async()=>{
   const run=(refuse,mutate=s=>s)=>page(name,evaluate=>evaluate(`(${timerBlur})(${refuse})`),
@@ -565,11 +560,11 @@ for(const suffix of ['','-release']){
   },mutate,"document.querySelector('[data-testid=allowed]')?.textContent==='true'",
    `(${trackResets})();(${singleTimer})();window.fetch=async()=>Response.json({ok:true})`);
   const reset=[['store','/login','/login',true],['message','/login','/login',true]];
-  // The guard's source is asked when the sign-out request has ended. The last message says so.
-  const sent=[['POST','/login'],['GET','/login']],done=['message','/login',null,false];
+  // The guard's source is asked when the sign-out request has ended. The last store and message say so.
+  const sent=[['POST','/login'],['GET','/login']],done=[reset[0],['message','/login',null,false]];
   expect(await run('pause')).toEqual(['/','true',['home'],'none','/',[],0,[],[]]);
   expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'offline','/login',
-   [...reset,done],1,sent,[]]);
+   [...reset,...done],1,sent,[]]);
   const timer=await run('sign-out',s=>once(s,'if(beforeRoute===','if(true||beforeRoute==='));
   expect(timer).toEqual(['/login','true',['home'],'none','/login',reset,0,[],[]]);
   const failed=await run('sign-out',s=>once(s,'catch(error){queueMicrotask(','catch(error){throw error;queueMicrotask('));
@@ -820,10 +815,10 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
   "window.fetch=async()=>Response.json({ok:true})");
  const home=['/',1,['home'],[]],detail=['/detail',2,['home below','detail'],[]];
  expect(await run('visit')).toEqual([home,detail]);
- expect(await run('leave')).toEqual([home,['/welcome/login',3,['home below','login'],[]]]);
+ expect(await run('leave')).toEqual([home,['/welcome/login',2,['home below','login'],[]]]);
  expect(await run('')).toEqual(['/detail',2,['waiting'],[]]);
  // Two checks refuse the old answer: the visit's own and the one that ends the turn.
- const visited=s=>once(s,'routeFenceNext||!g[3].every','!g[3].every');
+ const visited=s=>once(s,'!routeFenceNext&&routeSettled','routeSettled');
  const ended=s=>once(s,'if(routeFenceNext)routeAsk=','if(false)routeAsk=');
  for(const seed of [visited,ended])expect((await run('',seed))[2]).toEqual(['waiting']);
  expect(await run('',s=>ended(visited(s)))).toEqual(detail);
@@ -831,68 +826,7 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
  expect(held).toEqual([home,['/welcome/login',2,['home below','login'],[]]]);
 });
 
-function modeOnBlur(refuse){
- const state=()=>[document.body.dataset.exactMode,getComputedStyle(get('reader')).rowGap];
- const push=history.pushState;
- let atPush;
- history.pushState=function(...args){
-  atPush=state();
-  if(refuse)throw new DOMException('refused','SecurityError');
-  return push.apply(this,args);
- };
- get('modal-blur').focus();
- click('push');
- const result=[location.pathname,atPush,state()];
- // A later turn reads the live counter even if rollback repaired the rendered text.
- if(refuse)click('list');
- return [...result,get('blurred').textContent,pageErrors];
-}
-for(const name of ['blur-mode','blur-mode-release']){
- test(name+' holds the window mode and slot edits until history accepts',async()=>{
-  const run=(refuse,mutate)=>page(name,evaluate=>evaluate(`(${modeOnBlur})(${refuse})`),
-   mutate,"!!navigation.currentEntry?.getState()?.router");
-  const compact=['density=compact','4px'], roomy=['density=roomy','8px'];
-  expect(await run(false)).toEqual(['/other',compact,roomy,'1',[]]);
-  expect(await run(true)).toEqual(['/',compact,compact,'0',[]]);
-  const early=await run(true,s=>once(s,'if(!routeBlur.field)publishMode(mode);','publishMode(mode);'));
-  expect(early).toEqual(['/',roomy,roomy,'0',[]]);
-  const saved=await run(true,s=>once(s,'if(routeBlur.field)joinMode(mode);else ',''));
-  expect(saved).toEqual(['/',compact,compact,'1',[]]);
- });
-}
-
-function modeAxes(refuse){
- const read=()=>[document.body.dataset.exactMode,get('pin').dataset.exactMode];
- const revision=()=>document.body.sessionHost?.frame().at.applied??0;
- const initial=revision(),push=history.pushState;
- let atPush;
- history.pushState=function(...args){
-  atPush=read();
-  if(refuse)throw new DOMException('refused','SecurityError');
-  return push.apply(this,args);
- };
- get('modal-blur').focus();
- click('push');
- const after=read(),applied=revision();
- click(refuse?'list':'other');
- return [atPush,after,applied-initial,revision()-applied,pageErrors];
-}
-for(const name of ['blur-mode-axes','blur-mode-axes-release']){
- test(name+' joins independent axis assignments and records the final view once',async()=>{
-  const run=(refuse,mutate)=>page(name,evaluate=>evaluate(`(${modeAxes})(${refuse})`),
-   mutate,"!!navigation.currentEntry?.getState()?.router");
-  const before=['tone=soft density=compact','tone=soft density=roomy'];
-  const final=['tone=strong density=roomy','tone=strong density=compact'];
-  expect(await run(false)).toEqual([before,final,name.endsWith('-release')?0:1,0,[]]);
-  expect(await run(true)).toEqual([before,before,0,0,[]]);
-  const lost=await run(false,s=>once(s,'Object.assign(p.word??=[],mode.word)','p.word=mode.word'));
-  expect(lost[1]).toEqual(['tone=soft density=roomy','tone=soft density=compact']);
-  if(name==='blur-mode-axes'){
-   const stale=await run(false,s=>once(s,'mode.present??=present','mode.present=present'));
-   expect(stale[3]).toBe(1);
-  }
- });
-}
+blurModeTests(page,once);
 
 function readRevisions(refuse){
  const revision=()=>document.body.sessionHost.frame().at.applied;
@@ -921,37 +855,6 @@ test('only the final accepted view advances the development revision',async()=>{
   'const stamp=JSON.stringify(prepared);hostCommit();if(routeBlur.field)return;'));
  expect(stale).toEqual([0,1,1,[]]);
 });
-async function modeBack(once){
- click('push');
- const writes=[];
- const read=()=>[location.pathname,get('route').textContent,navigation.currentEntry.getState().router.stack.at(-1)[2],
-  document.body.dataset.exactMode,get('pin').dataset.exactMode,get('blurred').textContent];
- const before=read();
- const replace=history.replaceState;
- history.replaceState=function(...args){
-  writes.push(args[2]);
-  if(!once||writes.length===1)throw new DOMException('refused','SecurityError');
-  return replace.apply(this,args);
- };
- get('modal-blur').focus();
- await navigation.back().finished.catch(e=>{if(e.name!=='AbortError')throw e});
- const arrived=read();
- await navigation.forward().finished;
- return [before,arrived,read(),writes,pageErrors];
-}
-for(const name of ['blur-mode-axes','blur-mode-axes-release']){
- test(name+' restores pinned rows without writing history again on refused Back',async()=>{
-  const run=(single,mutate)=>page(name,e=>e(`(${modeBack})(${single})`),
-   mutate,"!!navigation.currentEntry?.getState()?.router");
-  const view=path=>[path,path,path,'tone=strong density=compact','tone=strong density=roomy','0'];
-  const detail=view('/detail'), home=view('/');
-  for(const single of [false,true]){
-   expect(await run(single)).toEqual([detail,home,detail,['/other'],[]]);
-  }
-  const repeated=await run(true,s=>once(s,'putBack(saved);','putBack(saved);if(mode.dirty){prepared=view();commitView();}'));
-  expect(repeated).toEqual([detail,detail,detail,['/other','/detail'],[]]);
- });
-}
 
 async function moduleBlur(name,field,refuse=false,mutate=s=>s){
  return page(name,async evaluate=>{

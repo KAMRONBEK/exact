@@ -255,20 +255,10 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   var leavingFocus = false
   var pendingValue: String?
   var lastAuthoredValue = ""
-  fileprivate var interruptedSelection: NSRange?
+  var interruptedSelection: NSRange?
 
-  // AppKit can detach the shared editor when a field is disabled or its page is hidden.
   override var isEnabled: Bool {
-    willSet {
-      if !newValue && isEnabled { saveInterruptedEdit() }
-    }
-  }
-
-  func saveInterruptedEdit() {
-    guard let editor = activeEditor, !editor.hasMarkedText() else { return }
-    let range = editor.selectedRange()
-    validateEditing()
-    interruptedSelection = range
+    willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
   }
 
   var changeOnly = false
@@ -292,10 +282,6 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
-    if window?.keyViewSelectionDirection == .directSelection {
-      activeEditor?.restoreSavedRange(interruptedSelection)
-    }
-    interruptedSelection = nil
     lineFocused()
     return true
   }
@@ -313,10 +299,27 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
 @MainActor protocol MacSingleLine: MacTextDraft where Self: NSTextField {
   var leavingFocus: Bool { get set }
+  var interruptedSelection: NSRange? { get set }
 }
 
 extension MacSingleLine {
+  // Disabling a field or hiding its page can detach the shared editor without a callback, and
+  // its text is lost. End the edit as a blur does: confirm the marked text and fill the cell.
+  func saveInterruptedEdit() {
+    guard let editor = activeEditor else { return }
+    confirmMarkedText(editor)
+    // Another field can use the editor next. This one follows it again from its next focus.
+    composition.stop()
+    let range = editor.selectedRange()
+    validateEditing()
+    interruptedSelection = range
+  }
+
   func lineFocused() {
+    if window?.keyViewSelectionDirection == .directSelection {
+      activeEditor?.restoreSavedRange(interruptedSelection)
+    }
+    interruptedSelection = nil
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
@@ -334,7 +337,7 @@ extension MacSingleLine {
 
   func applyControlledValue(_ value: String) {
     guard acceptValue(value, isComposing: isComposing) else { return }
-    (self as? SceneTextField)?.interruptedSelection = nil
+    interruptedSelection = nil
     guard !macSameUTF8(draftText, value) else { return }
     selectionWatch.reset()
     writingValue = true
@@ -354,11 +357,7 @@ extension MacSingleLine {
   }
 
   func lineEnded() {
-    if let editor = currentEditor() as? NSTextView, editor.hasMarkedText() {
-      writingValue = true
-      editor.finishMacComposition()
-      writingValue = false
-    }
+    confirmMarkedText(currentEditor() as? NSTextView)
     leavingFocus = true
     finishDraft(stringValue)
     leavingFocus = false
@@ -408,6 +407,16 @@ class SceneTextAreaView: NSTextView {
   var pendingValue: String?
   var lastAuthoredValue: String = ""
   var changeOnly = false
+  override var isEditable: Bool {
+    willSet {
+      if !newValue, confirmMarkedText(self) {
+        // The page hears of no composition that a disabled field ends.
+        _ = composition.take()
+        formatting?.refresh()
+      }
+    }
+    didSet { if isEditable, !oldValue { resumeDraft() } }
+  }
   var placeholderField: NSTextField?
   private var placeholderCache: MacPlaceholderCache?
   private var contentEdges: NSEdgeInsets?
@@ -633,14 +642,7 @@ class SceneTextAreaView: NSTextView {
   }
 
   override func resignFirstResponder() -> Bool {
-    // Unmarking can call didChangeText inside the responder transition. Deliver
-    // the final value once, after AppKit accepts the blur.
-    let composing = hasMarkedText()
-    if composing {
-      writingValue = true
-      finishMacComposition()
-      writingValue = false
-    }
+    let composing = confirmMarkedText(self)
     guard super.resignFirstResponder() else { return false }
     formatting?.refresh()
     finishDraft(changeOnly || composing ? editSource : nil)
@@ -822,7 +824,19 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var leavingFocus = false
   var pendingValue: String?
   var lastAuthoredValue: String = ""
+  var interruptedSelection: NSRange?
   var changeOnly = false
+
+  override var isEnabled: Bool {
+    get { super.isEnabled }
+    set {
+      if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() }
+      let editor = activeEditor
+      super.isEnabled = newValue
+      // AppKit empties the shared editor after a blur, but leaves the password in it here.
+      if currentEditor() == nil { editor?.string = "" }
+    }
+  }
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     self.nodeId = nodeId
@@ -863,6 +877,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
 @MainActor protocol MacTextDraft: MacDraftEditor {
   var writingValue: Bool { get set }
+  var isEditable: Bool { get }
   var pendingValue: String? { get set }
   var selectionWatch: MacFieldSelection { get }
   var composition: MacComposition { get }
@@ -871,6 +886,35 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 }
 
 extension MacTextDraft {
+  // Unmarking can report a change inside a responder transition or while a scene is applied.
+  // Hold that report back. The caller delivers the final value once, afterwards.
+  @discardableResult
+  func confirmMarkedText(_ editor: NSTextView?) -> Bool {
+    guard let editor, editor.hasMarkedText() else { return false }
+    writingValue = true
+    editor.finishMacComposition()
+    writingValue = false
+    return true
+  }
+
+  // The page takes no text from a disabled field, so it missed a composition that the interruption
+  // confirmed. Send the draft after the scene that enables the field. A new composition in the
+  // field sends the whole text when it ends. A field that comes back read-only keeps its draft for
+  // the next edit or blur.
+  func resumeDraft() where Self: NSView {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let host = self.host else { return }
+      // The blur of another field can change this one's value.
+      host.flushPendingFocusOut()
+      guard host.mounts(self), self.isEditable, !self.changeOnly,
+        !macSameUTF8(self.draftText, self.lastAuthoredValue)
+      else { return }
+      let editor = self.window?.firstResponder as? NSTextView
+      let edits = editor === self || editor?.delegate === self
+      if !edits || editor?.hasMarkedText() != true { self.publishDraftChange() }
+    }
+  }
+
   func acceptValue(_ value: String, isComposing: Bool) -> Bool {
     let isComposing = isComposing || composition.active
     let changed = !macSameUTF8(value, lastAuthoredValue)
@@ -939,6 +983,13 @@ extension SessionView {
         || command == #selector(NSResponder.insertBacktab(_:)), !editor.hasMarkedText()
     else { return }
     rebuildKeyViewLoopIfNeeded()
+  }
+
+  func mounts(_ field: any MacTextDraft) -> Bool {
+    let id = field.nodeId
+    return !retired
+      && ((appSearchField(self, id) ?? views[id]) === field
+        || (views[id] as? NSScrollView)?.documentView === field)
   }
 
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {

@@ -44,6 +44,8 @@ pub(crate) struct Census {
     pub(crate) region_view_code: String,
     pub(crate) row_markup: Option<std::rc::Rc<crate::markup::row::Bake>>,
     pub(crate) row_tables: BTreeSet<u32>,
+    /// The panes whose content the script leaves out until their visit is on top.
+    pub(crate) covered: BTreeSet<usize>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
     pub(crate) activation_cache:
@@ -177,6 +179,7 @@ pub(crate) struct WorkerCensusDelta {
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
+    covered: BTreeSet<usize>,
     #[cfg(test)]
     thread: std::thread::ThreadId,
     #[cfg(test)]
@@ -313,6 +316,7 @@ impl Census {
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
+            covered: self.covered,
             #[cfg(test)]
             thread: std::thread::current().id(),
             #[cfg(test)]
@@ -346,6 +350,7 @@ impl Census {
             self.emitted.entry(k).or_default().extend(classes);
         }
         self.row_tables.extend(other.row_tables);
+        self.covered.extend(other.covered);
         #[cfg(test)]
         {
             let work = &self.publication_work;

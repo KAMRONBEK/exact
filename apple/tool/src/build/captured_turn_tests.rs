@@ -251,7 +251,7 @@ fn dialog_products_select_their_constructor_and_acknowledgement_together() {
         let mut create = format!("{prefix}create_styled_inputs");
         let mut header = String::new();
         let mut swift = String::new();
-        dialogs.emit(&mut create, &mut header, &mut swift);
+        dialogs.emit(&mut create, &mut header, &mut swift, false);
         assert_eq!(create, format!("{prefix}create_styled_inputs_dialogs"));
         assert!(header.contains(&format!("{prefix}acknowledge_dialogs")));
         assert!(header.contains(&format!("{prefix}set_presented_dialogs")));
@@ -286,7 +286,7 @@ fn back_guard_products_use_the_ordinary_acknowledgement() {
             let mut constructor = format!("{prefix}{kind}");
             let mut header = String::new();
             let mut swift = String::new();
-            selected.emit(&mut constructor, &mut header, &mut swift);
+            selected.emit(&mut constructor, &mut header, &mut swift, false);
             assert_eq!(constructor, format!("{prefix}{kind}_back_guards"));
             assert!(header.is_empty() && swift.is_empty());
         }

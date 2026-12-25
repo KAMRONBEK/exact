@@ -88,6 +88,7 @@ fn scroll_edge_hooks_are_emitted_only_when_selected() {
     }
     .emit(&mut wired);
     assert!(wired.contains("func restoreBarEdge"));
+    assert!(wired.contains("func scrollGroundHook"));
     assert!(wired.contains(crate::build::SCROLL_EDGE_HOOKS));
 }
 

@@ -275,7 +275,7 @@ fn scroll_document_marks_the_page_scroller_and_nothing_else() {
         (
             "component A\n  view\n    scroll document\n      text \"a\"\n",
             "lower-scroll-unbounded",
-            "never scroll",
+            "`scroll` grows with its content here",
         ),
         (
             "component A\n  view\n    column document\n      text \"a\"\n",

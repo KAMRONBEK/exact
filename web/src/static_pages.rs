@@ -65,12 +65,14 @@ pub(crate) fn is_scalar_session(plan: &Plan) -> bool {
 /// arms/Markdown stay out of interactive sibling bundles (`LLP 1235` D3/D4).
 /// When an action writes the router slot (e.g. `nav = push(nav, url)`), keep all route arms
 /// in the interactive bundle so client-side navigation to static routes never renders blank.
+/// Also returns the routes whose views the selection leaves out.
 pub(crate) fn live_route_arms(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
     live_page: bool,
     development: bool,
-) -> Option<std::collections::BTreeMap<u32, usize>> {
+    documents: &[(String, String)],
+) -> Option<crate::regions::LiveViews> {
     let writes_router = plan
         .router
         .is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
@@ -90,11 +92,11 @@ pub(crate) fn live_route_arms(
         return plan
             .view_nodes()
             .any(|(id, _)| crate::markup::content(plan, id).is_err())
-            .then(|| crate::regions::beside_documents(plan, runner));
+            .then(|| crate::regions::beside_documents(plan, runner, documents));
     }
     // `regions::selection` evaluates strictly route-name guards (`name_guards`),
     // so per-article data conditions never vary across concrete documents of one route.
-    Some(crate::regions::selection(plan, runner))
+    Some(crate::regions::own_view(plan, runner, documents))
 }
 
 /// Resolve Markdown content for a node during static/live projection (`LLP 1235` D4):

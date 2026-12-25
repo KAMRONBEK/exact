@@ -115,3 +115,29 @@ fn switching_background_playback_changes_only_the_policy_bit() {
         );
     }
 }
+
+#[test]
+fn story_metadata_keeps_the_source_and_empty_fields_distinct() {
+    use exact_core::scene_delta::{columns::Kind, Operand};
+    use exact_core_plan::vocab::PropId::*;
+    let mut core = exact_core::CoreSession::new(1);
+    core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let node = core.turn(|turn| turn.create_text("")).unwrap();
+    for (id, text) in [(MediaTitle, "One\0Two"), (MediaAlbum, "夜")] {
+        core.turn(|turn| {
+            turn.set_column(
+                exact_core_plan::COLUMNS.store,
+                node,
+                id as u16,
+                Kind::Str,
+                Some(Operand::Text(text)),
+            )
+        })
+        .unwrap();
+    }
+    let properties = core.reader().get(node).unwrap().properties;
+    let set = properties.carried().unwrap();
+    let mut src = String::from("a.mp4");
+    assert_eq!(super::append_metadata(&mut src, set.as_ref()).unwrap(), 128);
+    assert_eq!(src, "a.mp4\0One�Two\0\0夜");
+}

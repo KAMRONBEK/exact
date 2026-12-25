@@ -364,14 +364,15 @@ fn opening_at_the_end_requires_a_placement_consumer() {
     }
 }
 
-/// A short drag whose live reports the host suppressed breaks the pin: its
-/// epoch notice marks the settled report as the reader's.
+/// The last movement can be the first to leave a quiet interval.
 #[test]
 fn a_short_drag_without_live_reports_breaks_the_pin() {
     let mut lab = Lab::long("scrollFollowEnd=true");
     lab.drag_to(7800., 7800.);
     lab.notice(1, 7800.);
+    lab.engine.set_scroll_interactive(!cfg!(exact_host_appkit));
     lab.scroll(7780., 7800.);
+    lab.engine.set_scroll_interactive(false);
     lab.notice(1, 7780.);
     lab.press("add");
     assert_eq!(
@@ -622,7 +623,7 @@ fn a_reversal_counts_from_the_edit_even_when_publication_is_late() {
 }
 
 #[test]
-fn an_adjusted_report_leaves_the_edit_window_only_beyond_a_viewport() {
+fn only_an_untranslated_host_leaves_the_edit_window_beyond_a_viewport() {
     let narrow = source("", 200).replace("height=200 ", "height=100 ");
     for step in [90., 100., 110., -90., -100., -110.] {
         let mut lab = Lab::from_source(&narrow, Some(0.));
@@ -636,12 +637,13 @@ fn an_adjusted_report_leaves_the_edit_window_only_beyond_a_viewport() {
         lab.notice(1, 300. + step);
         assert_eq!(
             lab.row(),
-            (step.abs() <= 100.).then_some(row),
+            (!cfg!(exact_host_appkit) || step.abs() <= 100.).then_some(row),
             "step {step}"
         );
     }
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     let mut lab = Lab::long("scrollFollowEnd=true");
@@ -686,9 +688,78 @@ fn a_rest_notice_before_the_settled_report_still_breaks_the_pin() {
     lab.drag_to(7800., 7800.);
     lab.notice(1, 7800.);
     lab.notice(1, 7800.);
+    lab.engine.set_scroll_interactive(!cfg!(exact_host_appkit));
     lab.scroll(7780., 7800.);
+    lab.engine.set_scroll_interactive(false);
     lab.press("add");
     assert_eq!(lab.row(), None, "an append after the drag placed the end");
+}
+
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn the_visible_majority_outvotes_a_single_reordered_row() {
+    for (keys, shift) in [
+        ("i == 10 ? 110 : i == 110 ? 10 : i", 0.),
+        ("i == 10 ? 110 : i > 10 && i <= 110 ? i - 1 : i", 40.),
+        ("i >= 10 && i < 15 ? 24 - i : i", 160.),
+        ("i >= 10 && i < 15 ? 200 + i : i", 0.),
+    ] {
+        let app = source("", 200)
+            .replace("before = before + 2", "before = 1")
+            .replace(
+                "range(before + count) key=i - before",
+                &format!("range(count) key=(before == 0 ? i : ({keys}))"),
+            );
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(400., 7800.);
+        lab.press("prepend");
+        assert_eq!(lab.row().map_or(0., |row| row.total), shift, "{keys}");
+    }
+}
+
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_prepend_remeasuring_position_dependent_rows_uses_the_visible_majority() {
+    let app = source("", 200)
+        .replace("i == 180 && count > 200", "i >= 12")
+        .replace("height=200", "height=240");
+    let mut lab = Lab::from_source(&app, Some(0.5));
+    lab.drag_to(400., 7800.);
+    lab.press("prepend");
+    assert_eq!(lab.row().map(|row| row.total), Some(120.));
+}
+
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_drop_with_a_resize_holds_the_offset_through_measurement() {
+    let mut lab = Lab::from_source(
+        r#"component App:
+  state items = ["a","b","c","d","e","f","g","h","i","j"]
+  state port = 200
+  action drop(item: string, before: option<string>):
+    items = ["a","b","d","e","f","c","g","h","i","j"]
+    port = 190
+  view:
+    list id="list" testId="list" listStyle="none" width="100%" virtualized=true reorderdrop=drop estimated-item-height=40 height=port:
+      for row in items key=row:
+        box reorderFor="list" width=40 height=40
+"#,
+        Some(0.5),
+    );
+    lab.drag_to(80., 200.);
+    assert_eq!(
+        lab.engine.post(Event::Native {
+            target: lab.target(),
+            kind: exact_scene::NativeEvent::ReorderDrop,
+            request: 0,
+            value: r#"["c","g","list","list"]"#.into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(lab.engine.run(), Verdict::Accepted);
+    lab.take().unwrap();
+    assert_eq!(lab.snapshot.item(lab.list).unwrap().node.height, 190.);
+    assert_eq!(lab.row(), None);
 }
 
 /// A reader who drags from an end the host applied without an echo leaves it.
@@ -975,6 +1046,7 @@ fn a_pending_correction_cannot_hide_departure_in_a_quiet_interval() {
     );
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn retiring_a_large_prepend_keeps_the_normal_swipe_reserve() {
     let mut lab = Lab::long("");
@@ -1016,6 +1088,7 @@ fn a_live_reader_at_the_end_stays_covered_while_waiting_for_a_new_page() {
     assert!(!lab.mounted("item-195"));
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn departure_after_a_quiet_return_keeps_the_reader_in_place() {
     let mut lab = Lab::long("");
@@ -1087,10 +1160,22 @@ fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
     lab.scroll(1000., 7800.);
     lab.press("page");
     let row = lab.row().unwrap();
-    assert_eq!(row.total, 600.);
     assert!(lab.mounted("item-10"), "physical clip");
-    assert!(lab.mounted("item-25"), "preserved reading row");
-    assert!(lab.mounted("item-439"), "bottom of the landing");
+    if cfg!(exact_host_appkit) {
+        assert_eq!(row.total, 600.);
+        assert!(lab.mounted("item-25"), "preserved reading row");
+        assert!(lab.mounted("item-439"), "bottom of the landing");
+    } else {
+        // Four of the five visible rows follow the insertion. Row 26
+        // stays 40 points below the clip even while some estimates remain.
+        let key = lab.find("item-26");
+        let wrapper = lab.snapshot.parent(key).unwrap();
+        assert_eq!(
+            lab.snapshot.item(wrapper).unwrap().node.y,
+            1040. + row.total
+        );
+        assert!(lab.mounted("item-30"), "bottom of the landing");
+    }
 }
 
 #[test]
@@ -1128,7 +1213,7 @@ fn a_listener_observes_the_native_clip_while_the_landing_uses_the_new_extent() {
     let source = source("scroll=moved", 200)
         .replace(
             "  action jump",
-            "  state seen = 0\n  action moved(x: number, y: number)\n    seen = y\n  action jump",
+            "  state seen = \"\"\n  action moved(x: number, y: number, e: ScrollEvent)\n    seen = `${y}:${e.firstVisibleKey ?? \"-\"}`\n  action jump",
         )
         .replace("text \"Jump\"", "text \"Jump\" testId=`seen-${seen}`");
     let mut lab = Lab::from_source(&source, Some(0.));
@@ -1140,7 +1225,10 @@ fn a_listener_observes_the_native_clip_while_the_landing_uses_the_new_extent() {
     assert_eq!(row.total, 3040.);
     assert!(lab.mounted("item-187"), "live clip");
     assert!(lab.mounted("item-263"), "corrected clip");
-    assert!(lab.mounted("seen-7480"), "native scroll listener");
+    // AppKit draws the new rows in place. Mobile hosts translate them.
+    let first = if cfg!(exact_host_appkit) { 111 } else { 187 };
+    let seen = format!("seen-7480:{first}");
+    assert!(lab.mounted(&seen), "native scroll listener");
     lab.engine.set_scroll_interactive(false);
     lab.scroll(7480., 10840.);
     lab.answer(row, 3040., 10520.);
@@ -1170,6 +1258,7 @@ fn a_short_step_before_publication_preserves_the_anchor() {
     assert!(lab.mounted("item-88"));
 }
 
+#[cfg(exact_host_appkit)]
 #[test]
 fn a_departure_before_publication_retires_the_anchor() {
     let mut lab = Lab::long("");
@@ -1388,3 +1477,6 @@ fn writing_the_current_end_does_not_release_following() {
         assert!(lab.mounted("item-40"));
     }
 }
+
+#[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
+mod shown;

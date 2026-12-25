@@ -519,7 +519,7 @@ pub(super) fn simple_item_geometry(
     measured_x: Option<Option<(LayoutUnit, Definite)>>,
     calc: &CalcTable,
 ) -> Option<ItemGeometry> {
-    if cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced() {
+    if cs.uses_ratio() || cs.leaf_sizing.is_replaced() {
         return ItemGeometry::new(parent, (cs, is_leaf), area, measure, calc).ok();
     }
     let align = alignments.map(|(align, _)| align);
@@ -602,7 +602,7 @@ pub(crate) fn try_answer_empty_grid(
     let s = info.style;
     if s.display != Display::Grid
         || s.writing != Writing::default()
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || s.block.is_some()
         || s.is_scroll_container()
         || s.uses_intrinsic_keyword(0)
@@ -746,7 +746,7 @@ pub(super) fn item_widths(
     let info = tree.node_info(node);
     let s = info.style;
     // A height, or padding and borders that make one, gives a width by the ratio.
-    let ratio_neutral = s.aspect_ratio.is_none()
+    let ratio_neutral = !s.uses_ratio()
         || [s.size[1], s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 3]
             && box_edges(s, None, calc).ok()?[1] == LayoutUnit::ZERO;
     if s.writing != Writing::default()

@@ -469,10 +469,11 @@ fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
         "app/app.json",
         r#"{"app":{"id":"example.probe","name":"Probe"},"grants":["clipboard.read"],"packages":["@exact/clipboard","@exact/root-probe"]}"#,
     );
-    let program = format!("target/debug/exact{}", std::env::consts::EXE_SUFFIX);
-    let program = tmp.path().join(program);
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_exact"), &program).unwrap();
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_exact"));
+    let folder = tmp.path().join("target/debug");
+    let program = folder.join(built.file_name().unwrap());
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::copy(built, &program).unwrap();
     let output = Command::new(program)
         .args(["check", "app.contract", "--json"])
         .current_dir(tmp.path().join("app"))

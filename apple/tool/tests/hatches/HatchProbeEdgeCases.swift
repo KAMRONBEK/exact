@@ -402,6 +402,25 @@ func runTestIdentifierCursorProbes() {
     check(HatchProbeMain.takeEvents().contains("world:drain"), "idle input held a repaired frame")
   }
 
+  for own in [nil, "open alert action list changed"] {
+    let s = SessionView(frame: .zero)
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6022)
+    s.refuse("earlier refusal")
+    s.onApplyRevision = { [weak s] _ in
+      if let own { s?.refuse(own) }
+      return []
+    }
+    nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7107)
+    s.take()
+    check(
+      s.failure?.text == own,
+      "an applied frame must end the earlier refusal and keep its own: \(s.failure?.text ?? "none")"
+    )
+    s.acknowledgement.map(CFRunLoopObserverInvalidate)
+    s.dispose()
+    _ = HatchProbeMain.takeEvents()
+  }
+
   // A synchronous command transfers the opening to its own take.
   enum Nested { case empty, refused, revision }
   for nested in [Nested.empty, .refused, .revision] {

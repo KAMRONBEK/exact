@@ -576,3 +576,24 @@ fn reduced_motion_keeps_swipe_tracking_and_commits_but_finishes_the_return() {
         }
     }
 }
+
+#[test]
+fn the_bridge_reports_that_a_drag_takes_the_press() {
+    let mut session = AppleGestureSession::new();
+    session
+        .register_dsl(1, "detents(translate, 0, 120)")
+        .unwrap();
+    let raw = std::ptr::from_mut(&mut session).cast();
+    let inf = f64::INFINITY;
+    let mut step = |phase, y, t| unsafe {
+        exact_gesture_step_pointer(raw, 1, phase, 0., y, t, inf, inf, &1, 1)
+    };
+    assert_eq!(step(0, 0., 0.), BRIDGE_STATE_POSSIBLE);
+    assert_eq!(step(1, 6., 1.), BRIDGE_STATE_BEGAN);
+    assert_eq!(step(1, 10., 2.), BRIDGE_STATE_CHANGED | BRIDGE_TAKES_PRESS);
+    // A step that fails still ends its contact, so the next one starts from its own point.
+    step(2, f64::NAN, 3.);
+    assert_eq!(step(3, 10., 4.) & BRIDGE_TAKES_PRESS, 0);
+    step(0, 100., 5.);
+    assert_eq!(step(1, 106., 6.) & BRIDGE_TAKES_PRESS, 0);
+}

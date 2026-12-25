@@ -407,8 +407,8 @@ describe('covered collection membership', () => {
     }, {
       fixture: 'member-request-group',
       requestSeed: js => {
-        if (!js.includes(declaration)) return js.replace('if(loaded)regionFallback(e,error);',
-          'sessionStorage.coldReason=String(error);if(loaded)regionFallback(e,error);');
+        if (!js.includes(declaration)) return js.replace('if(loaded||travel)regionFallback(e,error);',
+          'sessionStorage.coldReason=String(error);$&');
         removed++;
         return once(js, declaration, '');
       },

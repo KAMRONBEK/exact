@@ -204,6 +204,33 @@ component App:
 }
 
 #[test]
+fn an_imported_record_keeps_the_entity_of_its_ids() {
+    let app = meters();
+    app.write(
+        "modules/two/module.contract",
+        "type Card = { title: string }\ntype Moved = { cards: option<Id<Card>[]>, deck: Id<Deck> }\nmodule:\n  async read() -> Moved\n",
+    );
+    app.write(
+        "modules/one/module.contract",
+        "use Moved from \"local/two\"\nmodule:\n  async move(to: Moved) -> unit\n",
+    );
+    let source = r#"use move from "local/one"
+use Card as TheirCard, Moved from "local/two"
+type Card = { title: string }
+component App:
+  action go(theirs: Id<TheirCard>, own: Id<Card>):
+    move(to=Moved(cards=some([theirs]), deck=parseId<Deck>("1")))
+  view:
+    button "Go" press=go(parseId<TheirCard>("1"), parseId<Card>("2"))
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let swapped = source.replace("[theirs]", "[own]");
+    assert_eq!(compile(&swapped).err().unwrap().id, "type-argument");
+}
+
+#[test]
 fn local_view_id_defaults_keep_their_spelling_and_require_typed_overrides() {
     let app = meters();
     let module = "module:\n  view card-panel:\n    prop card: Id<Card> = \"01\"\n";

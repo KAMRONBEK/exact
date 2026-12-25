@@ -92,9 +92,12 @@ impl GridFrame {
         }
         let calc = ctx.tree.calc_table();
         let content_reads_block = ctx.tree.hints(item.node).intrinsic_depends_on_block != 0;
+        let grid = ctx.tree.style(ctx.node);
+        let sized_rows =
+            !grid.grid.rows.is_empty() || !grid.grid_container.auto_tracks[1].is_empty();
         if self.axes[1].is_none()
             && (parent.writing.mode.is_vertical() != child.writing.mode.is_vertical()
-                || content_reads_block && block_reads_percentage(child, calc)
+                || content_reads_block && (block_reads_percentage(child, calc) || sized_rows)
                 || row_dependent_ratio(child, calc)?.is_some())
         {
             // An orthogonal, ratio or percentage contribution needs the row maxima.
@@ -149,6 +152,14 @@ impl GridFrame {
         }
     }
 
+    /// Whether an item's rows have one size whatever is in them.
+    fn has_fixed_rows(&self, item: Item) -> bool {
+        self.axes[1].as_ref().is_some_and(|rows| {
+            let mut rows = rows.tracks[self.range(item, 1)].iter();
+            rows.all(|t| t.min == t.max && matches!(t.max, tracks::Breadth::Fixed(_)))
+        })
+    }
+
     pub(super) fn measure_column(
         &mut self,
         ctx: &StepContext<'_>,
@@ -178,7 +189,10 @@ impl GridFrame {
                     .filter(|_| reads_height && !row_dependent),
                 None,
             )
-        } else if self.lanes.is_some() || matches!(self.phase, Phase::ReviewInline) {
+        } else if self.lanes.is_some()
+            || matches!(self.phase, Phase::ReviewInline)
+            || self.known_area_height(item).is_some()
+        {
             let rows = self.axes[1].as_ref().unwrap();
             let area = self.item_geometry(ctx, item, Some(0))?;
             let fixed = area.space.fixed[1].map(|(v, _)| v);
@@ -476,6 +490,8 @@ impl GridFrame {
                             && orthogonal_fit_reads_edges(style, calc)
                     })
                     .map_or(ColumnInput::Remeasure, |v| ColumnInput::Orthogonal(v, None))
+            } else if column_ratio.is_none() && self.has_fixed_rows(item) {
+                ColumnInput::Content(content)
             } else if reads_row || replaced && style.uses_stretch(1) {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure

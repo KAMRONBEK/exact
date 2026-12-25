@@ -1,0 +1,28 @@
+component App:
+  state rows = range(20)
+  state record = ""
+  state clicks = 0
+  action inspect(e: PointerEvent):
+    clicks = clicks + 1
+    record = `${e.characterRange?.start ?? -1} ${e.characterRange?.end ?? -1}`
+  view:
+    column width="100%" height="100%" padding=20 font-size=20:
+      row:
+        text "生の👨‍👩‍👧é" contextmenu=inspect testId="plain"
+      row:
+        text "מים" contextmenu=inspect testId="hebrew"
+      text "alpha beta" width=60 line-height="30px" contextmenu=inspect testId="wrapped"
+      text "one two three four" width=100 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" contextmenu=inspect testId="clipped"
+      text "one two three four" width=100 padding-right=28 box-sizing="border-box" white-space="nowrap" contextmenu=inspect testId="cut"
+      text "alpha beta" width=60 line-height="30px" user-select="text" contextmenu=inspect testId="folded"
+      row:
+        text "生の👨‍👩‍👧é" user-select="text" contextmenu=inspect testId="reader"
+      row:
+        text "🍵生の声を生かす" user-select="text" contextmenu=inspect testId="sentence"
+      text record testId="record"
+      text clicks testId="clicks"
+      // An app has a worker session only with a virtual list.
+      list id="examples" virtualized=true listStyle="none" width="100%" height=80 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Example"

@@ -1,0 +1,44 @@
+routes nav:
+  search "/" ?q: string = "" Search
+source lookup(term: string) -> string:
+  url "https://requests.example/hits?q={term}"
+component App:
+  resource config = lookup("config") as shape string
+  action reloadConfig:
+    refresh config
+  provide:
+    reloadConfig = reloadConfig
+    busy = pending(config)
+  view:
+    main:
+      if true:
+        Panel()
+      outlet
+component Panel:
+  inject:
+    reloadConfig: action
+  state count = 0
+  action update:
+    count = count + 1
+    reloadConfig()
+  view:
+    button "Reload" press=update testId="panel"
+component Search:
+  props:
+    visitId: string
+    q: string
+  inject:
+    reloadConfig: action
+    busy: bool
+  state query = q
+  resource hits = lookup(query) when !busy as shape string
+  action update:
+    query = "edited"
+    reloadConfig()
+  action another:
+    nav = push(nav, path("search", q="second"))
+  view:
+    column:
+      text hits
+      button "Edit" press=update testId=`edit-${visitId}`
+      button "Push" press=another testId=`push-${visitId}`

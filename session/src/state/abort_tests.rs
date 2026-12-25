@@ -80,6 +80,14 @@ impl Engine for AbortingSibling {
 }
 
 impl crate::Carries for AbortingSibling {
+    fn test_stream(
+        &mut self,
+        cap: &Self::Capability,
+        event: &exact_core_engine::TestStream,
+    ) -> Verdict {
+        self.inner.test_stream(cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         self.inner.test_clock(step)
     }

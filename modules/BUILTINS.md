@@ -555,16 +555,17 @@ component App:
       button (paused ? "Play" : "Pause") press=toggle
 ```
 
-After such a pause the app stays silent until `paused` goes from `true` to
-`false`. Coming back to the app, a new speed or a new `src` does not start
-the sound. Without a `pause` handler, the listener presses Pause and then
-Play. Leaving the app is different: `pause` does not fire, and the sound
-goes on when the listener returns.
+To resume in the app, change `paused` from `true` to `false`. Returning to
+the app, changing the speed or setting a new `src` leaves the sound paused.
+Without a `pause` handler, the listener presses Pause and then Play.
+When leaving the app itself pauses playback, `pause` does not fire.
+Playback resumes on return.
 
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
-pause. `durationchange` gives the length. Both are in seconds. On iOS,
-`fastSeek` moves an `audio` and leaves a paused one paused:
+pause. `durationchange` gives the length. Both are in seconds. On iOS and
+the web, `fastSeek` moves an `audio` each time it runs and leaves a paused
+one paused. On the web it also moves a `video`:
 
 ```contract
 component App:
@@ -593,18 +594,18 @@ changes and when a new `src` is ready. Keep it apart from the state that
 `timeupdate` writes. With one state for both, every report moves the
 player.
 
-On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`
-and `playbackRate`. `exact check` refuses `currentTime` and event handlers
-there. Playback pauses while the app is in the background or another page
-covers the element. A modal sheet leaves it playing, and an `audio` in a
-`dialog` plays only while the dialog is open.
+On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
+`playbackRate` and `metadata`. `exact check` refuses `currentTime` and event
+handlers there. Playback pauses while another page covers the element. A
+modal sheet leaves it playing, and an `audio` in a `dialog` plays only while
+the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
-### Keep listening in the background on iOS
+### Keep listening in the background
 
-By default, leaving the app pauses playback. To keep audio playing in
-a standalone iOS app, include these settings in `app.json`. Choose
-`playback-mix` instead of `playback` to mix with other apps.
+By default, leaving the app pauses playback. For a standalone app on
+iOS and Android, set `audio_session` to `playback` in `app.json`. iOS
+also needs the `audio` background mode.
 
 ```json
 {
@@ -613,25 +614,42 @@ a standalone iOS app, include these settings in `app.json`. Choose
 }
 ```
 
-These settings cover every `audio` element. On each `video` that should
-keep playing, also set `audiovisualBackgroundPlaybackPolicy`. Bind it
-to a switch to let the listener choose.
+These settings cover every `audio` element. Set
+`audiovisualBackgroundPlaybackPolicy` on each `video` that should keep
+playing. This button lets the listener choose.
 
 ```contract
 component App:
   state background = true
-  action changeBackground(on: bool):
-    background = on
+  action toggleBackground:
+    background = !background
   view:
-    column:
-      video "assets/clip.mp4" controls=true paused=false audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
-      input type="checkbox" switch checked=background change=changeBackground aria-label="Background playback"
+    column gap=12:
+      video "assets/clip.mp4" controls=true paused=false
+        audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="")
+      button (background ? "Pause on Home" : "Keep playing on Home") press=toggleBackground
 ```
 
 Only `continuesIfPossible` requests background playback. Muted and
 zero-volume players pause. Both `automatic` and `pauses` keep the default.
-These settings do not guarantee lock screen controls. On the web the
-attribute has no effect. Omit it on Android and desktop hosts.
+With `playback`, the last audible background player to start takes
+Now Playing and the system Play and Pause buttons. This works with or
+without video controls. On iOS, setting `paused=true` on that audio or
+video keeps system Play available. Set `metadata` for the title, artist
+and album. The title defaults to the app name. Artwork is ignored.
+
+Android adds a media playback service only when an `audio` or a `video` can
+continue. There, only the player with the system buttons goes on after Home.
+A video takes them when it starts. An `audio` takes them when no other
+player uses them, so a short sound leaves them to the music. The other
+sounds pause and come back with the app. The system Pause button silences
+every sound. Playback starts in the foreground. Pause keeps the
+notification controls for five minutes. When a call or another app takes
+the audio focus, playback stops until you play it again.
+For an iOS-only app, choose `playback-mix` to mix with other apps
+and leave them the system buttons. Omit the policy on desktop hosts.
+For static web, omit both the policy and `metadata`.
 
 ## Show a live activity
 

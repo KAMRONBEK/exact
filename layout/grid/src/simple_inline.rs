@@ -130,7 +130,7 @@ impl ItemSolvers {
             solver && !info.has_leaf
         } else if is_leaf {
             self.leaf
-                && style.aspect_ratio.is_none()
+                && !style.uses_ratio()
                 && !style.leaf_sizing.is_replaced()
                 && !matches!(style.leaf_sizing, LeafSizing::Block { .. })
                 && tree.text_style(node).properties.is_none()
@@ -140,7 +140,7 @@ impl ItemSolvers {
                     .is_some_and(|src| src.natural_block_is_final())
         } else {
             solver
-                && (style.aspect_ratio.is_none() || style.display == Display::Block)
+                && (!style.uses_ratio() || style.display == Display::Block)
                 && !childless_needs_tracks(style)
         };
         (supported && non_scrolling_overflow(style)).then_some((has_kids, is_leaf))
@@ -149,7 +149,7 @@ impl ItemSolvers {
     /// What [`Self::supports`] says of an item, and its alignment in each axis.
     fn eligible(
         &self,
-        tree: &dyn LayoutTree,
+        (tree, arena): (&dyn LayoutTree, &FragmentArena),
         parent: &BoxStyle,
         calc: &CalcTable,
         node: NodeKey,
@@ -161,7 +161,8 @@ impl ItemSolvers {
             || style.uses_intrinsic_keyword(0)
             || style.has_intrinsic_bounds(1)
             || row_dependent_ratio(style, calc).ok()?.is_some()
-            || info.hints.intrinsic_depends_on_block != 0 && stretches_a_ratio(tree, node)
+            || info.hints.intrinsic_depends_on_block != 0
+                && stretches_a_ratio(tree, Some(arena), node)
         {
             return None;
         }
@@ -301,7 +302,7 @@ pub(crate) fn try_answer_cold_grid(
     }
     if s.display != Display::Grid
         || s.writing != Writing::default()
-        || s.aspect_ratio.is_some()
+        || s.uses_ratio()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
@@ -368,7 +369,8 @@ pub(crate) fn try_answer_cold_grid(
         if cs.display == Display::None {
             continue;
         }
-        let ((has_kids, is_leaf), align) = solvers.eligible(tree, s, calc, ch, &cinfo)?;
+        let ((has_kids, is_leaf), align) =
+            solvers.eligible((tree, ctx.arena), s, calc, ch, &cinfo)?;
         let place =
             parse_simple_placement(cs.grid_item.placement[0], cs.grid_item.placement[1], ncols)?;
         let (row, col_start, col_end) = step_sparse_place(place, ncols, &mut cur_row, &mut cur_col);

@@ -289,12 +289,28 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         (top.url.clone(), top.fragment.clone())
     };
     let mut scope = None;
-    let mut blocked = |stack: &[Entry]| {
+    // The first visit that its guard refuses or holds. A page without a parent opens over the first
+    // page of the app, also when a guard of that first page names it. The first page stays there:
+    // to open the other again would only make another visit of it.
+    let mut blocked = |stack: &[Entry], shown: bool| {
+        let over = stack.get(1).filter(|_| shown && stack.len() == 2);
+        let over = over.and_then(|entry| route_index(routes, &entry.name));
         stack.iter().enumerate().find_map(|(pos, entry)| {
-            let index = route_index(routes, &entry.name)?;
-            let verdict =
-                eval_route_rules::<DATA>(plan, state, changes, settled, &mut scope, index);
-            (!matches!(verdict, SingleVerdict::Allow)).then_some((pos, verdict))
+            let mut index = route_index(routes, &entry.name)?;
+            let mut target = None;
+            // The page that a guard names can be refused too.
+            for _ in 0..=plan.routes.len() {
+                match eval_route_rules::<DATA>(plan, state, changes, settled, &mut scope, index) {
+                    SingleVerdict::Allow => break,
+                    SingleVerdict::Hold => return Some((pos, SingleVerdict::Hold)),
+                    SingleVerdict::Redirect(next) => {
+                        index = next;
+                        target = Some(next);
+                    }
+                }
+            }
+            let target = target.filter(|_| pos > 0 || target != over)?;
+            Some((pos, SingleVerdict::Redirect(target)))
         })
     };
     let max_hops = plan.routes.len().max(1);
@@ -305,36 +321,23 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) else {
             break;
         };
-        match blocked(&tab.stack) {
+        match blocked(&tab.stack, true) {
             None | Some((_, SingleVerdict::Allow)) => break,
             Some((_, SingleVerdict::Hold)) => return writes(None, true, false),
-            Some((_, SingleVerdict::Redirect(target_idx))) => {
+            Some((pos, SingleVerdict::Redirect(target_idx))) => {
                 let (orig_url, orig_fragment) = orig.get_or_insert_with(|| orig_of(&router));
                 let top = tab.stack.last()?;
                 let target_url =
                     guard_redirect_url(plan, &top.name, orig_url, orig_fragment, target_idx);
-                let stack_len = tab.stack.len();
                 let target_tab = tab_root_name(&routes.table, target_idx);
                 let same_tab = target_tab.is_none_or(|t| t == router.tab);
-                let (next_router, refusal) =
-                    if was_holding && !redirected_any && stack_len > 1 && same_tab {
-                        let id_refs: Vec<_> = routes
-                            .identity_queries()
-                            .iter()
-                            .map(String::as_str)
-                            .collect();
-                        match routes::replace_entity(
-                            &routes.table,
-                            router.clone(),
-                            &target_url,
-                            &id_refs,
-                        ) {
-                            (r, None) => (r, None),
-                            _ => routes::open(&routes.table, router, &target_url),
-                        }
-                    } else {
-                        routes::open(&routes.table, router, &target_url)
-                    };
+                // The pages under a refused top visit stay for Back.
+                let (next_router, refusal) = if pos > 0 && pos + 1 == tab.stack.len() && same_tab {
+                    let (under, _) = routes::back(&routes.table, router);
+                    routes::go(&routes.table, under, &target_url)
+                } else {
+                    routes::open(&routes.table, router, &target_url)
+                };
                 if refusal.is_some() {
                     return None;
                 }
@@ -347,16 +350,22 @@ fn evaluate_active_and_tabs<const DATA: bool>(
     // Truncate a background stack before its first forbidden visit. A forbidden
     // root requires a reset. Hold lifted resources until the remaining tabs settle.
     let mut bg_reset_target: Option<usize> = None;
+    // The page that the guard names is open, and no other tab holds more than its first page.
+    let there = routes::top(&router).and_then(|top| route_index(routes, &top.name));
+    let first_pages = (router.tabs.iter()).all(|tab| tab.name == router.tab || tab.stack.len() < 2);
+    let settled_on = |target| first_pages && there == Some(target);
     let mut bg_hold = false;
     for tab in &mut router.tabs {
         if tab.name == router.tab {
             continue;
         }
-        match blocked(&tab.stack) {
+        match blocked(&tab.stack, false) {
             None | Some((_, SingleVerdict::Allow)) => {}
             Some((_, SingleVerdict::Hold)) => bg_hold = true,
             Some((0, SingleVerdict::Redirect(target))) => {
-                bg_reset_target = Some(target);
+                if !settled_on(target) {
+                    bg_reset_target = Some(target);
+                }
                 break;
             }
             Some((pos, SingleVerdict::Redirect(_))) => {

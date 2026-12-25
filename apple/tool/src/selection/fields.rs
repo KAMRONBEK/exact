@@ -121,6 +121,11 @@ pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
         .filter(|node| node.node_type == NodeType::TextInput as u8)
 }
 
+/// Whether a field has no value of the page, so its text belongs to the editor.
+pub fn field_without_value(plan: &Plan) -> bool {
+    inputs(plan).any(|node| !super::has_prop(plan, &node, PropId::Value))
+}
+
 /// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &Plan) -> bool {
     let observes_focus =

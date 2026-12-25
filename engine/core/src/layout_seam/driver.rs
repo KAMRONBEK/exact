@@ -598,6 +598,11 @@ pub trait LayoutDriver: core::any::Any {
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Take a page that another covers out of the flow, in the box the last layout gave it, or
+    /// put it back. Its authored `ComputedStyle` stays.
+    fn set_aside(&mut self, _page: SlotId, _aside: bool) -> Result<(), CoreFault> {
+        Ok(())
+    }
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1). Off by default so
     /// hostless comparison tests and kernel previews keep exact `64×34 pt` geometry.
     fn set_native_button_sizing(&mut self, _enabled: bool) {}

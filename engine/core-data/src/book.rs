@@ -339,6 +339,15 @@ book! {
         self.host_facts.as_ref().map(|h| &h.sample)
     }
 
+    /// Keep a stream's last event `current` through a refresh or a failure of the same arguments.
+    #[cfg(not(exact_core_product))]
+    fn confirm_event(&mut self, index: usize, cap: Capability) {
+        let held = &mut self.resources[index].held;
+        if held.active == Some(cap) {
+            held.answered = held.asked.clone();
+        }
+    }
+
     #[cfg(any(not(exact_core_product), exact_localized))]
     fn replace_resolved_locale(&mut self, tag: String) -> Option<String> {
         let sample = &mut self.host_facts.as_mut()?.sample;

@@ -6,6 +6,9 @@ component App:
   state record = ""
   action inspect(e: PointerEvent):
     record = `${e.offsetX} ${e.offsetY} ${e.clientX} ${e.clientY} ${e.button} ${e.buttons} ${e.shiftKey}`
+  action look(e: PointerEvent):
+    record = `${e.characterRange?.start ?? -1} ${e.characterRange?.end ?? -1}`
+    clicks = clicks + 1
   action aim(id: string):
     target = id
     clicks = clicks + 1
@@ -31,6 +34,10 @@ component App:
       row gap=10:
         text "Book example" user-select="text" contextmenu=inspect testId="inner"
         column width=90 height=30 contextmenu=inspect testId="area"
+        text "Label" contextmenu=inspect testId="label"
+        button "Open" press=aim("pressed") contextmenu=inspect testId="button"
+      row:
+        text "🍵生の声を生かす" user-select="text" contextmenu=look contextPopover="actions" testId="characters"
       text record testId="record"
       text target testId="target"
       text saved testId="saved"

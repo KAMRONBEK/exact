@@ -1,5 +1,6 @@
 package exact.android
 
+import android.view.MotionEvent
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -13,6 +14,8 @@ object ListPlacementTest {
         var generation = 3
         var extent = 800f
         var viewport = 200f
+        var wrappers = emptyList<List<String>>()
+        var spacer = 0
 
         init {
             scene.placements.attach({ report ->
@@ -25,21 +28,39 @@ object ListPlacementTest {
             sequence: Int = 0, run: Int = 0, total: Float = 0f, epoch: Int = 0,
             mounted: Boolean = true, renewed: Boolean = false, requestsOnly: Boolean = false,
             top: Float? = null, quietHi: Float = Float.POSITIVE_INFINITY, placed: Boolean = mounted,
-            revision: Long = scene.revision + 1, beforeCommit: () -> Unit = {},
+            revision: Long = scene.revision + 1, incremental: Boolean = false, beforeCommit: () -> Unit = {},
         ) {
-            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putLong(revision).putInt(1).put((if (requestsOnly) 0 else 1).toByte())
+            val buf = ByteBuffer.allocate(256 + 100 * wrappers.size).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(revision).putInt(1).put((if (requestsOnly || incremental) 0 else 1).toByte())
             if (mounted) buf.putInt(1).putInt(7) else buf.putInt(0)
             buf.putInt(0)
             if (renewed) buf.putInt(1).putInt(7) else buf.putInt(0)
             if (mounted && !requestsOnly) {
-                buf.putInt(1).putInt(7).put((MASK_GEOM or MASK_SCROLL).toByte())
+                val rows = wrappers.count { it[0].toInt() != spacer }
+                buf.putInt(1 + wrappers.size + rows)
+                buf.putInt(7).put((MASK_GEOM or MASK_SCROLL or MASK_CHILDREN).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
                 buf.putInt(FLAG_SCROLLS).putInt(0)
                 buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport).put(if (top == null) 0.toByte() else 8.toByte())
                 if (top != null) buf.putFloat(top)
                 buf.putFloat(320f).putFloat(extent)
                 buf.putFloat(Float.NEGATIVE_INFINITY).putFloat(quietHi)
+                buf.putInt(wrappers.size)
+                for (w in wrappers) buf.putInt(w[0].toInt())
+                for ((id, gen, y, height) in wrappers) {
+                    buf.putInt(id.toInt()).put((MASK_GEOM or MASK_CHILDREN).toByte()).putInt(gen.toInt())
+                    buf.put(KIND_BOX.toByte()).put(0).putInt(0).putInt(7)
+                    buf.putFloat(0f).putFloat(y.toFloat()).putFloat(320f).putFloat(height.toFloat()).put(0)
+                    if (id.toInt() == spacer) {
+                        buf.putInt(0)
+                    } else {
+                        val child = id.toInt() + 100000
+                        buf.putInt(1).putInt(child)
+                        buf.putInt(child).put(MASK_GEOM.toByte()).putInt(gen.toInt())
+                        buf.put(KIND_BOX.toByte()).put(0).putInt(0).putInt(id.toInt())
+                        buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(height.toFloat()).put(0)
+                    }
+                }
             } else {
                 buf.putInt(0)
             }
@@ -63,8 +84,110 @@ object ListPlacementTest {
         fun answers() = reports.filter { it.sequence != null && it.sequence != 0 }
     }
 
+    private fun checkDelivery() {
+        fun sample(spacerId: Int, shifts: List<Float>, repeat: Boolean = false, moved: Boolean = false): Float {
+            val t = Trace()
+            with(t) {
+                extent = 8000f
+                viewport = 40f * shifts.size
+                spacer = spacerId
+                fun rows(delta: List<Float>) = delta.mapIndexed { i, d ->
+                    listOf((10 + i).toString(), "1", (400f + i * 40 + d).toString(), "40")
+                }
+                wrappers = rows(shifts.map { 0f })
+                publish(top = if (moved) 200f else 400f)
+                node.scrollY = 400f
+                begin(Any())
+                wrappers = rows(shifts)
+                publish(1, 1, 100f, incremental = true)
+                if (repeat) publish(2, 1, 100f, requestsOnly = true)
+                return scene.shownScrollY(node)
+            }
+        }
+        val samples = listOf(
+            sample(10, listOf(0f, 80f)),
+            sample(0, listOf(80f, 80f), repeat = true),
+            sample(0, listOf(80f, 80f), moved = true),
+            sample(0, listOf(4000f, 1600f, 1600.0002f)),
+            sample(0, listOf(0f, 0f, 0f, 0f, 0f, 0f, 20f)),
+        )
+        check(samples == listOf(480f, 480f, 480f, 2000f, 400f)) { "delivery samples $samples" }
+    }
+
+    // The Java fixture supplies Android's framework boundary and sends MotionEvents.
+    @JvmStatic
+    fun replay(canvas: (SceneState) -> (Int, Float, Float) -> Unit) {
+        var t = Trace(false)
+        var touch = canvas(t.scene)
+        var finger = 0f
+        var live: ListReport? = null
+        var rest: ListReport? = null
+        for (line in System.`in`.bufferedReader().lineSequence()) {
+            val w = line.substringBefore(" |").split(' ')
+            val rows = line.substringAfter("| ", "").split(' ').filter { it.isNotEmpty() }.chunked(4)
+            if (w[0] == "open") {
+                t = Trace(false)
+                t.viewport = w[1].toFloat()
+                t.extent = w[2].toFloat()
+                t.wrappers = rows
+                // Let the driver flush movement explicitly. An unbounded
+                // interval disables even forced reports.
+                t.publish(top = w[3].toFloat(), quietHi = t.extent)
+                touch = canvas(t.scene)
+                t.reports.clear()
+                println("scroll ${t.node.scrollY} ${t.node.maxScrollY} 1 0")
+                live = null
+                rest = null
+            }
+            with(t) {
+                when (w[0]) {
+                    "scene" -> {
+                        wrappers = rows
+                        viewport = w[1].toFloat()
+                        extent = w[2].toFloat()
+                        if (w.size == 3) publish(quietHi = extent)
+                        else publish(w[3].toInt(), w[6].toInt(), w[7].toFloat(), w[5].toInt(), quietHi = extent)
+                    }
+                    "begin" -> {
+                        finger = 84f
+                        touch(MotionEvent.ACTION_DOWN, 80f, 100f)
+                        // Cross the radial slop while vertical travel is still exactly 16 px.
+                        touch(MotionEvent.ACTION_MOVE, 84f, finger)
+                    }
+                    "move" -> {
+                        finger -= w[1].toFloat()
+                        touch(MotionEvent.ACTION_MOVE, 84f, finger)
+                    }
+                    "flush" -> {
+                        live?.let { scene.placements.delivered(scene, it) }
+                        scene.placements.move(scene, node, true)
+                        check(reports.any { it.live }) { "flush emitted no movement report" }
+                    }
+                    "range" -> println("scroll ${node.scrollY} ${node.maxScrollY} 0 0")
+                    "lift" -> touch(MotionEvent.ACTION_UP, 84f, finger)
+                    "empty" -> rest?.let {
+                        rest = null
+                        scene.placements.delivered(scene, it)
+                    }
+                }
+                for (r in reports) {
+                    if (r.live) live = r
+                    if (r.resting) rest = r
+                    if (r.sequence != null) {
+                        println("ack ${r.sequence} ${r.epoch} ${r.run} ${r.applied} ${r.offset} ${if (r.cancelled) 1 else 0}")
+                    } else {
+                        println("scroll ${r.offset} ${r.maximum} ${if (r.live) 1 else 0} ${if (r.completed) 1 else 0}")
+                    }
+                }
+                reports.clear()
+                println("frame ${node.scrollY} ${scene.shownScrollY(node)}")
+            }
+        }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
+        checkDelivery()
         // Native sheets queue authored writes after decode but before placement commits.
         with(Trace()) {
             fun publishSheet(top: Float, placed: Boolean) {

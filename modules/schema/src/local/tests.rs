@@ -658,6 +658,7 @@ fn ios_device_grants_select_only_the_approved_purpose() {
         ("device.health-read", "NSHealthShareUsageDescription"),
         ("device.health-write", "NSHealthUpdateUsageDescription"),
         ("device.photos-add", "NSPhotoLibraryAddUsageDescription"),
+        ("local-auth", "NSFaceIDUsageDescription"),
     ] {
         let required = [GrantSpec::Capability { name: name.into() }];
         let access = |target| apple_access(&app.0, "local/scanner", target, &required);

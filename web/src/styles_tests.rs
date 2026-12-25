@@ -518,6 +518,29 @@ fn four_edge_shorthands_keep_css_wide_keywords_separate_from_lengths() {
 }
 
 #[test]
+fn a_selection_choice_reaches_safari_before_27_3() {
+    let page = |style: &str| {
+        let source = format!(
+            "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column{style}\n      text \"Hold\"\n      button \"Flip\" press=flip\n"
+        );
+        let (_fixture, request) = crate::regressions_tests::fixture(&source);
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        std::fs::read_to_string(request.out.join("index.html")).unwrap()
+    };
+    let constant = page(" user-select=\"none\"");
+    assert!(constant.contains("user-select:none;-webkit-user-select:none"));
+    let bound = page(" user-select=(on ? \"text\" : \"none\")");
+    for choice in ["none", "text"] {
+        assert!(
+            bound.contains(&format!("-webkit-user-select:{choice}")),
+            "{choice}: {bound}"
+        );
+    }
+    assert!(!page("").contains("user-select"));
+}
+
+#[test]
 fn every_row_the_web_does_not_print_says_why() {
     let silent: Vec<_> = StyleId::ALL.iter().filter(|id| matches!(disposition(**id), Disposition::Behaviour(w) | Disposition::NotYet(w) if w.trim().is_empty())).map(|id| id.name()).collect();
     assert!(silent.is_empty(), "not printed, and no reason: {silent:?}");

@@ -223,45 +223,19 @@ impl AndroidWebViewJail {
     }
 
     pub fn validate_settings(&self) -> Result<(), ArtifactJailError> {
-        if !self.renderer_priority_bound {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "renderer_priority_bound",
-            ));
-        }
-        if self.allow_file_access {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "allowFileAccess",
-            ));
-        }
-        if self.allow_content_access {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "allowContentAccess",
-            ));
-        }
-        if self.dom_storage_enabled {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "domStorageEnabled",
-            ));
-        }
-        if self.database_enabled {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "databaseEnabled",
-            ));
-        }
-        if self.geolocation_enabled {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "geolocationEnabled",
-            ));
-        }
-        if self.support_multiple_windows {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "supportMultipleWindows",
-            ));
-        }
-        if self.javascript_interface_count != 0 {
-            return Err(ArtifactJailError::AndroidUnsafeApiEnabled(
-                "@JavascriptInterface",
-            ));
+        for (unsafe_setting, api) in [
+            (!self.renderer_priority_bound, "renderer_priority_bound"),
+            (self.allow_file_access, "allowFileAccess"),
+            (self.allow_content_access, "allowContentAccess"),
+            (self.dom_storage_enabled, "domStorageEnabled"),
+            (self.database_enabled, "databaseEnabled"),
+            (self.geolocation_enabled, "geolocationEnabled"),
+            (self.support_multiple_windows, "supportMultipleWindows"),
+            (self.javascript_interface_count != 0, "@JavascriptInterface"),
+        ] {
+            if unsafe_setting {
+                return Err(ArtifactJailError::AndroidUnsafeApiEnabled(api));
+            }
         }
         if self.web_message_allowed_origins != [self.synthetic_origin.as_str()] {
             return Err(ArtifactJailError::InvalidSandboxOrigin);

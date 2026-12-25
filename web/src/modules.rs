@@ -383,9 +383,6 @@ impl Modules {
         );
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
-        if local {
-            runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
-        }
         let runtime = runtime.into_bytes();
         let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
         assets.insert(host.clone(), runtime);

@@ -988,7 +988,8 @@ component App
       view testId="class-unset" class=(small ? Scaled : Empty)
       view testId="choice-none" transform=(small ? "scale(0.8)" : "none")
       view testId="choice-mixed" transform=(small ? "translate(0px, 25px) scale(0.8)" : "rotate(90deg)")
-      svg testId="svg" transform="scale(0.8)"
+      svg
+        path testId="svg" d="M0 0 L5 5" transform="scale(0.8)"
         foreignObject width=10 height=10
           view testId="foreign" transform="scale(0.8)"
 "#;

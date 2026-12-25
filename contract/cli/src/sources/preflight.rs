@@ -1157,15 +1157,15 @@ impl Loader<'_, '_> {
                         Some((m.declared.as_str(), call))
                     })
                     .collect();
-                if name.starts_with("local/") {
-                    if let Some((unique, _)) = &self.imports {
-                        operations.extend(unique[index].iter().filter_map(
-                            |((kind, declared), tag)| {
-                                (*kind == super::Kind::Component && calls.contains_key(tag))
-                                    .then_some((declared.as_str(), None))
-                            },
-                        ));
-                    }
+                if let Some((unique, _)) = &self.imports {
+                    operations.extend(unique[index].iter().filter_map(
+                        |((kind, declared), tag)| {
+                            (*kind == super::Kind::Component
+                                && crate::preflight::admits_source(name, "views", declared)
+                                && calls.contains_key(tag))
+                            .then_some((declared.as_str(), None))
+                        },
+                    ));
                 }
                 Some((
                     index,

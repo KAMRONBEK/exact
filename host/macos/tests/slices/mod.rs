@@ -1,4 +1,4 @@
-//! Release bundles built, signed, launched and measured on Apple hardware (P16).
+//! App bundles built, signed, launched and measured on Apple hardware (P16).
 use super::*;
 
 #[test]

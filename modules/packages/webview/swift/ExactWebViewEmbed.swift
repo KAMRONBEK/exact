@@ -15,7 +15,6 @@ import WebKit
     private let lock = NSLock()
     private let appId: String
     private let sessionId: UInt64
-    private let generation: UInt64
     private let policy: ExactWebViewPolicy
     private let partitionIndex: ExactPartitionIndex
     private var snapshotSize: MeasuredSize
@@ -23,7 +22,6 @@ import WebKit
 
     @MainActor private var webView: WKWebView?
     @MainActor private var navGate: ExactWebViewNavigationGate?
-    @MainActor private var scriptHandlerNames: [String] = []
 
     public init(
       appId: String,
@@ -35,7 +33,6 @@ import WebKit
     ) {
       self.appId = appId
       self.sessionId = sessionId
-      self.generation = generation
       self.policy = policy
       self.partitionIndex = ExactPartitionIndex(appId: appId, defaults: partitionIndex)
       self.snapshotSize = initialSize
@@ -51,6 +48,12 @@ import WebKit
       }
     }
 
+    private func checkLive(_ request: UInt64) throws {
+      if lock.withLock({ destroyed }) {
+        throw ModuleCallError.cancelled(requestId: request)
+      }
+    }
+
     @MainActor
     public func mount(
       partitionId: String?,
@@ -61,10 +64,7 @@ import WebKit
       onContentHeight: ((Double) -> Void)? = nil,
       asyncPolicyDecider: (@MainActor (URL, WKNavigationType) async -> Bool)? = nil
     ) throws -> WKWebView {
-      let isDead: Bool = lock.withLock { destroyed }
-      if isDead {
-        throw ModuleCallError.cancelled(requestId: 0)
-      }
+      try checkLive(0)
       // One instance hosts one view: a second mount would orphan the first, which `destroy`
       // could then no longer reach.
       guard webView == nil else {
@@ -125,10 +125,7 @@ import WebKit
 
     @MainActor
     public func apply(command: ViewCommandEnvelope) throws {
-      let isDead: Bool = lock.withLock { destroyed }
-      if isDead {
-        throw ModuleCallError.cancelled(requestId: command.commandSeq)
-      }
+      try checkLive(command.commandSeq)
       guard webView != nil else {
         throw ModuleCallError.custom(
           code: "NotMounted",
@@ -154,10 +151,7 @@ import WebKit
 
     @MainActor
     public func navigate(to url: URL) throws {
-      let isDead: Bool = lock.withLock { destroyed }
-      if isDead {
-        throw ModuleCallError.cancelled(requestId: 0)
-      }
+      try checkLive(0)
       guard policy.allows(url: url) else {
         throw ModuleCallError.invalidArgument(
           field: "url",
@@ -170,9 +164,7 @@ import WebKit
     /// Protocol-required session teardown hopping to MainActor only for WKWebView cleanup.
     public func destroy(sessionId: UInt64) async {
       guard sessionId == self.sessionId else { return }
-      await MainActor.run {
-        self.destroy()
-      }
+      await destroy()
     }
 
     /// Releases the WKWebView, removes all script message handlers, and detaches delegates.
@@ -184,13 +176,9 @@ import WebKit
       if let view = webView {
         view.stopLoading()
         view.navigationDelegate = nil
-        for name in scriptHandlerNames {
-          view.configuration.userContentController.removeScriptMessageHandler(forName: name)
-        }
         view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.removeFromSuperview()
       }
-      scriptHandlerNames.removeAll()
       navGate?.detach()
       navGate = nil
       webView = nil

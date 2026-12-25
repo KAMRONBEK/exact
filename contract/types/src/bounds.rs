@@ -8,7 +8,7 @@
 //! runner's `MAX_VALUE_DEPTH` becomes a rule every target checks once.
 
 use crate::{err, Shapes, Ty, TypeError};
-use contract_syntax::{Span, TypeExpr};
+use contract_syntax::{File, Span, TypeExpr};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The deepest a value may nest: the runner's `MAX_VALUE_DEPTH`.
@@ -172,31 +172,62 @@ impl Shapes {
         self.bounded_slow(t, span)
     }
 
-    /// Whether no shape or enum has the name.
+    /// Whether a new type can have the name.
     pub(crate) fn is_free(&self, name: &str) -> bool {
-        !self.map.contains_key(name) && !self.tagged_enums.contains_key(name)
+        !matches!(name, "string" | "number" | "bool" | "unit" | "action")
+            && !self.map.contains_key(name)
+            && !self.tagged_enums.contains_key(name)
+            && !self.taken.contains(name)
     }
 
-    /// `name`, or the first of `name2`, `name3`, … that no shape or enum has.
+    /// `name`, or the first of `name2`, `name3`, … that a new type can have.
     pub(crate) fn free_name(&self, name: &str) -> String {
-        std::iter::once(name.to_owned())
-            .chain((2..).map(|i| format!("{name}{i}")))
-            .find(|n| self.is_free(n))
+        contract_syntax::free_names(name, |n| !self.is_free(n))
+            .next()
             .expect("more names than declarations")
     }
 
+    /// The type `name` as the file at `at` calls it.
+    pub(crate) fn local_name<'a>(&'a self, name: &'a str, at: Span) -> &'a str {
+        let aliases = self.call_scopes.get(&at.source_id);
+        (aliases.into_iter().flatten())
+            .find(|(_, unique)| unique == name)
+            .map_or(name, |(local, _)| local)
+    }
+
+    /// `t` with each type as the file at `at` calls it.
+    fn as_named_at(&self, t: &Ty, at: Span) -> Ty {
+        let inner = |t: &Ty| Box::new(self.as_named_at(t, at));
+        match t {
+            Ty::Record(name) => Ty::Record(self.local_name(name, at).into()),
+            Ty::TaggedEnum(name) => Ty::TaggedEnum(self.local_name(name, at).into()),
+            Ty::Id(entity, carrier) => Ty::Id(self.local_name(entity, at).into(), *carrier),
+            Ty::Option(t) => Ty::Option(inner(t)),
+            Ty::List(t) => Ty::List(inner(t)),
+            Ty::BoundedList(t, maximum) => Ty::BoundedList(inner(t), *maximum),
+            Ty::Action(Some(params)) => {
+                Ty::Action(Some(params.iter().map(|t| *inner(t)).collect()))
+            }
+            _ => t.clone(),
+        }
+    }
+
     fn bounded_slow(&self, t: &Ty, span: Span) -> Result<(), TypeError> {
-        if let Some(inner) = option_in_option(t) {
+        if option_in_option(t).is_some() {
+            let t = &self.as_named_at(t, span);
+            let inner = option_in_option(t).expect("the names alone differ");
             // `some(none)` alone leaves a `?`, which no declaration can write.
-            let declared = if inner.is_complete() {
+            let remedy = if matches!(inner, Ty::Action(_)) {
+                format!("write `option<{inner}>`: a record cannot hold an action, so its absence has one layer")
+            } else if inner.is_complete() {
                 let name = self.free_name("Maybe");
-                format!("; declare `type {name} = {{ value: option<{inner}> }}` and write `{name}` for the inner `option<{inner}>`")
+                format!("hold the inner option in a record field instead; declare `type {name} = {{ value: option<{inner}> }}` and write `{name}` for the inner `option<{inner}>`")
             } else {
-                String::new()
+                "hold the inner option in a record field instead".into()
             };
             return err(
                 "type-option-option",
-                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead{declared}"),
+                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: {remedy}"),
                 span,
             );
         }
@@ -212,6 +243,37 @@ impl Shapes {
         }
         Ok(())
     }
+}
+
+/// `name`, or the first of `name2`, `name3`, … that a new type in `file` can have, where
+/// `left_out` names the declarations that a caller took out of `file`.
+pub fn free_type_name(file: &File, left_out: &[&str], name: &str) -> String {
+    // The compiler's own shapes are those of an empty file.
+    let mut shapes = crate::check_declarations(&File::default(), None).unwrap_or_default();
+    shapes.taken = taken(file);
+    let shape_names = file.shapes.iter().map(|s| &*s.name);
+    let enum_names = file.enums.iter().map(|e| &*e.name);
+    let names = left_out
+        .iter()
+        .copied()
+        .chain(shape_names)
+        .chain(enum_names);
+    shapes.taken.extend(names.map(str::to_owned));
+    shapes.free_name(name)
+}
+
+/// The names of `file` that share a type's namespace and are no shape or tagged enum:
+/// string enums, `data`, `fn`s, modules, and what each loaded file calls a `use`d name.
+pub(crate) fn taken(file: &File) -> BTreeSet<String> {
+    let vnext = file.names.vnext();
+    let aliases = file.call_scopes.values().flatten();
+    (vnext.iter().flat_map(|v| v.enum_vocabs.keys()))
+        .chain(file.data_decls().iter().map(|d| &d.name))
+        .chain(file.fns.iter().map(|f| &f.name))
+        .chain(file.modules.iter().map(|m| &m.name))
+        .chain(aliases.map(|(local, _)| local))
+        .cloned()
+        .collect()
 }
 
 /// What the innermost option directly inside an option in `t` holds, so that a

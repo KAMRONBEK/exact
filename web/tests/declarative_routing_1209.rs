@@ -227,19 +227,10 @@ component NoteSection:
             "state seed = \"\"\n  state draft = seed",
         )
         .replace("NoteSection(note=id)", "NoteSection(note=draft.length)");
-    let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.contract");
-    let findings = exact_static_web::check_source(&entry, &local);
-    let issue = findings
-        .iter()
-        .find(|f| f.message.contains("visit state"))
-        .expect("web refusal");
+    let (_tmp, html) = build_contract_source("visit_state_res", &local);
     assert!(
-        issue.message.contains("draft") && issue.message.contains("detail"),
-        "{}",
-        issue.message
-    );
-    assert!(
-        issue.fixes[0].title.contains("query parameter") && issue.fixes[0].title.contains("filter")
+        html.contains("visitSlot("),
+        "a child's request reads the screen's state"
     );
     let (_tmp, html) = build_contract_source("visit_owned_res", app);
     assert!(
@@ -249,6 +240,10 @@ component NoteSection:
     assert!(
         html.contains("encodeURIComponent"),
         "typed path(...) query argument emits encodeURIComponent"
+    );
+    assert!(
+        !html.contains("visitSlot("),
+        "no request here reads the screen's state"
     );
 }
 

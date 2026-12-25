@@ -9,8 +9,8 @@ use exact_motion::gesture::reorder::ReorderViewport;
 use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureCommitKind, GestureEventKind, GestureId,
     GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel, PointerPhase,
-    PointerSample, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
-    ReorderStepAction, ScrollAxes,
+    PointerSample, PressClaim, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase,
+    ReorderSlot, ReorderStepAction, ScrollAxes,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -43,12 +43,16 @@ pub const BRIDGE_STATE_ENDED: u32 = 3;
 /// Recognizer terminated via `Cancelled`.
 pub const BRIDGE_STATE_CANCELLED: u32 = 4;
 
+/// Set beside a state code when the drag takes the press under it.
+pub const BRIDGE_TAKES_PRESS: u32 = 1 << 3;
+
 /// Session-owned Apple gesture runtime and motion engine (zero global mutable state, `P12`).
 pub struct AppleGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
     height_nodes: Vec<u64>,
     last_events: Vec<GestureProgramEvent>,
+    press: PressClaim,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
 }
@@ -69,6 +73,7 @@ impl AppleGestureSession {
             runtime,
             height_nodes: Vec::new(),
             last_events: Vec::new(),
+            press: PressClaim::default(),
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
         }
@@ -163,24 +168,11 @@ impl AppleGestureSession {
 
     /// Queries native `UIGestureRecognizerDelegate` scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
     pub fn scroll_arbitration(&self, gesture_id: GestureId, scroller_axes: ScrollAxes) -> u32 {
-        let Some(d) = self
-            .runtime
-            .arena()
-            .scroll_arbitration(gesture_id, scroller_axes)
-        else {
-            return 0;
-        };
-        let mut bits = 0u32;
-        if d.allow_simultaneous {
-            bits |= SCROLL_ALLOW_SIMULTANEOUS;
-        }
-        if d.require_scroll_failure {
-            bits |= SCROLL_REQUIRE_FAILURE;
-        }
-        if d.block_scroll_intercept {
-            bits |= SCROLL_BLOCK_INTERCEPT;
-        }
-        bits
+        let arena = self.runtime.arena();
+        let_or_return!(Some(d) = arena.scroll_arbitration(gesture_id, scroller_axes) => 0);
+        u32::from(d.allow_simultaneous) * SCROLL_ALLOW_SIMULTANEOUS
+            | u32::from(d.require_scroll_failure) * SCROLL_REQUIRE_FAILURE
+            | u32::from(d.block_scroll_intercept) * SCROLL_BLOCK_INTERCEPT
     }
 
     /// Steps one UIKit touch sample through `GestureRuntime` and returns the highest lifecycle state code.
@@ -334,12 +326,8 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     dsl_ptr: *const u8,
     dsl_len: usize,
 ) -> u32 {
-    let Some(session) = raw.cast::<AppleGestureSession>().as_mut() else {
-        return 0;
-    };
-    let Ok(dsl) = crate::read(dsl_ptr, dsl_len) else {
-        return 0;
-    };
+    let_or_return!(Some(session) = raw.cast::<AppleGestureSession>().as_mut() => 0);
+    let_or_return!(Ok(dsl) = crate::read(dsl_ptr, dsl_len) => 0);
     session
         .register_dsl(node, dsl)
         .ok()
@@ -398,7 +386,8 @@ unsafe fn pointer_input<'a>(
     Some((phase, borrowed_slice(hit, len)?))
 }
 
-/// Steps one pointer sample; returns `BRIDGE_STATE_*` (`0..=4`).
+/// Steps one pointer sample; returns `BRIDGE_STATE_*` (`0..=4`), with [`BRIDGE_TAKES_PRESS`]
+/// when the drag takes the press.
 ///
 /// # Safety
 /// `raw` must be a live handle; if `hit_len > 0`, `hit_ptr` must be valid for `hit_len` `u64`s.
@@ -426,9 +415,11 @@ pub unsafe extern "C" fn exact_gesture_step_pointer(
         },
         ..PointerSample::new(pointer_id, phase, x, y, time_s)
     };
-    session
-        .step_pointer(sample, hit)
-        .unwrap_or(BRIDGE_STATE_POSSIBLE)
+    let state = session.step_pointer(sample, hit);
+    let events = state.as_ref().map_or(&[][..], |_| &session.last_events);
+    let taken = session.press.step(&sample, events, &session.runtime);
+    let state = state.unwrap_or(BRIDGE_STATE_POSSIBLE);
+    state | u32::from(taken) * BRIDGE_TAKES_PRESS
 }
 
 /// Advances deadlines to `now_s`; returns `BRIDGE_STATE_*`.

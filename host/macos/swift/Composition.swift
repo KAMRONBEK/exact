@@ -64,11 +64,9 @@ import AppKit
 extension SessionView {
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? {
     let id = field.nodeId
-    guard !retired, let scene = snapshot, let node = scene.node(id),
+    guard mounts(field), let scene = snapshot, let node = scene.node(id),
       let hints: ExactSceneFieldHints = scene.row(id, .fieldhints), hints.editor_events & 2 != 0,
-      acceptsMacEditor(node, scene),
-      (appSearchField(self, id) ?? views[id]) === field
-        || (views[id] as? NSScrollView)?.documentView === field
+      acceptsMacEditor(node, scene)
     else { return nil }
     return node.generation
   }
@@ -105,7 +103,7 @@ struct MacPendingCompletions {
         if !macFieldSettled(host, node) { continue }
         let view = appSearchField(host, id) ?? host.views[id]
         let field = ((view as? NSScrollView)?.documentView ?? view) as? MacTextDraft
-        field?.applyControlledValue(scene.text(id))
+        if macFieldHasValue(node.flags) { field?.applyControlledValue(scene.text(id)) }
       }
       host.pendingCompletions.fields[id] = nil
     }

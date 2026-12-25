@@ -81,7 +81,7 @@ pub use parser::{
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use test_steps::{CallFailure, FetchFailure};
+pub use test_steps::{CallFailure, FetchFailure, StreamEvent};
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
@@ -324,6 +324,16 @@ pub const HOST_COMMANDS: &[&str] = &[
     "requestMIDIAccess",
     "sendMIDI",
 ];
+
+/// `name`, `name2`, `name3`, … without the names that are `taken`.
+pub fn free_names<'a>(
+    name: &'a str,
+    taken: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    std::iter::once(name.to_owned())
+        .chain((2..).map(move |i| format!("{name}{i}")))
+        .filter(move |name| !taken(name))
+}
 
 /// A written type as the author writes it: `Item[]`, `option<number>`.
 impl std::fmt::Display for TypeExpr {

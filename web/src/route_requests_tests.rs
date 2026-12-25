@@ -5,12 +5,12 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
     let template = include_str!("mutation.js");
     for anchor in [
         "/*request.factory*/",
-        "/*request.encode*/",
         "/*request.transport*/",
         "/*request.startup*/",
         "/*request.grant*/",
         "/*request.send*/",
         "/*request.decode*/",
+        "/*request.limit*/",
         "/*request.retire*/",
     ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {

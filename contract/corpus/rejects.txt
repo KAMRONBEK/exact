@@ -2752,8 +2752,30 @@ component A:
   view:
     text "a"
 ---
+== type-option-option
+component A:
+  view:
+    B()
+component B(run: option<option<action()>> = none):
+  view:
+    text "a"
+---
+== type-duplicate-enum
+type Maybe = { value: number }
+enum Maybe = "yes" | "no"
+component A:
+  view:
+    text "a"
+---
 == type-collection-shape
 collection notes: Note key id origin:
+  order (id)
+component A:
+  view:
+    text "a"
+---
+== type-collection-shape
+collection notes: action key id origin:
   order (id)
 component A:
   view:

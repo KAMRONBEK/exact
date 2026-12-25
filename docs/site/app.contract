@@ -121,6 +121,8 @@ routes nav:
   gamesAppkit "/docs/learn/games-appkit" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
+  sentry "/docs/examples/sentry" render=build
+  sentryDiagnostics "/docs/examples/sentry/diagnostics" render=build
   shop "/docs/examples/shop" render=build
   sdui "/docs/examples/sdui" render=build
   terminalHarness "/docs/examples/terminal-harness" render=build

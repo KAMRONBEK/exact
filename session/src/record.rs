@@ -301,6 +301,16 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                     Some(Entry::Deliver(_, Some(Reply::Called(Err(f))))) => {
                         format!("failed {:?} {:?}", f.kind, f.message)
                     }
+                    Some(Entry::Stream(_, event)) => {
+                        use exact_core_engine::TestStream::*;
+                        match event {
+                            Open(_) => "stream open",
+                            Event(..) | Sample(_) => "stream event",
+                            End(None, _) => "stream close",
+                            End(Some(_), _) => "stream error",
+                        }
+                        .into()
+                    }
                     _ => "reply absent".into(),
                 };
                 let handler = self

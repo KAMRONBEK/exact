@@ -309,10 +309,7 @@ pub(crate) fn playback(
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
-            last_prop(plan, &node, PropId::AudiovisualBackgroundPlaybackPolicy).is_some_and(|b| {
-                !all_closed_words(plan, &b, |word| matches!(word, "automatic" | "pauses"))
-                    && !inactive_site(plan, NodesId(i as u32))
-            })
+            link::may_continue_video(plan, &node) && !inactive_site(plan, NodesId(i as u32))
         });
     let session = manifest["audio_session"].as_str();
     let background = continues || (audio.is_some() && mode);

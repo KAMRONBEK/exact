@@ -95,6 +95,7 @@ pub(super) fn split_drafts(
         if !local.refusals.is_empty() {
             return Err(format!("Route {name} region: {:?}", local.refusals));
         }
+        outcome.file_mask |= page.boot.rows.file_mask;
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.

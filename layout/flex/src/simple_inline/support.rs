@@ -711,17 +711,22 @@ pub(super) fn stands_at_its_size(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
-    if axis == 1
-        && (it.prebuilt_proof == HeightProof::Unproved
-            || m.reads_height && stretches_a_ratio(ctx.tree, it.node))
-    {
-        return false;
+    if axis == 1 {
+        if it.prebuilt_proof == HeightProof::Unproved {
+            return false;
+        }
+        // An edit does not tell a general answer it finds again from the cold solvers' own.
+        if !cold.answers_generally() {
+            let s = ctx.tree.style(it.node);
+            return stands_at_content_height(ctx.tree, ctx.arena, it.node)
+                && !(it.child_display.child_solver() == Solver::Grid
+                    && own_reads_block_basis(s, false, ctx.tree.calc_table()));
+        }
+        if m.reads_height && stretches_a_ratio(ctx.tree, Some(ctx.arena), it.node) {
+            return false;
+        }
     }
-    let grid = it.child_display.child_solver() == Solver::Grid;
-    if !it.holds_taken_answer() && (axis == 0 || cold.answers_generally() && !grid) {
-        return true;
-    }
-    read_stands(it, axis, m, ctx, cold)
+    !it.holds_taken_answer() || read_stands(it, axis, m, ctx, cold)
 }
 
 #[inline(never)]
@@ -734,19 +739,10 @@ fn read_stands(
 ) -> bool {
     let node = it.node;
     let s = ctx.tree.style(node);
-    let general = it.holds_taken_answer() && cold.answers_generally();
-    if axis == 1 && !general {
-        let grid = s.display.child_solver() == Solver::Grid;
-        // An edit does not tell a general answer it finds again from the cold solvers' own,
-        // which hold no column that breaks and no grid that reads its height.
-        return cold.answers_generally()
-            || !breaks_at_content_height(ctx.tree, ctx.arena, node)
-                && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table()));
-    }
     if axis == 0 {
         // An edit takes answers from earlier runs, which need no proof without a column that
         // its given width can break or fit.
-        !general && !holds_wrapping_column(ctx.tree, ctx.arena, node)
+        !cold.answers_generally() && !holds_wrapping_column(ctx.tree, ctx.arena, node)
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
         (m.a == 1 && !m.c_definite[1] && wraps_as_column(s))
@@ -855,7 +851,7 @@ fn child_is_simple(
         && !has_kids
         && !cinfo.has_leaf
         && !cs.is_scroll_container()
-        && cs.aspect_ratio.is_none()
+        && !cs.uses_ratio()
         && cs.grid.columns.is_empty()
         && cs.grid.rows.is_empty()
         && cs.grid_container.auto_repeat == [None, None]
@@ -888,7 +884,7 @@ fn child_is_simple(
             && block_has_only_abs_children(tree, cinfo.children);
         if nested_child_unsolvable(tree, a, cs, cinfo.children)
             || cinfo.has_leaf
-            || (cs.aspect_ratio.is_some() && !abs_ratio_ok)
+            || (cs.uses_ratio() && !abs_ratio_ok)
             || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 cs.has_no_gutter()
             } else {
@@ -950,7 +946,7 @@ pub(super) fn simple_childless_box(
     }
     if info.has_leaf {
         allowed & ALLOW_LEAF != 0
-            && style.aspect_ratio.is_none()
+            && !style.uses_ratio()
             && tree.text_style(node).properties.is_none()
             && crate::item::reusable_leaf(tree, node, style)
     } else if style.display == Display::Grid {
@@ -987,7 +983,7 @@ pub(super) fn item_max_content_width(
     if height_sets_width(m, ctx, cold, node) {
         return None;
     }
-    simple_content_width(node, env, true, ctx, cold, budget, depth)
+    simple_content_width(node, (env, m.item_basis[0]), true, ctx, cold, budget, depth)
 }
 
 pub(super) use crate::intrinsic::simple_content_width;
@@ -1034,7 +1030,7 @@ pub(super) fn validate_flex_children(
             if absolute {
                 s.position != Position::Static && abs_child_is_simple(tree, ch, &cinfo, allowed)
             } else {
-                s.aspect_ratio.is_none() && child_is_simple(tree, arena, s, a, ch, &cinfo, allowed)
+                !s.uses_ratio() && child_is_simple(tree, arena, s, a, ch, &cinfo, allowed)
             }
         };
         debug_assert!(known.is_none() || simple(), "a wrong mark");
@@ -1243,7 +1239,7 @@ fn reads_percent_inside(
                 cs.display,
                 Display::Block | Display::Flex | Display::Grid | Display::GridLanes
             )
-            && cs.aspect_ratio.is_none()
+            && !cs.uses_ratio()
             && !matches!(cs.min_size[axis], LengthValue::Keyword(_))
             && !matches!(cs.max_size[axis], LengthValue::Keyword(_))
             && cs.flex_item_keywords == FlexItemKeywords::default()
@@ -1296,8 +1292,15 @@ pub(super) fn fill_container_minimums(
         if height_sets_width(m, ctx, cold, it.node) {
             return None;
         }
-        let min_w =
-            crate::intrinsic::simple_content_width(it.node, env, false, ctx, cold, budget, depth)?;
+        let min_w = simple_content_width(
+            it.node,
+            (env, m.item_basis[0]),
+            false,
+            ctx,
+            cold,
+            budget,
+            depth,
+        )?;
         it.min_content_main = it.content_minimum(0, min_w);
         it.set_needs_auto_min(false);
         it.set_obs_content_main(true);

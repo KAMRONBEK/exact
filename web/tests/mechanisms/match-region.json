@@ -6,7 +6,7 @@
     "post": "",
     "pre": "",
     "read": "text",
-    "selection": "resource.rs:children(Match)",
+    "selection": "view-walk.rs:children(Match)",
     "value": "Some",
     "view": "      match @\n        case some(v)\n          text v testId=\"@\"\n        case none\n          text \"None\" testId=\"@\"\n      input submit=clear@ aria-label=\"Clear\"\n"
   }

@@ -428,10 +428,14 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             let paths = schema.slices[0]
                 .adapter_sources(Target::Android)
                 .ok_or_else(|| format!("missing Android source for {id}"))?;
+            // Keep source names in stack traces and R8 maps even when two modules use the same name.
+            let provider = dir.join(format!("provider_{slug}"));
+            fs::create_dir(&provider).map_err(|e| e.to_string())?;
             for path in paths {
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
-                write(dir, &format!("provider_{idx}_{sources}.kt"), &src)?;
+                let (_, name) = path.rsplit_once('/').ok_or("missing Kotlin file name")?;
+                write(&provider, name, &src)?;
                 sources += 1;
             }
             let approved = match libraries.inspect(&root, &module, Some(dir), &mut schema, min_sdk)
@@ -474,7 +478,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
         }
     }
-    let (mut contributions, package) = libraries.publish(dir)?;
+    let playback =
+        exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
+    let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -490,11 +496,6 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
     }
-    contributions.extend(
-        permissions
-            .into_iter()
-            .map(|name| BundleContribution::AndroidPermission { name }),
-    );
     if folds {
         contributions.push(BundleContribution::AndroidManifestFragment {
             path: "src/native_views/window-extensions.xml".into(),

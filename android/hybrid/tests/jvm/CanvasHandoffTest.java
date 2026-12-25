@@ -33,6 +33,25 @@ final class CanvasHandoffTest {
     private final List<String> presses = new ArrayList<>();
     private long time;
 
+    public static void main(String[] args) {
+        ListPlacementTest.replay(scene -> {
+            var context = new ScrollContext();
+            context.getResources().getDisplayMetrics().density = 1f;
+            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                    (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
+                    (r, i, g, k, v) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+            view.setSizeForTest(400, 700);
+            view.syncGesturesFromScene$main();
+            return (action, x, y) -> {
+                var event = MotionEvent.obtain(1L, 20L, action, x, y, 0);
+                if (!view.onTouchEvent(event)) throw new AssertionError("unhandled touch " + action);
+                event.recycle();
+                return Unit.INSTANCE;
+            };
+        });
+    }
+
     private CanvasHandoffTest() {
         this(true);
     }
@@ -1257,6 +1276,8 @@ final class CanvasHandoffTest {
 
     static void run() {
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
+        var focused = new CanvasHandoffTest(false);
+        focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");
         new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
         new CanvasHandoffTest(false).rippleWhileItsPanelMoves();

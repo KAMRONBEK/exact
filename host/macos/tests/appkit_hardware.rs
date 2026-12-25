@@ -440,6 +440,9 @@ fn build_window_fixture(
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
+            "Input.swift" if name == "ListEditorEvents" => {
+                mail::window_input(&root, "EditorWindow")
+            }
             _ => host.join(source),
         };
         compile.arg(path);
@@ -528,6 +531,7 @@ fn build_window_fixture(
         (chrome, "Chrome"),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
@@ -583,6 +587,22 @@ fn build_window_fixture(
             .arg("-L")
             .arg(&work)
             .args(["-lLocalDiagnostics", "-lExactAppModules", "-lExactModules"]);
+    }
+    if name == "Library" {
+        for file in [
+            "NativeCalls",
+            "NativeProviders",
+            "NativeMount",
+            "NativeViewHost",
+        ] {
+            compile.arg(ws.join(format!("apple/native-views/{file}.swift")));
+        }
+        compile
+            .arg(work.join("AppModules.swift"))
+            .arg("-L")
+            .arg(&work)
+            .args(["-lLocalLibrary", "-lLocalProbe"])
+            .args(["-lExactAppModules", "-lExactModules"]);
     }
     if selected.archive_plan.clipboard_writer {
         mail::clipboard::link_named_board(&mut compile, &ws, &work, &root);

@@ -3,7 +3,7 @@
 The Material controls in `android/hybrid/app/src/material/controls` replace
 `ExactControlsStub.kt` in a host that selects them. This Gradle project compiles
 them with the canvas host and runs their tests on APIs 29, 36 and 37. It needs
-JDK 21, Gradle 9.4 or newer and the Android 36 SDK in `ANDROID_HOME`. Run from
+JDK 21, Gradle 9.6 or newer and the Android 36 SDK in `ANDROID_HOME`. Run from
 the repository root:
 
 ```sh

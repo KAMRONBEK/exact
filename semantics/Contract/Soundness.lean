@@ -397,6 +397,13 @@ theorem stdlib_good {env : Env} {p : Program} {name : String} {vs : List Value} 
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h; subst h; rw [hv.nil_inv]; simp [stdlib, GoodR, ValTy]
   rw [ite_neg hn] at h
+  by_cases hn : name = "Array.from(...).length"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h; subst h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨_, rfl⟩ := hw.str_inv
+    rw [hws.nil_inv]; simp [stdlib, GoodR, ValTy]
+  rw [ite_neg hn] at h
   by_cases hn : name = "length"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h <;> subst h

@@ -147,6 +147,37 @@ where
         Ok(())
     }
 
+    /// The same for a host that keeps a list's offset when the end moves above it. `saved`
+    /// gives that offset. The rows follow it as the end moves down again, which is no
+    /// scroll and fires no handler.
+    #[cfg(not(exact_core_no_std))]
+    pub fn prepare_list_viewports_at(
+        &mut self,
+        saved: impl Fn(u32) -> Option<f64>,
+    ) -> Result<(), Verdict> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return Ok(());
+        }
+        let lists = match &self.session {
+            Some(session) if self.view.status.has_scene(session.core()) => {
+                session.virtualized_list_slots()
+            }
+            _ => return Ok(()),
+        };
+        for id in lists {
+            let session = self.session.as_ref().ok_or(Verdict::Ended)?;
+            let saved = self.view.numbers.held(id).and_then(&saved);
+            // Start at the target. A pass at the shorter offset could rearm the end event.
+            if let Some(at) = saved.and_then(|at| session.window_short_of(id, at)) {
+                let target = WindowTarget::Prepare(Some(at));
+                self.scroll_window(id, target, at, &mut Vec::new())?;
+            } else {
+                self.prepare_list_viewport(id, false)?;
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_list_viewport(&mut self, id: SlotId, placing: bool) -> Result<(), Verdict> {
         let session = self.session.as_mut().ok_or(Verdict::Ended)?;
         // Read the initial scrollTop before marking it as a reveal that supersedes the end.
@@ -458,12 +489,16 @@ where
                     _ => WindowTarget::Anchor,
                 };
                 let shift = native.and_then(|_| session.list_shift(id));
+                #[cfg_attr(not(exact_native), allow(unused_mut))]
+                let mut drawn = 0.;
                 let session = self.session.as_mut().ok_or(Verdict::Ended)?;
                 // The listener sees the host clip. Only row selection includes
                 // the displacement the host has yet to apply.
                 #[cfg(exact_native)]
                 if let (Some(limit), Some(pixel)) = (native_maximum, self.view.places_lists) {
+                    let clip = at;
                     at = session.report_list(id, at, limit, self.view.scroll_live, pixel);
+                    drawn = at - clip;
                 }
                 let mut maximum = maximum;
                 if remeasures && at > maximum && !matches!(motion, ScrollMotion::End) {
@@ -502,7 +537,7 @@ where
                     session.observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                 }
-                let dispatched = self.scroll_action(id, offset, shown, false, writes)?;
+                let dispatched = self.scroll_action(id, offset, shown, drawn, false, writes)?;
                 return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
             }
         }
@@ -567,7 +602,7 @@ where
             offset: reported,
             maximum,
         };
-        let prior_action = self.scroll_action(id, previous, observed, horizontal, writes)?;
+        let prior_action = self.scroll_action(id, previous, observed, 0., horizontal, writes)?;
         Ok(Some(outcome(
             ScrollPosition { offset, maximum },
             previous.max(0.) != offset,
@@ -580,6 +615,8 @@ where
         id: SlotId,
         previous: f64,
         position: ScrollPosition,
+        // The displacement a translating host draws beyond its offset.
+        drawn: f64,
         horizontal: bool,
         writes: &mut Vec<Write>,
     ) -> Result<bool, Verdict> {
@@ -601,8 +638,13 @@ where
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
+            let shown = if cfg!(all(exact_native, not(exact_host_appkit))) {
+                (top + drawn).max(0.)
+            } else {
+                top
+            };
             let (key, within) = session
-                .first_visible_row(id, top, h)
+                .first_visible_row(id, shown, h)
                 .unwrap_or((Value::NONE, 0.));
             Some(Value::record(alloc::vec![
                 Value::Number(left),

@@ -972,9 +972,12 @@ insets to the measured content height before applying the presenter’s
 limit. Count only positive clearance on each edge. A negative top inset
 cannot cancel space below the article. When filling a detent, intersect
 the safe rectangle with the pane bounds before using its height.
-Without a declared detent, use the opening height plus the same
-clearance, with a 120 point minimum. Resolving an opening percentage
-against the sheet again would compound the percentage on every resize.
+Without a declared detent, the sheet follows the dialog's measured height
+plus the same clearance while it is open, with a 120 point minimum. The
+document's viewport limits a dialog with no `height`. Report that
+viewport's height to the engine instead of the sheet's, so a percentage
+keeps its size when the sheet changes and follows the document's window.
+Insets that place the dialog in the document do not move it in the sheet.
 Point heights and shares already specify the outer height.
 
 A change at the bottom can leave every scene box unchanged. Recheck
@@ -1263,10 +1266,13 @@ The viewport hit test chooses the same control for cursor updates and presses.
 Use the union of a link’s fragments for its accessibility frame and the
 origin of its press coordinates. Keep paragraph children in document
 order because their frames can be empty.
+The paragraph also registers the `title` of a link with an `href` as a tooltip
+over each of its fragments, and reads the title when AppKit asks for it. In a shortened line,
+measure the line as it is drawn, so no fragment lies behind the ellipsis.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
 a standalone link and both lines of a wrapped link. They check adjacent
-text, activation by mouse and accessibility, and the link’s frame and
-reading order before and after a text edit.
+text, activation by mouse and accessibility, and the link’s frame,
+tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 

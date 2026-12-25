@@ -1042,7 +1042,7 @@ component App:
 ```
 
 ```text
-2:23 [syntax-nested-optional] nested optional `T??` is refused to prevent silent collapse of `none`; write `T?`, or, when two layers of absence are intended, declare a record such as `type Maybe = { value: T? }` and write `Maybe?`
+2:17 [syntax-nested-optional] nested optional `string??` is refused to prevent silent collapse of `none`; write `string?`, or, when two layers of absence are intended, declare `type Maybe = { value: string? }` and write `Maybe?`
 ```
 
 ### `syntax-no-out-member`
@@ -2485,8 +2485,16 @@ component A:
 
 ### `type-duplicate-enum`
 
+```contract
+type Maybe = { value: number }
+enum Maybe = "yes" | "no"
+component A:
+  view:
+    text "a"
+```
+
 ```text
-`…` is already declared as a shape or enum
+2:1 [type-duplicate-enum] `Maybe` is declared twice, first at 1:1: types and enums share one set of names; rename one
 ```
 
 ### `type-duplicate-fn`
@@ -9220,6 +9228,7 @@ Remove controls for …. Recording controls require a standalone iOS development
 Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
+`Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
@@ -10085,7 +10094,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web.
+`…` does not report the character under the pointer. Omit `characterRange` or target web or macOS.
 ```
 
 ### `event-stream-target`
@@ -11354,13 +11363,13 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: Segment[]` and `type Segment = { x: number, y: number, width: number, height: number }`
+`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
 `snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
 `snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`
-`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`
+`…` takes a shape of the viewport's fields (`width`, `height`, …), not `…`; declare `type … = { width: number, height: number }` and write `…: …`
 `…`: `….…` is `…` in the viewport fact; declare it `…: …`
 `…`: `…` has a field `…` the viewport fact does not supply; its fields are …
 ```

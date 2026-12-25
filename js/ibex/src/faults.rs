@@ -3,7 +3,8 @@
 use exact_js_api::{EngineConfig, RuntimeFault};
 use ibex_heap::{CellHeader, CellKind, PromiseCell};
 use ibex_value::Value as JsValue;
-use ibex_vm::promise::{PROMISE_FULFILLED, PROMISE_PENDING, PROMISE_REJECTED};
+use ibex_vm::inspect_hooks::ResolvedFrame;
+use ibex_vm::promise::{PROMISE_FULFILLED, PROMISE_REJECTED};
 use ibex_vm::Vm;
 
 /// The most throw-site frames a guest error's fault names, innermost first.
@@ -45,6 +46,14 @@ pub(crate) fn reply_fault(detail: String) -> RuntimeFault {
 /// whether fuel or the deadline stopped the turn, and whether memory did (`Vm::memory_exhausted`,
 /// read before and after the text). Fuel left over is never one of them.
 pub(crate) fn exc_facts(vm: &mut Vm, exc: JsValue) -> ExcFacts {
+    observed_exc_facts(vm, exc, |_| {})
+}
+
+pub(crate) fn observed_exc_facts(
+    vm: &mut Vm,
+    exc: JsValue,
+    observe: impl FnOnce(&[ResolvedFrame]),
+) -> ExcFacts {
     let contained = vm.budget_exhausted() || vm.memory_exhausted();
     // Read before formatting: a guest `toString` that throws records frames of its own.
     let (frames, mut source_code) = if contained {
@@ -52,6 +61,7 @@ pub(crate) fn exc_facts(vm: &mut Vm, exc: JsValue) -> ExcFacts {
     } else {
         let report = vm.inspect_thrown(exc);
         let code = thrown_source_code(&report);
+        observe(&report.vm_frames);
         (resolved_frame_lines(vm, report.vm_frames), code)
     };
     let text = if contained {
@@ -91,10 +101,7 @@ fn thrown_source_code(report: &ibex_vm::diagnostics::ThrownReport) -> Option<Str
 /// line each, innermost first, at most `FAULT_FRAMES` of at most `FAULT_FRAME_CHARS` characters
 /// with control characters removed, at the authored locations the module's line table holds
 /// (mapped through its source map when it was compiled with one).
-pub(crate) fn resolved_frame_lines(
-    vm: &Vm,
-    vm_frames: Vec<ibex_vm::inspect_hooks::ResolvedFrame>,
-) -> Vec<String> {
+pub(crate) fn resolved_frame_lines(vm: &Vm, vm_frames: Vec<ResolvedFrame>) -> Vec<String> {
     vm_frames
         .into_iter()
         .rev()
@@ -165,6 +172,16 @@ pub(crate) fn unwrap_promise(
     export: &str,
     config: &EngineConfig,
 ) -> Result<JsValue, RuntimeFault> {
+    observed_unwrap_promise(vm, val, export, config, |_| {})
+}
+
+pub(crate) fn observed_unwrap_promise(
+    vm: &mut Vm,
+    val: JsValue,
+    export: &str,
+    config: &EngineConfig,
+    observe: impl FnOnce(&[ResolvedFrame]),
+) -> Result<JsValue, RuntimeFault> {
     if let Some(p_ptr) = val.as_ptr() {
         let hdr = unsafe { *(vm.heap.ptr_to_raw(p_ptr) as *const CellHeader) };
         if hdr.kind() == Some(CellKind::Promise) {
@@ -176,10 +193,10 @@ pub(crate) fn unwrap_promise(
             return match state {
                 PROMISE_FULFILLED => Ok(inner),
                 PROMISE_REJECTED => {
-                    let facts = exc_facts(vm, inner);
+                    let facts = observed_exc_facts(vm, inner, observe);
                     Err(exc_fault(config, facts))
                 }
-                PROMISE_PENDING | _ => Err(RuntimeFault::UnsettledMicrotask {
+                _ => Err(RuntimeFault::UnsettledMicrotask {
                     detail: format!("export `{export}` returned an unsettled Promise"),
                 }),
             };

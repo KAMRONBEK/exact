@@ -172,7 +172,79 @@ extension ExactMacAppDelegate {
     precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
     precondition(host.blurMacNode(host.activeFocusedMacNodeId()))
     until("sheet refocus") { host.snapshot?.text(find("events")!) == "IOIOIO" }
+    window.setContentSize(CGSize(width: initialSize.width, height: initialSize.height - 80))
+    until("half of a shorter window") {
+      container.bounds.height == initial - 40 && standard.frame == container.bounds
+    }
+    window.setContentSize(initialSize)
+    until("half of the first window") { container.bounds.height == initial }
     press("dismiss")
     until("standard closed") { window.attachedSheet == nil }
+
+    // An open sheet follows its content both ways, wherever the dialog's insets place it.
+    func follow(_ opener: String, _ id: String, last: String, _ steps: [String]) {
+      press(opener)
+      until("\(id) sheet") { view(id)?.window?.sheetParent === window }
+      let root = view(id)!
+      let pane = root.window!.contentView!
+      func height() -> CGFloat { CGFloat(host.snapshot!.node(find(id)!)!.height) }
+      func fitted(_ label: String) {
+        until("\(id) \(label): \(root.frame) for \(height())") {
+          guard let button = view(last) else { return false }
+          return abs(pane.bounds.height - height()) < 1 && root.frame == pane.bounds
+            && abs(button.convert(button.bounds, to: pane).maxY - pane.bounds.maxY) < 1
+        }
+      }
+      fitted("opening")
+      let first = height()
+      for step in steps {
+        press(step)
+        until("\(id) taller after \(step)") { height() > first + 10 }
+        fitted(step)
+        press(step)
+        until("\(id) shorter after \(step)") { height() == first }
+        fitted("\(step) again")
+      }
+      press(last)
+      until("\(id) closed") { window.attachedSheet == nil }
+    }
+    follow("write", "note", last: "save", ["check", "enlarge"])
+    follow("place", "placed", last: "keep", ["recheck"])
+
+    press("read")
+    until("rows") { view("long")?.window?.sheetParent === window }
+    let long = view("long")!.window!.contentView!
+    let short = long.bounds.height
+    press("fill")
+    until("rows end at the sheet") {
+      let port = view("port")!
+      return long.bounds.height == host.bounds.height && port.window === long.window
+        && port.convert(port.bounds, to: long) == long.bounds
+        && (host.snapshot?.node(find("lines")!)?.height ?? 0) == 4000
+    }
+    press("fill")
+    until("rows shrink") { long.bounds.height == short }
+    press("end")
+    until("rows closed") { window.attachedSheet == nil }
+
+    // A background probe draws the sheet as a card in the document.
+    let preview = MacDialogHost(background: true)
+    preview.host = host
+    host.dialogHostStorage = preview
+    press("write")
+    var card: CGFloat { view("note")?.superview?.bounds.height ?? 0 }
+    func previewed(_ label: String, _ ready: @escaping (CGFloat) -> Bool) {
+      until("card \(label)") {
+        let height = CGFloat(host.snapshot!.node(find("note")!)!.height)
+        return ready(height) && abs(card - height) < 1
+      }
+    }
+    previewed("opening") { $0 > 120 }
+    let resting = card
+    press("check")
+    previewed("taller") { $0 > resting + 10 }
+    press("check")
+    previewed("shorter") { $0 == resting }
+    press("save")
   }
 }

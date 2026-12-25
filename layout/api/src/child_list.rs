@@ -968,6 +968,10 @@ impl<'a> PlacedChildren<'a> {
         self.list.push_chunked(self.arena, child);
     }
 
+    pub fn iter(&self) -> ChildIter<'_> {
+        self.list.iter()
+    }
+
     #[inline]
     pub fn finish(mut self) -> ChildList {
         core::mem::take(&mut self.list)

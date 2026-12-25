@@ -954,3 +954,49 @@ fn seeded_components_require_public_no_argument_constructors() {
     }
     assert!(!error.contains("InitializationProvider"), "{error}");
 }
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn playback_permissions_have_one_owner() {
+    use crate::hybrid_verify::component_tree;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let app = root.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&app).unwrap()).unwrap();
+    let permission = "android.permission.FOREGROUND_SERVICE";
+    config["android"] = serde_json::json!({"permissions": [permission]});
+    config["audio_session"] = "playback".into();
+    fs::write(app, config.to_string()).unwrap();
+    fs::write(
+        root.join("modules/one/android/AndroidManifest.xml"),
+        format!(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="{permission}"/></manifest>"#),
+    ).unwrap();
+    let preview = |plan: &exact_plan::Plan, name: &str| {
+        let out = tmp.path().join(name);
+        stage_android_native_views(plan, &root, &out).unwrap();
+        let tree = linked_manifest(&out, &crate::hybrid_verify::build_package().unwrap());
+        let (digest, _) = component_tree(&tree);
+        let release = fs::read(out.join("ExactModules.json")).unwrap();
+        let expected = super::release_class(&release, None, None, digest);
+        (
+            tree.contains(permission),
+            fs::read_to_string(out.join("release.kt"))
+                .unwrap()
+                .contains(&expected),
+        )
+    };
+    let provider = preview(&plan, "provider");
+    let path = root.join("app.contract");
+    let story = fs::read_to_string(&path).unwrap().replace(
+        "text \"SDK\"",
+        r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="continuesIfPossible""#,
+    );
+    fs::write(&path, story).unwrap();
+    let shared = preview(&contract::compile_path(&path).unwrap(), "shared");
+    // The host adds both permissions after the preview when the video can continue.
+    assert_eq!(
+        [provider, shared],
+        [(true, true), (false, true)],
+        "(permission in preview, matching release class)"
+    );
+}

@@ -195,5 +195,6 @@ impl LayoutDriver for TerminalLayoutDriver {
         fn set_env(&mut self, env: &LayoutEnv) -> Result<(), CoreFault>;
         fn set_owner(&mut self, id: SlotId, owner: Option<OwnerBlock>, container: Option<(i32, Option<i32>)>);
         fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault>;
+        fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault>;
     }
 }

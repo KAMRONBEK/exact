@@ -77,25 +77,28 @@ export async function quitBrowser(child, cdp, exited, { ms = 10000, kill = () =>
   if (child.exitCode === null && child.signalCode === null) throw new Error(`Chrome ${child.pid} did not exit`);
 }
 
-/** The helper never establishes browser exit; both recorded children must exit.
- * `terminate` is the owned helper-spawn boundary used by the refusal fixtures. */
-export async function closeWindowsBrowser(child, cdp, exited, profile, terminate = pid =>
+/** The helper never establishes browser exit: the system must no longer run either recorded child, which it can know
+ * before the exit is reported here. `terminate` is the owned helper-spawn boundary used by the refusal fixtures. */
+export async function closeWindowsBrowser(child, cdp, profile, terminate = pid =>
   spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {windowsHide:true, stdio:['ignore','pipe','pipe']})) {
   const start = performance.now(), elapsed = () => Math.round(performance.now() - start);
-  const detail = {}, wait = async promise => {
-    let timer;
-    try { return await Promise.race([promise.then(() => true), new Promise(resolve => { timer = setTimeout(() => resolve(false), 2000); })]); }
-    finally { clearTimeout(timer); }
+  const detail = {};
+  // On a busy machine the helper and the exit it forces can take seconds.
+  const wait = async (done, ms = 10_000) => {
+    const deadline = performance.now() + ms;
+    while (!done() && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+    return done();
   };
   const bounded = value => value == null ? null : String(value).slice(-2048);
-  const didExit = process => process.exitCode !== null || process.signalCode !== null;
+  // A child without a pid never started.
+  const didExit = child => child.exitCode !== null || child.signalCode !== null || !processAlive(child.pid);
   if (cdp) {
     try { await cdp.send('Browser.close', {}, undefined, 2000); detail.cdp = {outcome:'reply', ms:elapsed()}; }
     catch (error) { detail.cdp = {error:bounded(error.message), ms:elapsed()}; }
-    await wait(exited);
+    await wait(() => didExit(child), 2000);
   }
   detail.graceMs = elapsed();
-  let helper, helperExit = Promise.resolve();
+  let helper;
   if (!didExit(child)) {
     const began = performance.now();
     const info = detail.taskkill = {pid:null, status:null, signal:null, error:null, stdout:'', stderr:'', deadline:false};
@@ -107,15 +110,9 @@ export async function closeWindowsBrowser(child, cdp, exited, profile, terminate
         helper[name]?.on('data', data => { info[name] = bounded(info[name] + data); });
         helper[name]?.on('error', error => { info[`${name}Error`] = bounded(error.message); });
       }
-      helperExit = new Promise(resolve => {
-        helper.once('exit', () => { info.ms = Math.round(performance.now() - began); resolve(); });
-        helper.on('error', error => {
-          info.error = bounded(error.message);
-          // Failed spawn owns no process. An error on a launched child is not exit.
-          if (!helper.pid) resolve();
-        });
-      });
-      if (!await wait(helperExit)) {
+      helper.once('exit', () => { info.ms = Math.round(performance.now() - began); });
+      helper.on('error', error => { info.error = bounded(error.message); });
+      if (!await wait(() => didExit(helper))) {
         info.deadline = true;
         try { info.killSent = helper.kill('SIGKILL'); }
         catch (error) { info.killError = bounded(error.message); }
@@ -123,10 +120,9 @@ export async function closeWindowsBrowser(child, cdp, exited, profile, terminate
     } catch (error) { info.error = bounded(error.message); }
     info.waitMs = Math.round(performance.now() - began);
   }
-  // Reap the helper and observe Chrome concurrently within the existing final
-  // wait. Neither helper success nor closed output pipes certify either exit.
-  await wait(Promise.all([exited, helperExit]));
-  const helperLive = helper?.pid && !didExit(helper);
+  // Neither helper success nor closed output pipes certify either exit.
+  await wait(() => didExit(child) && (!helper || didExit(helper)));
+  const helperLive = helper && !didExit(helper);
   if (helper) {
     Object.assign(detail.taskkill, {status:helper.exitCode, signal:helper.signalCode});
     helper.stdout?.destroy(); helper.stderr?.destroy();
@@ -853,11 +849,7 @@ async function launchSharedCdpBrowser(key, executable, args) {
       if (group) {
         if (!await group.stop()) throw new Error(`Chrome process group ${child.pid} still alive after launch failed`);
       } else if (child.pid) {
-        const exited = new Promise(resolve => {
-          if (child.exitCode !== null || child.signalCode !== null) resolve();
-          else child.once('exit', resolve);
-        });
-        await closeWindowsBrowser(child, null, exited, profile);
+        await closeWindowsBrowser(child, null, profile);
       }
       await removeBrowserProfile(profile);
     } catch (failure) {
@@ -1054,7 +1046,7 @@ async function launchSharedCdpBrowser(key, executable, args) {
       let shutdownError = null;
       if (child.pid) {
         try {
-          if (!unix) await closeWindowsBrowser(child, shared.cdp, exited, profile);
+          if (!unix) await closeWindowsBrowser(child, shared.cdp, profile);
           else await quitBrowser(child, shared.cdp, exited, { kill: group.kill });
         } catch (error) {
           shutdownError = error;

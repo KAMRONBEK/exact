@@ -1091,6 +1091,18 @@ fn settings_rows_route_each_selection_once() -> exact_apple_tool::Result<()> {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "reads selected App Entities after their rows recycle on an owned simulator"]
+fn selected_entities_outlive_their_rows() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "library-entities",
+        "list/entities/app.contract",
+        "testSelectedEntities",
+        include_str!("list/entities/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "opens registered URLs in an installed iOS app and reopens its preferences"]
 fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> {
     check_native_fixture(

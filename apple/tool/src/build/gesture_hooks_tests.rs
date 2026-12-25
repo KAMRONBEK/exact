@@ -24,8 +24,8 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (
             BuildAction::ModuleHost(std::path::Path::new("kit")),
             None,
-            false,
-            false,
+            true,
+            true,
         ),
         (BuildAction::LinkOwn(Own::Core), None, false, false),
     ] {

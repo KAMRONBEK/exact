@@ -21,12 +21,7 @@ func presentVideoControls(
   }
 
   let controller = existing ?? AVPlayerViewController()
-  let publishes =
-    MediaPlayback.videoPolicy && !MediaPlayback.mix
-    && player.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible
-  if controller.updatesNowPlayingInfoCenter != publishes {
-    controller.updatesNowPlayingInfoCenter = publishes
-  }
+  if controller.updatesNowPlayingInfoCenter { controller.updatesNowPlayingInfoCenter = false }
   if existing == nil { controller.allowsPictureInPicturePlayback = false }
   // Attaching another video output before the first seek can reset a paused
   // item to time zero. Preserve only that jump, leaving normal playback alone.

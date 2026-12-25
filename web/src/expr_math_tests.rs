@@ -66,7 +66,7 @@ component App:
       input value=keyword input=edit aria-label="CSS colour" testId="field"
       text `oklch(${light} ${sqrt(a * a + blue * blue)} ${hue < 0 ? hue + 360 : hue})` testId="value"
 "#.replace("NAMES", &format!("{names:?}")).replace("RGB", &format!("{rgb:?}"));
-    let mut runner = super::open(&source);
+    let mut runner = super::open_engine(&source);
     let Ok(Answered::Node(Some(node))) = runner.sync(Question::Find {
         test_id: "field".into(),
     }) else {
@@ -82,7 +82,7 @@ component App:
             Verdict::Queued
         );
         assert_eq!(runner.run(), Verdict::Accepted);
-        let value = super::read_texts(&mut runner, &["value".into()])
+        let value = super::engine_texts(&mut runner, &["value".into()])
             .remove("value")
             .unwrap();
         expected.insert(name, value);

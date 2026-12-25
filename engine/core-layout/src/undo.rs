@@ -39,6 +39,7 @@ pub(super) enum DriverUndo {
     Reservation(SlotId, Option<Rc<str>>),
     TextRuns(SlotId, Option<Rc<[OwnedTextRun]>>),
     Covered(SlotId, bool),
+    Asides(Vec<super::aside::Aside>),
     DirtyButton(SlotId, bool),
     ButtonChanged {
         key: NodeKey,

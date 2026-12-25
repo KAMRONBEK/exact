@@ -962,7 +962,13 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
             state.split_saved_styles.requests = Some(Default::default());
         }
-        if p.router.is_some() {
+        if let Some(slot) = p.router {
+            // A guard can have redirected the launch.
+            let router = state
+                .graph
+                .slots
+                .get(slot.0 as usize)
+                .map(|s| s.value.clone());
             splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {

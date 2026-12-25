@@ -130,9 +130,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
         .replace("/*added*/", pick(live, ADDED))
         // The session adopts the page's boxes by their places, so it may not find a script there.
         + pick(live && !page.adopts, "document.currentScript.remove();");
-    let other = page.has_inline_script;
-    page.run_once(&script);
-    (page.has_inline_script, page.measures_bar) = (other, true);
+    page.run_fixed(&script);
 }
 
 /// A box that is always fixed to the window. It takes no space beside the page.

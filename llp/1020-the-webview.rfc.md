@@ -38,3 +38,41 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 - Outbound events cross a single typed `WidgetEvent(action, payload)` channel capped at **≤ 4 KiB**, schema-validated, rate-limited, and strictly requiring a host-verified user activation gesture.
 - Hosts inject only resolved Forma CSS custom properties (`--forma-*`, refusing `url(...)`, `@import`, and non-token strings) and zero host credentials or tokens.
 - Embedded frames clamp height to **≤ 60% of viewport height**, debounce resize messages to suppress unbounded resize loops, and display visible host attribution chrome.
+
+## 4. AppKit browser tabs
+
+A placed `Browser` selects the macOS `browser` slice. Its declaration digest
+identifies the view and its commands in the plan. The Apple builder verifies
+that digest before generating the decoder and records the sources in the
+release receipt. The macOS toolchain ships the browser provider alongside
+the shared WebView source. Other targets refuse the view even when the
+app sends no commands.
+The local reader (LLP 1253.002) and jailed artifacts have no path to a
+browser tab.
+
+A macOS app with a collection is refused, because that engine has no entry
+for the tab's commands.
+
+Each mount owns one ephemeral store, history and page. A tab reports a
+`src` that it cannot admit as its own failure and keeps its page, which is
+empty before the first admitted address. Refusing the scene would close
+every tab in the window. An empty `src` is no address and no failure. A
+changed `src` navigates, also back to the address that was admitted before a
+refused one. App-supplied HTTPS
+origins and HTTP on 127.0.0.1 authorize navigations, including the final
+response. A browser tab treats a scheme's default port and an omitted
+port as the same origin. A main-frame link requesting a new window reports
+its permitted URL to the host without creating another view. Hiding a mount retains it.
+WebKit schedules background work. Teardown removes delegates and observers
+and fences pending search and metadata results by mount and document.
+An icon belongs to the document. It survives a same-document history change.
+While WebKit loads a page the tab reports an empty icon so a new address
+cannot carry the previous page's icon.
+
+Run `cargo test -p contract --test it browser_panel_selects` for the saved
+plan, target refusals and zero selected slices without a view. Run
+`cargo test -p exact-apple-tool --test native_views appkit_browser_panel -- --ignored`
+for two loopback tabs, isolated storage, history, page reports, zoom,
+search, focus, a new-window request, a link and a redirect to another
+origin, the origin of one tab in the other, refused and corrected addresses,
+commands sent through the module host and teardown.

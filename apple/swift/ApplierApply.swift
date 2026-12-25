@@ -109,8 +109,7 @@ extension SessionView {
       if shape || old?.flags != n.flags { gates.insert(n.node) }
       if shape { replaced.append(n.node) }
       if let old, old.generation != n.generation { generations.append(n.node) }
-      // A frame change carries the entire child list. Equal lists already
-      // establish every parent link, even when a title moves a long column.
+      // Equal child lists preserve every parent link even when a frame moves.
       let oldKids = snapshot.children(n.node)
       let start = Int(n.children_offset)
       let children = revision.children[start..<(start + Int(n.children_count))]
@@ -290,6 +289,7 @@ extension SessionView {
       if !whole { addTitleFrames(revision, &geometry) }
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
+    captureListPlacementsHook(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -1362,6 +1362,7 @@ private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
+private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func stageListPlacementsHook(_: some UIView) {}
 private func animatingSheetResize(_: some UIView) -> Bool { false }

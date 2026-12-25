@@ -601,6 +601,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       let buttons = event?.type == .leftMouseDown ? 1 : 2
       value =
         "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+        + macCharacterRange(host.views[target], event?.locationInWindow)
     }
     guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil

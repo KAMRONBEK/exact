@@ -70,14 +70,29 @@ component App:
           button "Inbox" cursor="crosshair" pointerdown=edge("B") pointerup=edge("E") press=edge("P") width=140 height=120 testId="inbox"
         column width=(7 + ends) height=120 hover=hoverDivider pointerdown=start pointermove=move pointerup=finish cursor="col-resize" touch-action="none" testId="divider"
         column width=200 height=120:
-          column width=200 height=30 cursor="pointer" testId="box"
+          column width=200 height=30 flex-shrink=0 cursor="pointer" testId="box"
           text "Messages" href="https://example.test/" testId="link"
           text testId="paragraph":
             text (replaced ? "Read " : "")
-            text "More details" href="https://example.test/details" testId="inline"
+            text "More details" href="https://example.test/details" title=(replaced ? "Read them" : "All details") testId="inline"
             text " available"
           text width=75 testId="wrapped":
-            text "Messages Today" href="https://example.test/today"
+            text "Messages Today" href="https://example.test/today" title=(replaced ? "This day" : "")
+          text width=100 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" testId="cut":
+            text (replaced ? "Open up " : "Open ")
+            text "a long message" href="https://example.test/long" title="A long message"
+            text " or another one" href="https://example.test/other" title="Another one"
+          text width=100 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" white-space="pre-line" testId="broken":
+            text "Read\n" href="https://example.test/read" title="Read it"
+            text "and more"
+          text testId="unlinked":
+            if replaced:
+              text "Old words"
+            else:
+              text "Old words" href="https://example.test/old" title="An old title"
+          column inert=(!replaced):
+            text testId="held":
+              text "Later" href="https://example.test/later" title="Not yet"
       text testId="story":
         text "Read the "
         text "next chapter" role="link" press=place testId="chapter"
@@ -91,6 +106,9 @@ component App:
       row height=36:
         button "Replace" press=replace testId="replace"
         button "Pick" press=describe("pick") testId="pick" width=100
+        text width=150 testId="shifted":
+          text (replaced ? "Please read " : "Read ")
+          text "more" href="https://example.test/more" title="More"
         text detail testId="detail"
       text ((inside ? "in/" : "out/") + exits.toString()) testId="hover"
       row width=420 height=40:

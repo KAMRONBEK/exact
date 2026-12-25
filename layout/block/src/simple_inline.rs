@@ -40,7 +40,7 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
             && matches!(s.position, Position::Absolute | Position::Fixed)))
         && s.writing == Writing::default()
         && info.deps.viewport == 0
-        && s.aspect_ratio.is_none()
+        && !s.uses_ratio()
         && s.block.is_none()
         && !s.uses_intrinsic_keyword(0)
         && zero_gutter_overflow(s)
@@ -68,7 +68,7 @@ fn simple_child<'a>(
     }
     let supported = match cs.display {
         Display::Block => {
-            if cs.aspect_ratio.is_some()
+            if cs.uses_ratio()
                 || !zero_gutter_overflow(cs)
                 || tree.text_style(ch).properties.is_some()
             {
@@ -103,7 +103,7 @@ fn simple_child<'a>(
         && depth < MAX_BLOCK_INLINE_DEPTH
         && !info.has_leaf
         && !info.children.is_empty()
-        && cs.aspect_ratio.is_none();
+        && !cs.uses_ratio();
     simple.then_some(None)
 }
 
@@ -612,7 +612,7 @@ fn in_flow_space(
     if cinfo.children.is_empty()
         && cinfo.has_leaf
         && cs.leaf_sizing == LeafSizing::BlockText
-        && cs.aspect_ratio.is_none()
+        && !cs.uses_ratio()
         && !cs.size[0].is_intrinsic_keyword()
         && matches!(resolve_length(cs.size[0], Some(inner_w), calc), Ok(None))
     {

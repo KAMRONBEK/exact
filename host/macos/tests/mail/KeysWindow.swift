@@ -353,16 +353,15 @@ extension ExactMacAppDelegate {
       for (name, code) in [("y", UInt16(16)), ("d", 2), ("g", 5), ("u", 32)] {
         press("show", "palette", "Close")
         let before = text("log")
-        guard let session = host.session, let snapshot = host.snapshot,
-          let id = find("show"), let node = snapshot.node(id)
+        guard let snapshot = host.snapshot, let id = find("show"), let node = snapshot.node(id)
         else { fatalError("missing palette toggle") }
         var close = ExactSceneTarget(
           revision: snapshot.header.revision, node: id, generation: node.generation)
-        precondition(host.shortcutInput.post(session, close, snapshot))
+        precondition(host.shortcutInput.post(host, close, snapshot))
         if name == "u" {
           // The same slot now belongs to another generation.
           close.generation &-= 1
-          precondition(host.shortcutInput.post(session, close, snapshot))
+          precondition(host.shortcutInput.post(host, close, snapshot))
         } else {
           shortcut(name, code)
         }

@@ -370,6 +370,7 @@ fn boot_samples_only_opening_field_types() {
             drawings,
             Default::default(),
             markup,
+            false,
         )
     };
     assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
@@ -1056,6 +1057,62 @@ component App
     assert!(
         gates(&visible).is_empty(),
         "an ordinary list shows every visit"
+    );
+}
+
+#[test]
+fn a_page_starts_with_the_views_that_a_loop_draws_below_it() {
+    let source = r#"routes nav
+  tab home "/"
+  tab next "/next"
+  about "/about"
+component App
+  view
+    main
+      for visit in stack(nav) key=visit.id
+        column testId="visit"
+          if visit.name == "home"
+            text "Home"
+          if visit.name == "next"
+            text "Next"
+          if visit.name == "about"
+            text "About"
+"#;
+    let read = |source: &str, covered: bool| {
+        let compiled = contract::compile(source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let mut census = Census::default();
+        for url in ["/", "/next", "/about"] {
+            census
+                .route_targets
+                .observe(&plan, &plan.boot(url).unwrap());
+        }
+        if covered {
+            census.covered.extend(0..plan.nodes.len());
+        }
+        let below = super::super::below::Below::new(&plan, &census);
+        let names = |route| below.routes(route).join(" ");
+        let contexts: Vec<_> = below.contexts().into_values().collect();
+        ([0, 1, 2].map(names).join(","), contexts.join(" "))
+    };
+    let of = |routes: &str, contexts: &str| (routes.to_owned(), contexts.to_owned());
+    // Next is the root of its own stack. Only About stands on Home, or on the tab of a context.
+    assert_eq!(read(source, false), of(",,home", "home next"));
+    assert_eq!(read(source, true), of(",,", ""), "a covered pane is empty");
+    let top = source.replace("if visit.name", "if top(nav).name");
+    assert_eq!(read(&top, false), of(",,", ""), "a trail draws no view");
+    let tabs = "for tab in nav.tabs key=tab.name\n       for visit in tab.stack key=visit.id";
+    let every = source.replace("for visit in stack(nav) key=visit.id", tabs);
+    let each = of("home next,home next,home home next", "");
+    assert_eq!(read(&every, false), each, "each tab is drawn already");
+    let names = format!("    main\n      {tabs}\n        text visit.name");
+    let trail = source.replace("    main", &names);
+    assert_eq!(read(&trail, false), read(source, false));
+    let no_page = source.replace("  about \"/about\"", "  tab about \"/about\"");
+    assert_eq!(
+        read(&no_page, false),
+        of(",,", ""),
+        "a tab takes no context"
     );
 }
 

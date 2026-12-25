@@ -230,6 +230,7 @@ locale "fr-FR"
 prefer prefers-color-scheme light
 before data
 answer fetch "/a" with 200 {}
+answer events "message" with [at 99 {}]
 fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1

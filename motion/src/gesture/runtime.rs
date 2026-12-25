@@ -208,6 +208,17 @@ impl GestureRuntime {
         }
     }
 
+    /// Whether a drag by `pid` takes the press under it as soon as it moves. A swipe takes the
+    /// press only when it commits.
+    pub fn drag_takes_press(&self, pid: ProgramId) -> bool {
+        self.programs.get(&pid).is_some_and(|reg| match reg {
+            RegisteredProgram::Single { program, .. } => {
+                !matches!(program.release, ReleaseRule::CommitThreshold { .. })
+            }
+            _ => true,
+        })
+    }
+
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
     /// `ScrollPolicy::HandoffScroll` (`LLP 1215.002` D2).
     pub fn handoff_detent_bounds(&self, node: u64) -> Option<(f64, f64)> {

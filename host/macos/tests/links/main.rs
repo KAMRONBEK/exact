@@ -51,3 +51,52 @@ fn a_context_menu_measures_its_event_only_for_an_action_that_takes_it() {
         assert!(swift.contains(&format!("let macContextEvents: Bool = {taken}")));
     }
 }
+
+#[test]
+fn an_app_links_the_text_menu_and_the_character_test_only_when_it_uses_them() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Menu");
+    for (read, on_box, on_text, characters, text_menu) in [
+        ("e.offsetX", "contextmenu=inspect", "", false, false),
+        (
+            "e.offsetX",
+            "",
+            "user-select=\"text\" contextmenu=inspect",
+            false,
+            false,
+        ),
+        // The engine shapes this app's text, and shaped text has no menu of its own.
+        (
+            "e.offsetX",
+            "",
+            "text-wrap-style=\"balance\" user-select=\"text\" contextmenu=inspect",
+            false,
+            true,
+        ),
+        ("e.offsetX", "", "contextmenu=inspect", false, true),
+        (
+            "e.characterRange?.start ?? -1",
+            "",
+            "contextmenu=inspect",
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state x = 0\n  action inspect(e: PointerEvent):\n    x = {read}\n  view:\n    column {on_box}:\n      text x.toString() {on_text}\n"
+        ))
+        .unwrap();
+        let (selected, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            !swift.contains("func macCharacterRange("),
+            characters,
+            "{read} {on_text}"
+        );
+        assert_eq!(
+            swift.contains("text.frame.contains(point)"),
+            text_menu,
+            "{on_text}"
+        );
+    }
+}

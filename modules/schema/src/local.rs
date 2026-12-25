@@ -60,6 +60,9 @@ pub mod maps;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
+#[path = "../../packages/webview/src/schema.rs"]
+pub mod webview;
+pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 
 /// A stored plan may reach staging without source admission. An unbound browser
@@ -91,7 +94,7 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if id == MAPS_PROVIDER {
+    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -435,11 +438,13 @@ struct Workspace {
     cache: BTreeMap<String, Interface>,
 }
 
-fn references<'a>(ty: &'a TypeRef, out: &mut Vec<&'a str>) {
+/// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
+fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>) {
     match ty {
         TypeRef::Named { name } => out.push(name),
-        TypeRef::List { item, .. } => references(item, out),
-        TypeRef::Option { inner } => references(inner, out),
+        TypeRef::Id { entity } if shapes.iter().any(|s| s.name == *entity) => out.push(entity),
+        TypeRef::List { item, .. } => references(item, shapes, out),
+        TypeRef::Option { inner } => references(inner, shapes, out),
         _ => (),
     }
 }
@@ -467,7 +472,7 @@ fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(),
             dst.origins.insert(n.to_owned(), origin.clone());
         }
         for f in &shape.fields {
-            references(&f.ty, &mut todo)
+            references(&f.ty, &src.schema.shapes, &mut todo)
         }
     }
     Ok(())
@@ -755,6 +760,7 @@ pub fn provider_interface(id: &str) -> &str {
             name @ (media::PACKAGE_ID
             | NOTIFICATIONS
             | MAPS
+            | webview::PACKAGE_ID
             | browser::PACKAGE_ID
             | location::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -814,6 +820,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }

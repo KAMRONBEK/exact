@@ -372,19 +372,27 @@ fn fixes_for_error_with_hole(
         }
     }
 
-    // `syntax-nested-optional`: `T??` -> `option<option<T>>`.
+    // `syntax-nested-optional`: add the record the message declares and write its name.
     if error.id == "syntax-nested-optional" {
-        if let Some((start, end)) = range {
-            if let Some((rs, re, base)) = find_nested_optional(text, start, end) {
-                let rep = format!("option<option<{base}>>");
-                push(
-                    format!("Replace `{base}??` with `{rep}`"),
-                    FixApplicability::MachineApplicable,
-                    (rs, re),
-                    rep,
-                );
-                return fixes;
-            }
+        let declared = error.message.split('`').find(|q| q.starts_with("type "));
+        let name = declared.and_then(|d| d.split(' ').nth(1));
+        // A type of several lines has only its last `?` as the span.
+        let written = range.filter(|&(start, _)| !text[start..].starts_with('?'));
+        if let (Some(declared), Some(name), Some((start, end))) = (declared, name, written) {
+            let title = format!("Declare `{declared}` and write `{name}?`");
+            push(
+                title,
+                FixApplicability::MachineApplicable,
+                (start, end),
+                format!("{name}?"),
+            );
+            let gap = if text.ends_with('\n') { "\n" } else { "\n\n" };
+            fixes[0].files[0].replacements.push(TextReplacement {
+                start: text.len(),
+                end: text.len(),
+                text: format!("{gap}{declared}\n"),
+            });
+            return fixes;
         }
     }
 
@@ -900,8 +908,10 @@ pub fn apply_machine_fixes(report: &CheckReport) -> Result<usize, String> {
 
 /// Apply disjoint UTF-8 edits against the same source snapshot.
 pub(crate) fn apply_replacements(current: &mut String, mut edits: Vec<TextReplacement>) -> usize {
+    // Two diagnostics can ask for the same edit, with others between them.
+    let mut asked = std::collections::HashSet::new();
+    edits.retain(|r| asked.insert((r.start, r.end, r.text.clone())));
     edits.sort_by_key(|r| (r.start, r.end));
-    edits.dedup();
     let mut next = String::new();
     let mut cursor = 0;
     let mut count = 0;
@@ -1176,32 +1186,6 @@ fn split_space_attrs(s: &str) -> Vec<&str> {
         out.push(&s[st..]);
     }
     out
-}
-
-fn find_nested_optional(text: &str, start: usize, end: usize) -> Option<(usize, usize, String)> {
-    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[end..].find('\n').map_or(text.len(), |r| end + r);
-    let line = &text[line_start..line_end];
-    let qq = line.find("??")?;
-    let mut base_start = qq;
-    let lb = line.as_bytes();
-    while base_start > 0 {
-        let b = lb[base_start - 1];
-        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'[' | b']' | b'<' | b'>') {
-            base_start -= 1;
-        } else {
-            break;
-        }
-    }
-    let base = line[base_start..qq].trim();
-    if base.is_empty() {
-        return None;
-    }
-    Some((
-        line_start + base_start,
-        line_start + qq + 2,
-        base.to_string(),
-    ))
 }
 
 fn rewrite_exact_idiom(

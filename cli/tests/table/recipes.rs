@@ -118,6 +118,32 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
+    if block.doc.ends_with("sentry.md") {
+        // Exercise the recipe against its real module contract without installing the SDKs.
+        // The checkout browser test runs the full web provider.
+        manifest["packages"] = serde_json::json!(["local/reporter"]);
+        let app: String = blocks
+            .iter()
+            .filter(|b| b.info == "ts app.ts")
+            .map(|b| b.body.as_str())
+            .collect();
+        examples::write(&dir.0, "app.ts", app);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/sentry");
+        for file in [
+            "report.ts",
+            "build-id.ts",
+            "modules/reporter/module.contract",
+            "modules/reporter/apple/Reporter.swift",
+            "modules/reporter/android/Reporter.kt",
+        ] {
+            examples::write(&dir.0, file, fs::read(sample.join(file)).unwrap());
+        }
+        examples::write(
+            &dir.0,
+            "modules/reporter/web/index.mjs",
+            "export function implementation() { return { async initialize() {}, async captureException() { return 'test'; } }; }",
+        );
+    }
     if block.doc.ends_with("combobox.md") {
         manifest["web_mounted_references"] = true.into();
     }

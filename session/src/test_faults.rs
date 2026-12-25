@@ -214,6 +214,11 @@ pub(super) fn imported_modules(
     })
 }
 
+pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
+    plan.module_named(source)
+        .is_some_and(|m| m.live && !m.send && plan.str(m.package).starts_with("local/"))
+}
+
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     local_modules(plan)
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
@@ -278,6 +283,7 @@ impl DeferredSends {
 #[derive(Default)]
 pub(crate) struct Table {
     fetch: Prefixes,
+    pub streams: HashMap<String, crate::state::streams::Fixture>,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
     permission: Option<contract::test_permission::Permission>,
@@ -485,6 +491,12 @@ impl Table {
             }
         };
         let prior = match step {
+            Step::AnswerEvents {
+                resource, events, ..
+            } => {
+                self.arm_stream(resource, events);
+                return true;
+            }
             Step::AnswerCall { source, body, span } => {
                 let Some(Some(shape)) = self.call_shapes.get(source) else {
                     self.error(format!("{span}: no ordinary source for {source}"));
@@ -565,7 +577,7 @@ impl Table {
         true
     }
 
-    pub fn cancelled(&mut self, work: &Work<CapabilityInfo>) {
+    pub fn observe_fetch(&mut self, work: &Work<CapabilityInfo>) {
         self.fetch.release(work);
     }
 

@@ -1,0 +1,52 @@
+component App:
+  state sheet = 0
+  state sheetMoves = 0
+  state grip = 0
+  state drawer = 100
+  state photoMoves = 0
+  state panMoves = 0
+  state swipes = 0
+  state presses = 0
+  state agreed = false
+  state day = "2026-12-25"
+  state result = "Ready"
+  action settle(target: number, velocity: number):
+    sheet = target
+    sheetMoves = sheetMoves + 1
+  action slide(target: number, velocity: number):
+    grip = target
+  action resize(height: number, velocity: number):
+    drawer = height
+  action place(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    photoMoves = photoMoves + 1
+  action pan(vx: number, vy: number):
+    panMoves = panMoves + 1
+  action swipe:
+    swipes = swipes + 1
+  action press:
+    presses = presses + 1
+  action readTotals:
+    result = `Sheet ${sheet} moves ${sheetMoves}, drawer ${drawer}, photo ${photoMoves}, pan ${panMoves}, swipes ${swipes}, presses ${presses}, agreed ${agreed ? 1 : 0}, grip ${grip}`
+  view:
+    main height="100%" padding-top=70 display="flex" flex-direction="column" gap=12:
+      button "Read totals" press=readTotals
+      text result testId="totals"
+      box width=300 height=drawer box-sizing="border-box" background-color="#dcfce7" gesture="height-drag(min=100, max=200, detents=100 200)" heightrelease=resize:
+        button "Drawer" press=press width=300 height=60
+      box width=300 height=80 background-color="#fef9c3" gesture="photo-transform(min-scale=1, max-scale=3)" transformrelease=place:
+        button "Photo" press=press width=300 height=80
+      row gap=20:
+        box width=140 height=50 background-color="#dbeafe" gesture="pan" panrelease=pan:
+          button "Pan" press=press width=140 height=50
+        box width=140 height=50 background-color="#dbeafe" gesture="detents(translate, 0, 20)" detentrelease=slide translate=`0px ${grip}px`:
+          button "Grip" press=press width=140 height=50
+      box width=300 height=50 background-color="#ede9fe" gesture="swipe(left, knee=64)" swipeleft=swipe:
+        button "Swipe" press=press width=300 height=50
+      box width=300 height=200 background-color="#fee2e2" gesture="detents(translate, 0, 120)" detentrelease=settle translate=`0px ${sheet}px`:
+        button "Sheet" press=press width=300 height=60
+        box width=300 height=60 gesture="swipe(left, knee=64)" swipeleft=swipe:
+          button "Row" press=press width=300 height=60
+        label width=300 height=40 display="flex":
+          text "Agree" width=150
+          input type="checkbox" switch bind=agreed
+        input type="date" bind=day aria-label="Day"

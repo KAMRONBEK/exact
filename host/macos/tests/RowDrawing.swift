@@ -21,6 +21,7 @@ final class SceneBoxView: NSView {
   let isDisabled = false
 }
 
+func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 func macTier2FontRef(_ session: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> UnsafeRawPointer?
 {
   UnsafeRawPointer(session)

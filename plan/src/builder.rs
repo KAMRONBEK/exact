@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 mod defaults;
-#[cfg(exact_functions)]
+#[cfg(any(exact_functions, exact_count_scalars))]
 mod functions;
 mod routes;
 mod runs;

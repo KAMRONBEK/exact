@@ -277,6 +277,41 @@ internal fun testLabelInsets() {
     check(label.fieldHints == null)
 }
 
+/** The window keeps the pixels of the last frame wherever nothing paints. */
+internal fun testShrunkContentLeavesNoPixels() {
+    val scene = SceneState()
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val photo = 0xff2040c0.toInt()
+    val ground = 0xfff8fafc.toInt()
+    val page = SceneNode(1).apply { width = 40f }
+    val image = SceneNode(2).apply {
+        bgColor = photo
+        width = 40f
+    }
+    val window = Bitmap.createBitmap(40, 100, Bitmap.Config.ARGB_8888)
+    fun frame(content: Float) {
+        page.height = content
+        image.height = content
+        val canvas = Canvas(window)
+        primitives.drawBelowPage(canvas, scene, page, 40, 100, false, ground)
+        primitives.tryDrawSimpleLeaf(canvas, scene, image, 0f, 0f, 40f, content)
+    }
+    for ((name, color) in listOf("without a background" to 0, "shorter than the window" to -1)) {
+        page.bgColor = color
+        frame(80f)
+        requireHybridEquals(photo, window.getPixel(20, 70), "the large photo on a page $name")
+        frame(30f)
+        requireHybridEquals(photo, window.getPixel(20, 20), "the small photo on a page $name")
+        requireHybridEquals(ground, window.getPixel(20, 70), "below the small photo on a page $name")
+    }
+    // A page that filled the window keeps its own color below it.
+    frame(100f)
+    frame(30f)
+    requireHybridEquals(-1, window.getPixel(20, 70), "below a page that was full")
+}
+
 /** The ink of a letter can reach past its advance. Only a nowrap line that does not fit is cut. */
 internal fun testNowrapInk() {
     val scene = SceneState()

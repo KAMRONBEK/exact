@@ -81,6 +81,8 @@ struct Field {
 
 #[derive(Deserialize)]
 struct Opcode {
+    #[serde(skip)]
+    wire_id: usize,
     name: String,
     operands: Vec<String>,
     format_extension: Option<String>,
@@ -350,8 +352,14 @@ fn validate(schema: &Schema) {
                 + usize::from(t.timer_extension)
                 + usize::from(t.default_extension)
                 + usize::from(t.function_extension),
-            usize::from(i > base_len && !matches!(t.name.as_str(), "page_targets" | "time_zones")),
-            "only list_maxima, page_targets and time_zones extend the base decoder"
+            usize::from(
+                i > base_len
+                    && !matches!(
+                        t.name.as_str(),
+                        "page_targets" | "time_zones" | "scalar_counts"
+                    )
+            ),
+            "only list_maxima, page_targets, time_zones and scalar_counts extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -526,6 +534,7 @@ fn main() {
         live,
         zones,
         timeouts,
+        scalars,
         ..
     } = product::selected(".");
     if flat {
@@ -539,9 +548,13 @@ fn main() {
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
-    // Pruning a decoder must leave every later table at its original wire ID.
+    validate(&schema);
+    // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
+    }
+    for (i, op) in schema.opcodes.iter_mut().enumerate() {
+        op.wire_id = i;
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
@@ -553,12 +566,17 @@ fn main() {
         println!("cargo:rustc-cfg=exact_no_page");
         schema.tables.retain(|t| t.name != "page_targets");
     }
+    if !scalars {
+        schema.tables.retain(|t| t.name != "scalar_counts");
+    }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
-        // Only a trailing opcode can be removed without renumbering the rest.
-        let op = schema.opcodes.pop().unwrap();
-        assert_eq!(op.format_extension.as_deref(), Some("functions"));
     }
+    schema.opcodes.retain(|op| {
+        op.format_extension
+            .as_ref()
+            .is_none_or(|name| schema.tables.iter().any(|t| t.name == *name))
+    });
     if !live {
         schema.tables.retain(|t| !t.live_extension);
     }
@@ -796,7 +814,9 @@ fn main() {
     let _ = writeln!(w, "pub enum Opcode {{");
     let mut names = String::new();
     let mut offsets = vec![0];
-    for (i, op) in schema.opcodes.iter().enumerate() {
+    for op in &schema.opcodes {
+        let i = op.wire_id;
+        offsets.resize(i + 1, names.len());
         let _ = writeln!(w, "    /// `{}` {:?}", op.name, op.operands);
         let _ = writeln!(w, "    {} = {i},", op.name);
         names.push_str(&op.name);
@@ -822,6 +842,8 @@ fn main() {
         "pub enum Operand {{ U8, U16, U32, F64, Str, Enum(&'static str), Idx(&'static str) }}"
     );
     let _ = writeln!(w, "impl Opcode {{");
+    let wire_count = schema.opcodes.last().unwrap().wire_id + 1;
+    let _ = writeln!(w, "    /// Wire slots, including gaps for unlinked instructions.\n    pub const WIRE_COUNT: usize = {wire_count};");
     let _ = writeln!(w, "    /// Every opcode, in wire order.");
     let _ = writeln!(
         w,
@@ -835,10 +857,18 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    let _ = writeln!(
-        w,
-        "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-    );
+    if wire_count == schema.opcodes.len() {
+        let _ = writeln!(
+            w,
+            "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
+        );
+    } else {
+        let mut by_byte = vec!["None".to_owned(); wire_count];
+        for op in &schema.opcodes {
+            by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
+        }
+        let _ = writeln!(w, "    pub fn from_wire(v: u8) -> Option<Self> {{ const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
+    }
     let pages = schema
         .opcodes
         .iter()
@@ -855,6 +885,7 @@ fn main() {
         w,
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
+    let mut layouts = vec![String::new(); wire_count];
     for op in &schema.opcodes {
         let ops: Vec<String> = op
             .operands
@@ -870,7 +901,10 @@ fn main() {
                 _ => unreachable!(),
             })
             .collect();
-        let _ = writeln!(w, "        &[{}],", ops.join(", "));
+        layouts[op.wire_id] = ops.join(", ");
+    }
+    for layout in layouts {
+        let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
     let _ = writeln!(w, "}}");

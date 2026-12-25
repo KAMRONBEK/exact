@@ -815,6 +815,7 @@ final class SessionView: UIView {
     var presentedStates: [UInt32: UInt32] = [:]
     var containerAccess = Set<ObjectIdentifier>()
     var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+    var liveRegionHeld: Set<UInt32> = []
     var openModal: UInt32?
     var announcements: [[String: Any]] = []
     var testIdentifiers = TestIdentifiers()

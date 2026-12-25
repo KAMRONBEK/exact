@@ -2,6 +2,7 @@
 //! from each turn and host report, and the request the scene publishes.
 use super::*;
 use crate::lists::WindowTarget;
+use core::cell::Cell;
 use exact_scroll_placement::{
     Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
 };
@@ -9,6 +10,9 @@ use exact_scroll_placement::{
 /// UIKit and AppKit consume scene requests. Android links the consumer for windowed products.
 pub const PLACES: bool = !cfg!(target_family = "wasm")
     && (!cfg!(exact_android_canvas) || cfg!(all(exact_native, exact_android_placement)));
+
+// AppKit presents edits in document coordinates until the native clip settles.
+const TRANSLATED: bool = PLACES && cfg!(exact_native) && !cfg!(exact_host_appkit);
 
 /// Points per physical pixel when the host does not say: a 2x display.
 pub const PIXEL: f64 = 0.5;
@@ -18,6 +22,13 @@ pub(super) struct Placement {
     pub(super) planner: Planner,
     /// Edits not yet in the scene. Keep the issued total unchanged until publication.
     displacement: f64,
+    /// All passes for one edit use the same visible keys and their original tops.
+    pub(super) shown: Option<Rc<[(Rc<str>, f64)]>>,
+    /// How far another visible row moved beyond the majority in a mixed edit.
+    /// The host can settle there if the reader moved before delivery.
+    other: Cell<f64>,
+    /// The next publication carries a mixed edit.
+    mixed: Cell<bool>,
     /// The request the last projection carried.
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
@@ -47,8 +58,10 @@ impl Placement {
             },
             follow_end: options.follow_end,
         };
+        let mut planner = Planner::new(policy, PIXEL);
+        planner.set_translated(TRANSLATED);
         Self {
-            planner: Planner::new(policy, PIXEL),
+            planner,
             ..Self::default()
         }
     }
@@ -76,6 +89,8 @@ impl Placement {
     }
 
     pub(super) fn reveal(&mut self, nearest: bool) {
+        self.shown = None;
+        self.other.set(0.);
         self.revealed = true;
         self.directed = true;
         self.nearest = cfg!(exact_host_appkit) && nearest;
@@ -83,6 +98,69 @@ impl Placement {
 }
 
 impl List {
+    pub(super) fn follow_anchor(&self) -> bool {
+        self.options.follow_end && !self.placement.planner.translating()
+    }
+
+    /// Only edits need the old tops. Ordinary movement keeps the single
+    /// index lookup in capture_anchor.
+    pub(super) fn remember_rows(&mut self, index: &SizeIndex, at: f64) {
+        if !TRANSLATED
+            || self.placement.shown.is_some()
+            || self.placement.revealed
+            || self.placement.planner.host_offset().is_none()
+            || at <= 0.
+            || (self.follow_anchor() && self.placement.planner.pinned())
+        {
+            return;
+        }
+        let Some((port, ..)) = self.port else { return };
+        let rows = index.band(at, at + port).filter_map(|i| {
+            if index.height(i)? == 0. {
+                return None;
+            }
+            Some((
+                index.held_key(i)?,
+                index.prefix(i)? - self.placement.staged(),
+            ))
+        });
+        self.placement.shown = Some(rows.collect());
+    }
+
+    pub(super) fn restore_edit(
+        &self,
+        index: &SizeIndex,
+        at: f64,
+        port: f64,
+        anchor: &crate::lists::index::Anchor,
+        resolve: impl FnOnce(usize) -> Option<usize>,
+    ) -> Result<(f64, f64), IndexError> {
+        let Some(rows) = &self.placement.shown else {
+            return index.restore_anchor(anchor, port, resolve);
+        };
+        let shifts = rows
+            .iter()
+            .filter_map(|(key, top)| Some(index.prefix(index.position(key)?)? - top));
+        let common = exact_scroll_placement::visible_shift(shifts.clone());
+        let other = shifts
+            .clone()
+            .map(|by| by - common)
+            .find(|by| by.abs() > 1. / 64.);
+        // A plain edit keeps the other shift of an unanswered mixed edit.
+        let Placement {
+            mixed, other: kept, ..
+        } = &self.placement;
+        if other.is_some() || mixed.get() {
+            kept.set(other.unwrap_or(0.));
+        }
+        mixed.set(other.is_some() || shifts.count() < rows.len());
+        let shift = common - self.placement.staged();
+        Ok((
+            (at + shift).clamp(-index.leading(), index.max_offset(port)),
+            shift,
+        ))
+    }
+
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
         let offset = (self.offset + index.leading()).max(0.);
         (offset, WindowTarget::Prepare(None))
@@ -101,6 +179,32 @@ impl List {
                 || planner.pending().is_some()
                 || at != (self.offset + self.index.borrow().leading()).max(0.));
         (end || self.placement.unapplied() != 0.).then_some(at)
+    }
+
+    // When both ends grow, the translated clip can be far from both
+    // the gesture offset and the measured end reserved for a pinned reader.
+    // Mount the rows around either shift until the host answers a mixed edit.
+    pub(super) fn deferred_bands(
+        &self,
+        index: &SizeIndex,
+        height: f64,
+    ) -> Result<[Range<usize>; 3], IndexError> {
+        let Some(at) = self.deferred_offset() else {
+            return Ok([0..0, 0..0, 0..0]);
+        };
+        let shift = self.placement.unapplied();
+        let planner = &self.placement.planner;
+        let travel = height.max(planner.published_viewport());
+        let shown = if TRANSLATED && (travel > height || (shift != 0. && planner.from_end())) {
+            index.window_band(at + shift - index.leading(), height, [travel; 2])?
+        } else {
+            0..0
+        };
+        let other = match self.placement.other.get() {
+            0. => 0..0,
+            by => index.host_band(at + shift + by, height)?,
+        };
+        Ok([index.host_band(at, height)?, shown, other])
     }
 
     /// Subscribe separately from the keys. A policy-only change must not walk
@@ -192,10 +296,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 return Some(((end + index.leading()).max(0.), WindowTarget::PrepareEnd));
             }
         }
-        // New rows can be shorter than estimated in either visible window.
-        let host = index.host_band(list.deferred_offset()?, height).ok()?;
+        // New rows can be shorter than estimated in any visible window.
+        list.deferred_offset()?;
+        let [host, shown, other] = list.deferred_bands(&index, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
-        (!index.bands_measured([host, landing])).then(|| list.prepare_current(&index))
+        (!index.bands_measured([host, landing, shown, other])).then(|| list.prepare_current(&index))
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
@@ -251,18 +356,30 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 end_measured: list.len() == 0
                     || (list.port.is_some() && end_measured(&index, height)),
             };
+            // A zero majority here can become nonzero before delivery. A
+            // fresh sequence also distinguishes this edit from a retry.
+            list.placement.shown = None;
+            let vote = list.placement.mixed.take()
+                && list.placement.planner.translating()
+                && list.placement.staged() == 0.;
             list.placement.planner.set_pixel(pixel);
-            list.placement.planner.turn(Turn {
-                geometry,
-                displacement: list.placement.staged(),
-                reveal: core::mem::take(&mut list.placement.revealed),
-            });
+            list.placement.planner.turn_with_vote(
+                Turn {
+                    geometry,
+                    displacement: list.placement.staged(),
+                    reveal: core::mem::take(&mut list.placement.revealed),
+                },
+                vote,
+            );
             if offer_end {
                 list.placement.planner.publish_end(true);
             }
         }
         // An acknowledgement can clear the request even without a measured port.
         let pending = list.placement.planner.pending();
+        if pending.is_none() {
+            list.placement.other.set(0.);
+        }
         core::mem::replace(&mut list.placement.published, pending) != pending
     }
 
@@ -275,7 +392,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let p = &list.placement;
             p.planner.pending() != p.published
                 || ((p.revealed
-                    || (p.planner.staged() && !p.planner.from_end())
+                    || (p.planner.staged() && (!p.planner.from_end() || p.planner.translating()))
                     || (offer_end && p.planner.measured_end_wanted()))
                     && self.placement_height(id).is_some())
         })
@@ -300,9 +417,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let placement = &mut list.placement;
         placement.planner.set_pixel(pixel);
-        // A gesture's epoch notice marks its reports as the reader's, though the
-        // host suppressed the live ones.
-        let origin = if live || placement.planner.gesture_epoch().is_some() {
+        let origin = if live || (!TRANSLATED && placement.planner.gesture_epoch().is_some()) {
             Origin::User
         } else if placement.echo == Some(offset) {
             placement.echo = None;
@@ -352,6 +467,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             placement.echo = Some(ack.offset);
         }
         placement.planner.acknowledge(ack);
+        // A host that chose another shift may not move or report again.
+        // Prepare the rows it shows once they leave the quiet travel.
+        let shown = ack.offset + placement.unapplied();
+        let resume = resume.or_else(|| {
+            let (port, ..) = list
+                .port
+                .filter(|_| TRANSLATED && ack.sequence != 0 && !ack.cancelled)?;
+            let at = (list.offset + list.index.borrow().leading()).max(0.);
+            ((shown - at).abs() > port * (1. - crate::lists::QUIET_MARGIN)).then_some(shown)
+        });
         (placement.planner.pending() != before, resume)
     }
 }

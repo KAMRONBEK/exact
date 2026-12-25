@@ -495,6 +495,12 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "blocked take consumed the outer commands",
         ),
         (
+            "take_own_refusal",
+            "        autofocus = try withHatchApply(self) { try apply(revision) }\n",
+            "        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
+            "an applied frame must end the earlier refusal and keep its own",
+        ),
+        (
             "take_stale_refusal",
             "      publication.unapplied = !accepted\n",
             "",

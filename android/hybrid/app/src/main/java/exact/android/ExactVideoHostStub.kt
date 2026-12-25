@@ -18,6 +18,7 @@ internal class ExactVideoHost(
     @Suppress("UNUSED_PARAMETER") canvasView: ExactCanvasView,
     @Suppress("UNUSED_PARAMETER") address: (String) -> String,
 ) {
+    val stories: Nothing? get() = null
     fun clear() {}
     fun resetAll() {}
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}

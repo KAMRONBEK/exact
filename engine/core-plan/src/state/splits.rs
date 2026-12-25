@@ -20,7 +20,6 @@ use exact_core_eval::routes::{
 use exact_plan::{Plan, Value};
 
 pub use exact_core::layout_seam::OwnerBlock;
-use exact_core::layout_seam::Rect;
 
 #[derive(Clone, Copy)]
 struct PaneBounds {
@@ -46,8 +45,8 @@ fn opens_sheet(plan: &Plan, route: u32) -> bool {
 
 #[derive(Clone, Default)]
 pub(super) struct SavedPane {
-    props: [Option<StyleOperand>; PANE_PROPS.len()],
-    held: Option<Held>,
+    props: [Option<StyleOperand>; 8],
+    covered: bool,
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
     owner: Option<OwnerBlock>,
@@ -56,9 +55,6 @@ pub(super) struct SavedPane {
     intrinsic_height: bool,
     policy: OwnerPolicy,
 }
-
-/// The box of a page when another page covered it, or nothing if it was never laid out.
-type Held = Option<Rect>;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct OwnerPolicy {
@@ -132,50 +128,14 @@ impl SavedPane {
             .or_else(|| self.compact_width.map(|w| (w, None)))
     }
 
-    /// A page below another stands aside in the box it had, so that its lists and scrollers
-    /// keep theirs and a back gesture shows it where it was. An absolute box would still
-    /// extend a scroller around the outlet. A page with no box yet fills the window's width.
-    fn aside(&self) -> Overrides {
-        use StyleValue::{Auto, Keyword, Length, Percent};
-        // No binding writes an implied size, so one that writes the size of the box is seen.
-        let own = |value| Some(StyleOperand::Implied(value));
-        // Only a written side takes precedence over an authored logical one.
-        let written = |value| Some(StyleOperand::Value(value));
-        let fixed = own(Keyword(StylePropId::ASIDE));
-        match self.held {
-            None => [None; PANE_PROPS.len()],
-            Some(None) => {
-                let mut props = [None; PANE_PROPS.len()];
-                (props[0], props[2], props[3]) = (fixed, written(Length(0)), written(Length(0)));
-                props
-            }
-            Some(Some(at)) => [
-                fixed,
-                own(Length(at.y)),
-                written(Length(at.x)),
-                written(Auto),
-                own(Auto),
-                written(Keyword(1)),
-                own(Length(at.width)),
-                own(Length(at.height)),
-                own(Auto),
-                own(Auto),
-                own(Auto),
-                own(Auto),
-                own(Length(0)),
-                written(Percent(0)),
-            ],
-        }
-    }
-
-    fn overrides(&self) -> Overrides {
+    fn overrides(&self) -> [Option<StyleValue>; 8] {
         // A dialog already has a separate solver viewport. Keep its authored size.
         if self.policy.dialog {
-            return [None; PANE_PROPS.len()];
+            return [None; 8];
         }
         use StyleValue::{Auto, Keyword, Length};
         let Some((x, y, width, height)) = self.allocation() else {
-            return self.aside();
+            return [None; 8];
         };
         [
             Some(Keyword(2)),
@@ -190,21 +150,14 @@ impl SavedPane {
             Some(Keyword(1)),
             Some(Length(width)),
             height.map(Length),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
         ]
-        .map(|value| value.map(StyleOperand::Value))
     }
 
     fn apply(
         &mut self,
         turn: &mut Turn<'_>,
         slot: SlotId,
-        previous: Overrides,
+        previous: [Option<StyleValue>; 8],
     ) -> Result<(), CoreFault> {
         let next = self.overrides();
         for (i, prop) in PANE_PROPS.into_iter().enumerate() {
@@ -213,10 +166,10 @@ impl SavedPane {
             }
             // Retain reactive writes made while the host controlled this property.
             let live = turn.inline_style_value(slot, prop);
-            if previous[i].is_none() || live != previous[i] {
+            if previous[i].is_none() || live != previous[i].map(StyleOperand::Value) {
                 self.props[i] = live;
             }
-            let value = next[i].or(self.props[i]);
+            let value = next[i].map(StyleOperand::Value).or(self.props[i]);
             if live != value {
                 turn.set_style_value(slot, prop, value)?;
             }
@@ -224,11 +177,22 @@ impl SavedPane {
         Ok(())
     }
 
+    /// A covered page leaves the flow, unless its style or its container places it already.
+    fn stand(&self, turn: &mut Turn<'_>, slot: SlotId) -> Result<(), CoreFault> {
+        let own = turn.inline_style_value(slot, StylePropId::POSITION);
+        let out = [2, 4].map(|at| Some(StyleOperand::Value(StyleValue::Keyword(at))));
+        let placed = self.policy.dialog || self.allocation().is_some() || out.contains(&own);
+        turn.set_aside(slot, self.covered && !placed)
+    }
+
     fn overwritten(&self, turn: &Turn<'_>, slot: SlotId) -> bool {
         PANE_PROPS
             .into_iter()
             .zip(self.overrides())
-            .any(|(prop, value)| value.is_some() && turn.inline_style_value(slot, prop) != value)
+            .any(|(prop, value)| {
+                value.is_some()
+                    && turn.inline_style_value(slot, prop) != value.map(StyleOperand::Value)
+            })
     }
 }
 
@@ -400,13 +364,14 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             pane.intrinsic_height = intrinsic_height;
             self.core.turn(|turn| {
                 pane.apply(turn, slot, previous)?;
+                pane.stand(turn, slot)?;
                 turn.set_owner(slot, pane.owner, pane.container())
             })?;
         } else if !policy_changed {
             return Ok(false);
         }
         let saved = &mut self.state.as_mut().unwrap().split_saved_styles.saved;
-        if pane.container().is_none() && pane.held.is_none() {
+        if pane.container().is_none() && !pane.covered {
             saved.remove(&slot);
         } else {
             saved.insert(slot, pane);
@@ -535,25 +500,16 @@ fn enclosing_outlet(turn: &Turn<'_>, mut id: SlotId, outlets: &[SlotId]) -> Opti
     None
 }
 
-fn out_of_flow(position: Option<StyleOperand>) -> bool {
-    use StyleValue::Keyword;
-    matches!(
-        position,
-        Some(StyleOperand::Value(Keyword(2 | 4)) | StyleOperand::Implied(Keyword(2 | 4)))
-    )
-}
-
-/// For each page, the box to keep while it stands aside, or nothing where it stands in the
-/// flow: the last mounted page of the selected stack in each outlet and, on a host with
-/// sheets, the last page of each, whose presenter stays in place below it.
+/// Whether each page is below another. On top is the last mounted page of the selected stack in
+/// each outlet and, on a host with sheets, the last page of each, whose presenter stays in
+/// place below it.
 fn covered_pages(
     plan: &Plan,
-    turn: &Turn<'_>,
     router: &Router,
     projected: &[ProjectedVisit],
     pages: &[(SlotId, u64, SlotId)],
     sheets: bool,
-) -> Vec<Option<Held>> {
+) -> Vec<bool> {
     let others = router.tabs.iter().take_while(|tab| tab.name != router.tab);
     let start: usize = others.map(|tab| tab.stack.len()).sum();
     let selected = router.tabs.iter().find(|tab| tab.name == router.tab);
@@ -577,23 +533,17 @@ fn covered_pages(
             *top = at.max(*top);
         }
     }
-    let aside = |(slot, visit, outlet): &(SlotId, u64, SlotId)| {
-        let (at, sheet) = places.get(visit)?;
-        let top = |sheet| tops.get(&(outlet, sheet));
-        // A page in the main window also covers the sheets that opened before it.
-        if top(*sheet) == Some(at) && top(None).is_none_or(|main| main <= at) {
-            return None;
-        }
-        // A page with content only out of the flow takes no room, and would contain it.
-        let held = turn.settled_rect(*slot);
-        held.is_none_or(|r| r.width > 0 && r.height > 0)
-            .then_some(held)
+    let covered = |(_, visit, outlet): &(SlotId, u64, SlotId)| {
+        places.get(visit).is_some_and(|(at, sheet)| {
+            let top = |sheet| tops.get(&(outlet, sheet));
+            // A page in the main window also covers the sheets that opened before it.
+            top(*sheet) != Some(at) || top(None).is_some_and(|main| main > at)
+        })
     };
-    pages.iter().map(aside).collect()
+    pages.iter().map(covered).collect()
 }
 
-type Overrides = [Option<StyleOperand>; PANE_PROPS.len()];
-const PANE_PROPS: [StylePropId; 14] = [
+const PANE_PROPS: [StylePropId; 8] = [
     StylePropId::POSITION,
     StylePropId::TOP,
     StylePropId::LEFT,
@@ -602,12 +552,6 @@ const PANE_PROPS: [StylePropId; 14] = [
     StylePropId::BOX_SIZING,
     StylePropId::WIDTH,
     StylePropId::HEIGHT,
-    StylePropId::MIN_WIDTH,
-    StylePropId::MIN_HEIGHT,
-    StylePropId::MAX_WIDTH,
-    StylePropId::MAX_HEIGHT,
-    StylePropId::MARGIN_TOP,
-    StylePropId::MARGIN_LEFT,
 ];
 
 // A folded desktop column retains its zero width. A compact visit has no
@@ -639,10 +583,9 @@ fn set_pane_bounds(
     slot: SlotId,
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
-    covered: Option<Held>,
+    covered: bool,
 ) -> Result<(), CoreFault> {
-    if bounds.is_none() && compact_width.is_none() && covered.is_none() && !saved.contains_key(&slot)
-    {
+    if bounds.is_none() && compact_width.is_none() && !covered && !saved.contains_key(&slot) {
         return Ok(());
     }
     let pane = saved.entry(slot).or_default();
@@ -653,18 +596,13 @@ fn set_pane_bounds(
     }
     pane.bounds = bounds;
     pane.compact_width = compact_width;
-    let position = match previous[0] {
-        Some(_) => pane.props[0],
-        None => turn.inline_style_value(slot, StylePropId::POSITION),
-    };
-    pane.held = covered
-        .filter(|_| !out_of_flow(position))
-        .map(|rect| pane.held.unwrap_or(rect));
+    pane.covered = covered;
     if pane.container() != previous_size {
         turn.set_owner(slot, None, pane.container())?;
     }
     pane.apply(turn, slot, previous)?;
-    if pane.container().is_none() && pane.held.is_none() {
+    pane.stand(turn, slot)?;
+    if pane.container().is_none() && !pane.covered {
         saved.remove(&slot);
     }
     Ok(())
@@ -686,7 +624,7 @@ fn set_placeholder_bounds(
         StylePropId::DISPLAY,
         Some(StyleOperand::Value(StyleValue::Display(display))),
     )?;
-    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None, None)
+    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None, false)
 }
 
 pub(super) fn stage_columns(
@@ -735,7 +673,7 @@ pub(super) fn route_columns(
         {
             pane.apply(turn, slot, previous)?;
             turn.set_owner(slot, pane.owner, pane.container())?;
-        } else if (pane.owner.is_some() || pane.held.is_some()) && pane.overwritten(turn, slot) {
+        } else if pane.owner.is_some() && pane.overwritten(turn, slot) {
             pane.apply(turn, slot, previous)?;
         }
     }
@@ -760,7 +698,7 @@ pub(super) fn route_columns(
     state.split_saved_styles.deep = depth > 1;
     state.split_saved_styles.width = geom.width_class();
     state.split_saved_styles.tops.clear();
-    if plain && depth < 2 && saved.values().all(|pane| pane.held.is_none()) {
+    if plain && depth < 2 && saved.values().all(|pane| !pane.covered) {
         return Ok(());
     }
     // Read the staged key and presentation together. Layout and publication
@@ -827,11 +765,18 @@ pub(super) fn route_columns(
         return Ok(());
     }
 
-    // A split reads its outlet below, which settles this turn's layout. Read the pages first.
-    let covered = covered_pages(plan, turn, &router, &projected, &outlet_keyed, !DESKTOP);
-    let tops = outlet_keyed.iter().zip(&covered);
-    let tops = tops.filter_map(|((page, ..), held)| held.is_none().then_some(*page));
-    state.split_saved_styles.tops.extend(tops);
+    let covered = covered_pages(plan, &router, &projected, &outlet_keyed, !DESKTOP);
+    for (&(page, ..), &covered) in outlet_keyed.iter().zip(&covered) {
+        if !covered {
+            state.split_saved_styles.tops.push(page);
+        } else {
+            // Before a split reads its outlet below, which settles this turn's layout: the page
+            // keeps the box it had until then.
+            let mut pane = saved.get(&page).cloned().unwrap_or_default();
+            pane.covered = covered;
+            pane.stand(turn, page)?;
+        }
+    }
     let mut visit_bounds: Vec<(u64, Option<PaneBounds>)> = Vec::new();
     for item in &projected {
         if let Some(group) = item.modal_group {

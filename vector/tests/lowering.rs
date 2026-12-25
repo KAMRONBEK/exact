@@ -36,7 +36,7 @@ fn what_is_not_built_is_refused_by_name() {
         "vector-effect",
         "paint-order",
         "marker-start",
-        "svg-mask",
+        "combined with clip-path",
         "filter Str",
     ] {
         assert!(said.iter().any(|w| w.contains(name)), "{name} is refused by name: {said:#?}");

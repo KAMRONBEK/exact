@@ -70,6 +70,13 @@ fn seeded_sources(
         "expected one mixed textarea completion",
     );
     seed(
+        "kept-spacing",
+        "Typography.swift",
+        "editor.textStorage.removeAttribute(.kern, range: range)",
+        "if !$active { editor.textStorage.removeAttribute(.kern, range: range) }",
+        "the editor kept its old letter-spacing",
+    );
+    seed(
         "missing-mark",
         "Field.swift",
         "if marked && sendMarkedInput",

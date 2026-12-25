@@ -60,6 +60,32 @@ fn seeded_a_scroll_bar_shows_drags_and_pages() {
     assert_eq!(offsets(&display).1, 420.);
 }
 
+#[test]
+fn seeded_a_scroll_bar_starts_at_the_visible_position_after_a_resize() {
+    let tall = TALL.replace("height=200:", r#"height="100%":"#);
+    let grown = || {
+        let mut display = open(&tall);
+        send(&mut display, Wheel(20, 20, 900.));
+        assert_eq!(offsets(&display).1, 600.);
+        send(&mut display, Size(200, 400));
+        assert_eq!(offsets(&display).1, 400.);
+        display
+    };
+    // Dragging past the end moves nothing, so the smaller window shows its old place.
+    let mut display = grown();
+    send(&mut display, Down(194, 300));
+    send(&mut display, Move(194, 390));
+    send(&mut display, Up(194, 390));
+    assert_eq!(offsets(&display).1, 400.);
+    send(&mut display, Size(200, 200));
+    assert_eq!(offsets(&display).1, 600.);
+    // A page up starts at the end.
+    let mut display = grown();
+    send(&mut display, Down(194, 20));
+    send(&mut display, Up(194, 20));
+    assert_eq!(offsets(&display).1, 40.);
+}
+
 const STRIP: &str = r##"component App:
   view:
     column:
@@ -85,6 +111,37 @@ fn seeded_sideways_travel_rests_on_snap_positions() {
     assert_eq!(offsets(&display).0, 250.);
     send(&mut display, Pan(20, 20, -48.));
     assert_eq!(offsets(&display).0, 150.);
+}
+
+#[test]
+fn seeded_sideways_travel_starts_at_the_visible_position_after_a_resize() {
+    let strip = STRIP.replace(r#" scroll-snap-type="x mandatory""#, "");
+    let mut display = open(&strip.replace("width=200", r#"width="100%""#));
+    send(&mut display, Pan(20, 20, 500.));
+    for (width, shown) in [(200, 250.), (300, 150.), (200, 250.), (300, 150.)] {
+        send(&mut display, Size(width, 200));
+        assert_eq!(offsets(&display).0, shown);
+    }
+    send(&mut display, Pan(20, 20, -12.));
+    assert_eq!(offsets(&display).0, 138.);
+}
+
+#[test]
+fn seeded_sideways_travel_repaints_a_window_that_only_scrolls() {
+    let source = r##"component App:
+  view:
+    scroll width="100%" height="100%" overflow="scroll":
+      row width=400 height=400:
+        box width=200 height=400 background-color="#ff0000"
+        box width=200 height=400 background-color="#0000ff"
+"##;
+    let mut display = open(source);
+    send(&mut display, Pan(20, 20, 150.));
+    assert_eq!(offsets(&display).0, 150.);
+    assert_eq!(
+        [40, 60].map(|x| pixel(&display, x, 20)),
+        [0xff0000, 0x0000ff]
+    );
 }
 
 const HOVER: &str = r##"component App:

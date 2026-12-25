@@ -177,3 +177,154 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
     assert_eq!(report["result"], "passed", "{report}");
     Ok(())
 }
+
+#[test]
+#[ignore = "builds the AppKit provider and drives two private WebKit pages"]
+fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::run_swift;
+    use exact_module_schema::{local::webview, Target};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let package = super::repo_root().join("modules/packages/webview");
+    let app = package.join("tests/panel");
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let ctx = local::Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    let packages = local::macos(&plan, &app)?;
+    assert!(packages.views && packages.selected());
+    let receipt = local::inspect(&app, &plan, Target::Macos)?;
+    plan.modules[0].request = plan.views[0].tag;
+    assert!(local::macos(&plan, &app).is_err());
+    let mut host = vec![];
+    let links = packages.attach(&ctx, &mut host)?;
+    let mounts = out.join("mounts");
+    let mut args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-o",
+        mounts.to_str().unwrap(),
+    ]);
+    // The engine's request pump needs a session. The mounts and the command table do not.
+    host.retain(|source| !source.ends_with("NativeCalls.swift"));
+    host.push(package.join("tests/Mounts.swift"));
+    args.extend(host.iter().map(|source| source.display().to_string()));
+    args.extend(["-I".into(), out.display().to_string()]);
+    args.extend(links);
+    run_swift(&args, out)?;
+    let bin = out.join("panel");
+    let mut args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+        out.join("ExactWebviewBindings.swift").to_str().unwrap(),
+    ]);
+    let schema = webview::schema();
+    for source in schema
+        .slice(webview::BROWSER)
+        .unwrap()
+        .adapter_sources(Target::Macos)
+        .unwrap()
+    {
+        let key = format!("{}/{source}", webview::PACKAGE_ID);
+        assert!(receipt.implementations.contains_key(&key), "{key}");
+        args.push(package.join(source).display().to_string());
+    }
+    args.extend(strings(&[
+        package.join("tests/Panel.swift").to_str().unwrap(),
+        "-o",
+        bin.to_str().unwrap(),
+    ]));
+    run_swift(&args, out)?;
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let address = server.local_addr()?;
+    let far = TcpListener::bind("127.0.0.1:0")?;
+    let serve = std::thread::spawn(move || {
+        let mut held = vec![];
+        let mut left = false;
+        for connection in server.incoming() {
+            let mut stream = connection.unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = String::new();
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut request).unwrap_or_default() == 0 {
+                continue;
+            }
+            if request == "quit\n" {
+                break;
+            }
+            for line in reader.lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let path = request.split_whitespace().nth(1).unwrap();
+            if path == "/disconnect" {
+                continue;
+            }
+            left |= path == "/foreign";
+            if path == "/leave" {
+                let port = address.port();
+                let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/foreign\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            if path == "/pending" {
+                held.push(stream);
+                continue;
+            }
+            let icon = if path == "/next" {
+                "https://example.org/foreign"
+            } else {
+                "/icon"
+            };
+            let mut page = format!(
+                r#"<!doctype html><title>{path}</title><link rel="icon" href="{icon}"><p>Find this</p><a href="/new" target="_blank">Open</a>"#
+            );
+            if path == "/stall" {
+                page.push_str(r#"<img src="/pending">"#);
+            }
+            let length = page.len();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
+            );
+        }
+        assert!(!left, "a page left its origins");
+    });
+    let origins = [
+        format!("http://{address}"),
+        format!("http://{}", far.local_addr()?),
+    ];
+    let result = [&bin, &mounts]
+        .into_iter()
+        .try_for_each(|bin| run(bin.to_str().unwrap(), &origins).map(drop));
+    std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
+    serve.join().unwrap();
+    result
+}

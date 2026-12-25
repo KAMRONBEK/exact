@@ -1,15 +1,15 @@
 // AppKit sheets have one resting height and no grabber. Use the first admitted
 // height relative to the presenting content, including inside a route sheet.
 enum MacSheetHeight {
-  case automatic(CGFloat)
+  case automatic
   case fit
   case points(CGFloat)
   case share(CGFloat)
 
-  init?(_ detents: String, initial: CGFloat) {
+  init?(_ detents: String) {
     let first = detents.split(separator: " ", maxSplits: 1).first ?? ""
     switch first {
-    case "": self = .automatic(initial)
+    case "": self = .automatic
     case "medium": self = .share(0.5)
     case "large": self = .share(1)
     case "fit-content": self = .fit
@@ -25,9 +25,8 @@ enum MacSheetHeight {
   func resolve(content: CGFloat, available: CGFloat, clearance: CGFloat = 0) -> CGFloat {
     let height: CGFloat
     switch self {
-    // The opening size can be a percentage of the document. Resolving it again
-    // against the sheet would feed its own height back into the next layout.
-    case .automatic(let initial): return max(120, initial > 0 ? initial + clearance : 240)
+    // The document has already limited this height. See `AppRoutePane.room`.
+    case .automatic: return max(120, content > 0 ? content + clearance : 240)
     case .fit: height = content > 0 ? content + clearance : 240
     case .points(let points): height = points
     case .share(let fraction): height = available * fraction

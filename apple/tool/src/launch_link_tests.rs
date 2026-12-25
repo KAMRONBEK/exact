@@ -1120,3 +1120,24 @@ fn recording_control_packages_the_button_and_activity() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+fn a_linked_app_starts_in_the_appearance_its_manifest_fixes() {
+    let plist = |style: serde_json::Value| {
+        let manifest = contract::Manifest {
+            json: json!({ "userInterfaceStyle": style }),
+            ..Default::default()
+        };
+        let opts =
+            publication::plist_options("org.example.dark", "Dark", false, false, vec![], &manifest)
+                .unwrap();
+        exact_apple_stamp::plist::render_info_plist(&opts)
+    };
+    for (style, value) in [("dark", "Dark"), ("light", "Light")] {
+        let entry = format!("<key>UIUserInterfaceStyle</key><string>{value}</string>");
+        assert!(plist(style.into()).contains(&entry), "{style}");
+    }
+    for style in ["automatic".into(), serde_json::Value::Null] {
+        assert!(!plist(style).contains("UIUserInterfaceStyle"));
+    }
+}

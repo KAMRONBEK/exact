@@ -29,15 +29,27 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         Some((package, plan.str(name), slice, digest))
     });
     calls.chain(plan.views.iter().filter_map(|view| {
-        if plan.str(view.package) != local::MAPS_PROVIDER {
-            return None;
-        }
-        let digest = plan
-            .str(view.extension)
-            .strip_prefix(local::maps::CAMERA)
-            .or_else(|| plan.str(view.extension).strip_prefix(local::maps::OVERLAYS))
-            .unwrap_or_default();
-        Some((local::MAPS, plan.str(view.tag), "core", digest))
+        let provider = plan.str(view.package);
+        let extension = plan.str(view.extension);
+        let (slice, digest) = match provider {
+            local::MAPS_PROVIDER => (
+                "core",
+                extension
+                    .strip_prefix(local::maps::CAMERA)
+                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
+            ),
+            local::BROWSER_PROVIDER => (
+                local::webview::BROWSER,
+                extension.strip_prefix(local::webview::BROWSER_SCHEMA),
+            ),
+            _ => return None,
+        };
+        Some((
+            local::provider_interface(provider),
+            plan.str(view.tag),
+            slice,
+            digest.unwrap_or_default(),
+        ))
     }))
 }
 
@@ -219,6 +231,10 @@ pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a s
     }
 }
 
+pub(crate) fn browser_refusal(target: &str) -> String {
+    format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
+}
+
 pub(crate) fn check_target(
     plan: &Plan,
     target: &str,
@@ -271,20 +287,26 @@ fn check_target_with(
             .filter(|d| d["kind"] == "module-schema" && d["name"] == pkg)
         {
             Some(decl) => {
-                if let Some(why) = decl["targetRefusals"][target].as_str() {
-                    if !reported.insert((pkg, digest)) {
-                        continue;
-                    }
+                let package_reason = decl["targetRefusals"][target].as_str();
+                let slice_reason = decl["slices"][slice]["targetRefusals"][target].as_str();
+                let Some(why) = package_reason.or(slice_reason) else {
+                    continue;
+                };
+                if package_reason.is_some() && !reported.insert((pkg, digest)) {
+                    continue;
+                }
+                let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
+                    browser_refusal(target)
+                } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
                         .map(|(_, name, _, _)| name);
                     let usage = package_usage(pkg, names);
-                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
-                } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
-                    ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
+                    format!("{usage} is not supported on `{target}`: {why}")
                 } else {
-                    continue;
-                }
+                    format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")
+                };
+                ("contract-module-target-unsupported", message)
             }
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),

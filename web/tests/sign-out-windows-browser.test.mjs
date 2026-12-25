@@ -89,7 +89,7 @@ ${signOut}    nav = reset(nav, "/login")
 });
 
 // Two windows of one app. No window asks before the request of the sign-out has ended, or it would
-// hear that the visitor is still signed in.
+// hear that the visitor is still signed in. A refresh in the action of the sign-out waits too.
 const session = `type Session = {
   signedIn: bool,
 }
@@ -147,6 +147,7 @@ ${rows}  mutation ended as shape Session${refreshes}
     nav = go(nav, "/")
   action out:
     send ended = endSession()
+    refresh session
     nav = reset(nav, "/login")
   view:
     ${view}
@@ -326,6 +327,214 @@ ${pages}`, '/', async page => {
   await again;
 });
 
+published('a sign-out without a request makes both windows ask at once', 'windows-plain', `${session}${pending}
+component App:
+  resource session = getSession() as shape Session else empty()
+  action out:
+    nav = reset(nav, "/login")
+  action account:
+    nav = go(nav, "/account")
+  view:
+    main:
+      outlet
+      button "Sign out" press=out
+      button "Account" press=account
+${pages}`, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  await page.context().route('https://session.invalid/**', route => route.fulfill({json: {signedIn}, headers: cors}));
+  for (const window of [page, other]) {
+    await window.goto(url);
+    await heading(window, 'account');
+  }
+  // The server decides, also when it still knows the visitor.
+  for (const answer of [true, false]) {
+    signedIn = answer;
+    await press(page, 'Sign out');
+    for (const window of [page, other]) {
+      await heading(window, 'login');
+      await press(window, 'Account');
+      await heading(window, answer ? 'account' : 'login');
+    }
+  }
+});
+
+published('a guard that reads the browser decides in the turn of a reset', 'guard-reads-reset', `type Page = {
+  onLine: bool,
+}
+routes nav:
+  home "/" render=client
+  private "/private" render=client
+    when page.onLine else redirect home
+component App:
+  resource page = exactPage() as shape Page
+  action open:
+    nav = reset(nav, "/private")
+  view:
+    column:
+      h1 top(nav).name
+      button "Open" press=open
+`, '/', async page => {
+    await page.getByRole('button', {name: 'Open'}).click();
+    await heading(page, 'private');
+  });
+
+published('the end of an earlier upload does not end the wait for a later sign-out', 'windows-later', `${session}${pending}
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation ended as shape Session
+  mutation saved as shape Session
+  action save:
+    send saved = saveDraft()
+  action out:
+    send ended = endSession()
+    nav = reset(nav, "/login")
+  action account:
+    nav = go(nav, "/account")
+  view:
+    main:
+      outlet
+      button "Save" press=save
+      button "Sign out" press=out
+      button "Account" press=account
+${pages}`, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/', page.url()).href;
+  other.setDefaultTimeout(5000);
+  const saved = Promise.withResolvers();
+  let signedIn = true, hangs = false;
+  await page.context().route('https://session.invalid/**', async route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname === '/save') await saved.promise;
+    if (pathname === '/out') {
+      if (hangs) return;
+      signedIn = false;
+    }
+    return route.fulfill({json: {signedIn}, headers: cors});
+  });
+  for (const window of [page, other]) {
+    await window.goto(url);
+    await heading(window, 'home');
+  }
+  await press(page, 'Save');
+  await press(page, 'Sign out');
+  for (const window of [page, other]) await heading(window, 'login');
+  [signedIn, hangs] = [true, true];
+  await press(other, 'Sign out');
+  for (const window of [page, other]) await heading(window, 'waiting');
+  saved.resolve();
+  for (const window of [page, other]) {
+    await heading(window, 'login');
+    await press(window, 'Account');
+    await heading(window, 'account');
+  }
+  signedIn = false;
+  for (const window of [page, other]) {
+    await resume(window);
+    await heading(window, 'login');
+  }
+});
+
+published('a view that refuses the answer of a sign-out tells the other window once', 'windows-thrown', `${session}type Rest = {
+  left: number,
+}
+source leave() -> Rest:
+  method "POST"
+  url "https://session.invalid/out"
+${pending}
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation ended as shape Rest
+  derive share = 1 / (1 - (ended?.left ?? 0))
+  action out:
+    send ended = leave()
+    nav = reset(nav, "/login")
+  view:
+    main:
+      outlet
+      text \`Share \${share}\`
+      button "Sign out" press=out
+${pages}`, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/', page.url()).href;
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  await page.context().addInitScript(countSignals);
+  await page.context().route('https://session.invalid/**', route => {
+    const out = route.request().url().endsWith('/out');
+    signedIn &&= !out;
+    return route.fulfill({json: out ? {left: 1} : {signedIn}, headers: cors});
+  });
+  for (const window of [page, other]) {
+    await window.goto(url);
+    await heading(window, 'home');
+  }
+  await press(page, 'Sign out');
+  for (const window of [page, other]) await heading(window, 'login');
+  // One message for the reset and one for the end of the request.
+  expect(await page.evaluate(() => window.sent)).toBe(2);
+});
+
+// The visitor opens a guarded page while the server still says that he is signed in. When the
+// sign-out has ended, its visit leaves the router, although another page is open.
+for (const [what, name, routes, visits, left] of [
+  ['under a page without a guard', 'windows-under', `  home "/" render=client
+  account "/account" render=client
+    when session.signedIn else redirect login
+  help "/help" render=client
+  login "/login" render=client`, ['account', 'help'], '/account'],
+  ['above the first page of another tab', 'windows-behind', `  tab home "/" render=client
+  tab account "/account" render=client:
+    when session.signedIn else redirect login
+    detail "/detail" render=client
+  login "/login" render=client`, ['account tab', 'detail', 'home tab'], '/detail'],
+]) published(`the end of a sign-out takes away a guarded visit ${what}`, name, `${session}routes nav:
+${routes}
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation ended as shape Session
+  action visit(url: string):
+    nav = push(nav, url)
+${visits.includes('home tab') ? `  action home:
+    nav = select(nav, "home")
+  action account:
+    nav = select(nav, "account")
+` : ''}  action out:
+    send ended = endSession()
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+${visits.map(page => `      button "Open ${page}" press=${page.endsWith(' tab') ? page.slice(0, -4) : `visit("/${page}")`}\n`).join('')}      button "Sign out" press=out
+`, '/', async page => {
+  const other = await page.context().newPage(), url = page.url(), out = Promise.withResolvers();
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  await page.context().route('https://session.invalid/**', async route => {
+    if (route.request().url().endsWith('/out')) {
+      await out.promise;
+      signedIn = false;
+    }
+    await route.fulfill({json: {signedIn}, headers: cors});
+  });
+  await page.reload();
+  await other.goto(url);
+  await press(other, `Open ${visits[0]}`);
+  await heading(other, 'account');
+  await press(page, 'Sign out');
+  await heading(other, 'login');
+  for (const name of visits) {
+    await press(other, `Open ${name}`);
+    // The sign-out has opened the login page in the first tab.
+    await heading(other, name === 'home tab' ? 'login' : name.split(' ')[0]);
+  }
+  const kept = () => other.evaluate(left => JSON.stringify(navigation.currentEntry.getState().router).includes(left), left);
+  expect(await kept()).toBe(true);
+  out.resolve();
+  await heading(other, 'login');
+  for (const deadline = Date.now() + 5000; await kept() && Date.now() < deadline;);
+  expect(await kept()).toBe(false);
+});
+
 published('of two refused tabs with different pages the first decides', 'windows-pages', `routes nav:
   tab home "/" render=client
   tab account "/account" render=client:
@@ -482,6 +691,95 @@ component App:
     expect(await page.evaluate(() => window.sent)).toBe(1);
   });
 
+const account = `${session}routes nav:
+  home "/" render=client
+  account "/account" render=client
+    when session.signedIn else redirect login
+  login "/login" render=client
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation ended as shape Session
+  action out:
+    send ended = endSession()
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+      button "Sign out" press=out
+`;
+// The document asks in its head. It hears no signal before its last script starts.
+published('an answer from before a sign-out does not count in a page that still loads', 'windows-loading', account, '/', async (page, mode) => {
+    const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+    other.setDefaultTimeout(5000);
+    let signedIn = true;
+    const rest = Promise.withResolvers();
+    await page.context().addInitScript(countSignals);
+    await page.context().route('https://session.invalid/**', route => {
+      signedIn &&= !route.request().url().endsWith('/out');
+      return route.fulfill({json: {signedIn}, headers: cors});
+    });
+    await other.route('**/rest.js', async route => {
+      await rest.promise;
+      await route.fulfill({contentType: 'text/javascript', body: ''});
+    });
+    await other.route(url, async route => {
+      const response = await route.fetch(), body = await response.text();
+      const start = body.lastIndexOf('<script');
+      await route.fulfill({response, body: `${body.slice(0, start)}<script src="/rest.js"></script>${body.slice(start)}`});
+    });
+    await page.reload();
+    const answer = other.waitForResponse('https://session.invalid/session'), loaded = other.goto(url);
+    // Only the published page asks before its last script has arrived.
+    if (mode === 'release') await answer;
+    await press(page, 'Sign out');
+    // The second message says that the server has signed the visitor out.
+    await page.waitForFunction(() => window.sent === 2);
+    rest.resolve();
+    await loaded;
+    await heading(other, 'login');
+    expect(new URL(other.url()).pathname).toBe('/login');
+  });
+
+published('a window that opens during a sign-out asks again when the first window has gone', 'windows-opened', account, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  // The request of the sign-out never ends. The server signs the visitor out later.
+  await page.context().route('https://session.invalid/**', route =>
+    route.request().url().endsWith('/out') || route.fulfill({json: {signedIn}, headers: cors}));
+  await other.clock.install();
+  await page.reload();
+  const sent = page.waitForRequest('https://session.invalid/out');
+  await press(page, 'Sign out');
+  await sent;
+  await other.goto(url);
+  await heading(other, 'account');
+  await page.goto('about:blank');
+  signedIn = false;
+  await other.clock.fastForward(5000);
+  await heading(other, 'login');
+});
+
+published('a window that opens after a sign-out asks once', 'windows-ended', account, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  let asks = 0;
+  await page.context().addInitScript(countSignals);
+  await page.context().route('https://session.invalid/**', route => {
+    asks++;
+    return route.fulfill({json: {signedIn: true}, headers: cors});
+  });
+  await other.clock.install();
+  await page.reload();
+  await press(page, 'Sign out');
+  // The second message says that the request of the sign-out has ended.
+  await page.waitForFunction(() => window.sent === 2);
+  await other.goto(url);
+  await heading(other, 'account');
+  asks = 0;
+  await other.clock.fastForward(5000);
+  expect(asks).toBe(0);
+});
+
 published('an app that only reads asks again when the data of its site is cleared', 'windows-cleared', `${session}routes nav:
   home "/" render=client
   account "/account" render=client
@@ -529,3 +827,72 @@ component App:
     await resume(page);
     expect(await page.getByRole('heading').textContent()).toBe('account');
   });
+
+// A page with this many rows takes another way through its first turn (`coldPatch`). The timer starts
+// only if that turn has committed.
+const rows = Array.from({length: 60}, (_, i) => `      text "Row ${i}"\n`).join('');
+const plain = tabs.replaceAll('  tab ', '  ').replace('client:', 'client');
+for (const [what, name, routes, state, out, home] of [
+  ['a state', 'windows-large-state', tabs.replace('session.signedIn', 'allowed'), '  state allowed = false\n', '', 'login'],
+  ['a server', 'windows-large-server', plain, `  resource session = getSession() as shape Session else empty()
+  mutation ended as shape Session
+`, '    send ended = endSession()\n', 'home'],
+  ['a kept answer', 'windows-large-kept', plain, `  resource session = getSession() as shape Session else empty() keep
+  mutation ended as shape Session
+`, '    send ended = endSession()\n', 'home'],
+]) published(`a large page with a guard over ${what} starts and signs out`, name, `${session}${routes}
+component App:
+  state ready = false
+${state}  action start:
+    ready = true
+  action out:
+${out}    nav = reset(nav, "/login")
+  task begin when !ready:
+    after(10, start)
+  view:
+    column:
+      h1 top(nav).name
+      text \`Ready \${ready}\`
+      button "Sign out" press=out
+${rows}`, '/', async page => {
+  const url = page.url();
+  await page.route('https://session.invalid/**', route => route.fulfill({json: {signedIn: false}, headers: cors}));
+  for (const [path, title] of [['/', home], ['/login', 'login'], ['/account', 'login']]) {
+    await page.goto(new URL(path, url).href);
+    await heading(page, title);
+    await page.getByText('Ready true', {exact: true}).waitFor();
+    await press(page, 'Sign out');
+    await heading(page, 'login');
+  }
+});
+
+published('a guard that resets the app deletes the kept answer', 'windows-guard-kept', `${session}${tabs.replace('session.signedIn', 'session.signedIn && !locked')}
+component App:
+  state locked = false
+  resource session = getSession() as shape Session else empty() keep
+  action lock:
+    locked = true
+  action out:
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+      button "Lock" press=lock
+      button "Sign out" press=out
+`, '/', async (page, mode) => {
+  // Only a release keeps answers.
+  if (mode === 'development') return;
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
+  await page.route('https://session.invalid/**', route => route.fulfill({json: {signedIn: true}, headers: cors}));
+  await page.goto(new URL('/account', page.url()).href);
+  await heading(page, 'account');
+  await page.goto(new URL('/', page.url()).href);
+  await heading(page, 'home');
+  await page.waitForFunction(() => Object.keys(localStorage).some(key => key.startsWith('exact:kept:')));
+  // The server knows the visitor no longer, so it sends nothing that could be kept.
+  await page.unroute('https://session.invalid/**');
+  await page.route('https://session.invalid/**', route => route.abort());
+  await press(page, 'Lock');
+  await heading(page, 'login');
+  expect(await kept()).toBe(0);
+});

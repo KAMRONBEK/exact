@@ -13,6 +13,7 @@
 //!   (`$p[idx]`) and def-local derives.
 
 use crate::control::submit;
+use crate::control_emission::pick;
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -485,7 +486,10 @@ pub(crate) fn emit_use_call(
         let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
         let pane = census.view_functions.declare(
             "id,rows",
-            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+            &format!(
+                "const top=id===routeTop()[0];return rows.map(row=>({{...row,inert:!top,attrs:{{{}...row.attrs,'data-route-top':top,'data-exact-visit':id}}}}))",
+                pick(crate::output::page_in_flow(plan), "style:'',")
+            ),
         );
         return Ok(format!("...{pane}({visit}[0],{call})"));
     }

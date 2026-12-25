@@ -96,19 +96,20 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
-    if crate::expr::Helper::Custom.needed(plan) {
+    let custom = crate::expr::Helper::Custom.needed(plan);
+    let marked = census.sdui_document && crate::expr::dataset::has_custom_properties(plan);
+    if custom || marked {
         let bind = "if(node.getAttribute('style')!==value)node.setAttribute('style',value);";
-        let ordinary = if census.sdui_document {
-            "$sduiStyle(node,value,hostStyles[site]);"
+        let mut writer = String::new();
+        if custom {
+            writer.push_str("if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else ");
+        }
+        writer.push_str(if marked {
+            "{node.removeAttribute('data-exact-style');$sduiStyle(node,value,hostStyles[site]);}"
         } else {
             bind
-        };
-        runtime.patch(
-            bind,
-            &format!(
-                "if(node._customAttrs)$customStyle(node,value,hostStyles[site]);else {ordinary}"
-            ),
-        )?;
+        });
+        runtime.patch(bind, &writer)?;
         runtime.patch(
             "node._hostStyleRevision=hostStyleRevision;\n        node.setAttribute('style',value+node._hostStyleSuffix);",
             "hostReturnStyle(node);",
@@ -473,7 +474,7 @@ pub(super) fn transaction_with_requests(
     let source = crate::routes::select_template(source, "hydrate", keep_headers);
     if DELIVERY_MARKERS
         .iter()
-        .any(|marker| source.matches(marker).count() != 32)
+        .any(|marker| source.matches(marker).count() != 31)
     {
         return Err("Restore the delivery alternatives in the transaction template".into());
     }
@@ -805,12 +806,12 @@ pub(super) fn trim(
 /// After a sign-out, here (`routeFenceNext`) or in another window, no answer counts, not even one that
 /// is on its way. Every source is requested again (`routeAsk`), at once or `later`, since a request
 /// could reach the server before the one that signs out (`routeCalls`). This window waits for its
-/// calls and tells the others when one has ended. Any of them can be the one that signs out, so only
-/// the end of the last one ends the waiting (`routeWaiting`). Until then a window also asks after
-/// five seconds, when the visitor needs the answer, and for the last time after a minute. A request
-/// that the app itself makes in the meantime counts. If the answer is a failure, the source starts
-/// anew.
-fn note_answers(plan: &Plan, fence: bool) -> Checked<String> {
+/// calls and tells the others when one has ended (`routeFenceEnd`). Any of them can be the one that
+/// signs out, so only the end of the last one ends the waiting (`routeWaiting`). Until then a window
+/// also asks after five seconds, when the visitor needs the answer, and for the last time after a
+/// minute. A request that the app itself makes in a later turn counts. If the answer is a failure,
+/// the source starts anew.
+fn note_answers(plan: &Plan, fence: bool, forgets: bool) -> Checked<String> {
     let sources = crate::resource::sources::guard_sources(plan);
     if sources.is_empty() {
         return Ok(String::new());
@@ -840,7 +841,7 @@ fn note_answers(plan: &Plan, fence: bool) -> Checked<String> {
         note.push_str(&format!(
             "if(routeFenceNext)routeAsk=routeRuns().length?'later':'now';\
 else if(routeCalls.length){{const runs=routeRuns(),left=routeCalls.filter(c=>runs.includes(c));\
-if(left.length<routeCalls.length){{routeCalls=left;if(!left.length)routeFenceWait(false);routeAsk='now';{told}routeFenceTell(left.length>0);}}}}"
+if(left.length<routeCalls.length){{routeCalls=left;routeAsk='now';saved.ended=true;{told}}}}}"
         ));
     } else {
         note.push_if(fence, "if(routeFenceNext)routeAsk='now';");
@@ -848,8 +849,7 @@ if(left.length<routeCalls.length){{routeCalls=left;if(!left.length)routeFenceWai
     // The visitor opens a page with a guard and needs the answer.
     note.push_str("if(routeWaiting&&!routeAsk&&published&&published.stack.at(-1)[0]!==routeTop()[0]&&nav.stack.some(e=>routeGuards.has(e[1])))routeAsk='now';");
     // An answer from before can still be in the browser's storage for the next window.
-    let held = pick(fence, "&&!routeFenceNext");
-    note.push_str(&format!("if(routeAsk{held})routeForget();"));
+    note.push_if(forgets, "saved.forget=routeAsk;");
     // Beside a keyed resource a guard's own source has one member. `gates` hands on the member's
     // answer, but only after the guards.
     let (row, hand_on) = if crate::resource::sources::keyed(plan) {
@@ -864,7 +864,7 @@ if(left.length<routeCalls.length){{routeCalls=left;if(!left.length)routeFenceWai
         + &format!(
             "routeSettled=new Set([{sources}].filter(i=>{{\
 const source=resources[i],row={row};\
-if(routeAsk){{source.fenced=true;source.waits=routeAsk==='later';if(!source.waits)forced.add(i);return false;}}\
+if(routeAsk){{source.fenced=true;source.waits=routeAsk==='later';forced[source.waits?'delete':'add'](i);return false;}}\
 if(forced.has(i))source.waits=false;\
 else if(!source.waits&&row?.enabled&&!row.pending){{\
 if(source.fenced&&{failed}){{row.value=({{{first}}})[i];{forget}}}\
@@ -874,12 +874,13 @@ return routeSettled.has(i);}}));routeAsk=null;"
 }
 
 /// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
-pub(super) fn guarded_turn(plan: &Plan) -> Checked<[(&'static str, String); 5]> {
+/// What cannot be undone waits for the commit. A `keep` source of a guard `forgets` its stored answer.
+pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str, String); 6]> {
     let guards = !plan.route_guards.is_empty();
     let settled = crate::resource::sources::guards_wait(plan);
     let fence = guards && crate::routes::operations(plan).reset;
     let calls = crate::routes::fence_calls(plan);
-    let refused = crate::routes::refusable_tabs(plan);
+    let refused = fence && crate::routes::refusable_tabs(plan);
     // A field can cancel an outer reset. Compare each tentative router
     // with the last published one before guards read its generation.
     let retained = if crate::routes::expanded(plan) {
@@ -892,13 +893,25 @@ pub(super) fn guarded_turn(plan: &Plan) -> Checked<[(&'static str, String); 5]> 
     let asks = !crate::resource::sources::guard_sources(plan).is_empty();
     let again = pick(asks, "if(saved.fence)routeAsk='now';");
     enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
+    // The guards read the browser's facts of this turn.
+    enforce.push_if(
+        crate::resource::sources::guards_read(plan),
+        "platformReplay();",
+    );
     if settled {
-        enforce.push_str(&note_answers(plan, fence)?);
+        enforce.push_str(&note_answers(plan, fence, forgets)?);
     }
     enforce.push_if(guards, "routeGuardEnforce();");
+    // A guard can refuse a tab and start a reset itself.
+    enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
     let code = |codes: [(bool, &str); 3]| codes.map(|(on, code)| pick(on, code)).concat();
     Ok([
         ("/*guard.enforce*/", enforce),
+        (
+            "/*guard.commit*/",
+            pick(calls, "if(saved.ended)routeFenceEnd();").to_owned()
+                + pick(forgets, "if(saved.forget)keptDrop();"),
+        ),
         (
             "/*guard.save*/",
             code([
@@ -1065,9 +1078,10 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         !plan.str(f.body).is_empty(),
     );
     for (i, (name, _)) in plan.fetch_parts(f.params).enumerate() {
+        plan.facts.route_encode.set(true);
         let _ = write!(
             out,
-            ".replaceAll({},encode(args[{i}]))",
+            ".replaceAll({},urlEncode(args[{i}]))",
             quote(&format!("{{{name}}}"))
         );
         if has_body {

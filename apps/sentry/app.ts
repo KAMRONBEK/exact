@@ -1,0 +1,60 @@
+import {
+  beginTrace, captureException, captureMessage, feedback, finishTrace, initialize, log, metric,
+  reportDisplay,
+} from 'local/reporter';
+import { reportAction, reportFields, reportMessage, reportingOptions, webProfile } from './report';
+
+export async function startReporting(): Promise<boolean> {
+  await initialize({
+    deployment: reportingOptions({
+      dsn: 'http://public@127.0.0.1:48761/1',
+      environment: 'development',
+      release: 'dev.exact.sentrysample@local',
+      tracesSampleRate: 1,
+      webProfile: webProfile(0),
+      tags: [{ key: 'example', value: 'checkout' }],
+    }),
+  });
+  return true;
+}
+
+export async function checkoutDisplayed(epochAtZero: number, initialAt: number, fullAt: number): Promise<boolean> {
+  await reportDisplay({ name: 'Checkout', epochAtZero, startedAt: null, initialAt, fullAt });
+  return true;
+}
+
+function rejectCoupon(): never {
+  throw new Error('The coupon has expired.');
+}
+
+export async function applyCoupon(): Promise<string> {
+  const attributes = reportFields({ reason: 'expired', applied: false, attempt: 1 });
+  const action = {
+    name: 'Apply coupon', operation: 'checkout.coupon', attributes,
+    error: { name: 'CheckoutError', code: 42, message: 'The coupon has expired.' },
+    details: {
+      user: { id: 'demo-customer' },
+      tags: [{ key: 'screen', value: 'checkout' }],
+      featureFlags: [{ key: 'new-coupon-flow', value: true }],
+      fingerprint: ['{{ default }}', 'coupon-expired'],
+      contexts: [{ name: 'coupon', ...attributes }],
+    },
+  };
+  const reporter = { beginTrace, finishTrace, captureException };
+  return reportAction(reporter, action, rejectCoupon, async (eventId, trace) => {
+    try { await log({ level: 'warn', message: 'Coupon rejected', attributes, trace }); } catch {}
+    try {
+      await metric({ kind: 'count', name: 'checkout.coupon_rejected', value: 1, unit: null, attributes, trace });
+    } catch {}
+    return eventId;
+  });
+}
+
+export async function sendFeedback(eventId: string, message: string): Promise<string> {
+  await feedback({ eventId, message, name: null, email: null, attachments: [] });
+  return eventId;
+}
+
+export async function sendMessage(): Promise<string> {
+  return reportMessage({ captureMessage }, 'Checkout opened');
+}

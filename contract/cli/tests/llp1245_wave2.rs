@@ -362,7 +362,7 @@ fn snapshot_viewport_shape_preserves_runtime_types_for_insets_dpr_and_segments()
         preview: serde_json::json!({"title":"Next train"}),
         configuration: None,
     };
-    let compile_vp = |fields: &str, extra_shapes: &str| {
+    let compile_as = |shape: &str, fields: &str, extra_shapes: &str| {
         let src = format!(
             "\
 type Props = {{
@@ -377,13 +377,14 @@ component App:
     text \"app\"
 component Card(title: string):
   inject:
-    snapshot_viewport: Viewport
+    snapshot_viewport: {shape}
   view:
     text title
 "
         );
         contract::snapshot::compile(&src, &widget)
     };
+    let compile_vp = |fields: &str, extra: &str| compile_as("Viewport", fields, extra);
 
     // Safe-area insets are numeric.
     for field in [
@@ -429,19 +430,19 @@ component Card(title: string):
         .unwrap_or_else(|e| panic!("segments: Segment[] with {fields} refused: {e:?}"));
     }
     for (ty, fields, repair) in [
-        ("string", "  width: number", "segments: Segment[]"),
-        ("Segment", "  width: number", "segments: Segment[]"),
-        ("number[]", "  width: number", "segments: Segment[]"),
+        ("string", "  width: number", "segments: Segment2[]"),
+        ("Segment", "  width: number", "segments: Segment2[]"),
+        ("number[]", "  width: number", "segments: Segment2[]"),
         (
             "option<Segment[]>",
             "  width: number",
-            "segments: Segment[]",
+            "segments: Segment2[]",
         ),
-        ("Segment[][]", "  width: number", "segments: Segment[]"),
+        ("Segment[][]", "  width: number", "segments: Segment2[]"),
         (
             "Missing[]",
             "  width: number",
-            "`type Segment = { x: number, y: number, width: number, height: number }`",
+            "`type Segment2 = { x: number, y: number, width: number, height: number }`",
         ),
         ("Segment[]", "  x: string", "declare it `x: number`"),
         (
@@ -465,6 +466,43 @@ component Card(title: string):
                 .any(|e| e.id == "snapshot-viewport" && e.message.contains(repair)),
             "{ty} with {fields}: {errs:?}"
         );
+    }
+
+    // The record a refusal writes out has a name the file leaves free.
+    let declared = |errs: Vec<contract::CompileError>| {
+        let message = &errs[0].message;
+        let mut quoted = message.split('`').filter(|q| q.starts_with("type "));
+        quoted
+            .next()
+            .unwrap_or_else(|| panic!("{message}"))
+            .to_owned()
+    };
+    let rectangle = "{ x: number, y: number, width: number, height: number }";
+    for taken in [
+        "type Segment = { a: number }",
+        "enum Segment = \"a\" | \"b\"",
+    ] {
+        let errs = compile_vp("  segments: string", taken).unwrap_err();
+        assert!(
+            errs[0].message.contains("declare `segments: Segment2[]`"),
+            "{errs:?}"
+        );
+        let record = declared(errs);
+        assert_eq!(record, format!("type Segment2 = {rectangle}"));
+        compile_vp("  segments: Segment2[]", &format!("{taken}\n{record}")).unwrap();
+    }
+    for (shape, name) in [
+        ("Geometry", "Viewport2"),
+        ("string", "Viewport2"),
+        ("Size", "Size"),
+    ] {
+        let source = |shape: &str, record: &str| compile_as(shape, "  width: number", record);
+        let record = declared(source(shape, "").unwrap_err());
+        assert_eq!(
+            record,
+            format!("type {name} = {{ width: number, height: number }}")
+        );
+        source(name, &record).unwrap();
     }
 }
 

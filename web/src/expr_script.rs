@@ -23,19 +23,15 @@ pub(crate) fn script(
             .get()
             .definitions(plan.facts.development, has_equality)?,
     );
+    if census.sdui_document && super::dataset::has_custom_properties(plan) {
+        definitions.push_str("const $staticLength=Symbol();");
+        if crate::sdui::publish::shared_style(plan) {
+            let body = crate::sdui::publish::style_body(true);
+            definitions.push_str(&format!("function $sduiStyle(node,value,base){{{body}}}"));
+        }
+    }
     if super::Helper::Custom.needed(plan) {
         let (adopt, parse) = if census.sdui_document {
-            use crate::events::Template;
-            use crate::sdui::publish::STYLE_BODY;
-            let mut body = STYLE_BODY.to_owned();
-            // Only the suffix after the compiled declarations contains live values.
-            body.patch(
-                "for(const d of sv.split(';'))",
-                "if(base)node.style.cssText=base;for(const d of sv.slice(base?.length||0).split(';'))",
-            )?;
-            definitions.push_str(&format!(
-                "const $staticLength=Symbol();function $sduiStyle(node,value,base){{{body}}}"
-            ));
             (
                 "if(!before)node.removeAttribute('data-exact-style');",
                 "$sduiStyle({style:next},value,base);",

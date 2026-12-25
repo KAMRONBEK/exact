@@ -18,8 +18,6 @@ use crate::ast::vnext::{
     EnumVocab, OutcomeVariant, RefinementKind, RefinementTarget, ScalarRefinement, STYLE_LIST_ATTR,
 };
 
-const NESTED_OPTIONAL: &str = "nested optional `T??` is refused to prevent silent collapse of `none`; write `T?`, or, when two layers of absence are intended, declare a record such as `type Maybe = { value: T? }` and write `Maybe?`";
-
 /// Format a float cleanly without trailing `.0` for CSS unit strings (`14px`, `1.5rem`).
 pub(super) fn format_unit_number(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 {
@@ -151,26 +149,54 @@ impl Parser<'_> {
             .find_map(|t| t.raw_idx.map(super::blocks::CstMark));
         loop {
             if self.at_punct("??") {
-                return Err(SyntaxError {
-                    id: "syntax-nested-optional",
-                    message: NESTED_OPTIONAL.into(),
-                    span: self.peek().span,
-                });
+                return Err(self.nested_optional(&ty, span, self.peek().span));
             }
             if !self.eat_punct("?") {
                 break;
             }
             if matches!(ty, TypeExpr::Option(..)) {
-                return Err(SyntaxError {
-                    id: "syntax-nested-optional",
-                    message: NESTED_OPTIONAL.into(),
-                    span: self.tokens[self.pos - 1].span,
-                });
+                let suffix = self.tokens[self.pos - 1].span;
+                return Err(self.nested_optional(&ty, span, suffix));
             }
             ty = TypeExpr::Option(Box::new(ty), span);
             self.finish(m, crate::cst::SyntaxKind::OptionalType);
         }
         Ok(ty)
+    }
+
+    /// Refuse a second `?` after `ty`. On one line, the span covers the whole type.
+    fn nested_optional(&mut self, mut ty: &TypeExpr, start: Span, suffix: Span) -> SyntaxError {
+        while let TypeExpr::Option(inner, _) = ty {
+            ty = inner;
+        }
+        let refused = "is refused to prevent silent collapse of `none`; write";
+        let message = if matches!(ty, TypeExpr::Action(..)) {
+            format!("a nested optional `{ty}` {refused} `option<{ty}>`: a record cannot hold an action, so its absence has one layer")
+        } else {
+            let base = ty.to_string();
+            // Each type gets its own name, so that the repairs of one file apply together.
+            let seen = self.nested_optionals.iter().position(|t| *t == base);
+            let index = seen.unwrap_or_else(|| {
+                self.nested_optionals.push(base.clone());
+                self.nested_optionals.len() - 1
+            });
+            let name = crate::free_names("Maybe", |name| {
+                (self.tokens.iter()).any(|t| matches!(&t.kind, TokenKind::Ident(n) if n == name))
+            })
+            .nth(index)
+            .expect("more names than tokens");
+            format!("nested optional `{base}??` {refused} `{base}?`, or, when two layers of absence are intended, declare `type {name} = {{ value: {base}? }}` and write `{name}?`")
+        };
+        let span = if start.line == suffix.line {
+            Span::at(start.line, start.col, suffix.end_col, start.source_id)
+        } else {
+            suffix
+        };
+        SyntaxError {
+            id: "syntax-nested-optional",
+            message,
+            span,
+        }
     }
 
     /// Parse an optional inline bounded scalar refinement: `where lo..hi` or `where !isEmpty`.
@@ -224,6 +250,10 @@ impl Parser<'_> {
 
     /// Parse a string enum such as `enum Sort = *"featured" | "price-asc"`.
     pub(super) fn parse_enum_vocab(&mut self, name: String, span: Span) -> R<()> {
+        let declared = self.names.vnext().and_then(|v| v.enum_vocabs.get(&name));
+        if let Some(first) = declared {
+            return duplicate("enum", &name, span, first.span);
+        }
         let mut values = Vec::new();
         let mut default = None;
         self.enum_members(|p| {
