@@ -80,9 +80,5 @@ component App:
         }}"#,
         super::helpers(&plan),
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &script])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&script);
 }

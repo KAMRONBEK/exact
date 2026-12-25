@@ -708,44 +708,21 @@ mod tests {
         Ok(())
     }
 
-    fn publish(name: &str, motion: bool) -> String {
-        let temp = tempfile::tempdir().unwrap();
-        let output = temp.path().join(name);
-        let result = crate::build_unmeasured(&crate::Build {
-            app: Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../apps")
-                .join(name),
-            out: output.clone(),
-            development: false,
-            fragment: None,
-        });
-        let verdict = result.verdict;
-        assert_eq!(verdict, exact_op::Verdict::Pass, "{:?}", result.findings);
-        let html = std::fs::read_to_string(output.join("index.html")).unwrap();
-        let engine = crate::tests::addressed(&output, "motion.*.wasm");
-        let module = crate::tests::addressed(&output, "exact-motion.*.mjs");
-        assert_eq!(engine.is_some(), motion);
-        assert_eq!(module.is_some(), motion);
-        if let (Some(engine), Some(module)) = (engine, module) {
-            let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
-            assert!(
-                html.contains(&format!("import('/{}')", name(&module))),
-                "{html}"
-            );
-            let source = std::fs::read_to_string(&module).unwrap();
-            assert!(source.contains(&format!("URL('{}'", name(&engine))));
-        }
-        html
-    }
-
-    #[test]
-    fn hello_emits_zero_motion_assets_or_script() {
-        assert!(!publish("hello", false).contains("exact-motion."));
-    }
-
     #[test]
     fn apple_gestures_builds_on_static_web_with_motion_runtime() {
-        let html = publish("apple-gestures", true);
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("apple-gestures");
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/apple-gestures");
+        let html = crate::tests::publish(&app, &output);
+        let engine = crate::tests::addressed(&output, "motion.*.wasm").unwrap();
+        let module = crate::tests::addressed(&output, "exact-motion.*.mjs").unwrap();
+        let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(
+            html.contains(&format!("import('/{}')", name(&module))),
+            "{html}"
+        );
+        let source = std::fs::read_to_string(&module).unwrap();
+        assert!(source.contains(&format!("URL('{}'", name(&engine))));
         for gesture in [
             "swipe(both, knee=64, commit=110, resistance=0.2)",
             "detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)",

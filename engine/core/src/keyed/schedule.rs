@@ -228,6 +228,11 @@ impl PackedSite {
     }
 }
 
+/// Apart from [`Topology::from_places`], which is compiled for each kind of place it reads.
+fn sort_siblings(sites: &mut [PackedSite], order_of: &dyn Fn(Site) -> u32) {
+    sites.sort_by_key(|site| order_of(site.unpack()));
+}
+
 pub struct Topology {
     // CSR offsets for nodes (`0..=node_count`) followed by arms (`node_count + 1..`).
     offsets: Vec<u32>,
@@ -415,7 +420,7 @@ impl Topology {
                         .windows(2)
                         .all(|pair| order_of(pair[0].unpack()) <= order_of(pair[1].unpack()))
                     {
-                        slice.sort_by_key(|item| order_of(item.unpack()));
+                        sort_siblings(slice, &order_of);
                     }
                 }
             }

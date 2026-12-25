@@ -78,9 +78,11 @@ To disable a group of controls while saving, put them in a `fieldset disabled=sa
 
 Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web; the native iOS host refuses the value.
 
+To let a person show a password, change the field's type between `text` and `password`, as in `input type=(shown ? "text" : "password")`. The field keeps its value and selection.
+
 Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
 
-For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
+For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. The password field can also use `type=(shown ? "text" : "password")`. Keep both fields in the same branch and autofill section. They can be in separate columns or reusable components. An ordinary text field such as a company name can sit between them. Each login gets its own form, and Enter runs only the focused field’s `submit` action.
 
 A field with `submit` can have any `id`. If the id is a name that the page’s scripts use on a form, such as `children`, `remove` or `style`, the page publishes it with an ending, as `children@field`. Other names, such as `name` and `title`, stay as written. Commands and references in Contract keep using `children`, and outside repeated rows focus events and `querySelectorAll` do too. A link to the field’s fragment needs `#children@field`. The ending `@field` is reserved: do not give one field the id `children` and another `children@field`.
 
@@ -110,7 +112,7 @@ To change the accent for a group of controls, set `accent-color="#224466"` on th
 
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 
-To blur what lies behind a box, name a material: `backgroundMaterial="glass"`, or another name from `contract vocab glass`. The box takes the material’s tint for the page’s color scheme, unless it has its own `background-color`. A material replaces a `backdrop-filter` on the same box. A modal route keeps its opaque ground, so put the material on a box inside it. `backgroundMaterial="progressive-blur"` fades from a blur at the top of the box to nothing at its bottom, for a header over a scrolling list; `progressiveBlurRadius` sets the blur at the top. When the reader asks for reduced transparency or forced colors, the box loses the blur and its default tint becomes the opaque page color.
+To blur what lies behind a box, name a material: `backgroundMaterial="glass"`, or another name from `contract vocab glass`. The box takes the material’s tint for the page’s color scheme, unless it has its own `background-color`. A material replaces a `backdrop-filter` on the same box. A modal route keeps its opaque ground, so put the material on a box inside it. `backgroundMaterial="progressive-blur"` fades from a blur at the top of the box to nothing at its bottom, as in a header over a scrolling list. Set `progressiveBlurRadius` on that same box to choose the blur at the top. The radius requires the progressive blur material. When the reader asks for reduced transparency or forced colors, the box loses the blur and its default tint becomes the opaque page color.
 
 Use `::selection` with `color` and `background-color` on the editor that owns a selection theme. For a scrolling panel, `scrollbar-color="rail.ink transparent"` sets the thumb and track. These colors accept Forma color tokens, inherit through the subtree and yield to forced colors.
 

@@ -7,12 +7,23 @@ component App:
   action remove:
     playing = false
     mounted = !mounted
+  action read:
+    fastSeek("clip-0", 1)
+  action replay(start: number):
+    playing = true
+    fastSeek("clip-0", start)
   view:
     column width=320 height=320:
       button press=toggle testId="toggle":
         text (playing ? "Pause" : "Play")
       button press=remove testId="mount":
         text (mounted ? "Hide" : "Show")
+      button press=read testId="sentence":
+        text "Sentence"
+      button press=replay(1) testId="replay":
+        text "Replay"
+      button press=replay(7.8) testId="last":
+        text "Last"
       if mounted:
         list id="clips" virtualized=true listStyle="none" width=320 height=160 estimated-item-height=80 testId="rows":
           for i in rows key=`r${i}`:
@@ -21,7 +32,7 @@ component App:
                 video(
                   src=(i == 0 ? "app:/data/saved.mp4" : "assets/clip.mp4"),
                   paused=(!playing || i != 0), muted=true, object-fit="cover",
-                  width=96, height=64, aria-label=`Clip ${i}`, testId=`clip-${i}`,
+                  id=`clip-${i}`, width=96, height=64, aria-label=`Clip ${i}`, testId=`clip-${i}`,
                   border-bottom-width=(i == 0 ? 1 : 0), border-bottom-style="solid", border-bottom-color=(playing ? "#00ff00" : "#ff0000")
                 )
                 image(

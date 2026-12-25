@@ -1,9 +1,24 @@
 //! The Rust interface of a provider that a session's worker runs, for every host that links one.
 use super::*;
 
+/// Whether a host's session can check a result of type `ty`. A `deep` one checks the whole value
+/// by its type, so it also takes lists, optional values and records inside each other.
+fn carries(ty: &TypeRef, deep: bool) -> bool {
+    match innermost(ty, deep) {
+        TypeRef::Bool | TypeRef::Id { .. } | TypeRef::String { .. } | TypeRef::Float { .. } => true,
+        TypeRef::Named { .. } => deep,
+        _ => false,
+    }
+}
+
+fn innermost(ty: &TypeRef, deep: bool) -> &TypeRef {
+    nested(ty).last().filter(|_| deep).unwrap_or(ty)
+}
+
 /// Emit `Operations` for the provider to implement, and the adapter that calls it.
 pub(super) fn operations(
     host: &str,
+    deep: bool,
     operations: &[&OperationDecl],
     out: &mut String,
 ) -> Result<(), String> {
@@ -19,7 +34,7 @@ pub(super) fn operations(
             "fn {}(&mut self, context: &Context, args: {}) -> Result<{}, String>;",
             snake_ident(&op.name),
             rust_args(&op.name),
-            result(host, op)?
+            result(host, deep, op)?
         )
         .unwrap();
     }
@@ -33,19 +48,17 @@ pub(super) fn operations(
 }
 
 /// The Rust type that an operation answers with.
-pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
-    let supported = matches!(
-        op.result,
-        TypeRef::Bool
-            | TypeRef::Id { .. }
-            | TypeRef::String { .. }
-            | TypeRef::Float { .. }
-            | TypeRef::Unit
-            | TypeRef::Named { .. }
-    );
+pub(super) fn result(host: &str, deep: bool, op: &OperationDecl) -> Result<String, String> {
+    let supported =
+        matches!(op.result, TypeRef::Unit | TypeRef::Named { .. }) || carries(&op.result, deep);
     if !supported {
+        let allowed = if deep {
+            "a scalar or a record, also optional or in a list"
+        } else {
+            "a scalar or a record of required scalar fields"
+        };
         return Err(format!(
-            "unsupported {host} operation {}. Return a scalar or a record of required scalar fields",
+            "unsupported {host} operation {}. Return {allowed}",
             op.name
         ));
     }
@@ -59,10 +72,22 @@ pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
 }
 
 /// Turn each named result into the record that the session checks.
-pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
+pub(super) fn results(
+    host: &str,
+    deep: bool,
+    schema: &ModuleSchema,
+    out: &mut String,
+) -> Result<(), String> {
     let mut emitted = BTreeSet::new();
-    for op in &schema.operations {
-        let TypeRef::Named { name } = &op.result else {
+    let mut types: Vec<_> = schema
+        .operations
+        .iter()
+        .map(|op| (&op.result, op))
+        .collect();
+    let mut next = 0;
+    while let Some(&(ty, op)) = types.get(next) {
+        next += 1;
+        let TypeRef::Named { name } = innermost(ty, deep) else {
             continue;
         };
         if !emitted.insert(name) {
@@ -74,36 +99,35 @@ pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Re
             .find(|s| s.name == *name)
             .ok_or_else(|| format!("unsupported {host} result {name}"))?;
         let ty = rust(name);
+        // A nested record can have the name of a trait. The 2015 edition needs std here.
         writeln!(
             out,
-            "impl From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
+            "impl ::std::convert::From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
         )
         .unwrap();
-        out.push_str("let mut record = Json::Object(Default::default());\n");
+        out.push_str("Json::Object(::std::iter::FromIterator::from_iter([\n");
         for f in &shape.fields {
-            if f.optional
-                || !matches!(
-                    f.ty,
-                    TypeRef::Bool
-                        | TypeRef::Id { .. }
-                        | TypeRef::String { .. }
-                        | TypeRef::Float { .. }
-                )
-            {
+            if (f.optional && !deep) || !carries(&f.ty, deep) {
+                let allowed = if deep {
+                    "bool, number, string, Id<T> or record fields, also optional or in lists"
+                } else {
+                    "required bool, number, string or Id<T> fields"
+                };
                 return Err(format!(
-                    "unsupported {host} result field {name}.{} for {}. Use required bool, number, string or Id<T> fields",
+                    "unsupported {host} result field {name}.{} for {}. Use {allowed}",
                     f.name, op.name
                 ));
             }
+            types.push((&f.ty, op));
             writeln!(
                 out,
-                "record[{:?}] = Json::from(reply.{});",
+                "({:?}.into(), Json::from(reply.{})),",
                 f.name,
                 snake_ident(&f.name)
             )
             .unwrap();
         }
-        out.push_str("record\n} }\n");
+        out.push_str("]))\n} }\n");
     }
     Ok(())
 }

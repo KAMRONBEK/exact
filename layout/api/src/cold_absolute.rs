@@ -191,9 +191,15 @@ impl ColdContext<'_> {
             let memos = &mut *self.leaf_memos;
             if child.shrinks {
                 let (height, given) = used(1, U::ZERO)?;
-                let known = [None, given.then(|| height - edges[1])];
-                let (min, max, ..) =
-                    measure_leaf_cached(tree, node, source, space.env, known, memos)?;
+                let (min, max) = if given {
+                    let known = [None, Some(height - edges[1])];
+                    let sizes = measure_leaf_cached(tree, node, source, space.env, known, memos)?;
+                    (sizes.0, sizes.1)
+                } else {
+                    // A minimum within the room does not show (CSS 2 §10.3.7).
+                    let room = child.room[0] - edges[0];
+                    measure_leaf_over(tree, node, source, space.env, room, memos)?
+                };
                 let fit = used(0, max)?.0.min(child.room[0]).max(used(0, min)?.0);
                 space.available[0] = Available::Definite(fit);
             }

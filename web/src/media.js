@@ -335,8 +335,9 @@ function mediaSync(el, props = {}) {
     // A replayed update can describe an old position. Only a new source or a later command
     // should move a player again.
     else /*media.times{*/if (srcChanged || !el._load?.moves && props.currentTime !== el._early) /*}else{*//*}media.times*/{
-      if (!el.readyState) st.seek = v;
-      else mediaSet(el, 'currentTime', v);
+      // `durationchange` can choose a time before `loadedmetadata` applies the one that waits.
+      st.seek = v;
+      if (el.readyState) st.onMeta();
     }
   }
   /*media.early{*/

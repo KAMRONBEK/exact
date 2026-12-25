@@ -132,6 +132,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
+    turnKey,
   ])
 
   // The old correction is expressed in the old box. Settle both channels
@@ -239,6 +240,7 @@
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)
         }
       }
+      if row.transitions & 128 != 0 { turn(layer, old, row, now) }
       if row.transitions & 1 != 0, size == old.size {
         let timing = row.scale_timing
         if old.row.scale != row.scale || timing.duration + timing.delay <= 0 {
@@ -298,5 +300,80 @@
         update("transform.translation.y", y, 0, row.translate_timing, relativeTo: 0)
       }
     }
+  }
+
+  // AppKit places the model at its destination. Turn back through the remaining
+  // angle around the centre, then apply that placement. Each frame holds both
+  // operations so their order is the same in the window and offscreen.
+  private func turn(
+    _ layer: CALayer, _ old: Before, _ row: ExactSceneTransform, _ now: CFTimeInterval
+  ) {
+    let timing = row.rotate_timing
+    guard !timing.disabled, timing.duration + timing.delay > 0 else {
+      return layer.removeAnimation(forKey: Self.turnKey)
+    }
+    func degrees(_ pose: ExactSceneTransform) -> CGFloat {
+      CGFloat(pose.axis_z < 0 ? -pose.angle : pose.angle)
+    }
+    var delta = degrees(old.row) - degrees(row)
+    guard delta != 0 else { return }
+    let running = layer.animation(forKey: Self.turnKey)?.value(forKey: Self.clockKey)
+    if let running = running as? CABasicAnimation { delta += Self.remaining(running, at: now) }
+    guard delta != 0 else { return layer.removeAnimation(forKey: Self.turnKey) }
+
+    let clock = timing.animation("transform", from: delta, to: 0, now: now)
+    if timing.duration == 0 {
+      clock.beginTime = now
+      clock.timingFunction = nil
+    }
+    let animation = CAKeyframeAnimation(keyPath: "transform")
+    animation.beginTime = clock.beginTime
+    animation.duration = clock.duration
+    animation.fillMode = clock.fillMode
+    animation.values = Self.poses(layer, clock)
+    animation.setValue(clock, forKey: Self.clockKey)
+    layer.add(animation, forKey: Self.turnKey)
+  }
+
+  private static let turnKey = "exact.rotate"
+  private static let clockKey = "exactClock"
+
+  /// The degrees left to turn. A delayed step has no curve and holds them to its end.
+  private static func remaining(_ clock: CABasicAnimation, at time: CFTimeInterval) -> CGFloat {
+    let start = clock.fromValue as? CGFloat ?? 0
+    guard clock.timingFunction != nil else {
+      return time < clock.beginTime + clock.duration ? start : 0
+    }
+    return start * (1 - clock.progress(at: time))
+  }
+
+  // Keyframes stop at their last value when a curve overshoots, so sample the
+  // curve instead of giving it to them.
+  private static func poses(_ layer: CALayer, _ clock: CABasicAnimation) -> [NSValue] {
+    let x = layer.bounds.width * (0.5 - layer.anchorPoint.x)
+    let y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
+    let whole = abs(remaining(clock, at: clock.beginTime))
+    // Keep the work bounded even when the angle comes from an expression.
+    let steps =
+      clock.timingFunction == nil ? 1 : ceil(min(720, max(whole / 7.5, clock.duration * 120)))
+    return (0...Int(steps)).map { i -> NSValue in
+      let share = clock.timingFunction == nil ? 0 : Double(i) / steps
+      let angle = remaining(clock, at: clock.beginTime + clock.duration * share)
+      var matrix = CATransform3DMakeTranslation(x, y, 0)
+      matrix = CATransform3DRotate(matrix, angle * .pi / 180, 0, 0, 1)
+      matrix = CATransform3DTranslate(matrix, -x, -y, 0)
+      return NSValue(caTransform3D: CATransform3DConcat(matrix, layer.transform))
+    }
+  }
+
+  // The poses hold the centre and scale of the box they were made for. A box
+  // that changes during its turn takes new poses on the clock already running.
+  static func recentreTurn(_ view: NSView) {
+    guard let layer = view.layer,
+      let turn = layer.animation(forKey: turnKey)?.copy() as? CAKeyframeAnimation,
+      let clock = turn.value(forKey: clockKey) as? CABasicAnimation
+    else { return }
+    turn.values = poses(layer, clock)
+    layer.add(turn, forKey: turnKey)
   }
 }

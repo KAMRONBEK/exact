@@ -717,6 +717,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
     assert!(all.len() > 20 * 1024, "{} bytes", all.len());
     assert!(all.contains("feGaussianBlur"), "{all}");
     assert!(all.contains("tags ("), "{all}");
+    assert!(all.contains("  requires "), "{all}");
     // The usage names both.
     let help = stdout(&vocab(&["--help"]));
     assert!(

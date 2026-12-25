@@ -1,7 +1,7 @@
 //! The data split's acceptance check (LLP 1191 D2.3), run on `apps/notes`, the routed fixture
 //! and a routed app that only reads data, with the seeds it refuses.
 use crate::census::{Census, PublicationWork};
-use crate::{build_for, drawing, Build, ColdEntries, Envelope};
+use crate::{ColdEntries, Envelope, Measure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,7 @@ mod drawn_routes;
 mod fixtures;
 #[path = "data_split_tests/publication_tests.rs"]
 mod publication;
-use fixtures::{IMPORTED, IMPORTING, SINGLE, STACK};
+use fixtures::{IMPORTED, SINGLE, STACK};
 
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
@@ -82,24 +82,9 @@ fn publish_at(
     work: PublicationWork,
 ) -> (Envelope, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
-    let mut census = Census::default();
-    census.publication_work = std::rc::Rc::new(work);
-    let app = app.display().to_string();
-    let build = Build {
-        app: PathBuf::from(&app),
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
-    let result = build_for(
-        &build,
-        None,
-        cold,
-        drawing::Transport::Worker,
-        crate::Measure::RawOnly,
-        &mut census,
-    );
-    assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+    let build = crate::tests::options(app, &temp.path().join("site"));
+    let result = crate::tests::build_with_work(&build, cold, Measure::RawOnly, work);
+    assert_eq!(result.exit_code, 0, "{app:?}: {:?}", result.findings);
     (result, temp)
 }
 
@@ -538,6 +523,9 @@ fn a_read_the_route_does_not_address_keeps_every_byte() {
 #[test]
 fn one_authored_route_keeps_every_byte() {
     let temp = tempfile::tempdir().unwrap();
+    let screen = STACK.replace(r#"text query testId="query""#, "HomeScreen(query=query)");
+    assert_ne!(screen, STACK);
+    let importing = format!("use HomeScreen from \"./ui.contract\"\n\n{screen}");
     for (name, files, seed) in [
         (
             "single",
@@ -551,7 +539,7 @@ fn one_authored_route_keeps_every_byte() {
         ),
         (
             "imported",
-            &[("app.contract", IMPORTING), ("ui.contract", IMPORTED)],
+            &[("app.contract", &importing), ("ui.contract", IMPORTED)],
             "count_written_notfound",
         ),
     ] {

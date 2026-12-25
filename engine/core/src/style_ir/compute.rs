@@ -293,7 +293,7 @@ impl StyleSite {
             style.apply(StylePropId::TEXT_ALIGN, StyleValue::Keyword(2), 0.)?;
             implied |= ALIGN;
         }
-        style.finish_typography(parent)?;
+        style.finish_typography(parent, kind)?;
         if parent.and_then(ComputedStyle::interactive) == Some(false)
             && style.interactive().is_none()
         {

@@ -128,7 +128,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);
     let commands = engine.take_host_commands();
-    let seek = |second: f64| HostCommand::SeekAudio(player, second.to_bits());
+    let seek = |second: f64| HostCommand::SeekMedia(player, second.to_bits());
     assert_eq!(commands, [seek(30.5), seek(60.)]);
 
     // The press is ahead of the reports in the queue.

@@ -140,15 +140,7 @@ finish("late");
 await Bun.sleep(1);
 if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a provider again");
 "#.replace("LOAD",&loader);
-    let out = std::process::Command::new("bun")
-        .args(["-e", &format!("{text}\n{check}")])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&format!("{text}\n{check}"));
     let wrong = source.replace("\"begin\"", "123");
     fs::write(&app, &wrong).unwrap();
     let Err(Refused::App(why)) = prepare(
@@ -210,12 +202,7 @@ if (await app.near() !== "location.getCurrentPosition") throw Error(await app.ne
 const refused = await bind(async () => ({error: "GRANT_DENIED"})).near().catch(e => e.code);
 if (refused !== "GRANT_DENIED") throw Error("a refusal arrived as a result: " + refused);
 "#;
-    let out = std::process::Command::new("bun")
-        .args(["-e", &format!("{text}\n{check}")])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{error}");
+    crate::tests::run_js(&format!("{text}\n{check}"));
 }
 
 #[test]

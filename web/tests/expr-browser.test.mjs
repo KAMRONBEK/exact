@@ -108,6 +108,34 @@ test('typing each CSS colour name produces the runner’s OKLCH digits', async (
   }
 }, 60000);
 
+test('functions a page shares keep the runner’s values', async () => {
+  const failures = [];
+  for (const {html, engine} of data.fns.generated) {
+    const ids = Object.keys(engine);
+    const found = await show(html, ids);
+    for (const id of ids) if (found[id] !== engine[id]) failures.push(`${id}: ${JSON.stringify(found[id])}, the runner ${JSON.stringify(engine[id])}\n${html}`);
+  }
+  console.info(`shared functions: ${data.fns.generated.length} programs, ${failures.length} values differ; ${version}`);
+  expect(data.fns.generated).toHaveLength(200);
+  expect(failures.slice(0, 1)).toEqual([]);
+}, 120000);
+
+test('a colour module with shared functions follows its input', async () => {
+  const type = async (html, typed) => {
+    await show(html, ['field', 'shown']);
+    const found = [];
+    for (const [text] of typed) {
+      await evaluate("document.querySelector('input').select()");
+      await send('Input.insertText', {text});
+      found.push([text, await evaluate(`(${texts}).shown`)]);
+    }
+    return found;
+  };
+  for (const {html, typed} of data.fns.colors) expect(await type(html, typed)).toEqual(typed);
+  const {typed} = data.fns.colors[0];
+  expect(await type(data.fns.seeded, typed), 'swapped parameters are refused').not.toEqual(typed);
+}, 60000);
+
 test('the four day label styles match the runner on their own page', async () => {
   const {days} = data;
   expect(await show(days.html, days.ids)).toEqual(days.engine);

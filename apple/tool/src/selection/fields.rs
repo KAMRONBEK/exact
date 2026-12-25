@@ -5,7 +5,7 @@ use super::{
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
-use exact_schema::{NodeType, PropId};
+use exact_schema::{NodeType, PropId, StyleId};
 
 /// Whether this Apple product needs date or time input.
 pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
@@ -108,11 +108,20 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     })
 }
 
+/// A text area that grows with its content or has letter spacing of its own.
 pub fn growing_textarea(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
-        b.is_style(exact_schema::StyleId::FieldSizing)
-            && literal_string(plan, b.expr) == Some("content")
-    })
+        b.is_style(StyleId::FieldSizing) && literal_string(plan, b.expr) == Some("content")
+    }) || textareas(plan).any(|node| letter_spacing(plan, &node))
+}
+
+/// A one-line field with letter spacing of its own.
+pub fn spaced_field(plan: &Plan) -> bool {
+    line_fields(plan).any(|node| letter_spacing(plan, &node))
+}
+
+fn letter_spacing(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_style(StyleId::LetterSpacing))
 }
 
 pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {

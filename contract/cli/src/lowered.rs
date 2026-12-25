@@ -1247,7 +1247,9 @@ fn compile_file_as_shared<'a>(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
-        shortcut_modifier: contract_analyze::shortcut_modifier(host),
+        shortcut_platform: exact_plan::page::PLATFORMS
+            .into_iter()
+            .find(|&p| Some(p) == host),
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,

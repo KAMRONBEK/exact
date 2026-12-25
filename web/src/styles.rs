@@ -457,10 +457,15 @@ pub(crate) fn control_paint(
                 return Err((site, "a button with symmetric hit slop".into()));
             }
             let owner = format!(r#"[data-exact-control="{site}"]"#);
+            // A visible hint ignores pointer input and can use ::before for blur.
+            let gutter = crate::control_emission::pick(
+                census.tooltips.show_shortcuts && material_hint(plan, site),
+                ":not([data-tooltip-shortcut])",
+            );
             // Absolute 100% spans the padding box. Inherit the border widths
             // and add the gutter without changing layout or covering children.
             census.control_paint.entry(site).or_default().push_str(&format!(
-                r#":where({owner}){{position:relative;isolation:isolate}}{owner}::before{{content:"";position:absolute;z-index:-1;top:50%;left:50%;translate:-50% -50%;width:100%;height:100%;box-sizing:content-box;border:inherit;border-color:transparent;padding:{top} {left}}}"#
+                r#":where({owner}){{position:relative;isolation:isolate}}{owner}{gutter}::before{{content:"";position:absolute;z-index:-1;top:50%;left:50%;translate:-50% -50%;width:100%;height:100%;box-sizing:content-box;border:inherit;border-color:transparent;padding:{top} {left}}}"#
             ));
         }
     }
@@ -589,14 +594,27 @@ pub(crate) fn dialog(plan: &crate::plan::Plan, site: usize) -> bool {
     super::props::direct(plan, site, exact_kernel_style::PropId::SemanticTag) == Some("dialog")
 }
 
+fn manual_tooltip(plan: &crate::plan::Plan, site: usize) -> bool {
+    use exact_kernel_style::PropId::{AccessibilityRole, Popover};
+    super::props::literal(plan, site, Popover).as_deref() == Some("manual")
+        && super::props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
+}
+
+fn material_hint(plan: &crate::plan::Plan, site: usize) -> bool {
+    use exact_kernel_style::PropId::{BackgroundMaterial, Popover};
+    super::props::has_prop(plan, site, BackgroundMaterial)
+        && (super::props::literal(plan, site, Popover).as_deref() == Some("hint")
+            || manual_tooltip(plan, site))
+}
+
 impl super::Page {
     /// Records which rules hide a closed popover or dialog that has a display of its own.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
         use super::props;
         use exact_kernel_style::PropId::*;
         let node = plan.node(exact_plan::NodesId(site as u32));
-        self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
-            && props::literal(plan, site, Popover).as_deref() == Some("manual");
+        self.tooltip |= manual_tooltip(plan, site);
+        self.shortcut_blur |= plan.facts.tooltips.show_shortcuts && material_hint(plan, site);
         let display = |written: bool| {
             [StyleId::Display, StyleId::LineClamp]
                 .into_iter()

@@ -58,9 +58,9 @@ fn mutable_markdown_refusal(
     let mut diagnostic = crate::diagnostic::refusal(
         crate::diagnostic::STATIC,
         "`markup=\"markdown\"` on static web renders at build time from constant text or a static `data`/baked resource field; it cannot read mutable state",
-        "Keep Markdown static. For live data use plain `text` or render typed text runs with authored styles",
+        "Set `\"web_live_markdown\": true` in `app.json` to format text that changes, or show it as plain `text` or typed text runs",
     );
-    diagnostic.doc = "web/DATA.md#formatted-replies-and-ordered-history".into();
+    diagnostic.doc = "web/DATA.md#preview-a-selected-markdown-document".into();
     diagnostic.range = crate::provenance::range(map, site, app).ok();
     Box::new(diagnostic)
 }
@@ -93,12 +93,15 @@ impl Readers {
                 Err(reason) => {
                     let slots = crate::active::access(plan, text.expr, Opcode::LoadSlot);
                     let mutable = !slots.is_disjoint(crate::active::writable(plan));
-                    let in_each = plan.repeated(node.arm);
-                    if authored.live && (!in_each || replies.editor) {
+                    let independent = !plan.repeated(node.arm)
+                        || [Opcode::LoadItem, Opcode::LoadIndex, Opcode::LoadBound]
+                            .into_iter()
+                            .all(|op| crate::active::access(plan, text.expr, op).is_empty());
+                    if authored.live && (independent || replies.editor) {
                         replies.select_reader(site, text.expr);
                         continue;
                     }
-                    let diag = if !in_each
+                    let diag = if independent
                         && reason == "text is not a row field path"
                         && slots
                             .iter()

@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 
 mod linux;
+mod rust;
 
 struct App(PathBuf);
 impl App {

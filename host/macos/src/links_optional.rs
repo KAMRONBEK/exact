@@ -726,6 +726,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }"#], "false";
     }
     hooks! { swift, selected.dialogs && selected.native_hints;
+        @MainActor "pointAppPopover(_ host: SessionView, _ event: NSEvent)" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pointPopover(event)";
+        "appPointedPopover(_ host: SessionView) -> (root: NSView, screen: NSPoint)?" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pointedPopover", "nil";
+        "clearAppPointedPopover(_ host: SessionView)" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pointedPopover = nil";
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
         "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";

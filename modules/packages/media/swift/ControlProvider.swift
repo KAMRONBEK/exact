@@ -17,6 +17,8 @@ import os
   fileprivate lazy var session = ExactMediaSession(audioSessions: sessions)
   fileprivate var startMeter: (() -> Void)?
   private var retiring = 0
+  /// A press lacked the microphone. The app asks the next time that it is active.
+  public var wantsMicrophone = false
   fileprivate var collecting = false
   // A press owns its take until Stop collects it. The window's end must not discard it.
   fileprivate var pressed = false

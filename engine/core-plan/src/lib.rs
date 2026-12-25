@@ -748,7 +748,7 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
-                    "command.fastSeek" => uikit && AUDIO_REPORTS,
+                    "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

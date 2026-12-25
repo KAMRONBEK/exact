@@ -1,7 +1,9 @@
-import {expect} from 'bun:test';
-import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
+import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {doubled, heading, press, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
-const {published, holdScripts} = publishedPages();
+const {publish, published, holdScripts, newPage} = publishedPages();
 
 const depth = '      text `Depth ${depth(nav)}`';
 const repeated = `        for i in range(3) key=i:
@@ -849,6 +851,68 @@ published('a page opens with what its view reads of the address', 'opened-addres
 });
 
 // A release gives each of these routes a file of its own, so a reloaded page has one of them.
+published('a tab under a page has pages of its own', 'nested-tabs', `routes nav:
+  section "/section" render=build Section:
+    tab home "/" render=build Home:
+      tab account "/account" render=build Account:
+        detail "/detail" render=build Detail
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column:
+      text \`\${top(nav).name}, \${depth(nav)} in \${nav.tab}, \${nav.tabs.length} tabs\` testId="nav"
+      button "Home tab" press=pick("home")
+      button "Account tab" press=pick("account")
+      outlet
+component Section:
+  view:
+    text "Section"
+component Home:
+  view:
+    text "Home"
+component Account:
+  view:
+    text "Account"
+component Detail:
+  view:
+    text "Detail"
+`, '/', async page => {
+  const shows = async (path, what) => {
+    await page.waitForURL('**' + path);
+    await page.getByText(what, {exact: true}).waitFor();
+  };
+  for (const [path, what] of [
+    ['/section', 'section, 2 in home, 2 tabs'],
+    ['/account', 'account, 1 in account, 2 tabs'],
+    ['/detail', 'detail, 2 in account, 2 tabs'],
+  ]) {
+    await page.goto(new URL(path, page.url()).href);
+    await shows(path, what);
+  }
+  // The pages of the outlet lie over the buttons.
+  const press = name => page.getByRole('button', {name}).evaluate(button => button.click());
+  await press('Home tab');
+  await shows('/', 'home, 1 in home, 2 tabs');
+  await press('Account tab');
+  await shows('/detail', 'detail, 2 in account, 2 tabs');
+});
+
+const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
+const column = '    column navigationKey="main" navigate=goTo:\n';
+if (storefront.split(column).length !== 2) throw new Error('the storefront has another root');
+published('a link in an app that loads the router later keeps the pages below', 'later-router',
+  storefront.replace(column, column + '      text `${depth(nav)} in ${nav.tab}, ${nav.tabs.length} tabs`\n'),
+  '/order', async page => {
+    await page.getByText('2 in home, 1 tabs', {exact: true}).waitFor();
+    await page.getByRole('link', {name: 'Catering', exact: true}).first().click();
+    await page.waitForURL('**/catering');
+    await page.getByText('3 in home, 1 tabs', {exact: true}).waitFor();
+    await page.goBack();
+    await page.waitForURL('**/order');
+    await page.getByText('2 in home, 1 tabs', {exact: true}).waitFor();
+  });
+
 published('Back after a reload loads the route of the visit it goes to', 'split-back', `
 routes nav:
   tab home "/" render=build:
@@ -1017,3 +1081,309 @@ ${Array.from({length: 12}, (_, line) => `              text "Line ${line} of ${n
     await page.getByText('about: early').waitFor();
     expect(await note.inputValue()).toBe('early');
   });
+
+// A page with little to run keeps its view asleep until a press, so its markup carries no keys.
+// The first page and its continuation must give the same key to each copy of a link.
+const docs = 'for slug in ["intro", "guide", "api"] key=slug:';
+const anchor = 'link slug href=path("docs", slug)';
+for (const [what, name, render, buttons, links = `${docs}
+            column:
+              ${anchor}`, extra = ''] of [
+  ['a sleeping page', 'back-link-asleep', 'build pages=["intro", "guide", "api"]', 40],
+  ['a page beside a request-rendered route', 'back-link-rows', 'request', 1],
+  ['two loops under one parent', 'back-link-nested', 'request', 1, `for group in ["a", "b"] key=group:
+            ${docs}
+              ${anchor}`],
+  ['a repeated slot', 'back-link-slot', 'request', 1, `${docs}
+            Twice():
+              ${anchor}`, `component Twice():
+  slot
+  view:
+    column:
+      children
+      children`],
+]) published(`every Back returns the focus to the link on ${what}`, name, `routes nav:
+  home "/"
+  docs "/docs/:slug" render=${render}
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        h1 "Home"
+${prose}
+      if top(nav).name == "docs":
+        h1 top(nav).params.slug
+${Array.from({length: buttons}, (_, i) => `        button "Add ${i}" press=add`).join('\n')}
+        text \`\${count}\`
+        column:
+          ${links}
+${prose}
+${extra}
+`, '/docs/api',
+  async page => {
+    const link = name => page.getByRole('link', {name, exact: true}).last();
+    for (let round = 0; round < 2; round++) {
+      for (const name of ['intro', 'guide']) {
+        await link(name).focus();
+        await page.keyboard.press('Enter');
+        await heading(page, name);
+      }
+      for (const name of ['guide', 'intro']) {
+        await page.goBack();
+        await page.waitForURL(url => url.pathname === (name === 'guide' ? '/docs/intro' : '/docs/api'));
+        await link(name).and(page.locator(':focus')).waitFor();
+      }
+    }
+  });
+
+const articleBox = '        scroll height=300 overflow-y="auto" testId="box":';
+const guide = (box, extra = '') => `routes nav:
+  home "/"
+  guide "/guide"
+  notfound render=build
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button "Add" press=add
+      text \`\${count}\`
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Install" href="/guide#install"
+        link "Unavailable" href="/guide#closed"
+      if top(nav).name == "guide":
+        h1 "Guide"
+${box}
+          text "Before" height=1500 min-height=1500
+${extra}
+          h2 "Install" id="install"
+          text "After" height=1500 min-height=1500
+          column inert=true:
+            h2 "Unavailable" id="closed"
+`;
+
+test('a fragment on a new document reaches the guide in its shadow root', async () => {
+  const {site} = publish('shadow-guide', guide(articleBox), '--embed', '--element', 'guide-app', '--history', 'document');
+  const page = await newPage();
+  try {
+    await page.route('http://127.0.0.1/guide', route => route.fulfill({contentType:'text/html',
+      body:'<guide-app></guide-app><script type="module" src="/index.js"></script>'}));
+    await page.route('http://127.0.0.1/index.js', route => route.fulfill({path:site + '/index.js'}));
+    await page.goto('http://127.0.0.1/guide#install');
+    await page.locator('#install').waitFor();
+    await page.waitForFunction(() => {
+      const part = document.querySelector('guide-app').shadowRoot.getElementById('install');
+      const top = part.getBoundingClientRect().top;
+      return top >= 0 && top < innerHeight;
+    }, null, {timeout: 5000});
+  } finally { await page.close(); }
+}, 15000);
+
+for (const [what, name, box] of [
+  ['the box that holds it', 'part-in-box', articleBox],
+  ['a box on a page with a deferred router', 'part-deferred', articleBox],
+  ['the window beside a box', 'part-beside-box',
+    '        scroll height=100 overflow-y="auto" testId="box":\n          text "Side" height=600 min-height=600\n        column:'],
+]) published(`a link to a part of a page scrolls ${what}`, name,
+  guide(box, name === 'part-deferred' ? prose.replaceAll(/^/gm, '  ') : ''), '/guide#install',
+  async (page, profile) => {
+    const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const shown = async () => {
+      await frames();
+      await page.waitForFunction(() => {
+        const part = document.getElementById('install'), box = part?.closest('[data-testid=box]');
+        const {top, bottom} = box?.getBoundingClientRect() ?? {top: 0, bottom: innerHeight};
+        const at = part?.getBoundingClientRect().top;
+        return at >= top - 1 && at < Math.min(bottom, innerHeight);
+      });
+    };
+    await shown();
+    await page.reload();
+    await shown();
+    await page.goto(new URL('/', page.url()).href);
+    await page.getByRole('link', {name: 'Unavailable'}).click();
+    await heading(page, 'Guide');
+    await frames();
+    expect(await page.evaluate(() => [scrollY, document.querySelector('[data-testid=box]').scrollTop])).toEqual([0, 0]);
+    await page.goBack();
+    await page.getByRole('link', {name: 'Install'}).click();
+    await heading(page, 'Guide');
+    await shown();
+    if (box === articleBox) {
+      await page.getByTestId('box').evaluate(node => node.scrollTop = 370);
+      await page.goBack();
+      await heading(page, 'Home');
+      await page.goForward();
+      await heading(page, 'Guide');
+      const restored = () => page.waitForFunction(() => document.querySelector('[data-testid=box]').scrollTop === 370);
+      await restored();
+      await page.reload();
+      await restored();
+    }
+    if (name === 'part-deferred' && profile === 'release') {
+      // The reader scrolls before the router arrives on a second reload.
+      await page.addInitScript(() => {
+        const listen = navigation.addEventListener.bind(navigation);
+        let listeners = 0;
+        navigation.addEventListener = (name, ...args) => {
+          if (name === 'navigate') window.routerLoaded = ++listeners === 2;
+          listen(name, ...args);
+        };
+      });
+      await page.route('**/regions/**', async route => {
+        await page.getByTestId('box').evaluate(node => {
+          node.dispatchEvent(new WheelEvent('wheel', {bubbles:true}));
+          node.scrollTop = 200;
+        });
+        await route.continue();
+      }, {times: 1});
+      await page.reload();
+      await page.waitForFunction(() => window.routerLoaded);
+      await frames();
+      expect(await page.getByTestId('box').evaluate(node => node.scrollTop)).toBe(200);
+    }
+  });
+
+for (const [what, name, key, declared] of [
+  ['a loop with a text key', 'again-text', '`${visit.id}`', ''],
+  ['a loop with a number key', 'again-number', 'visit.id', ''],
+  ['a declared pane', 'again-pane', '`${visit.id}`', ' navigationKey=`${visit.id}`'],
+]) published(`Forward over two pages puts the box of a page in ${what} where it was`, name, `routes nav:
+  home "/"
+  second "/second"
+  third "/third"
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      link "Second" href="/second"
+      link "Third" href="/third"
+      for visit in stack(nav) key=${key}:
+        column${declared} display=(visit.id == top(nav).id ? "flex" : "none"):
+          h1 visit.name
+          scroll height=200 overflow-y="auto" testId=visit.name:
+            text "Tall" height=2000 min-height=2000
+`, '/',
+  async page => {
+    for (const name of ['Second', 'Third']) {
+      await page.getByRole('link', {name}).evaluate(link => link.click());
+      await heading(page, name.toLowerCase());
+    }
+    // The page places its boxes in the frame after it opens. A scroll by script does not stop that.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.getByTestId('third').evaluate(box => box.scrollTo({top: 400, behavior: 'instant'}));
+    for (const [step, name] of [[-1, 'second'], [-1, 'home'], [2, 'third']]) {
+      await page.evaluate(step => history.go(step), step);
+      await heading(page, name);
+    }
+    await page.waitForFunction(() => document.querySelector('[data-testid=third]').scrollTop === 400);
+  });
+
+// The request that the document starts shares its URL reader with the page.
+published('windows with different queries stay apart on a page that starts its request early', 'query-windows', `routes nav:
+  home "/"
+  item "/item" ?rev: string = "" identity window=reuse
+  notfound render=build
+source read(id: string) -> string:
+  url "https://127.0.0.1:9/items/{id}"
+component App:
+  resource item = read("a") as shape string else empty()
+  action show(rev: string):
+    openWindow(path("item", rev=rev))
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "One" press=show("one")
+      button "Two" press=show("two")
+      text \`\${pending(item)}\`
+`, '/',
+  async page => {
+    for (const rev of ['One', 'Two']) {
+      const opened = page.context().waitForEvent('page');
+      await press(page, rev);
+      await (await opened).waitForURL(url => url.searchParams.get('rev') === rev.toLowerCase());
+    }
+  });
+
+published('a password field shows its text and keeps its value and selection',
+  'show-password', `component App:
+  state shown = false
+  state secret = ""
+  state signedIn = false
+  action signIn:
+    signedIn = true
+  action toggle:
+    shown = !shown
+  action edit(value: string):
+    secret = value
+  view:
+    column:
+      input autocomplete="username" aria-label="User"
+      input type=(shown ? "text" : "password") autocomplete="current-password" value=secret input=edit submit=signIn aria-label="Password"
+      if signedIn:
+        text "Signed in"
+      button (shown ? "Hide" : "Show") press=toggle
+`, '/',
+  async page => {
+    const field = page.getByLabel('Password');
+    const read = () => field.evaluate(node => [node.type, node.value, node.selectionStart, node.selectionEnd]);
+    const paired = () => field.evaluate(node => !!node.form && node.form === document.querySelector('[autocomplete=username]').form);
+    const original = await field.elementHandle();
+    expect(await paired()).toBe(true);
+    await field.pressSequentially('hunter2');
+    await field.evaluate(node => node.setSelectionRange(2, 4));
+    for (const [name, type] of [['Show', 'text'], ['Hide', 'password']]) {
+      await page.getByRole('button', {name}).click();
+      expect(await read()).toEqual([type, 'hunter2', 2, 4]);
+      expect(await paired()).toBe(true);
+    }
+    expect(await field.evaluate((node, first) => node === first, original)).toBe(true);
+    await field.press('Enter');
+    await page.getByText('Signed in').waitFor();
+  });
+
+for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-direction="column"']])
+  published(`a list without a style draws its rows as written, ${name}`,
+    `plain-list-${name}`, `component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      list height=200${attrs} testId="list":
+        for i in range(200) key=i:
+          column flex-shrink=0 testId="row":
+            text \`Row \${i}\` height=20
+            if open:
+              text "More" height=20 testId="more"
+`, '/',
+    async page => {
+      const list = page.getByTestId('list');
+      const shown = id => list.evaluate((port, id) => {
+        const {top, bottom} = port.getBoundingClientRect();
+        return [...port.querySelectorAll(`[data-testid=${id}]`)].filter(node => {
+          const box = node.getBoundingClientRect();
+          return box.bottom > top && box.top < bottom;
+        }).length;
+      }, id);
+      expect(await list.getAttribute('role')).toBe('list');
+      expect([await shown('row'), await shown('more')]).toEqual([10, 0]);
+      expect(await page.getByTestId('row').first().evaluate(node => getComputedStyle(node).paddingLeft)).toBe('0px');
+      await page.getByRole('button', {name: 'Toggle'}).click();
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      await list.evaluate(port => { port.scrollTop = 4000; });
+      expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
+      expect(await page.getByTestId('row').count()).toBe(200);
+    });

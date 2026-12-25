@@ -150,3 +150,38 @@ fn seeded_origin_products_refuse_video_controls_at_their_bindings() {
         }
     }
 }
+
+#[test]
+fn only_a_standalone_app_with_a_video_moves_it_with_fast_seek() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = r#"video "https://media.example/clip.mp4" id="clip" width=320 height=180"#;
+    for (leaf, command, moves) in [
+        (video, r#"fastSeek("clip", 60)"#, true),
+        (video, "n = 1", false),
+        (r#"text "Silent""#, r#"fastSeek("clip", 60)"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action read:\n    {command}\n  view:\n    column:\n      {leaf}\n      button `${{n}}` press=read\n"
+        ))
+        .unwrap();
+        let refused = |is_origin| {
+            let refusals = admit_plan(&plan, dir.path(), is_origin).err();
+            let mut keys = refusals.iter().flatten().map(|r| r.key.as_deref());
+            keys.any(|key| key == Some("command.fastSeek"))
+        };
+        let seeks = command.starts_with("fastSeek");
+        assert_eq!([refused(false), refused(true)], [seeks && !moves, seeks]);
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Clips"), true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(
+            links.contains("?.seek(to: second)"),
+            moves,
+            "{leaf} {command}"
+        );
+        let playback = selected.archive_plan.playback;
+        assert_eq!(
+            (playback.video_seek, selected.host_commands),
+            (moves, moves)
+        );
+    }
+}

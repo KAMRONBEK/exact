@@ -3,15 +3,6 @@ use crate::diagnostic::Refused;
 use exact_engine_api::{Calls as _, Engine as _, Reply};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-struct Mono;
-impl exact_engine_api::StyledPlatform for Mono {
-    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
-        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
-        let size = r.runs[0].style.font_size;
-        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
-    }
-}
-
 const SCRIPT: &[u8] = include_bytes!("../../apps/web-fixture/data/app.ts");
 
 #[derive(Clone, Default)]
@@ -43,17 +34,8 @@ fn open(plan: exact_plan::Plan, mut data: Count, url: &str) -> exact_core_engine
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
         | exact_core_plan::IMAGES;
-    let mut engine = exact_core_engine::CoreEngine::selected(
-        plan,
-        1,
-        exact_core_engine::HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(Mono),
-            column,
-        },
-        links,
-    )
-    .unwrap();
+    let mut engine =
+        exact_core_engine::CoreEngine::selected(plan, 1, crate::tests::host(), links).unwrap();
     engine.open(url).unwrap();
     let mut store = exact_data_seam::Store::new(data.grants(), []);
     for call in engine.take_calls() {

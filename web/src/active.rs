@@ -938,6 +938,13 @@ fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
             .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
 }
 
+/// The loop whose rows are the visits of the stack, when the view has exactly one.
+pub(crate) fn visit_loop(plan: &Plan) -> Option<RegionsId> {
+    let ids = (0..plan.regions.len()).map(|id| RegionsId(id as u32));
+    let mut loops = ids.filter(|&id| visit_stack(plan, id));
+    loops.next().filter(|_| loops.next().is_none())
+}
+
 // A prop can name a visit from outside a route-name guard. Resolve each
 // item in the arm that declares its expression, including in a derive.
 pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
@@ -997,6 +1004,8 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 
 #[derive(Default)]
 pub(crate) struct Reached {
+    /// Every code body that the page can evaluate.
+    pub(crate) codes: Vec<Code>,
     pub(crate) slots: Vec<u32>,
     pub(crate) top: bool,
     pub(crate) alias_top: bool,
@@ -1181,6 +1190,10 @@ fn reach(plan: &Plan) -> Reached {
         }
         pending.extend_from_slice(inputs);
     });
+    let bodies = plan.facts.bodies.take();
+    let walked = (bodies.decoded.iter()).filter(|(_, body)| body.0 == bodies.walk);
+    result.codes = walked.map(|(code, _)| *code).collect();
+    plan.facts.bodies.set(bodies);
     result.stack |= result.alias_top;
     result.slots = slots
         .into_iter()
@@ -1300,28 +1313,29 @@ pub(crate) fn takes_focus(plan: &Plan) -> bool {
     any_focusable(plan, |_| true)
 }
 
+pub(crate) fn focusable(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use NodeType::*;
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
+    ) || crate::plan::bindings(plan, node).any(|b| {
+        b.kind == BindingKind::Prop
+            && match PropId::from_wire(b.id) {
+                Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
+                Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
+                _ => false,
+            }
+    }) || crate::projection::props::dialog(plan, node)
+        || crate::press_keys::can_stop(plan, site)
+}
+
 /// Whether an element that can hold focus also passes `test`.
 fn any_focusable(plan: &Plan, test: impl Fn(&exact_plan::NodesRow) -> bool) -> bool {
-    use NodeType::*;
     plan.nodes
         .iter()
         .enumerate()
         .filter(|(_, n)| crate::regions::emitted_node(plan, n))
-        .any(|(site, node)| {
-            let holds = matches!(
-                NodeType::from_wire(node.node_type),
-                Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
-            ) || crate::plan::bindings(plan, &node).any(|b| {
-                b.kind == BindingKind::Prop
-                    && match PropId::from_wire(b.id) {
-                        Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
-                        Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
-                        _ => false,
-                    }
-            }) || crate::projection::props::dialog(plan, &node)
-                || crate::press_keys::can_stop(plan, site);
-            holds && test(&node)
-        })
+        .any(|(site, node)| focusable(plan, site, &node) && test(&node))
 }
 
 /// Whether an update can move an element that can hold focus. Placement compares siblings from

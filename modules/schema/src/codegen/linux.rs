@@ -181,7 +181,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
         .operations
         .iter()
         .partition(|op| op.affinity == ExecutionAffinity::Pool);
-    service::operations(HOST, &pool, out)?;
+    service::operations(HOST, false, &pool, out)?;
     let presenter = if main.is_empty() {
         "None"
     } else {
@@ -208,7 +208,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
 }
 
 fn signature(out: &mut String, op: &OperationDecl, access: LinuxAccess) -> Result<(), String> {
-    let result = service::result(HOST, op)?;
+    let result = service::result(HOST, false, op)?;
     let result = match access {
         LinuxAccess::Plain => format!("Editor<{result}>"),
         LinuxAccess::ClipboardWrite => "WriteText".into(),

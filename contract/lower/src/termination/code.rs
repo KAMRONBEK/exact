@@ -852,8 +852,10 @@ impl Pass<'_> {
             IsEmpty | StartsWith | EndsWith => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
             ToString | FormatTime | FormatDate | FormatNumber | FormatDecimal | FormatDay
-            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | ReplaceAll | EscapeHtml
-            | ToLowerCase | ToUpperCase => self.unknown_call(Form::Text, args, input),
+            | FormatShortcut | ToFixed | T | EncodeURIComponent | EncodeRouteSegment
+            | ReplaceAll | EscapeHtml | ToLowerCase | ToUpperCase => {
+                self.unknown_call(Form::Text, args, input)
+            }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),

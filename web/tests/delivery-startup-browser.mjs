@@ -336,9 +336,54 @@ describe('cold shell', () => {
         expect(await field.inputValue()).toBe('from history');
         await page.evaluate('startup.resume()');
         await wait('live field', `!!${read('key')}?.oninput`);
-        expect(await page.evaluate('startup.snapshots')).toEqual([['pageshow', true], ['restore', false]]);
+        expect(await page.evaluate('startup.snapshots')).toEqual([['pageshow', true], ['restore', true], ['restore', false]]);
         expect(await field.inputValue()).toBe('from history');
       });
+    }, 25000);
+
+    test(engine + ' release cold patch keeps the choices that the browser restored', async () => {
+      const unread = html => once(once(html, 'if(adoption)controlSnapshot();', ''),
+        /controlRestored=new Map\(Array\.from\(.*?controlRead\(n\)\]\)\);/, 'controlRestored=new Map();');
+      for (const seed of [undefined, unread]) {
+        await platformJourney(engine, 'release', {variant:'cold-input', seed}, async ({page, address, wait}) => {
+          const box = page.getByTestId('box'), size = page.getByTestId('size');
+          const start = async () => {
+            await page.evaluate('startup.resume()');
+            await wait('live field', `!!${read('key')}?.oninput`);
+          };
+          await start();
+          await box.check();
+          await size.selectOption('b');
+          await page.goto(new URL('/outside', address).href);
+          await page.goBack();
+          await wait('recreated document', 'startup.shown.length === 1 && !!startup.resume');
+          expect([await box.isChecked(), await size.inputValue()]).toEqual([true, 'b']);
+          await start();
+          const now = [await box.isChecked(), await size.inputValue(), await page.getByTestId('choices').textContent()];
+          expect(now).toEqual(seed ? [false, 'a', 'off a'] : [true, 'b', 'on b']);
+        });
+      }
+    }, 25000);
+
+    test(engine + ' release cold patch closes its journal when the first turn is refused', async () => {
+      // The refusal comes after the patch, so the buttons are live.
+      const refuse = html => once(once(html, 'let cacheUndo;', '$&startup.journal=()=>cacheUndo?.length??0;'),
+        'commitView();cacheUndo=null;', 'commitView();if(!startup.errors.length)throw Error("first turn refused");cacheUndo=null;');
+      const open = html => once(refuse(html), 'else cacheRefuse();', '');
+      for (const seed of [refuse, open]) {
+        await platformJourney(engine, 'release', {variant:'pending', seed}, async ({page, wait}) => {
+          await page.evaluate('startup.resume()');
+          await wait('refused turn', 'startup.errors.length === 1');
+          const records = await page.evaluate('startup.journal()');
+          if (seed === open) expect(records).toBeGreaterThan(0);
+          else {
+            expect(records).toBe(0);
+            await page.getByTestId('mark').click();
+            expect(await page.getByTestId('marked').textContent()).toBe('1');
+          }
+          expect(await page.evaluate('startup.errors.splice(0)')).toEqual([expect.stringContaining('first turn refused')]);
+        });
+      }
     }, 25000);
 
     test(engine + ' release cold patch keeps links in the session after an early press', async () => {

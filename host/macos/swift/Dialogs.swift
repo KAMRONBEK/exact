@@ -142,6 +142,7 @@ final class MacDialogHost {
     let dialog, generation: UInt32, invoker, invokerGeneration: UInt32?
   }
   let nativePopovers = MacPopoverHost()
+  var pointedPopover: (root: NSView, screen: NSPoint)?
   private var toggles: [(opening: MacDialogOpening, old: String, new: String)] = []
   private var openPopovers: [UInt32: Popover] = [:], pendingClose: [UInt32: UInt64] = [:]
   private var lastDismissal: (popover: Popover, time: TimeInterval)?
@@ -205,6 +206,48 @@ final class MacDialogHost {
     toggles.removeAll()
     for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
+  }
+
+  @MainActor private func trackPopover(_ page: NSView, _ opening: MacDialogOpening) {
+    guard let host, let window = page.window else { return }
+    opening.surface = page
+    let moves = window.acceptsMouseMovedEvents
+    window.acceptsMouseMovedEvents = true
+    let area = host.trackPointer(in: page, activity: .activeInActiveApp)
+    // A manual popover stays open when the app resigns, and its document window need not be key.
+    let resigned = NotificationCenter.default.addObserver(
+      forName: NSApplication.didResignActiveNotification, object: nil, queue: nil
+    ) { [weak host, weak page] _ in
+      MainActor.assumeIsolated {
+        guard let page else { return }
+        (host?.dialogHostStorage as? MacDialogHost)?.leavePopover(page)
+      }
+    }
+    opening.detach = { [weak self, weak window] in
+      NotificationCenter.default.removeObserver(resigned)
+      page.removeTrackingArea(area)
+      window?.acceptsMouseMovedEvents = moves
+      self?.leavePopover(page)
+    }
+  }
+
+  @MainActor private func leavePopover(_ page: NSView) {
+    guard pointedPopover?.root === page, let host, !host.retired else { return }
+    host.leavePointer()
+    host.currentCursor.set()
+  }
+
+  @MainActor func pointPopover(_ event: NSEvent) {
+    guard let host, !host.retired, !host.routeSheets.transitioning,
+      let window = event.window,
+      let page = stack.last(where: { $0.kind == 3 && $0.surface?.window === window })?.surface
+    else { return }
+    if event.type == .mouseExited {
+      leavePopover(page)
+    } else {
+      pointedPopover = (page, window.convertPoint(toScreen: event.locationInWindow))
+      host.updatePointerTarget(windowPoint: event.locationInWindow, in: page)
+    }
   }
 
   // A native presentation can cover a pressed row without publishing a new scene.
@@ -477,6 +520,7 @@ final class MacDialogHost {
           self?.popoverClosedByPlatform(id)
         }
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
+        MainActor.assumeIsolated { trackPopover(page, opening) }
       }
       host.resnapDescendants(dialogId, in: snapshot)
       present(opening)

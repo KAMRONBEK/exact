@@ -48,8 +48,32 @@ extension AppDelegate {
     do {
       try await expect("App inactive") { UIApplication.shared.applicationState == .active }
       guard granted else {
-        await refuse(.grantDenied(capability: "media.microphone"))
-        if active() { failures.append("Activity after denial") }
+        guard
+          let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+          let screen = scene.keyWindow?.rootViewController
+        else { throw CocoaError(.featureUnsupported) }
+        func expectSettings(_ label: String) async throws {
+          try await expect("No way to Settings \(label)") {
+            (screen.presentedViewController as? UIAlertController)?.actions.map(\.title)
+              == ["Not Now", "Settings"]
+          }
+          screen.dismiss(animated: false)
+          try await expect("Alert stayed \(label)") { screen.presentedViewController == nil }
+        }
+        _ = try await RecordAudio().perform()
+        try await expectSettings("in the open app")
+        if active() { failures.append("Activity over the open app") }
+        for press in 1...2 {
+          try helpWithMicrophone(.background)
+          let shown = Activity<RecordingAttributes>.activities.map(\.content.state.started)
+          if shown != [nil] { failures.append("Help after press \(press): \(shown)") }
+        }
+        scene.delegate?.sceneWillEnterForeground?(scene)
+        try await expectSettings("after opening the app")
+        if active() { failures.append("Help after opening the app") }
+        scene.delegate?.sceneWillEnterForeground?(scene)
+        try await Task.sleep(for: .milliseconds(500))
+        if screen.presentedViewController != nil { failures.append("The app asked again") }
         return
       }
       UserDefaults.standard.set(true, forKey: "rejectStart")

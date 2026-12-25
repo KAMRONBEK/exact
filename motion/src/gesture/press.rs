@@ -37,6 +37,8 @@ impl PressClaim {
         }
         if sample.phase == PointerPhase::Down {
             self.contacts.push((sample.pointer_id, at));
+            // A gesture that was removed during its drag reports no end.
+            self.caught.retain(|c| runtime.drag_takes_press(c.0));
         }
         let mut takes = false;
         for event in events {

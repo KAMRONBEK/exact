@@ -54,7 +54,8 @@ fn grid(display: Display, columns: usize) -> BoxStyle {
     s
 }
 
-/// This many words of 40 by 16.
+/// This many words of 40 by 16. Of a negative number, the text has a baseline and answers its
+/// unwrapped size without its minimum.
 struct Words(i32);
 impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
@@ -63,13 +64,18 @@ impl MeasureLeaf for Words {
     fn text_can_overflow(&self) -> bool {
         true
     }
+    fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        Ok((self.0 < 0).then(|| [units(-40 * self.0), units(16), units(12)]))
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
-        let width = known[0].unwrap_or(units(40 * self.0));
+        let words = self.0.abs();
+        let width = known[0].unwrap_or(units(40 * words));
         let fit = (width.raw() / 64 / 40).max(1);
-        let natural = units(16 * ((self.0 + fit - 1) / fit));
+        let natural = units(16 * ((words + fit - 1) / fit));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
         metrics.widest_line = width.max(units(40));
+        metrics.baseline = (self.0 < 0).then(|| units(12));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -92,7 +98,7 @@ fn node(s: BoxStyle, children: Vec<Node>) -> Node {
 fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut Vec<NodeKey>) {
     let key = tree.insert(parent, node.0.clone());
     all.push(key);
-    if node.1 > 0 {
+    if node.1 != 0 {
         let epoch = tree.epoch(key);
         tree.set_measured_leaf(key, epoch, Some(Rc::new(Words(node.1))))
             .unwrap();

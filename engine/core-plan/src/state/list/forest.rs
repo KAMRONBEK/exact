@@ -658,19 +658,18 @@ impl<'a> Sites<'a> {
         let mut asked = BTreeMap::<SlotId, LocalWrites<Value>>::new();
         let mut enclosing = LocalWrites::new();
         loop {
-            let facts = pending
-                .iter()
-                .filter_map(|(&id, change)| change.panel_facts(self.windows.get(id)))
-                .collect();
+            let facts = exact_core::small_map(
+                pending
+                    .iter()
+                    .filter_map(|(&id, change)| change.panel_facts(self.windows.get(id))),
+            );
             let (openings, cells) = (select.0)(selection, scope, &facts)?;
             read.get_or_insert_with(BTreeSet::new).extend(cells);
-            let paths: BTreeMap<_, _> = pending
-                .iter()
-                .filter_map(|(&id, change)| match change {
+            let paths =
+                exact_core::small_map(pending.iter().filter_map(|(&id, change)| match change {
                     Pending::New(window, _) => Some((window.list.node_path(), id)),
                     _ => None,
-                })
-                .collect();
+                }));
             let mut affected = BTreeSet::new();
             for site in openings {
                 let fresh = site
@@ -735,22 +734,16 @@ impl<'a> Sites<'a> {
     }
 
     pub(in crate::state) fn preserve(&mut self, prepared: Ready) {
-        self.preserved = Some(
-            prepared
-                .pending
-                .into_iter()
-                .map(|(id, change)| {
-                    let path = match &change {
-                        Pending::New(window, _) => &window.list.site.node,
-                        Pending::Edit(prepared, _) => &prepared.next.site.node,
-                        Pending::Kept(..) => {
-                            &self.windows.get(id).expect("kept window").list.site.node
-                        }
-                    };
-                    (path.clone(), change)
-                })
-                .collect(),
-        );
+        self.preserved = Some(exact_core::small_map(prepared.pending.into_iter().map(
+            |(id, change)| {
+                let path = match &change {
+                    Pending::New(window, _) => &window.list.site.node,
+                    Pending::Edit(prepared, _) => &prepared.next.site.node,
+                    Pending::Kept(..) => &self.windows.get(id).expect("kept window").list.site.node,
+                };
+                (path.clone(), change)
+            },
+        )));
         self.begin();
     }
 

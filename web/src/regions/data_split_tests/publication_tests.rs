@@ -77,17 +77,8 @@ fn the_check_refuses_each_seed() {
 /// view from its own module and cold `/` well under 350 KB raw.
 #[test]
 fn shop_splits_into_authenticated_modules_and_stays_compact() {
-    let temp = tempfile::tempdir().unwrap();
+    let (result, temp) = publish("apps/shop", ColdEntries::Automatic, Default::default());
     let out = site(&temp);
-    let result = crate::build_unmeasured(&Build {
-        app: Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("apps/shop"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let reading = data_split_failures(&result, &out)
         .unwrap_or_else(|failures| panic!("apps/shop: {}", failures.join("\n")));
     assert_eq!(reading.documents, 5, "apps/shop: {reading:?}");

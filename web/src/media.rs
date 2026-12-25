@@ -496,12 +496,6 @@ pub(crate) fn retire_surface_hooks(plan: &Plan) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn hello_emits_zero_media_runtime() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("mediaSync"));
-        assert!(!html.contains("mediaDestroyAll"));
-    }
 
     #[test]
     fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {

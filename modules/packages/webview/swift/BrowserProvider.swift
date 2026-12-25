@@ -33,10 +33,11 @@ private final class BrowserTab: ExactWebview_Browser {
 
   override func update(_ props: Props) throws {
     guard !closed else { throw ModuleCallError.cancelled(requestId: 0) }
-    guard props.src != supplied else { return }
+    // Swift compares by canonical equivalence; two spellings of a path can be two pages.
+    if let supplied, supplied.utf8.elementsEqual(props.src.utf8) { return }
     supplied = props.src
     guard !props.src.isEmpty else { return }
-    guard props.src.utf8.count <= 8192, let url = URL(string: props.src),
+    guard let url = URL(string: props.src), url.absoluteString.utf8.count <= 8192,
       let host = url.host, !host.isEmpty,
       let origin = ExactWebViewPolicy.origin(url, httpsOnly: host != "127.0.0.1")
     else {

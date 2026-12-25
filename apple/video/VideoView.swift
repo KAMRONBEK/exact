@@ -32,6 +32,9 @@ final class SceneVideoView: UIView {
   private var requested = CMTime.invalid
   /// A video that had ended was moved. As in HTML, it waits there for the next Play.
   private var waitsForPlay = false
+  /// Play was asked for at the end. AVPlayer stays stopped if a second seek replaces the rewind
+  /// while it plays, so playback starts when the last seek is done.
+  private var playsAfterSeek = false
   /// A looper can supply its first item later. Once issued, a seek belongs to that pass alone.
   private var pendingSeek: (time: CMTime, item: AVPlayerItem?)?
   private var seekID: UInt64 = 0
@@ -170,13 +173,14 @@ final class SceneVideoView: UIView {
       // The system transport can start playback again without an authored Play.
       if player.rate != 0 {
         waitsForPlay = false
-      } else if seeks && isAtEnd() {
+      } else if seeks && isAtEnd() && !playsAfterSeek {
         waitsForPlay = true
       }
       if seeks { seek(player, to: requested) }
       if pausedChanged {
         audioSessionActivated = false
         waitsForPlay = false
+        playsAfterSeek = false
         if paused {
           player.pause()
         } else {
@@ -185,9 +189,11 @@ final class SceneVideoView: UIView {
             let item = player.currentItem,
             requested >= item.duration || (resumeAt == nil && item.currentTime() != requested)
           {
-            player.seek(to: .zero)
+            playsAfterSeek = true
+            seek(player, to: .zero)
+          } else {
+            player.play()
           }
-          player.play()
         }
       }
       updatePlayback(player, layoutChanged: layoutChanged)
@@ -197,7 +203,7 @@ final class SceneVideoView: UIView {
   /// Moves the player each time it is asked. A paused or a finished video waits there for Play.
   func seek(to seconds: Double) {
     guard let player else { return }
-    if player.rate == 0 && isAtEnd() { waitsForPlay = true }
+    if player.rate == 0 && isAtEnd() && !playsAfterSeek { waitsForPlay = true }
     requested = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
     seek(player, to: requested)
   }
@@ -206,7 +212,10 @@ final class SceneVideoView: UIView {
     let continues = continuesInBackground && !player.isMuted && player.volume > 0
     let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
       continues ? .continuesIfPossible : .pauses
-    if !continues && scene == .background && player.rate != 0 { player.pause() }
+    if !continues && scene == .background {
+      playsAfterSeek = false
+      if player.rate != 0 { player.pause() }
+    }
     story.follow(continues ? player : nil)
     guard player.audiovisualBackgroundPlaybackPolicy != policy else { return false }
     player.audiovisualBackgroundPlaybackPolicy = policy
@@ -292,6 +301,7 @@ final class SceneVideoView: UIView {
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     player?.pause()
+    playsAfterSeek = false
     // Tearing down the looper can remove the frame UIKit still shows during dismissal.
     if keepingDisplay {
       isPaused = true
@@ -464,6 +474,10 @@ final class SceneVideoView: UIView {
         // Clearing currentTime lets the app ask for the same time again.
         guard let self, self.seekID == seekID else { return }
         self.pendingSeek = nil
+        guard self.playsAfterSeek, !self.isPaused else { return }
+        self.playsAfterSeek = false
+        self.player?.play()
+        self.ensurePlaybackAudioSessionIfAudible()
       }
     }
   }

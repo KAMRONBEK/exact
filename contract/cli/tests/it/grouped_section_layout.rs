@@ -197,3 +197,98 @@ fn grouped_headers_can_stack_text_above_the_card() {
         );
     }
 }
+
+/// `requires="value-row"` refuses a row whose title and value left the platform's layout, at
+/// the part that moved, and leaves nothing in the plan.
+#[test]
+fn a_row_can_require_the_title_and_value_layout() {
+    let list = |row: &str| {
+        let src = app(
+            "",
+            &format!("list listStyle=\"inset-grouped\"\n  section\n    {row}"),
+        )
+        .replace("  view\n", "  action gone\n    on = false\n  view\n");
+        (contract::compile(&src), src)
+    };
+    let pair = "text \"Meaning\"\n      text \"Cat\"";
+    for body in [
+        pair,
+        "image \"symbol:star\"\n      text \"Meaning\"\n      if on\n        text \"Cat\"",
+    ] {
+        let required = list(&format!("row requires=\"value-row\"\n      {body}")).0;
+        let free = list(&format!("row\n      {body}")).0;
+        assert_eq!(required.unwrap().encode(), free.unwrap().encode(), "{body}");
+    }
+    for row in [
+        "for i in range(3) key=i\n      row requires=\"value-row\"\n        text \"A\"\n        text \"B\"",
+        "if on\n      row requires=\"value-row\"\n        text \"A\"\n        text \"B\"",
+        "link requires=\"value-row\" href=\"/x\"\n      text \"A\"\n      text \"B\"",
+    ] {
+        list(row).0.unwrap();
+    }
+    for (row, at, why) in [
+        (
+            "row requires=\"value-row\" delete=gone\n      text \"A\"\n      if on\n        text \"B\"",
+            "row requires",
+            "the swipe actions",
+        ),
+        (
+            "row requires=\"value-row\" display=\"grid\"\n      text \"A\"\n      text \"B\"",
+            "display",
+            "a `display` of its own",
+        ),
+        (
+            "row requires=\"value-row\"\n      column\n        text \"Meaning\"\n      text \"Cat\"",
+            "column",
+            "direct text children",
+        ),
+        (
+            "row requires=\"value-row\"\n      text \"A\"",
+            "row requires",
+            "both a title and a value",
+        ),
+        (
+            "row requires=\"value-row\"\n      text \"A\"\n      text \"B\"\n      text \"C\"",
+            "text \"C\"",
+            "only one value",
+        ),
+        (
+            "row requires=\"value-row\" flex-direction=\"column\"\n      text \"A\"\n      text \"B\"",
+            "row requires",
+            "vertically",
+        ),
+        (
+            "row requires=\"subtitle-row\"\n      text \"A\"",
+            "requires",
+            "takes",
+        ),
+    ] {
+        let (compiled, src) = list(row);
+        // The column that holds the whole list comes first.
+        let start = src.find("requires").unwrap();
+        let named = src[src[..start].rfind('\n').unwrap()..].find(at).unwrap();
+        let error = compiled.unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list", "{row}: {error}");
+        assert!(error.message.contains(why), "{row}: {error}");
+        let line = src[..src[..start].rfind('\n').unwrap() + named].matches('\n').count() + 1;
+        assert!(error.to_string().contains(&format!("{line}:")), "{row}: {error}");
+    }
+    let outside = contract::compile(&app("", &format!("row requires=\"value-row\"\n  {pair}")));
+    assert!(outside.unwrap_err().message.contains("grouped `listStyle`"));
+}
+
+/// A reusable row states the layout once, and each use is checked where it stands.
+#[test]
+fn a_component_can_require_the_title_and_value_layout() {
+    let src = |place: &str, title: &str| {
+        format!(
+            "component App\n  view\n    {place}\n        Setting(name=\"A\", value=\"1\")\n        Setting(name=\"B\", value=\"2\")\n\ncomponent Setting(name: string, value: string)\n  view\n    row requires=\"value-row\"\n      {title}\n      text value\n"
+        )
+    };
+    let grouped = "list listStyle=\"inset-grouped\"\n      section";
+    contract::compile(&src(grouped, "text name")).unwrap();
+    let wrapped = contract::compile(&src(grouped, "column\n        text name")).unwrap_err();
+    assert!(wrapped.to_string().contains("11:7"), "{wrapped}");
+    let plain = contract::compile(&src("column\n      column", "text name")).unwrap_err();
+    assert!(plain.message.contains("grouped `listStyle`"), "{plain}");
+}

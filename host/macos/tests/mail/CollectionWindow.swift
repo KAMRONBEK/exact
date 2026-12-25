@@ -54,7 +54,8 @@ extension ExactMacAppDelegate {
         }
         first.cacheDisplay(in: first.bounds, to: bitmap)
         func sample(_ x: Int) -> NSColor {
-          bitmap.colorAt(x: x * bitmap.pixelsWide / 4, y: bitmap.pixelsHigh / 4)!
+          // At half scale the button title crosses the first quarter of the card.
+          bitmap.colorAt(x: x * bitmap.pixelsWide / 4, y: bitmap.pixelsHigh / 8)!
             .usingColorSpace(.sRGB)!
         }
         let left = sample(1)
@@ -493,13 +494,26 @@ extension ExactMacAppDelegate {
         shadows.count == 2 && shadows.allSatisfy { $0.alphaValue == 0.25 },
         "outer shadows must start at the box opacity")
       func idle() -> Bool {
-        shadows.allSatisfy { $0.layer?.animation(forKey: "exact.opacity") == nil }
+        color.layer?.animation(forKey: "exact.rotate") == nil
+          && shadows.allSatisfy { $0.layer?.animation(forKey: "exact.opacity") == nil }
           && keys.allSatisfy {
             cover.animation(forKey: $0) == nil && pivot.animation(forKey: $0) == nil
           }
       }
       let id = host.testIds.first { $0.value == "cover" }!.key
       let background = "exact.backgroundColor"
+      func checkTurn(_ degrees: CGFloat) {
+        guard let box = color.layer, let live = box.presentation() else {
+          fatalError("missing turn")
+        }
+        let matrix = live.affineTransform()
+        let centre = CGPoint(x: box.bounds.midX, y: box.bounds.midY)
+        let point = centre.applying(matrix)
+        let target = centre.applying(box.affineTransform())
+        precondition(
+          hypot(point.x - target.x, point.y - target.y) < 0.5, "rotation moved the centre")
+        precondition(abs(atan2(matrix.b, matrix.a) * 180 / .pi - degrees) < 0.5, "wrong angle")
+      }
       color.displayIfNeeded()
       precondition(idle() && color.layer?.animation(forKey: background) == nil)
       precondition(host.performAccessiblePress(toggle.key))
@@ -545,6 +559,19 @@ extension ExactMacAppDelegate {
           }
           let s = face.affineTransform().a
           guard s > 0.55 && s < 0.96 else { return false }
+          checkTurn(95.625)
+          // A new size keeps the angle and the clock, and turns about its own centre.
+          let turning = host.testIds.first { $0.value == "color" }!.key
+          let pose: ExactSceneTransform = host.snapshot!.row(turning, .transform)!
+          let small = color.bounds.size
+          let offset = pose.offset(small)
+          let origin = CGPoint(x: color.frame.minX - offset.x, y: color.frame.minY - offset.y)
+          for size in [CGSize(width: 180, height: 20), small] {
+            _ = placeMacView(color, CGRect(origin: origin, size: size), turning, host.snapshot!)
+            present()
+            precondition(color.bounds.size == size)
+            checkTurn(95.625)
+          }
           guard abs(corner.position.x - cover.position.x) < 0.5,
             abs(corner.position.y - cover.position.y) < 0.5,
             abs(corner.affineTransform().a - s) < 0.02
@@ -612,6 +639,8 @@ extension ExactMacAppDelegate {
       checkGradient(true)
       if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         color.displayIfNeeded()
+        present()
+        checkTurn(94.78)
         let opacity = "exact.opacity"
         guard let fade = pivot.animation(forKey: opacity) as? CABasicAnimation,
           let start = fade.fromValue as? NSNumber, start.doubleValue > 0.25, start.doubleValue < 1

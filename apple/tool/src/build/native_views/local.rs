@@ -1,4 +1,5 @@
-//! App-owned Swift packages (LLP 1172.008.003 D2–D5).
+//! App-owned packages (LLP 1172.008.003 D2–D5).
+use super::library::Library;
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
@@ -48,6 +49,8 @@ struct Provider {
     module: String,
     directory: PathBuf,
     sources: Vec<PathBuf>,
+    /// A provider written in Rust has this and no Swift sources.
+    library: Option<Library>,
 }
 
 pub fn has_calls(plan: &Plan) -> bool {
@@ -313,20 +316,33 @@ fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut bindings = String::new();
-        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-            bindings.push_str("typealias MapSurface = MapCamera\n");
-        }
-        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
-            bindings.push_str(&file.content);
-        }
-        bindings.push_str("import Foundation\nimport ExactAppModules\n");
-        writeln!(
-            bindings,
-            "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
-        )
-        .unwrap();
+        let library = if provider.library.is_empty() {
+            None
+        } else {
+            let folder = provider.directory.with_file_name("rust");
+            Some(Library::new(&schema, folder, provider.library)?)
+        };
+        let mut bindings = if let Some(library) = &library {
+            library.swift(&module)
+        } else {
+            let mut bindings = String::new();
+            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+                bindings.push_str("typealias MapSurface = MapCamera\n");
+            }
+            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+            for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+                bindings.push_str(&file.content);
+            }
+            bindings.push_str("import Foundation\nimport ExactAppModules\n");
+            writeln!(
+                bindings,
+                "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
+            )
+            .unwrap();
+            super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
+            super::views::emit(&schema, &module, &provider_type, &mut bindings);
+            bindings
+        };
         // Updates may use any public sibling of this package. Generate the
         // complete dispatch table while keeping unselected packages absent.
         result.views |= !schema.views.is_empty();
@@ -356,8 +372,6 @@ fn resolve_packages(
                 .any(|d| local::view_tag(id, &d.name) == tag) =>
                 "{id} has no view for {tag}");
         }
-        super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
-        super::views::emit(&schema, &module, &provider_type, &mut bindings);
         if bindings.contains("ExactByteLayout.") {
             bindings.push_str(include_str!("../../../../native-views/NativeBytes.swift"));
         }
@@ -407,6 +421,7 @@ fn resolve_packages(
             module,
             sources: provider.sources,
             directory: provider.directory,
+            library,
             bindings,
         });
         if !provider.implementations.is_empty() {
@@ -611,8 +626,10 @@ impl Packages {
             return Ok(None);
         }
         for provider in &self.providers {
-            // Decide for the whole graph before redirecting any source to the snapshot.
-            if !provider.directory.starts_with(app)
+            // Decide for the whole graph before redirecting any source to the snapshot. Only the
+            // complete build checks what Cargo reads for a Rust provider.
+            if provider.library.is_some()
+                || !provider.directory.starts_with(app)
                 || provider.sources.iter().any(|path| !path.starts_with(app))
             {
                 return Ok(None);
@@ -690,7 +707,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local Swift providers without temporary files");
+            "the installed host supports only local providers without temporary files");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = strings(&["-Onone"]);
@@ -743,8 +760,11 @@ impl Packages {
     /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
         self.providers.first().map(|p| {
+            let entry = p.directory.with_file_name("rust").join("lib.rs");
+            let library = p.library.as_ref().map(|_| entry);
             p.sources
                 .iter()
+                .chain(&library)
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
@@ -878,6 +898,13 @@ impl Packages {
         }
         let mut libs = vec![];
         search.extend(graph.build(ctx, &self.lock, &mut libs)?);
+        for provider in &self.providers {
+            if let Some(library) = &provider.library {
+                let built = library.build(&provider.module, ctx)?;
+                search.extend(["-I".into(), built.interface.display().to_string()]);
+                libs.extend(built.link);
+            }
+        }
         let mut frameworks = vec![];
         graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
         if !separate {

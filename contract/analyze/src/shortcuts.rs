@@ -27,48 +27,7 @@ fn chord_codes_for<'a>(chord: &'a str, command: &'static str) -> (Vec<&'a str>, 
     (modifiers, key_codes(key, shift))
 }
 
-/// The web publisher leaves the command key to the reader's platform.
-pub fn shortcut_modifier(host: Option<&str>) -> Option<&'static str> {
-    match host {
-        Some("ios" | "macos") => Some("Meta"),
-        Some("web") => None,
-        _ => Some("Control"),
-    }
-}
-
-/// Parse one shortcut, resolving `Mod` only in modifier position. The plus
-/// key may be written as `Plus`, `+` or the second plus of `Control++`.
-pub fn split_chord<'a>(
-    chord: &'a str,
-    command: &'static str,
-) -> Result<(Vec<&'a str>, &'a str), String> {
-    let (held, key) = if chord == "+" {
-        (None, "+")
-    } else if let Some(held) = chord.strip_suffix("++") {
-        (Some(held), "+")
-    } else if let Some((held, key)) = chord.rsplit_once('+') {
-        (Some(held), key)
-    } else {
-        (None, chord)
-    };
-    let mut modifiers: Vec<_> = held.into_iter().flat_map(|m| m.split('+')).collect();
-    if key.is_empty()
-        || key == "Mod"
-        || chord.contains(char::is_whitespace)
-        || modifiers
-            .iter()
-            .any(|m| !matches!(*m, "Mod" | "Meta" | "Control" | "Alt" | "Shift"))
-        || modifiers.contains(&"Mod") && modifiers.iter().any(|m| matches!(*m, "Meta" | "Control"))
-    {
-        return Err(format!("Invalid shortcut `{chord}`. Use Mod, Control, Alt, Shift or Meta before the key. Use Mod without Control or Meta in the same chord."));
-    }
-    for modifier in &mut modifiers {
-        if *modifier == "Mod" {
-            *modifier = command;
-        }
-    }
-    Ok((modifiers, key))
-}
+pub use exact_stdlib::shortcut::{shortcut_modifier, split_chord};
 
 fn key_codes(key: &str, shift: bool) -> Vec<String> {
     let key = match key {

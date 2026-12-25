@@ -567,7 +567,7 @@ pub(crate) fn android_motion_refusal(
     }
 }
 
-/// AppKit plays layout, scale, opacity, translation and background color on native layers.
+/// AppKit plays box geometry, planar transforms, opacity and background color on native layers.
 pub(crate) fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
@@ -581,7 +581,12 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit || policy.transitions & !(64 | 16 | 0b111) == 0)
+        && (host != AdmissionHost::AppKit
+            || (policy.transitions & !(128 | 64 | 16 | 0b111) == 0
+                // A turn's keyframes sample a curve, so they cannot follow a spring. They replace
+                // the whole transform, and with it a scale or translation on another clock.
+                && (policy.transitions & 128 == 0
+                    || policy.transitions & 0b101 == 0 && policy.rotate.curve != 5)))
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {

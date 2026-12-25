@@ -177,10 +177,7 @@ for(const retained of [8,64]){
                 "{}let comparisons=0;const measuredEqual=(a,b)=>{{comparisons++;return cacheEqual(a,b)}};{scopes}let routeSeen=scopeNew();{bindings}{leaf}{program}",
                 crate::bindings::EQUALITY
             );
-            std::process::Command::new("bun")
-                .args(["-e", &script])
-                .output()
-                .unwrap()
+            crate::tests::bun::run(&script)
         };
         let bindings = crate::active::events::replace_once(
             &bindings,

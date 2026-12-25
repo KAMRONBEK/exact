@@ -1,12 +1,8 @@
 //! The module each route draws its views from.
 use super::*;
 
-/// A route drawn by two separate branches draws both from its module: neither is in what a
-/// cold `/` fetches. A seed that moves only one arm a route selects is refused.
-#[test]
-fn a_route_draws_every_branch_from_its_module() {
-    let markers = ["First item view", "Second item view"];
-    let (cold, modules) = cold_home(READ, Default::default());
+fn assert_item_module(app: &str, markers: [&str; 2]) {
+    let (cold, modules) = cold_home(app, Default::default());
     for marker in markers {
         assert!(!cold.contains(marker), "a cold / fetches {marker:?}");
         assert!(
@@ -14,6 +10,14 @@ fn a_route_draws_every_branch_from_its_module() {
             "the item module draws {marker:?}"
         );
     }
+}
+
+/// A route drawn by two separate branches draws both from its module: neither is in what a
+/// cold `/` fetches. A seed that moves only one arm a route selects is refused.
+#[test]
+fn a_route_draws_every_branch_from_its_module() {
+    let markers = ["First item view", "Second item view"];
+    assert_item_module(READ, markers);
     let seeded = PublicationWork {
         one_data_arm: true,
         ..Default::default()
@@ -32,14 +36,7 @@ fn a_route_draws_every_branch_from_its_module() {
 #[test]
 fn a_stack_route_behind_the_written_notfound_draws_from_its_module() {
     let markers = ["First stack item view", "Second stack item view"];
-    let (cold, modules) = cold_home(STACK_ROUTES, Default::default());
-    for marker in markers {
-        assert!(!cold.contains(marker), "a cold / fetches {marker:?}");
-        assert!(
-            modules["item"].contains(marker),
-            "the item module draws {marker:?}"
-        );
-    }
+    assert_item_module(STACK_ROUTES, markers);
     let seeded = PublicationWork {
         item_frame_zero: true,
         ..Default::default()

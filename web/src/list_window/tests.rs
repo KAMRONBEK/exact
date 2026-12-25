@@ -284,7 +284,8 @@ fn seeded_short_enclosing_repeat_excludes_measured_window() {
     .unwrap();
     let plan = Plan::new(&compiled);
     assert_eq!(windows(&plan).len(), 1);
-    let qualified = |instances| crate::resource::repeat_keys_qualified(&plan, instances, false);
+    let qualified =
+        |instances| crate::resource::repeat_keys_qualified(&plan, instances, &Default::default());
     assert!(qualified(true));
     assert!(!qualified(false));
     assert_eq!(kept_ports(&plan, qualified(true)), Some((true, false)));

@@ -98,7 +98,8 @@ final class SessionView: SessionViewBase {
         shortcutInput.cancel()
         if pointerRoot === self {
           pointerInput.end(self)
-          leavePointer()
+          // A popover that takes the keyboard on a click keeps the pointer it holds.
+          if appPointedPopover(self) == nil { leavePointer() }
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
@@ -115,6 +116,7 @@ final class SessionView: SessionViewBase {
   private var rootTrackingArea: NSTrackingArea?
   let windowPage = MacWindowPage()
   var pageZoom = MacPageZoom()
+  var videoSeek = MacVideoSeek()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
@@ -136,7 +138,7 @@ final class SessionView: SessionViewBase {
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
-    installRootTrackingArea()
+    rootTrackingArea = trackPointer(in: self, activity: .activeInKeyWindow)
     installInputMonitor()
   }
 
@@ -267,16 +269,13 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  private func installRootTrackingArea() {
+  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
     let area = NSTrackingArea(
       rect: .zero,
-      options: [
-        .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect,
-      ],
-      owner: self,
-      userInfo: nil)
-    addTrackingArea(area)
-    rootTrackingArea = area
+      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
+      owner: self, userInfo: nil)
+    root.addTrackingArea(area)
+    return area
   }
 
   var pointerRoot: NSView { interest.sheet ?? routeSheets.front?.contentView ?? self }
@@ -583,6 +582,7 @@ final class SessionView: SessionViewBase {
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
+    case 80...82: videoSeek.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }

@@ -1,6 +1,5 @@
 use super::*;
-#[test]
-fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
+fn covered_view() -> String {
     let compiled = contract::compile(
         "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
     )
@@ -8,7 +7,7 @@ fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
     plan.facts.binding_graph.set(true);
-    let view = hidden(
+    hidden(
         &plan,
         0,
         &Scope::default(),
@@ -17,22 +16,31 @@ fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
         "sample()".into(),
         &mut Default::default(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn covered_runtime(seed: &str) -> String {
+    if seed == "excess" {
+        assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
+        RUNTIME.replace(
+            "const value=compute();",
+            "const value=(compute(),compute());",
+        )
+    } else {
+        RUNTIME.into()
+    }
+}
+
+#[test]
+fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
+    let view = covered_view();
     for seed in ["", "stale", "excess", "cold-mount"] {
         let view = if seed == "cold-mount" {
             crate::events::replace_once(&view, "visible||", "visible||!regionCache.size||").unwrap()
         } else {
             view.clone()
         };
-        let runtime = if seed == "excess" {
-            assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
-            RUNTIME.replace(
-                "const value=compute();",
-                "const value=(compute(),compute());",
-            )
-        } else {
-            RUNTIME.into()
-        };
+        let runtime = covered_runtime(seed);
         let edit = include_str!("host-edit.js");
         let edit = if seed == "stale" {
             crate::events::replace_once(
@@ -69,10 +77,7 @@ for(const size of [8,64])for(const phase of ['warm','cold','delayed']){{bindingC
  for(const node of nodes)node.isConnected=false;}}
 "#
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert_eq!(
             output.status.code(),
             Some(match seed {
@@ -93,23 +98,7 @@ for(const size of [8,64])for(const phase of ['warm','cold','delayed']){{bindingC
 }
 #[test]
 fn covered_text_read_matches_fresh_with_one_changed_walk_and_no_repeat_work() {
-    let compiled = contract::compile(
-        "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
-    )
-    .unwrap();
-    let mut plan = Plan::new(&compiled);
-    plan.facts.development = true;
-    plan.facts.binding_graph.set(true);
-    let view = hidden(
-        &plan,
-        0,
-        &Scope::default(),
-        ",inert:covered",
-        false,
-        "sample()".into(),
-        &mut Default::default(),
-    )
-    .unwrap();
+    let view = covered_view();
     for seed in ["", "stale-read", "excess"] {
         let hook = "||(typeof hostReading!=='undefined'&&hostReading&&regionCache.has(id+'|'+key))";
         assert_eq!(view.matches(hook).count(), 1);
@@ -118,14 +107,7 @@ fn covered_text_read_matches_fresh_with_one_changed_walk_and_no_repeat_work() {
         } else {
             view.clone()
         };
-        let runtime = if seed == "excess" {
-            RUNTIME.replace(
-                "const value=compute();",
-                "const value=(compute(),compute());",
-            )
-        } else {
-            RUNTIME.into()
-        };
+        let runtime = covered_runtime(seed);
         let script = format!(
             r#"{EQUALITY}{runtime}
 const $work={{}},hostStyles={{0:''}},k='';let covered=false,hostReading=false,s0=0,n=0,visits=0;
@@ -140,10 +122,7 @@ for(n of [8,64]){{bindingCache.clear();regionCache.clear();covered=false;s0=0;vi
  console.log(JSON.stringify({{n,changed,repeat:visits-after,ms:performance.now()-start}}));}}
 "#
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert_eq!(
             output.status.success(),
             seed.is_empty(),
@@ -323,7 +302,7 @@ fn counter(routes: &str, attribute: &str, sibling: &str, fragment: bool) -> Stri
 fn press_counter(html: &str, check: &str) {
     assert!(!html.contains("function turn("));
     let js = crate::component_factories::component_dom::extract_scripts(html);
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
 const script = {{parentElement:root, parentNode:root, remove(){{}}, replaceWith(){{}}}};
@@ -345,11 +324,6 @@ for (const count of [2,1]) {{
 }}"#,
         html = crate::resource::quote(html),
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[test]
@@ -609,12 +583,7 @@ for (const colour of ['#ff0000', '#0000FF']) {{
 assert.throws(() => links('blue'), /Expected #RRGGBB/);
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -648,7 +617,7 @@ component Card(label: string, add: action):
     let mut census = Default::default();
     let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
     let functions = census.view_functions.take();
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 {EQUALITY}{RUNTIME}{functions}
 const k='',turn=run=>run();
@@ -665,9 +634,4 @@ assert.equal(text(next), 'p3 Add c3 x Add y');
 assert.strictEqual(next.at(-1), first.at(-1), 'reuse the unchanged caption');
 "#
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }

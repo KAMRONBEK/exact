@@ -4,7 +4,7 @@ function watchViewportSegments(axis, changed) {
     const coordinate = axis === 'horizontal' ? 'x' : 'y';
     const rectangles = () => window.viewport?.segments;
     function sample(segments) {
-        if (segments?.length) return new Set(segments.map(rect => rect[coordinate])).size;
+        if (Array.isArray(segments) && segments.length) return new Set(segments.map(rect => rect?.[coordinate])).size;
         // An unknown media feature matches no range, which is the undivided case.
         let low = 1, high = 2;
         while (query(' >= ', high).matches) {

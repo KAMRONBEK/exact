@@ -112,12 +112,15 @@ pub(crate) fn prune_runtime(
     // The guards of a page read and note in `saved` what waits for the commit, also in its first turn.
     if cold_patch && plan.route_guards.is_empty() {
         // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
-        // cold boot (`coldPatch === true`) where `body` is a no-op and rollback is unreachable.
+        // cold boot (`coldPatch === true`) where `body` is a no-op, so no state needs a rollback.
         runtime = runtime.replace(
             "const saved=snapshot();",
             "const saved=coldPatch?null:snapshot();",
         );
-        runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
+        // Even without a snapshot, a refused view must discard its cache writes.
+        let close = pick(plan.facts.binding_graph.get(), "else cacheRefuse();");
+        let undo = format!("if(saved)putBack(saved);{close}");
+        runtime = runtime.replace("putBack(saved);", &undo);
     }
     if !delivery || !no_resources(plan, development) {
         return runtime;
@@ -585,7 +588,7 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
     let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
-        let idx_entries: Vec<_> = crate::routes::roots(plan)
+        let idx_entries: Vec<_> = crate::routes::stacks(plan)
             .enumerate()
             .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name))))
             .collect();
@@ -653,14 +656,8 @@ pub(crate) fn cold_nav_init(
     let param_names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
     let empty_params = serde_json::to_string(&vec![""; param_names.len()]).unwrap();
     let target_params = cold_visit_params(plan, url, &param_names);
-    let tabs = crate::routes::roots(plan);
-    let (first_root, _) = tabs.clone().next().ok_or("defer_nav: missing root route")?;
-    let mut chain = vec![target_idx];
-    if plan.routes[target_idx].notfound {
-        chain.push(first_root);
-    } else {
-        chain.extend(crate::routes::declared_ancestors(plan, target_idx));
-    }
+    let tabs = crate::routes::stacks(plan);
+    let mut chain: Vec<_> = crate::regions::opened_stack(plan, target_idx).collect();
     chain.reverse();
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
@@ -731,6 +728,15 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let external = crate::routes::external_guard(plan, "a");
     let leave = leave("event");
     let scroll = route_scroll::link_scroll(plan, "url");
+    // A stamped fragment can need placement before the first link. A gesture while
+    // the router loads cancels that placement without superseding a later link.
+    let resume = pick(
+        !route_scroll::scroll_kinds(plan).is_empty(),
+        "if(start.scope&&location.hash){const stop=new AbortController();\
+for(const type of ['wheel','touchmove','pointerdown','keydown'])\
+addEventListener(type,()=>regionNavSeq||=1,{capture:true,passive:true,signal:stop.signal});\
+loadNav().catch(console.error).finally(()=>stop.abort());}",
+    );
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source. When a file is missing, the
     // address is in place already. Assigning it would come back to this listener without end.
@@ -746,7 +752,7 @@ const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
 {leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
-navigation.addEventListener('currententrychange',regionEntryChange);"
+navigation.addEventListener('currententrychange',regionEntryChange);{resume}"
     ))
 }
 
@@ -841,20 +847,25 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
     tail_part.push_script(
-        "let left=r._left;
-        r._left=false;
-        if(left){
-          left.visit=routeTop()[0];
-          left.focus=[];
+        "function routeTrace(node){
+          const path=[];
           function trace(node){
             if(node===r)return;
             const parent=node.parentElement,kept=trace(parent);
-            left.focus.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
+            path.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
             return kept||node._row?.keep;
           }
-          if(r.contains(left.node))trace(left.node);
+          if(r.contains(node))trace(node);
+          return path;
+        }
+        let left=r._left;
+        r._left=false;
+        if(left){
+          left.visit=routeTop()[0];
+          left.focus=routeTrace(left.node);
           left.node=null;",
     );
+    tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
 
     let boxes = route_scroll::scroll_kinds(plan);
     let mut save_scroll = String::new();
@@ -870,6 +881,9 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
     tail_part.push('}');
+    if !boxes.is_empty() {
+        tail_part.push_str("if(!regionNavSeq&&!hidden)routeScrollRestore(true);");
+    }
     // The first return consumes the capture even if the visit changed. Any focus
     // already on this entry belongs to the document before a reload.
     tail_part.patch(

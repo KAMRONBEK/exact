@@ -166,6 +166,7 @@ impl GridFrame {
         index: usize,
     ) -> Result<FrameStep, UnitDiagnostic> {
         let item = self.item(index);
+        let max_content_only = self.reads_max_content_alone(ctx, item);
         let parent = self.geometry.as_ref().unwrap();
         let child = ctx.tree.style(item.node);
         let calc = ctx.tree.calc_table();
@@ -219,10 +220,25 @@ impl GridFrame {
             definite_block,
             ignore_preferred_inline_size: content_only,
             ignore_inline_bounds: content_only,
+            max_content_only,
             ..Default::default()
         });
         self.pending = Some(Pending::Contribution(index, ContributionProbe::Column));
         Ok(Self::child_question(ctx, item.node, kind))
+    }
+
+    /// Whether the item's column reads only the item's max-content width, and neither a baseline
+    /// nor its min-content width decides that.
+    fn reads_max_content_alone(&self, ctx: &StepContext<'_>, item: Item) -> bool {
+        let (style, child) = (ctx.tree.style(ctx.node), ctx.tree.style(item.node));
+        let columns = self.axes[0].as_ref().unwrap();
+        columns.grows_from_length(&self.sizing_range(item, 0))
+            && child.reads_max_content_alone()
+            && child.writing.mode.is_vertical() == style.writing.mode.is_vertical()
+            && !matches!(
+                item_alignment(style, child, 0).0,
+                AlignSelf::Baseline | AlignSelf::LastBaseline
+            )
     }
 
     #[inline(never)]
@@ -279,6 +295,9 @@ impl GridFrame {
                     }
                     let size = style.transfer_border_size(ratio, axis_edges, 1, inline);
                     (MinMaxSizes::fixed(size), None, Some(inline))
+                } else if axis == 0 && self.reads_max_content_alone(ctx, item) {
+                    // The minimum was not asked for: 0 or exact, it says nothing.
+                    (MinMaxSizes::fixed(sizes.max_content), None, None)
                 } else {
                     (sizes, None, None)
                 }

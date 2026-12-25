@@ -926,6 +926,10 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_icons(app_dir, host))
+        {
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+        }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {

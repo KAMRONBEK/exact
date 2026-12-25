@@ -88,6 +88,9 @@ impl MeasureLeaf for TypographicLeaf {
             .then(|| self.base.width_invariant_floor(self.typography.as_ref()))
             .flatten()
     }
+    fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        (self.base).unwrapped_text_with(self.typography.as_ref(), self.runs.as_deref())
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.base
             .measure_with(known, self.typography.as_ref(), self.runs.as_deref())

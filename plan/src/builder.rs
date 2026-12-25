@@ -5,7 +5,7 @@
 //! this, so a plan is constructed in exactly one way and `Plan::validate`
 //! is the one gate before encoding.
 
-use crate::asm::Asm;
+use crate::asm::{Asm, Expansion};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
@@ -58,6 +58,8 @@ pub struct PlanBuilder {
     /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
     params_by: runs::Runs,
+    /// The functions expanded in each code body that has any.
+    pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -186,7 +188,8 @@ impl PlanBuilder {
 
     /// Append an assembled code body, or return the identical one already
     /// in the pool.
-    pub fn code(&mut self, asm: Asm) -> Code {
+    pub fn code(&mut self, mut asm: Asm) -> Code {
+        let expansions = std::mem::take(&mut asm.expansions);
         let bytes = asm.finish();
         if let Some(code) = self.bodies.get(&bytes) {
             return *code;
@@ -197,6 +200,9 @@ impl PlanBuilder {
             len: bytes.len() as u32,
         };
         pool.extend_from_slice(&bytes);
+        if !expansions.is_empty() {
+            self.expansions.insert(bytes.clone(), expansions);
+        }
         self.bodies.insert(bytes, code);
         code
     }

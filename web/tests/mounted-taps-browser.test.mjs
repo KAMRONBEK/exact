@@ -579,9 +579,13 @@ test('a sheet takes each finger drag after its release writes the style again', 
   });
 }, 60000);
 
-// The text of the second button listens for a gesture too, and hears of the button's drag first.
-for (const inner of ['', ' gesture="tap(taps=2)" dblclick=tap']) test('a button with a gesture of its own takes no press from a drag' +
-  (inner && ' that starts on a gesture inside it'), async () => {
+const pan = ' gesture="pan" panrelease=pan', tap = ' gesture="tap(taps=2)" dblclick=tap';
+for (const [name, outer, inner] of [
+  ['a button with a gesture of its own', pan, ''],
+  // The gesture inside hears of the button's drag first.
+  ['a button with a gesture of its own and one inside it', pan, tap],
+  ['a button around a gesture', '', pan],
+]) test(name + ' takes no press from a drag', async () => {
   await withPhoto(`component App:
   state presses = 0
   state drags = 0
@@ -589,11 +593,12 @@ for (const inner of ['', ' gesture="tap(taps=2)" dblclick=tap']) test('a button 
     presses = presses + 1
   action pan(vx: number, vy: number):
     drags = drags + 1
-${inner && '  action tap:\n    presses = presses + 10\n'}  view:
-    button press=press gesture="pan" panrelease=pan width=300 height=60:
+${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
+    button press=press${outer} padding=0 width=300 height=60:
       box width=300 height=60${inner}:
         text \`\${presses} presses, \${drags} drags\`
-`, async (page, button) => {
+`, async page => {
+    const button = page.getByRole('button');
     const {x, y} = await button.boundingBox();
     // An unsteady press moves less than 10 px. It is a drag for the gesture and a press as well.
     for (const [distance, expected] of [[80, '0 presses, 1 drags'], [8, '1 presses, 2 drags']]) {
@@ -602,7 +607,7 @@ ${inner && '  action tap:\n    presses = presses + 10\n'}  view:
       await page.mouse.move(x + 20 + distance, y + 30, {steps: 4});
       await page.mouse.up();
       expect(await button.textContent()).toBe(expected);
-      await button.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      await button.evaluate(el => Promise.all(el.getAnimations({subtree:true}).map(a => a.finished)));
     }
     await button.focus();
     await page.keyboard.press('Enter');

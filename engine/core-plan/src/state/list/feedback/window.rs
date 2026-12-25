@@ -182,6 +182,23 @@ impl List {
         rows.eq(first + 1..last).then_some((first, last))
     }
 
+    /// Whether mounted rows, and no spacer, fill the port at this scroll offset. The margin
+    /// covers a host that aligns the row inside its own insets.
+    pub(super) fn fills_port_at(&self, index: &SizeIndex, offset: f64) -> bool {
+        let Some((height, ..)) = self.port else {
+            return true;
+        };
+        let lead = [height * 0.25; 2];
+        let Ok(mut band) = index.window_band(offset - index.leading(), height, lead) else {
+            return false;
+        };
+        let mut rows = self.mounted_row_indices().peekable();
+        band.all(|row| {
+            while rows.next_if(|&i| i < row).is_some() {}
+            rows.next_if_eq(&row).is_some() || index.height(row) == Some(0.)
+        })
+    }
+
     pub(super) fn mounted_row_indices(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.mounted.iter().filter_map(|m| match m.child {
             Child::Row(i) => Some(i),

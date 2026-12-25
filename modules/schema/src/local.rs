@@ -23,6 +23,7 @@ mod linux;
 pub use linux::{linux_access, LinuxAccess};
 mod parse;
 mod release;
+pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
@@ -289,6 +290,20 @@ fn source_files(
         if !paths.is_empty() && modules.join("Package.resolved").exists() {
             consulted.insert(child(modules, "Package.resolved")?);
         }
+        if target == Target::Ios {
+            let library = rust::inputs(root)?;
+            if let (Some(swift), false) = (paths.first(), library.is_empty()) {
+                return Err(format!(
+                    "{}: select one iOS provider, {swift} or {}",
+                    root.display(),
+                    rust::ENTRY
+                ));
+            }
+            if !library.is_empty() {
+                consulted.extend(library.into_iter().filter(|path| path.is_file()));
+                paths.push(rust::ENTRY.into());
+            }
+        }
     }
     paths.sort();
     Ok(paths)
@@ -400,15 +415,16 @@ fn add_sources(
             binding,
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
+                    let slug = &schema.package_id[6..];
                     let file = match target {
-                        Target::Linux | Target::Windows => "lib.rs",
-                        _ => "",
+                        Target::Linux | Target::Windows => "lib.rs".into(),
+                        Target::Ios => format!(" or modules/{slug}/{}", rust::ENTRY),
+                        _ => String::new(),
                     };
                     format!(
-                        "{} needs a {} implementation under modules/{}/{}/{file}",
+                        "{} needs a {} implementation under modules/{slug}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
-                        &schema.package_id[6..],
                         target.as_str()
                     )
                 })

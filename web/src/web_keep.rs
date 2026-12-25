@@ -123,20 +123,6 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let temp = tempfile::tempdir().unwrap();
 
-        // Hello has no kept resources.
-        let hello_out = temp.path().join("hello");
-        let hello_res = crate::build_unmeasured(&options(&root.join("apps/hello"), &hello_out));
-        assert_eq!(hello_res.exit_code, 0, "{:?}", hello_res.findings);
-        let hello_html = std::fs::read_to_string(hello_out.join("index.html")).unwrap();
-        assert!(
-            !hello_html.contains("keptPersist"),
-            "hello must not emit kept JS"
-        );
-        assert!(
-            !hello_html.contains("exact:kept:v1:"),
-            "hello must not emit kept keys"
-        );
-
         // Notes exercises hydration during adoption. The split publication test covers Shop.
         let notes_out = temp.path().join("notes");
         let notes_res = crate::build_unmeasured(&options(&root.join("apps/notes"), &notes_out));

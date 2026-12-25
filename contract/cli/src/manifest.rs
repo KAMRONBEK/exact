@@ -477,6 +477,44 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let icon = self.largest_png(app_dir, purpose)?;
+        Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// Decode each PNG in `icons` that a build for `host` packages. Apple's reader draws what it
+    /// can of a damaged one and reports nothing.
+    pub fn check_icons(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        let packaged = match host {
+            "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
+            "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
+            // A stamped app takes every listed PNG that is there.
+            "ios" => {
+                let icons = self.json["icons"].as_array().into_iter().flatten();
+                let listed = icons.filter_map(|icon| icon["src"].as_str());
+                let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
+                let read = |src: &str| {
+                    let bytes = std::fs::read(app_dir.join(src.trim_start_matches('/'))).ok()?;
+                    Some((src.to_owned(), bytes))
+                };
+                pngs.filter_map(read).collect()
+            }
+            _ => Vec::new(),
+        };
+        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
+            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+            while image.next_row()?.is_some() {}
+            Ok(())
+        };
+        packaged.iter().try_for_each(|(src, bytes)| {
+            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+        })
+    }
+
+    fn largest_png(
+        &self,
+        app_dir: &Path,
+        purpose: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in self.json["icons"].as_array().into_iter().flatten() {
             let src = icon["src"].as_str().unwrap_or_default();
@@ -503,10 +541,10 @@ impl Manifest {
                 .ok_or_else(|| refuse("is not a PNG"))?;
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
-                best = Some((rank, bytes));
+                best = Some((rank, (src.to_owned(), bytes)));
             }
         }
-        Ok(best.map(|(_, bytes)| bytes))
+        Ok(best.map(|(_, icon)| icon))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`

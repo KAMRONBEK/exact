@@ -333,35 +333,67 @@ fn cold_transport_selection_agrees_across_publication_modes_at_the_boundary() {
     }
 }
 
-#[test]
-fn cold_split_keyed_and_typed_param_sources_emit_launch_sets() {
-    // 1. Cold split region (`plan.facts.cold_region.is_some()`): launch set still emits.
-    let cold_source = r#"routes nav:
+fn detail(declarations: &str, list: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"routes nav:
   tab list "/":
     detail "/items/:id" render=request
   tab other "/other"
-type Reply = {
+type Reply = {{
   value: string,
-}
-source item(id: string) -> Reply:
-  url "https://requests.example/api/item/{id}"
-component App:
-  derive route = top(nav)
-  resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()
+}}
+{declarations}
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${route.id}` navigate=follow:
+    main navigationKey=`${{route.id}}` navigate=follow:
       for tab in nav.tabs key=tab.name:
         for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "list":
+          column navigationKey=`${{visit.id}}`:
+{list}            if visit.name == "detail":
+              text answer.value
+"#
+    ))
+    .unwrap()
+}
+
+fn typed_detail(args: &str) -> exact_plan::Plan {
+    let app = format!(
+        r#"source item(id: number, active: bool) -> Reply:
+  url "https://requests.example/api/item/{{id}}?active={{active}}"
+component App:
+  derive route = top(nav)
+  resource answer = item({args}) when route.name == "detail" as shape Reply else empty()"#
+    );
+    detail(&app, "")
+}
+
+#[track_caller]
+fn assert_launch(plan: &Plan, path: &str, args: &str) {
+    let runner = crate::projection::boot(exact_plan::Plan::clone(plan), path).unwrap();
+    let set = LaunchSet::<String>::derive(plan);
+    let html = document(plan, &runner, &set, false).unwrap().html;
+    assert!(
+        html.contains("<script data-exact-route-requests>"),
+        "{path}: {html}"
+    );
+    assert!(
+        html.contains(&format!("start(0,0,[{args}])")),
+        "{path}: {html}"
+    );
+}
+
+#[test]
+fn cold_split_keyed_and_typed_param_sources_emit_launch_sets() {
+    let list = r#"            if visit.name == "list":
               link href="/items/7":
                 text "Open"
-            if visit.name == "detail":
-              text answer.value
 "#;
-    let compiled = contract::compile(cold_source).unwrap();
+    let item = r#"source item(id: string) -> Reply:
+  url "https://requests.example/api/item/{id}""#;
+    let answer = r#"  derive route = top(nav)
+  resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()"#;
+    let compiled = detail(&format!("{item}\ncomponent App:\n{answer}"), list);
     let mut plan = Plan::new(&compiled);
     plan.facts.cold_region = Some(crate::plan::ColdRegion {
         prelude: String::new(),
@@ -369,61 +401,21 @@ component App:
         has_url: true,
         slots: Vec::new(),
     });
-    let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
-    let set = LaunchSet::<String>::derive(&plan);
-    let launched = document(&plan, &runner, &set, false).unwrap();
-    assert!(
-        launched.html.contains("<script data-exact-route-requests>")
-            && launched.html.contains("start(0,0,[routeTop()[4][0]])"),
-        "cold split region must emit launch script: {}",
-        launched.html
-    );
+    assert_launch(&plan, "/items/7", "routeTop()[4][0]");
 
-    // 2. Plan with keyed (`each`) source alongside root resource: root resource launches early
-    //    and wire_transport resolves the declared family index for keyed resource promotion.
-    let keyed_source = r#"routes nav:
-  tab list "/":
-    detail "/items/:id" render=request
-  tab other "/other"
-type Reply = {
-  value: string,
-}
-source item(id: string) -> Reply:
-  url "https://requests.example/api/item/{id}"
+    let app = format!(
+        r#"{item}
 source tag(name: string) -> Reply:
-  url "https://requests.example/api/tag/{name}"
+  url "https://requests.example/api/tag/{{name}}"
 component App:
   state tagKeys = ["a", "b"]
-  derive route = top(nav)
-  resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()
-  resource tags = tag(k) for k in tagKeys as shape Reply
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${route.id}` navigate=follow:
-      for tab in nav.tabs key=tab.name:
-        for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "detail":
-              text answer.value
-"#;
-    let compiled_keyed = contract::compile(keyed_source).unwrap();
-    let plan_keyed = Plan::new(&compiled_keyed);
-    assert!(sources::keyed(&plan_keyed));
-    let runner_keyed =
-        crate::projection::boot(exact_plan::Plan::clone(&compiled_keyed), "/items/9").unwrap();
-    let set_keyed = LaunchSet::<String>::derive(&plan_keyed);
-    let launched_keyed = document(&plan_keyed, &runner_keyed, &set_keyed, false).unwrap();
-    assert!(
-        launched_keyed
-            .html
-            .contains("<script data-exact-route-requests>")
-            && launched_keyed
-                .html
-                .contains("start(0,0,[routeTop()[4][0]])"),
-        "keyed source plan must still launch root resource: {}",
-        launched_keyed.html
+{answer}
+  resource tags = tag(k) for k in tagKeys as shape Reply"#
     );
+    let keyed = detail(&app, "");
+    let plan = Plan::new(&keyed);
+    assert!(sources::keyed(&plan));
+    assert_launch(&plan, "/items/9", "routeTop()[4][0]");
     for (keyed, mutations) in [(false, true), (false, false), (true, true), (true, false)] {
         let wired = wire_transport(
             include_str!("mutation.js"),
@@ -445,43 +437,10 @@ component App:
         assert_eq!(wired.contains("origins[entry.source]"), mutations);
     }
 
-    // 3. Typed `SafeUint`/`SafeInt`/`Number` and `Bool` source parameters emit launch scripts
-    //    with type-matching coercions (`Number(...)` / `(...)==='true'`).
-    let typed_source = r#"routes nav:
-  tab list "/":
-    detail "/items/:id" render=request
-  tab other "/other"
-type Reply = {
-  value: string,
-}
-source item(id: number, active: bool) -> Reply:
-  url "https://requests.example/api/item/{id}?active={active}"
-component App:
-  derive route = top(nav)
-  resource answer = item(42, true) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${route.id}` navigate=follow:
-      for tab in nav.tabs key=tab.name:
-        for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "detail":
-              text answer.value
-"#;
-    let compiled_typed = contract::compile(typed_source).unwrap();
-    let plan_typed = Plan::new(&compiled_typed);
-    let runner_typed =
-        crate::projection::boot(exact_plan::Plan::clone(&compiled_typed), "/items/42").unwrap();
-    let set_typed = LaunchSet::<String>::derive(&plan_typed);
-    let launched_typed = document(&plan_typed, &runner_typed, &set_typed, false).unwrap();
-    assert!(
-        launched_typed
-            .html
-            .contains("<script data-exact-route-requests>")
-            && launched_typed.html.contains("start(0,0,[42,true])"),
-        "typed number/bool source params must emit launch script: {}",
-        launched_typed.html
+    assert_launch(
+        &Plan::new(&typed_detail("42, true")),
+        "/items/42",
+        "42,true",
     );
     assert_eq!(
         js_for_kind(&Term::Param(0), TypeKind::Number),
@@ -500,29 +459,7 @@ component App:
 
 #[test]
 fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_kinds() {
-    let source = r#"routes nav:
-  tab list "/":
-    detail "/items/:id" render=request
-  tab other "/other"
-type Reply = {
-  value: string,
-}
-source item(id: number, active: bool) -> Reply:
-  url "https://requests.example/api/item/{id}?active={active}"
-component App:
-  derive route = top(nav)
-  resource answer = item(7, false) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${route.id}` navigate=follow:
-      for tab in nav.tabs key=tab.name:
-        for visit in tab.stack key=visit.id:
-          column navigationKey=`${visit.id}`:
-            if visit.name == "detail":
-              text answer.value
-"#;
-    let compiled = contract::compile(source).unwrap();
+    let compiled = typed_detail("7, false");
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
     assert!(

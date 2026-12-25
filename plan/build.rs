@@ -103,6 +103,8 @@ struct StdlibEntry {
     /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
     #[serde(default)]
     locale: bool,
+    #[serde(default)]
+    platform: bool,
     returns: String,
 }
 
@@ -127,7 +129,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         .params
         .iter()
         .map(String::as_str)
-        .chain(f.locale.then_some("string"));
+        .chain((f.locale || f.platform).then_some("string"));
     for param in params.rev() {
         let pattern = match param {
             "bool" => "(Bool, _)",
@@ -722,29 +724,38 @@ fn main() {
             let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale or platform when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform()) }}"
             );
-            let _ = writeln!(
-                w,
-                "    /// Whether a call carries the format locale as its last argument, which\n    /// the compiler fills and no call writes (LLP 1054.000.003 D6)."
-            );
-            let _ = writeln!(w, "    pub fn localized(self) -> bool {{ {} }}", {
-                let names: Vec<String> = schema
+            for (method, argument, select) in [
+                (
+                    "localized",
+                    "format locale",
+                    (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
+                ),
+                ("platform", "platform", |f| f.platform),
+            ] {
+                let names: Vec<_> = schema
                     .stdlib
                     .iter()
-                    .filter(|f| f.locale)
-                    .map(|f| format!("Stdlib::{}", pascal(&f.name)))
+                    .filter(|f| select(f))
+                    .map(|f| format!("Self::{}", pascal(&f.name)))
                     .collect();
-                if names.is_empty() {
-                    "false".to_string()
-                } else {
-                    format!("matches!(self, {})", names.join(" | "))
-                }
-            });
+                writeln!(
+                    w,
+                    "    /// Whether the compiler supplies the {argument} last."
+                )
+                .unwrap();
+                writeln!(
+                    w,
+                    "    pub fn {method}(self) -> bool {{ matches!(self, {}) }}",
+                    names.join(" | ")
+                )
+                .unwrap();
+            }
             let _ = writeln!(
                 w,
                 "    /// Declared parameter types, as the table spells them."

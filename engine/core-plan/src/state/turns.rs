@@ -52,7 +52,7 @@ impl State {
 
 pub(super) fn refresh_rows(rows: &[usize]) -> ActionIntents {
     ActionIntents {
-        demands: rows.iter().map(|&i| (i, Demand::Refresh)).collect(),
+        demands: exact_core::small_map(rows.iter().map(|&i| (i, Demand::Refresh))),
         ..Default::default()
     }
 }

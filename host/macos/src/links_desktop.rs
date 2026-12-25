@@ -328,6 +328,7 @@ struct MacTransitions {
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot) {}
   @inline(__always) static func reset(_ view: NSView) {}
   @inline(__always) static func settleScale(_ view: NSView) {}
+  @inline(__always) static func recentreTurn(_ view: NSView) {}
 }
 "#);
     emit_shortcut_and_context_menu_links(selected, swift);
@@ -386,6 +387,11 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
 "#);
     swift_sources!(swift; selected.video && !selected.video_controls => ["@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"]);
+    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else r#"
+struct MacVideoSeek {
+  @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
+}
+"#);
     hooks! { swift, selected.video;
         @inline(__always) "isVideoSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.video.rawValue }"], "false";
         "makeMacVideoView(_ id: UInt32) -> NSView" =>

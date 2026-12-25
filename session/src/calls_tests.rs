@@ -338,9 +338,12 @@ fn caltrain_call_no_carrier_answers_fails_naming_its_source_and_the_fix() {
 
 #[test]
 #[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
-fn caltrain_seeded_a_failed_call_reported_as_a_commit_refusal_with_no_source_named() {
+fn caltrain_seeded_a_session_without_a_carrier_does_not_name_the_fix() {
     let refused = unanswered_names_its_source("plain", |_, _| false).unwrap_err();
-    assert!(refused.contains("CommitRefused"), "{refused}");
+    assert!(
+        refused.contains("no app carrier is configured"),
+        "{refused}"
+    );
 }
 
 #[test]

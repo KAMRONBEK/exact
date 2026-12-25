@@ -1,0 +1,17 @@
+[
+  ["Mod+Shift+O","⇧⌘O","Ctrl+Shift+O","Ctrl+Shift+O"],
+  ["Shift+Mod+o","⇧⌘O","Ctrl+Shift+O","Ctrl+Shift+O"],
+  ["Meta+Shift+Alt+Control+ArrowUp","⌃⌥⇧⌘↑","Windows logo key+Ctrl+Alt+Shift+Up arrow","Ctrl+Alt+Shift+Super+Up","Ctrl+Alt+Shift+Meta+Up"],
+  ["Meta+O","⌘O","Windows logo key+O","Super+O","Meta+O"],
+  ["Mod+ß","⌘ß","Ctrl+ß","Ctrl+ß"],
+  ["Mod+Insert","⌘Insert","Ctrl+Insert","Ctrl+Insert"],
+  ["PrintScreen","Print Screen","Print Screen","Print"],
+  ["Mod+Shift+PrintScreen","⇧⌘Print Screen","Ctrl+Shift+Print Screen","Ctrl+Shift+Print"],
+  ["Mod+Enter","⌘↩","Ctrl+Enter","Ctrl+Enter"],
+  ["Space","Space","Spacebar","Space"],
+  ["Escape","⎋","Esc","Esc"],
+  ["Mod++","⌘+","Ctrl+Plus sign","Ctrl++"],
+  ["F35","F35","F35","F35"],
+  ["PageDown","⇟","Page down","Page Down"],
+  ["Mod+𐐀"],["F36"],["Mod+Meta+O"],["Mod+Control+O"],["Hyper+O"],["Mod+O Mod+P"],["+O"],["Mod+\uFEFF"]
+]

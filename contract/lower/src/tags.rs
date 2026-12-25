@@ -36,6 +36,8 @@ pub enum AttrTarget {
     MediaMetadata,
     /// A draggable link's public and local representations (LLP 1263.003 D1).
     DataTransfer,
+    /// `requires=` on a grouped row: the compiler checks it and no host reads it.
+    RequiredLayout,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -453,6 +455,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // the six actions by `setActionHandler`'s names, and the seconds a
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
+        "requires" => AttrTarget::RequiredLayout,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the

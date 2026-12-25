@@ -64,6 +64,7 @@ impl Hooks {
             format!("{last}for(const [n,p] of pending){{{observed}{input}{change}}}")
         });
         let targets = if self.textarea { self.textarea_targets() } else { "input,select" };
+        let held_values = format!("if(adoption){{controlRestored=new Map(Array.from(r.querySelectorAll('{targets}'),n=>[n,controlRead(n)]));return;}}const snapshots=controlRestored;controlRestored=undefined;");
         let open = if early && self.ordinary {
             "let controlRestored;function controlSnapshot(e){".into()
         } else if early {
@@ -98,7 +99,7 @@ impl Hooks {
                 "if(hidden||e.persisted||performance.getEntriesByType('navigation')[0]?.type!=='back_forward')return;"
             }),
             ("snapshot-start", &format!("{}{}", pick(early, if self.ordinary {
-                "if(adoption){controlRestored=new Map();return;}const snapshots=controlRestored;controlRestored=undefined;"
+                &held_values
             } else {
                 "if(adoption){captureControls();return;}const snapshots=controlRestored;"
             }),

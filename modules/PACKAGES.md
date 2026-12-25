@@ -594,8 +594,9 @@ a recording intent and a Live Activity with elapsed time. With
 Use [both recording actions](packages/media/tests/record-control/app.contract).
 Run `exact build ios --sdk simulator` in the app directory. Record and stop
 once in the app to grant microphone access and clear the first take. A press
-without permission fails. Collect a control recording with the same Stop
-action. It stays available if iOS closes the window in the background. An
+without permission starts a Live Activity that says to open the app, and the
+app asks for the microphone there. Collect a control recording with the same
+Stop action. It stays available if iOS closes the window in the background. An
 `audioLevel()` reader can join a take in progress or follow the next press.
 Recording while locked still needs verification on a signed phone.
 

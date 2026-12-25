@@ -122,6 +122,8 @@ impl Plan {
 
 /// Reserved resource source, answered before the app data seam.
 pub const SOURCE: &str = "exactPage";
+/// Compiler-only page projection for shortcut labels.
+pub const KEYBOARD: &str = "#keyboard";
 /// Fields an app may declare, filled by name.
 pub const FIELDS: &[&str] = &[
     "platform",
@@ -311,6 +313,7 @@ impl Page {
         match name {
             // Browser and static page answers are independent of the build machine.
             "platform" => Some(Value::str("web")),
+            KEYBOARD => Some(Value::str("")),
             "visibilityState" => Some(Value::str(self.visibility_state())),
             "frozen" => Some(Value::Bool(self.frozen)),
             "onLine" => Some(Value::Bool(self.on_line)),

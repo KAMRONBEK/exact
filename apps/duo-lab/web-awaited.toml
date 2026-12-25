@@ -1,9 +1,15 @@
 # Each row counts errors by diagnostic ID and leading subject in each publication mode.
 
-# The Segments page reads each segment's frame. The web counts the segments and reads their edges
-# with env(), and does not list their frames yet.
+# A browser page cannot hide the system bars, as the Status bar and Controller insets pages do.
 [[refusal]]
 id = "web.static-required"
-mechanism = "viewport.segments"
+mechanism = "property systemBarsHidden"
+release = 2
+development = 2
+
+# Each page chooses its fit. A document's viewport meta element holds one constant value.
+[[refusal]]
+id = "web.static-required"
+mechanism = "viewport-fit"
 release = 1
 development = 1

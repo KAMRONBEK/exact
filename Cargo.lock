@@ -786,6 +786,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_parser",
  "oxc_span",
+ "png",
  "regex",
  "semver",
  "serde",
@@ -801,6 +802,7 @@ version = "0.1.0"
 dependencies = [
  "contract-syntax",
  "contract-types",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -863,6 +865,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
  "exact-svg-file",
  "icu_locale",
  "serde_json",
@@ -4028,6 +4031,7 @@ dependencies = [
  "brotli",
  "brotlic",
  "contract",
+ "contract-difftest",
  "contract-lower",
  "contract-syntax",
  "contract-types",
@@ -4061,6 +4065,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-session-host",
+ "exact-stdlib",
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
@@ -4072,10 +4077,12 @@ dependencies = [
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",
+ "proc-macro2",
  "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "tempfile",
  "toml",
  "url",

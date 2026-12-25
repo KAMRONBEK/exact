@@ -151,6 +151,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None,
         )
     }
+
     pub(super) fn settle_with_reply(
         &mut self,
         context: &Context<Value>,
@@ -164,6 +165,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
         }
+        let mut writes = Some(writes);
+        let mut before_settlement = Some(before_settlement);
+        self.settle_turn(
+            context,
+            &mut |plan, state| {
+                let writes = writes.take().ok_or(ActionError::MissingRouter)?;
+                writes(plan, state)
+            },
+            &mut |turn, state| {
+                let before = before_settlement.take().ok_or(CoreFault::InvalidPlan)?;
+                before(turn, state)
+            },
+            reply,
+            landed,
+            overlays.into_iter().collect(),
+            #[cfg(feature = "app-modules")]
+            sample,
+        )
+    }
+
+    /// Generic parameters here would compile the whole settlement once for each caller.
+    fn settle_turn(
+        &mut self,
+        context: &Context<Value>,
+        writes: &mut dyn FnMut(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        before_settlement: &mut dyn FnMut(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
+        reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
+        landed: bool,
+        overlays: Vec<(usize, Value)>,
+        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         #[cfg(exact_localized)]
         let mut previous_locale = None;

@@ -262,6 +262,7 @@ pub(super) struct SwiftHooks {
     pub header_search: bool,
     pub search_field: bool,
     pub padded_fields: bool,
+    pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
@@ -766,6 +767,7 @@ struct HistoryPop {
             self.scene_admission_acceptance && self.viewport, "captureViewportFrame(_ revision: UInt64)";
         }
         if self.field {
+            out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
             out.when(!self.padded_fields, "  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input
                 || self.development

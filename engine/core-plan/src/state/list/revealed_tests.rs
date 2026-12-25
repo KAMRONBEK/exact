@@ -5,6 +5,7 @@ use super::*;
 mod measurement_tests;
 #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
 mod pace_tests;
+mod reveal_tests;
 
 fn boot(source: &str) -> Session {
     let plan = contract::compile(source).unwrap();
@@ -1264,27 +1265,18 @@ fn reveal_seeks_only_the_addressed_outer_row_and_preserves_loaded_neighbors() {
     assert_eq!(s.window_position(second), prior);
     assert!(s.target("item-1-77").is_none());
     assert!(s.window_row("feed", &Value::Number(100.), None).is_none());
-    let row = s
-        .reveal_row("feed", &Value::Number(77.), "end", Some(&folder))
-        .unwrap()
-        .unwrap();
+    let reveal = |s: &mut Session, key, block, outer| {
+        let key = Value::Number(key);
+        let row = s.reveal_row("feed", &key, block, Some(outer), None, false);
+        row.unwrap()
+    };
+    let row = reveal(&mut s, 77., "end", &folder).unwrap();
     assert!(s.reader().get(row).is_some());
     assert_eq!(s.window_position(first), before);
     let after = s.window_position(second);
     assert_eq!(after.unwrap().0, 74. * 24.);
-    assert!(s
-        .reveal_row("feed", &Value::Number(76.), "nearest", Some(&folder))
-        .unwrap()
-        .is_some());
-    assert!(s
-        .reveal_row(
-            "feed",
-            &Value::Number(2.),
-            "start",
-            Some(&Value::Number(3.))
-        )
-        .unwrap()
-        .is_none());
+    assert!(reveal(&mut s, 76., "nearest", &folder).is_some());
+    assert!(reveal(&mut s, 2., "start", &Value::Number(3.)).is_none());
     assert_eq!(s.window_position(first), before);
     assert_eq!(s.window_position(second), after);
 }
@@ -1445,7 +1437,7 @@ fn mac_nearest_reveals_reuse_the_opening_rows_in_both_directions() {
     for row in (1..=160).chain((0..160).rev()) {
         let key = Value::Number(f64::from(row));
         assert!(s
-            .reveal_row("threads", &key, "nearest", None)
+            .reveal_row("threads", &key, "nearest", None, None, false)
             .unwrap()
             .is_some());
         let next = offset.clamp(
@@ -1475,7 +1467,7 @@ fn mac_nearest_reveals_reuse_the_opening_rows_in_both_directions() {
     // A nearest reveal of an already visible row sends no report. A gesture
     // that follows it still gets the ordinary acceleration buffer.
     settle(&mut s, id, 0.);
-    s.reveal_row("threads", &Value::Number(0.), "nearest", None)
+    s.reveal_row("threads", &Value::Number(0.), "nearest", None, None, false)
         .unwrap()
         .unwrap();
     let observed = s.report_list(id, 600., end, true, 0.5);

@@ -25,16 +25,31 @@ component App:
     swipes = swipes + 1
   action press:
     presses = presses + 1
+  action pressAt(e: MouseEvent):
+    presses = presses + (e.offsetX > 0 && e.detail > 0 ? 1 : 0)
   action readTotals:
     result = `Sheet ${sheet} moves ${sheetMoves}, drawer ${drawer}, photo ${photoMoves}, pan ${panMoves}, swipes ${swipes}, presses ${presses}, agreed ${agreed ? 1 : 0}, grip ${grip}`
   view:
     main height="100%" padding-top=70 display="flex" flex-direction="column" gap=12:
-      button "Read totals" press=readTotals
+      row gap=20:
+        button "Read totals" press=readTotals height=40
+        button press=pressAt aria-label="Card" width=80 height=40 padding=0:
+          box width=80 height=40 background-color="#dbeafe" gesture="pan" panrelease=pan
+        button press=press aria-label="Slip" width=80 height=40 padding=0:
+          box width=80 height=40 background-color="#ede9fe" gesture="swipe(left, knee=64)" swipeleft=swipe
+        button press=press aria-label="Hold" width=50 height=40 padding=0:
+          box width=50 height=40 background-color="#fae8ff" gesture="long-press(duration=0.35)" longpress=swipe
       text result testId="totals"
       box width=300 height=drawer box-sizing="border-box" background-color="#dcfce7" gesture="height-drag(min=100, max=200, detents=100 200)" heightrelease=resize:
         button "Drawer" press=press width=300 height=60
-      box width=300 height=80 background-color="#fef9c3" gesture="photo-transform(min-scale=1, max-scale=3)" transformrelease=place:
-        button "Photo" press=press width=300 height=80
+        button press=press aria-label="Between" width=300 height=40 padding=0:
+          box width=300 height=40 background-color="#bbf7d0" gesture="swipe(left, knee=64)" swipeleft=swipe
+      row gap=12:
+        box width=300 height=80 background-color="#fef9c3" gesture="photo-transform(min-scale=1, max-scale=3)" transformrelease=place:
+          button "Photo" press=press width=300 height=80
+        box width=80 height=80 overflow-y="auto":
+          button press=press aria-label="Line" width=80 height=120 padding=0:
+            box width=80 height=120 background-color="#fed7aa" gesture="swipe(left, knee=64)" swipeleft=swipe
       row gap=20:
         box width=140 height=50 background-color="#dbeafe" gesture="pan" panrelease=pan:
           button "Pan" press=press width=140 height=50

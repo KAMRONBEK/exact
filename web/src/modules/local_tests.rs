@@ -100,18 +100,7 @@ export const roster = {"meter-view": {view: class {
     )
     .unwrap();
     let out = root.join(stamp);
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
+    crate::tests::publish(&app, &out);
     out
 }
 
@@ -195,19 +184,7 @@ component App:
     )
     .unwrap();
     let out = root.join("feed");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = crate::tests::publish(&app, &out);
     assert!(html.contains("moduleSample"));
     assert!(html.contains("function familyRows("));
     assert!(html.contains("request:args=>moduleRequest("));
@@ -247,19 +224,7 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     let findings = crate::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
     let out = root.join("out-parent");
-    let result = crate::build(&crate::Build {
-        app: probe.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = crate::tests::publish(&probe, &out);
     assert!(html.contains("local-s5-meter-meter-view"), "{html}");
 
     // Creating node_modules/tiny beside the parent manifest also keeps passing.
@@ -281,18 +246,7 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     .unwrap();
     let findings = crate::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
-    let result = crate::build(&crate::Build {
-        app: probe.clone(),
-        out: root.join("out-own-dep"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
+    crate::tests::publish(&probe, &root.join("out-own-dep"));
 
     // A hoisted plain-JS dependency in an enclosing npm workspace must not leak an outside-app
     // manifest into web publication inputs.
@@ -303,18 +257,7 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     .unwrap();
     let findings = crate::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
-    let result = crate::build(&crate::Build {
-        app: probe,
-        out: root.join("out-workspace-hoisted-js"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
+    crate::tests::publish(&probe, &root.join("out-workspace-hoisted-js"));
 }
 
 #[test]
@@ -402,12 +345,7 @@ for(const run of [()=>first.request([[Infinity]]),()=>feed.request(NaN)]){
         "{}const first={first},feed={feed};{check}",
         sources::page_helpers(false)
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -427,19 +365,7 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
     let publish = |name: &str, source: &str| {
         fs::write(app.join("app.contract"), source).unwrap();
         let out = tmp.path().join(name);
-        let result = crate::build(&crate::Build {
-            app: app.clone(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(
-            result.verdict,
-            exact_op::Verdict::Pass,
-            "{:?}",
-            result.findings
-        );
-        fs::read_to_string(out.join("index.html")).unwrap()
+        crate::tests::publish(&app, &out)
     };
     let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
     // The session compares each request, and its guards index the declared resources.

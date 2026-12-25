@@ -145,6 +145,40 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
         Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
         missing_page
     );
+    let check = |plan: &Plan, pages| {
+        let tables = exact_plan::input::Tables {
+            components: false,
+            paginated: true,
+            #[cfg(exact_functions)]
+            functions: false,
+            failures: false,
+            refusals: false,
+            #[cfg(exact_live_reads)]
+            lives: false,
+            #[cfg(exact_timeouts)]
+            timeouts: false,
+            timer_delays: false,
+            #[cfg(exact_field_defaults)]
+            field_defaults: false,
+        };
+        tables.validator()(plan.into(), pages).map(|_| ())
+    };
+    assert_eq!(
+        (check(&plain, false), check(&plain, true)),
+        (Ok(()), Ok(()))
+    );
+    assert_eq!(check(&plan, true), Ok(()));
+    let refused = PlanError::UnadmittedTable {
+        id: table_id::RESOURCE_PAGES,
+        table: "resource_pages",
+    };
+    assert_eq!(check(&plan, false), Err(refused));
+    for pages in [false, true] {
+        assert_eq!(
+            check(&orphan, pages),
+            missing_page.clone().map(|_: Plan| ())
+        );
+    }
 
     let mut builder = PlanBuilder::from_plan(plan);
     let home = builder.route("home", "/", None, false, false);
@@ -1203,12 +1237,12 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// The roster appends `cbrt`, `atan2`, `exp`, `log` and `pow` after `sqrt`.
+/// The roster appends `formatShortcut` with its hidden platform argument.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9a0c642d5379d263,
+        FORMAT_DIGEST, 0xf96754df87e32e73,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

@@ -76,7 +76,8 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
-        let grouped_row = self.sites.is_some() && attrs.iter().any(|a| a.name == grouped::ROW);
+        let placed_row = attrs.iter().any(|a| a.name == grouped::ROW);
+        let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
@@ -296,6 +297,7 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
+        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);

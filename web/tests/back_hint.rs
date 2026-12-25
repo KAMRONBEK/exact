@@ -111,11 +111,11 @@ fn builtin_exact_content_builds_on_static_web_and_out_of_tree_input_names_path()
         r#"{"name":"Repro","app":{"id":"org.example.repro","name":"Repro"}}"#,
     )
     .unwrap();
-    // Built-in `exact:content` (`StatBar`) and `exact:motion` must not fail with
+    // Built-in `exact:content` and `exact:motion` must not fail with
     // `web.input-invalid` ("outside the app directory") on either release or `--dev`.
     std::fs::write(
         app.join("app.contract"),
-        "use StatBar from \"exact:content\"\ncomponent App:\n  view:\n    StatBar(label=\"Protein\", value=\"82 g\", fraction=0.7, tint=none)\n",
+        "use StatBar, SummaryCard, RingProgress, DoneMark from \"exact:content\"\ncomponent App:\n  view:\n    column:\n      StatBar(label=\"Protein\", value=\"82 g\", fraction=0.7, tint=none)\n      SummaryCard(label=\"Water\", value=\"100,749 ml\", detail=\"\", progress=some(1), symbol=none)\n      RingProgress(label=\"Water\", value=\"100,749 ml\", fraction=0.3, tint=none)\n      DoneMark(caption=\"Monday\", done=true)\n",
     )
     .unwrap();
     let release = build(&Build {
@@ -131,6 +131,7 @@ fn builtin_exact_content_builds_on_static_web_and_out_of_tree_input_names_path()
     );
     let html = std::fs::read_to_string(temp.path().join("release/index.html")).unwrap();
     assert!(html.contains("Protein"), "release: {html}");
+    assert!(html.contains("Monday"), "release: {html}");
 
     // Dev builds with `exact:motion` must also resolve `exact:*` provenance cleanly.
     std::fs::write(

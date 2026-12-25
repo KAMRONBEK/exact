@@ -556,7 +556,21 @@ fn mac_mounts_select_their_own_transition_gate() {
         let (_, links) = emit_links(&selection);
         assert_eq!(links.contains("scale_timing"), enabled);
     }
+    let rotating = source
+        .replace(
+            r#"scale=0.5 transform-origin="0 0""#,
+            r#"rotate=(still ? "none" : "90deg")"#,
+        )
+        .replace("scale 350ms ease", "rotate 240ms linear");
+    let turn = contract::compile(&rotating).unwrap();
+    exact_core_link::emit_appkit(&turn, false, false, true, true).unwrap();
+    let selection = select_for_plan(&turn, &config, true);
+    assert!(!selection.layout_transitions);
+    assert!(emit_links(&selection).1.contains("rotate_timing"));
     for bad in [
+        "rotate -exact-spring(438.6, 41.9, 1)",
+        "rotate 240ms linear, scale 240ms linear",
+        "rotate 240ms linear, translate 240ms linear",
         "height 200ms ease",
         "scale 1s, height 250ms",
         "scale 1s steps(3)",
@@ -1285,6 +1299,10 @@ component App:
 component Add(add: action()):
   view:
     button "Add" press=add
+component Title(tap: action()):
+  view:
+    button press=tap:
+      h1 "A"
 component Tab(add: action()):
   view:
     button "One" role="tab" press=add
@@ -1325,10 +1343,16 @@ component Tab(add: action()):
         // The engine skips a heading in a popover, and only the first title is not a button.
         "button press=go:\n  text \"b\"\n  column popover=\"auto\" id=\"menu\":\n    h1 \"A\"",
         "button press=go:\n  h1 \"A\"\nbutton press=go:\n  h1 \"B\"",
+        // One title in the source can stand in the header twice.
+        "for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"",
+        "Title(tap=go)\nTitle(tap=go)",
+        "h1 \"A\"\nbutton \"Add\" press=go display=(n > 0 ? \"flex\" : \"none\")",
     ] {
         check(&page(header), true);
     }
     let button = page("h1 \"A\"\nbutton \"Add\" press=go");
+    let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
+    let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
     for header in [
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
@@ -1337,6 +1361,8 @@ component Tab(add: action()):
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
         "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
+        "h1 \"A\"\nbutton \"Add\" press=go display=\"none\"",
+        "h1 \"A\"\nrow display=\"none\":\n  button \"Add\" press=go",
     ] {
         check(&page(header), false);
     }
@@ -1345,6 +1371,8 @@ component Tab(add: action()):
         button.replace(" title=\"Tip\"", ""),
         button.replace(" navigationKey=\"1\"", ""),
         button.replace("  header:", "  text \"Above\"\n  header:"),
+        hidden(&button),
+        hidden(&titles),
     ] {
         check(&page, false);
     }
@@ -1352,6 +1380,10 @@ component Tab(add: action()):
     let search = page(&format!("h1 \"A\"\n{search}"));
     assert!(check(&search, true).header_search);
     check(&search.replace(" navigationKey=\"1\"", ""), false);
+    check(
+        &search.replace("value=q", "value=q display=\"none\""),
+        false,
+    );
 }
 
 #[test]

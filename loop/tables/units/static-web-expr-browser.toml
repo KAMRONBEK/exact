@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/expr", "engine", "motion", "plan", "tools/browser"]
+paths = ["web", "apps/web-fixture/expr", "engine", "motion", "plan", "semantics/difftest/src/gen", "tools/browser"]
 
 reason = "Chrome compares each lowered expression and its seeds with the hostless engine and checks the published math functions across the binary64 range."

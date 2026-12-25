@@ -1,5 +1,5 @@
 use super::tests::extract_scripts;
-use crate::{build_unmeasured, Build};
+use crate::build_unmeasured;
 use std::path::Path;
 
 #[test]
@@ -46,12 +46,7 @@ component Quote(points: number):
 "#;
     let publish = |source: &str, out: &Path| {
         std::fs::write(app.path().join("app.contract"), source).unwrap();
-        build_unmeasured(&Build {
-            app: app.path().to_path_buf(),
-            out: out.to_path_buf(),
-            development: false,
-            fragment: None,
-        })
+        build_unmeasured(&crate::tests::options(app.path(), out))
     };
     let out = app.path().join("dist");
     let result = publish(source, &out);
@@ -170,19 +165,11 @@ component Quote(points: number):
         ),
     ];
     let styles = cases.map(|(label, _)| format!("($p) => {}", style(label)));
-    let output = std::process::Command::new("bun")
-        .args(["-e", &format!(
+    let output = crate::tests::run_js(&format!(
             "const styles = [{}]; console.log(JSON.stringify(styles.map(style => [12, 16, 20].map(points => style([points])))));",
             styles.join(","),
-        )])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let actual: Vec<[String; 3]> = serde_json::from_slice(&output.stdout).unwrap();
+        ));
+    let actual: Vec<[String; 3]> = serde_json::from_slice(&output).unwrap();
     assert_eq!(actual.len(), cases.len());
     for ((label, expected), actual) in cases.into_iter().zip(actual) {
         assert_eq!(actual, expected, "{label} at 12, 16 and 20 points");

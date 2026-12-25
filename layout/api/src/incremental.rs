@@ -840,7 +840,10 @@ impl LayoutJob {
         }
         self.begin_edit();
         self.state.bookmarks.remove(&self.state.arena, &key);
-        self.state.leaf_memos.remove(&key);
+        // Its epoch tells it from the memo of the new source: see `keeps_widths`.
+        if self.tree.epoch(key) == self.tree.turn() {
+            self.state.leaf_memos.remove(&key);
+        }
         // Replacing a source can withdraw the guarantee under which flex reused
         // its natural answer as final. Its parent must establish a new contract.
         let prior = self.tree.measured_leaf(key);

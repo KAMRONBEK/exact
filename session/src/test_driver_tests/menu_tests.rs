@@ -415,3 +415,17 @@ fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
         assert_eq!(engine.run(), want, "{modifier}");
     }
 }
+
+#[test]
+fn shortcut_labels_use_the_test_hosts_keyboard() {
+    let label = match exact_plan::page::HOST_PLATFORM {
+        "macos" => "⌘O",
+        "windows" => "Windows logo key+O",
+        "linux" => "Super+O",
+        _ => return,
+    };
+    check(
+        "component App:\n  view:\n    text formatShortcut(\"Meta+O\") testId=\"key\"\n",
+        &format!("test \"menu\":\n  expect text \"key\" == \"{label}\"\n"),
+    );
+}

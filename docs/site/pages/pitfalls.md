@@ -140,9 +140,9 @@ component App:
             text `Row ${r}`
 ```
 
-### A list passes on iOS and fails on the web
+### A list row's `delete` passes on iOS and fails on the web
 
-The web refuses a `list` with a `for` unless it is virtualized, and both the web and Linux refuse `delete` on a row. For an app that ships to those hosts, repeat the rows in a `column` or use `list virtualized=true`, and give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
+The web and Linux refuse `delete` on a row. For an app that ships to those hosts, give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
 
 ### Rows in a closed dialog still use memory
 

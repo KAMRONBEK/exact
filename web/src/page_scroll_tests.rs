@@ -121,180 +121,77 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     let badges = "      Badge(label=\"A\")\n      Badge(label=\"B\")\n";
     let badge = "\ncomponent Badge(label: string):\n  view:\n    row:\n      text label\n";
     let tall = "        column height=\"50%\":\n          text \"Half\"\n";
-    for (root, before, words, inside, after, reason) in [
-        (
-            full,
-            "",
-            "document=(n == 0)",
-            "",
-            "",
-            "`document` is written",
-        ),
-        (
-            full,
-            "",
-            "document refresh=hear",
-            "",
-            "",
-            "reports no `refresh`",
-        ),
-        (
-            full,
-            "",
-            "document overflow-x=\"auto\"",
-            "",
-            "",
-            "up and down",
-        ),
-        ("height=300", "", "document", "", "", "fills the window"),
-        (
-            "height=\"100%\" padding=20",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            "height=\"100%\" transform=\"translate(0px, 40px)\"",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            "height=\"100%\" aspect-ratio=\"2 / 1\"",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            "height=\"100%\" flex-direction=\"row\"",
-            header,
-            "document",
-            "",
-            "",
-            "write `column`",
-        ),
-        (
-            full,
-            "",
-            "document aspect-ratio=\"2 / 1\"",
-            "",
-            "",
-            "as tall as its content",
-        ),
-        (
-            full,
-            &header.replace("header", "header order=1"),
-            "document",
-            "",
-            "",
-            "leave out `order`",
-        ),
-        (
-            full,
-            "",
-            "document position=\"absolute\" inset=0",
-            "",
-            "",
-            "on a box around the page's scroller",
-        ),
-        (
-            full,
-            "",
-            "document position=\"relative\" inset-block-start=-48",
-            "",
-            "",
-            "on a box around the page's scroller",
-        ),
-        (full, bar, "document", "", "", "would scroll away"),
-        (
-            full,
-            &bar.replace("row", "row position=(n == 1 ? \"fixed\" : \"static\")"),
-            "document",
-            "",
-            "",
-            "would scroll away",
-        ),
-        (full, "", "document", "", bar, "would scroll away"),
-        (full, badges, "document", "", badge, "would scroll away"),
-        (
-            full,
-            header,
-            "document",
-            &badges.replace("      B", "        B"),
-            &badge.replace("row", "row position=\"sticky\" top=0"),
-            "hide under the page's `header`",
-        ),
-        (full, "", "document", tall, "", "height in percent"),
-        (
-            full,
-            "",
-            "document",
-            "        Badge(label=\"A\")\n        Badge(label=\"B\")\n",
-            &badge.replace(
-                "row",
-                "row min-height=(label == \"A\" ? \"50%\" : \"auto\")",
-            ),
-            "height in percent",
-        ),
-        (
-            full,
-            "",
-            "document overflow-y=(n == 1 ? \"hidden\" : \"auto\")",
-            "",
-            "",
-            "up and down",
-        ),
-        (
-            full,
-            "",
-            "document scroll-restoration=\"manual\"",
-            "",
-            "",
-            "belongs to the browser's history",
-        ),
-        (
-            "height=\"100%\" margin-left=16",
-            "",
-            "document",
-            "",
-            "",
-            "move the other styles into the scroller",
-        ),
-        (
-            full,
-            "",
-            "document width=\"100%\" padding=16",
-            "",
-            "",
-            "wider than the window",
-        ),
-        (
-            full,
-            "",
-            "document min-width=600",
-            "",
-            "",
-            "wider than the window",
-        ),
-        (
-            "height=\"100%\" align-items=\"flex-start\"",
-            "",
-            "document min-width=\"100%\"",
-            "",
-            "",
-            "wider than the window",
-        ),
-    ] {
-        let source = page(root, before, words, inside, after);
+    let refused = |source: String, reason: &str| {
         let error = publish(&source, false).expect_err(&source);
         assert!(error.contains(reason), "{source}\n{error}");
         assert!(error.contains("web.static-required"), "{error}");
+    };
+    let scroll = |attrs: &str, reason| {
+        let words = format!("document{attrs}");
+        refused(page(full, "", &words, "", ""), reason);
+    };
+    scroll("=(n == 0)", "`document` is written");
+    scroll(" refresh=hear", "reports no `refresh`");
+    scroll(" overflow-x=\"auto\"", "up and down");
+    scroll(
+        " overflow-y=(n == 1 ? \"hidden\" : \"auto\")",
+        "up and down",
+    );
+    scroll(" aspect-ratio=\"2 / 1\"", "as tall as its content");
+    scroll(
+        " scroll-restoration=\"manual\"",
+        "belongs to the browser's history",
+    );
+    for width in [" width=\"100%\" padding=16", " min-width=600"] {
+        scroll(width, "wider than the window");
+    }
+    for position in [
+        " position=\"absolute\" inset=0",
+        " position=\"relative\" inset-block-start=-48",
+    ] {
+        scroll(position, "on a box around the page's scroller");
+    }
+    let surrounding =
+        |root: &str, before: &str, after: &str| page(root, before, "document", "", after);
+    for style in [
+        "padding=20",
+        "transform=\"translate(0px, 40px)\"",
+        "aspect-ratio=\"2 / 1\"",
+        "margin-left=16",
+    ] {
+        let root = format!("{full} {style}");
+        refused(
+            surrounding(&root, "", ""),
+            "move the other styles into the scroller",
+        );
+    }
+    refused(surrounding("height=300", "", ""), "fills the window");
+    let row = format!("{full} flex-direction=\"row\"");
+    refused(surrounding(&row, header, ""), "write `column`");
+    let ordered = header.replace("header", "header order=1");
+    refused(surrounding(full, &ordered, ""), "leave out `order`");
+    let narrow_root = format!("{full} align-items=\"flex-start\"");
+    refused(
+        page(&narrow_root, "", "document min-width=\"100%\"", "", ""),
+        "wider than the window",
+    );
+
+    let moving = bar.replace("row", "row position=(n == 1 ? \"fixed\" : \"static\")");
+    for (before, after) in [(bar, ""), (&moving[..], ""), ("", bar), (badges, badge)] {
+        refused(surrounding(full, before, after), "would scroll away");
+    }
+    let inside = badges.replace("      B", "        B");
+    let sticky = badge.replace("row", "row position=\"sticky\" top=0");
+    refused(
+        page(full, header, "document", &inside, &sticky),
+        "hide under the page's `header`",
+    );
+    let percent = badge.replace(
+        "row",
+        "row min-height=(label == \"A\" ? \"50%\" : \"auto\")",
+    );
+    for (body, extra) in [(tall, ""), (inside.as_str(), percent.as_str())] {
+        refused(page(full, "", "document", body, extra), "height in percent");
     }
     let half = page(
         full,

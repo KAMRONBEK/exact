@@ -340,6 +340,14 @@ release window and a virtualized list on the worker.
      hover when the window changes. Use the current pane for hit tests,
      cursor updates, client coordinates and the display link. Keep offsets
      relative to the original target.
+   - A native popover has its own window. While it is open, give its content
+     one tracking area that stays active when the app is active. The document
+     or sheet keeps its area. Use the window that received the movement for
+     both hover and cursor hits. A click can give the popover the keyboard, so
+     keep its hover when the document window stops being key. A manual popover
+     stays open when the app stops being active, so end its hover then. When
+     the popover closes, remove its area and
+     clear only hover that still belongs to it.
    - Pointer hover (`SceneNativeEvent.hoverenter`/`hoverleave`) and `NSCursor` (`.arrow`, `.pointingHand`, `.iBeam`) resolve from one hit-test against the published `Snapshot` (accumulating scroll offsets, ancestor clips, and paint order — exposing a clean FFI helper over `Snapshot::hit` / hover-target query in `apple/src/snapshot.rs` so geometry hit-testing stays single-source in Rust, `P11`!).
    - Text, pictures and drawings let clicks through to the control that holds them. One with a hover, pointer or wheel handler holds a clear box of its size, which receives those events under the same node and passes a click on to its button. A plain box with a hover handler gets a view even when it draws nothing.
    - Re-evaluate the resting pointer target after (a) mouse move (throttled to display refresh), (b) revision apply under a stationary pointer, and (c) scroll end / 100 ms scroll rest.
@@ -1093,7 +1101,7 @@ removes the image on completion. No display callback drives the fade.
 
 Use the same Core Animation timing functions as UIKit (LLP 1172.012 E1).
 Each instance selects one fixed transition list or `none`. Admit positive
-scale, opacity and two-dimensional translation for playback. Reject lists
+scale, opacity, two-dimensional translation and planar rotation for playback. Reject lists
 with unsupported properties or timing functions. Scale changes through
 zero or inversion take effect immediately.
 
@@ -1105,6 +1113,19 @@ together while opacity and translation continue. Start a reversal at the
 presentation layer. Cancel playback on
 `none`, reduced motion or identity change. A recycled view inherits no
 animation. The release host has no per-frame callback for this work.
+
+For a `rotate` transition, turn the box around its centre on the authored
+curve. The model already holds the destination. Each keyframe combines the
+remaining turn with that placement. An unrelated commit leaves the clock
+running. A reversal starts at the angle on the old clock. When the box
+changes size or scale during its turn, make its keyframes again about the
+new centre and keep their clock.
+
+Sample the curve into the keyframes. Core Animation stops keyframes at
+their last value when a curve overshoots, but not a basic animation.
+Reject a spring on `rotate` because it has no curve to sample. Each
+keyframe replaces the whole transform, so also reject a list that names
+`scale` or `translate`.
 
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP

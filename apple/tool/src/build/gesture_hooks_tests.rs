@@ -468,7 +468,7 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("touch.location(in: control)"), reads);
-        assert_eq!(links.contains("event.touches(for: control)"), reads);
+        assert_eq!(links.contains("event.allTouches"), reads);
         assert_eq!(links.contains("override func accessibilityActivate"), reads);
         if !reads {
             assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));

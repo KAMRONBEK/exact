@@ -28,6 +28,15 @@ pub struct WindowFeedback {
     pub edge: Option<EventKind>,
 }
 
+/// How the clip reaches the row that a list seeks.
+#[derive(Clone, Copy, PartialEq)]
+enum Seek {
+    /// The window moves on its own, without a host's scroll view.
+    Prepared,
+    Instant,
+    Smooth,
+}
+
 fn physical_max(index: &SizeIndex, port: &exact_core::layout_seam::ScrollPort) -> f64 {
     let [top, _, bottom, _] = port.padding.map(f64::from);
     (index.total_height() + top + bottom - f64::from(port.height)).max(0.0)
@@ -242,7 +251,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// before moving any window so an unrelated sibling is never scrolled or misrouted.
     pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
         Ok(self
-            .seek_row(list_id, key, "start", None, 0., true)?
+            .seek_row(list_id, key, "start", None, None, Seek::Prepared)?
             .is_some())
     }
 
@@ -253,8 +262,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         key: &Value,
         block: &str,
         outer: Option<&Value>,
+        offset: Option<f64>,
+        smooth: bool,
     ) -> Result<Option<SlotId>, ActionError> {
-        self.seek_row(list_id, key, block, outer, 0., false)
+        let how = if smooth { Seek::Smooth } else { Seek::Instant };
+        self.seek_row(list_id, key, block, outer, offset, how)
     }
 
     /// The indexed top and height include estimates for unmeasured rows.
@@ -309,9 +321,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         key: &Value,
         block: &str,
         outer: Option<&Value>,
-        offset: f64,
-        force: bool,
+        offset: Option<f64>,
+        how: Seek,
     ) -> Result<Option<SlotId>, ActionError> {
+        let force = how == Seek::Prepared;
+        // An explicit offset counts from the row's top, whatever the block says.
+        let (block, offset) = offset.map_or((block, 0.), |offset| ("start", offset));
         let Some((slot, list, pos)) = self.locate_row(list_id, key, outer) else {
             return Ok(None);
         };
@@ -321,7 +336,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // excluding the pending anchor movement that this reveal cancels.
         let appkit_start = (cfg!(exact_host_appkit) && nearest && !self.hostless_lists())
             .then(|| list.offset - list.placement.unapplied());
-        let target = |session: &Self| {
+        let target = |session: &Self, offset: f64| {
             let list = session.list(slot)?;
             let index = list.index.borrow();
             let port = session.core.scroll_port(slot)?;
@@ -337,8 +352,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 "end" => end,
                 "nearest" if let Some(at) = appkit_start => align(at + index.leading()),
                 "nearest" if canvas || session.hostless_lists() => align(list.observed_offset),
-                "nearest" if top >= list.offset + index.leading() => end,
-                _ => top + offset,
+                // The presenter leaves the clip alone when the row is in view or spans it.
+                "nearest" => align(list.offset + index.leading()),
+                _ if force => top + offset,
+                // An offset past an estimated row must not keep that row from mounting.
+                _ => top + offset.clamp(-f64::from(port.height), index.height(pos)?),
             };
             Some(target.clamp(0., max_offset))
         };
@@ -353,7 +371,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // laid-out rows still cover every clip in the quiet interval.
         let quiet =
             appkit_start.is_some() && list.remeasure && self.window_quiet_interval(slot).is_some();
-        let (Some(target_offset), Some((list, _))) = (target(self), self.window_mut(slot)) else {
+        let (Some(target_offset), Some((list, _))) = (target(self, offset), self.window_mut(slot))
+        else {
             return Ok(None);
         };
         list.placement.reveal(nearest);
@@ -361,13 +380,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // carry estimates, its report would count their height changes again.
         if prepared && (!list.remeasure || quiet) {
             if let (Some(row), Some(first)) = (mounted(list), list.mounted_row_indices().next()) {
-                if quiet || list.index.borrow().range_measured(first..pos + 1) {
+                // A smooth reveal reports on its way, which brings in the rows it passes.
+                // An instant one moves the clip before the next report.
+                let index = list.index.borrow();
+                if (quiet || index.range_measured(first..pos + 1))
+                    && (how == Seek::Smooth || list.fills_port_at(&index, target_offset))
+                {
                     return Ok(Some(row));
                 }
             }
         }
         if !force || self.hostless_lists() {
-            self.settle_window(slot, target)?;
+            self.settle_window(slot, |session| target(session, offset))?;
+            // New measurements can leave the row outside a window prepared past its top.
+            // The host needs the row to carry the command out.
+            if offset != 0. && self.list(slot).and_then(mounted).is_none() {
+                self.settle_window(slot, |session| target(session, 0.))?;
+            }
         } else {
             self.report_window(slot, target_offset)?;
         }
@@ -418,8 +447,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let Some(id) = id.as_str() else { continue };
                 let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
                 let block = block.as_str().unwrap_or("start");
-                let offset = offset.as_number().unwrap_or(0.);
-                self.seek_row(id, key, block, outer, offset, true)?;
+                self.seek_row(id, key, block, outer, offset.as_number(), Seek::Prepared)?;
             }
         }
         for id in self.virtualized_list_slots() {

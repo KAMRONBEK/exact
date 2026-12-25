@@ -626,3 +626,41 @@ fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
         }
     }
 }
+
+/// The height of a grid counts its repeated rows, and items that flow by columns fill as many
+/// columns as that needs. The boxes are Chromium's.
+#[test]
+fn a_rows_height_counts_the_repeated_rows_of_a_grid_as_wide_as_its_content() {
+    for (height, width, last) in [(50., 60., [30., 0.]), (70., 30., [0., 40.])] {
+        for fit in [false, true] {
+            // Given to the grid itself, to the row that stretches it, or to the row around that.
+            for given in 0..3 {
+                let mut item = style(Display::Block);
+                item.size[0] = px(30.);
+                let mut grid = style(Display::Grid);
+                grid.grid_container.auto_flow.axis = GridFlowAxis::Column;
+                grid.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+                    at: 0,
+                    tracks: vec![GridTrackSize::Length(px(20.))],
+                    fit,
+                });
+                let mut row = style(Display::Flex);
+                let mut outer = style(Display::Flex);
+                [&mut grid, &mut row, &mut outer][given].size[1] = px(height);
+                let grid = node(grid, (0..3).map(|_| node(item.clone(), vec![])).collect());
+                let [x, y] = last;
+                assert_boxes(
+                    node(outer, vec![node(row, vec![grid])]),
+                    &[
+                        [0., 0., 320., height],
+                        [0., 0., width, height],
+                        [0., 0., width, height],
+                        [0., 0., 30., 20.],
+                        [0., 20., 30., 20.],
+                        [x, y, 30., 20.],
+                    ],
+                );
+            }
+        }
+    }
+}

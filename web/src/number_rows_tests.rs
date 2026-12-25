@@ -33,11 +33,7 @@ fn parsed_record_fields_follow_decoded_changes_without_retaining_retired_rows() 
         );
         let check = |helpers: &str| {
             let source=format!("const $work={{parses:0}};{parse}{helpers}let old=Array.from({{length:{n}}},(_,i)=>[i,i+'.50']);for(const r of old){{$parsed(r,1);$parsed(r,1);}}if($work.parses!=={n})process.exit(1);const next=$retain(old,[...old.map(r=>[...r]),[{n},'{n}.50']]);$work.parses=0;for(const r of next){{$parsed(r,1);$parsed(r,1);}}if($work.parses!==1||next.slice(0,{n}).some((r,i)=>r!==old[i]))process.exit(2);let row=[0,'not a number'];if($parsed(row,1)!==null||$parsed(row,1)!==null)process.exit(3);row[1]='2.50';if($parsed(row,1)!==2.5)process.exit(4);const changed=$retain(next,next.map((r,i)=>i===0?[r[0],'900.25']:[...r]));if($parsed(changed[0],1)!==900.25)process.exit(5);");
-            std::process::Command::new("bun")
-                .args(["-e", &source])
-                .status()
-                .unwrap()
-                .success()
+            crate::tests::bun::run(&source).status.success()
         };
         assert!(check(&helpers));
         assert!(!check(&helpers.replace(

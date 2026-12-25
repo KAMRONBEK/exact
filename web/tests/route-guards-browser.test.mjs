@@ -205,6 +205,27 @@ component App:
     await heading(page, 'login');
   });
 
+published('a page opens after a reset if a function of app.ts answers its guard', 'guard-reset-local', `routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when who == "member" else redirect home
+component App:
+  resource who = role() as shape string else empty()
+  action restart:
+    nav = reset(nav, "/private")
+  view:
+    column:
+      h1 top(nav).name
+      text \`Visit \${top(nav).id}\` testId="visit"
+      button "Restart" press=restart
+`, '/private', async page => {
+  await heading(page, 'private');
+  const visit = await page.getByTestId('visit').textContent();
+  await page.getByRole('button', {name: 'Restart'}).click();
+  await page.waitForFunction(visit => document.querySelector('[data-testid="visit"]')?.textContent !== visit, visit);
+  await heading(page, 'private');
+}, [], {'app.ts': 'export function role() { return "member" }'});
+
 published('a page stays hidden while the guard of the page around it waits', 'guard-around', `type Session = {
   signedIn: bool,
 }
@@ -409,6 +430,49 @@ component App:
 const many = Array.from({length: 60}, (_, i) => i);
 // A page of this length that reads from a server starts in steps.
 const longest = Array.from({length: 1200}, (_, i) => `      text "Row ${i}"\n`).join('');
+// In the release the login page has a file of its own, so its first drawing is taken back and tried again.
+published('a part of a page is in `next` if a server refuses the page later', 'refused-file-part', `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  home "/" render=client
+  private "/private" render=client
+    when session.signedIn else redirect login
+  login "/login" ?next: string = "" render=client
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation saved as shape Session
+  action save:
+    send saved = getSession()
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        h1 "login"
+${many.slice(20).map(i => `        button "Field ${i} of the login page" press=save\n`).join('')}${many.map(i => `      text "Row ${i}"\n`).join('')}`, '/', async (page, mode) => {
+  const answer = Promise.withResolvers();
+  let files = 0;
+  await page.route('https://session.invalid/session', async route => {
+    await answer.promise;
+    await route.fulfill({json: {signedIn: false}, headers: {'access-control-allow-origin': '*'}});
+  });
+  await page.route('**/*.js', async route => {
+    const response = await route.fetch();
+    files += (await response.text()).includes('Field 20 of the login page');
+    await route.fulfill({response});
+  });
+  await page.goto(new URL('/private#part', page.url()).href);
+  answer.resolve();
+  await heading(page, 'login');
+  expect(page.url()).toEndWith('/login?next=%2Fprivate%23part');
+  expect(files).toBe(mode === 'release' ? 1 : 0);
+});
+
 for (const [what, name, render, view, read = '', types = ''] of [
   ['with many buttons', 'refused-buttons', 'client',
     '      h1 top(nav).name\n' + many.map(i => `      button "Row ${i}" press=open\n`).join('')],

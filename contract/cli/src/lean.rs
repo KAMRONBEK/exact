@@ -1008,6 +1008,12 @@ impl Emitter<'_> {
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
                     }
+                    if f.platform() {
+                        parts.push(format!(
+                            "(.str {})",
+                            string(exact_plan::page::HOST_PLATFORM)
+                        ));
+                    }
                     // The format locale, last, as lowering passes it.
                     if f.localized() {
                         if self.format_records().is_some() {

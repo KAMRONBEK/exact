@@ -873,10 +873,7 @@ component App:
     }
 
     fn check_script(script: &str, expected: &str) {
-        let output = std::process::Command::new("bun")
-            .args(["-e", script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(script);
         let message = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), expected.is_empty(), "{message}");
         assert!(message.contains(expected), "{expected}: {message}");

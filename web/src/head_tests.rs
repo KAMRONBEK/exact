@@ -52,12 +52,7 @@ fn declared_samples_leave_room_for_explicit_cold_entries() {
     fs::write(app.join("app.contract"), source).unwrap();
     fs::write(app.join("app.json"), r#"{"name":"Catalog","app":{"id":"dev.exact.catalog","name":"Catalog"},"web_entries":["/items0/concrete"]}"#).unwrap();
     let out = dir.path().join("out");
-    let built = crate::build_unmeasured(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(&app, &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let rows: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(out.join("routes.json")).unwrap()).unwrap();
@@ -194,12 +189,7 @@ fn seeded_closure_limit_default_512_and_override() {
     )
     .unwrap();
     let out_ok = dir.path().join("ok");
-    let ok = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: out_ok,
-        development: false,
-        fragment: None,
-    });
+    let ok = crate::build_unmeasured(&crate::tests::options(&app, &out_ok));
     assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
 
     // 2. Explicit web_closure_limit: 5 refuses the 70-link catalog loudly.
@@ -208,12 +198,7 @@ fn seeded_closure_limit_default_512_and_override() {
         r#"{"name":"Catalog","app":{"id":"dev.exact.catalog70","name":"Catalog"},"web_closure_limit":5}"#,
     )
     .unwrap();
-    let low = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: dir.path().join("low"),
-        development: false,
-        fragment: None,
-    });
+    let low = crate::build_unmeasured(&crate::tests::options(&app, &dir.path().join("low")));
     assert_ne!(low.exit_code, 0);
     assert!(
         low.findings
@@ -240,12 +225,7 @@ fn seeded_closure_limit_default_512_and_override() {
 #[test]
 fn head_urls_follow_the_web_url_rules_before_publication() {
     let dir = tempfile::tempdir().unwrap();
-    let build = crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    };
+    let build = crate::tests::options(dir.path(), &dir.path().join("site"));
     fs::write(
         dir.path().join("app.json"),
         include_str!("../../apps/hello/app.json"),

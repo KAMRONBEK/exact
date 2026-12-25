@@ -49,7 +49,7 @@ struct Edges {
 }
 
 fn password(plan: &Plan, site: usize) -> bool {
-    props::direct(plan, site, PropId::Type).is_some_and(|s| s.eq_ignore_ascii_case("password"))
+    props::password_type(plan, site) == Ok(true)
 }
 
 fn field(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> Option<Edges> {

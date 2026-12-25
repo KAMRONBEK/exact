@@ -31,6 +31,7 @@ impl Helper {
             Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
             Helper::UtcOffsetAt => ("$utcOffsetAt", r#"utcOffsetAt(count, "UTC")"#),
             Helper::ZoneNames => ("$namedOffset", "utcOffsetAt(count, slug)"),
+            Helper::Shortcut => ("$shortcut", "formatShortcut(slug)"),
             Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
             Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),
             Helper::Time => ("$time", r#"formatTime(count, 60, "short")"#),
@@ -230,10 +231,6 @@ fn live_native_props_match_the_engine_for_nested_options_and_lists() {
     let script = format!(
         r#"const s0 = [[null,[2.5,null,Infinity]],["B",[]]]; console.log(JSON.stringify({js}))"#
     );
-    let result = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{result:?}");
-    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
+    let result = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8(result).unwrap().trim(), expected);
 }

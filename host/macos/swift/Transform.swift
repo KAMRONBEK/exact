@@ -58,8 +58,10 @@ func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   if view.bounds.size != layout.size && !view.bounds.isEmpty {
     MacTransitions.settleScale(view)
   }
+  let resized = view.bounds.size != layout.size || view.frame.size != frame.size
   if rotated { view.frameRotation = angle }
   if view.frame != frame { view.frame = frame }
   if view.bounds.size != layout.size { view.setBoundsSize(layout.size) }
+  if resized { MacTransitions.recentreTurn(view) }
   return true
 }

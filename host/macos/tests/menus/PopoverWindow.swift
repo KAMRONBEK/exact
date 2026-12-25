@@ -66,6 +66,55 @@ extension ExactMacAppDelegate {
     // Nothing in the popover has focus, so its window is the first responder.
     guard panel.makeFirstResponder(nil) else { fatalError("popover kept its responder") }
     sendArrow(1)
+    func checkHover() -> (NSView, NSTrackingArea) {
+      guard let root = dialogs.nativePopovers.popovers.first?.contentViewController?.view,
+        let owner = root.window, owner.acceptsMouseMovedEvents,
+        let area = root.trackingAreas.first(where: { $0.options.contains(.mouseMoved) }),
+        let receiver = area.owner as? NSResponder
+      else { fatalError("popover has no pointer tracking") }
+      precondition(host.pointerRoot === host && host.trackingAreas.contains { $0.owner === host })
+      func center(_ name: String) -> NSPoint {
+        let row = host.views[find(name)]!
+        return row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+      }
+      func tracking(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+        NSEvent.enterExitEvent(
+          with: type, location: point, modifierFlags: [], timestamp: 0,
+          windowNumber: owner.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0,
+          userData: nil)!
+      }
+      func expect(_ name: String) {
+        until("hover " + name) { host.snapshot?.text(find("hovered")) == name }
+        precondition(host.hoveredNode == find(name) && host.currentCursor == .pointingHand)
+      }
+      receiver.mouseEntered(with: tracking(.mouseEntered, center("resize")))
+      expect("resize")
+      receiver.mouseMoved(
+        with: NSEvent.mouseEvent(
+          with: .mouseMoved, location: center("zoom"), modifierFlags: [], timestamp: 0,
+          windowNumber: owner.windowNumber, context: nil, eventNumber: 2, clickCount: 0, pressure: 0
+        )!)
+      expect("zoom")
+      receiver.mouseExited(with: tracking(.mouseExited, .zero))
+      until("leave popover") { host.snapshot?.text(find("hovered")) == "" }
+      receiver.cursorUpdate(with: tracking(.cursorUpdate, center("resize")))
+      expect("resize")
+      let key = host.isWindowKey
+      host.isWindowKey = false
+      guard host.hoveredNode == find("resize") else { fatalError("a key change cleared the hover") }
+      host.isWindowKey = key
+      // AppKit closes a transient popover when the app resigns. A manual one stays open.
+      let popover = dialogs.nativePopovers.popovers.first!
+      popover.behavior = .applicationDefined
+      NotificationCenter.default.post(
+        name: NSApplication.didResignActiveNotification, object: nil)
+      popover.behavior = .transient
+      until("leave the app") { host.snapshot?.text(find("hovered")) == "" }
+      receiver.cursorUpdate(with: tracking(.cursorUpdate, center("resize")))
+      expect("resize")
+      return (root, area)
+    }
+    let (root, area) = checkHover()
     let presentations = dialogs.presentedCount
     // Measure AppKit's border and arrow once, independent of the host's theme.
     until("initial window size") { panel.frame.height >= 100 && content.bounds.height == 100 }
@@ -104,6 +153,8 @@ extension ExactMacAppDelegate {
     until("copy and close from status popover") {
       board.string(forType: .string) == "Closing" && content.window === window && content.isHidden
     }
+    until("hover cleared on close") { host.snapshot?.text(find("hovered")) == "" }
+    precondition(!root.trackingAreas.contains(area))
     // The detached view can retain an earlier size. Reopen from the scene.
     content.setFrameSize(NSSize(width: 240, height: 100))
     button.performClick(nil)
@@ -152,7 +203,7 @@ extension ExactMacAppDelegate {
     guard host.performAccessiblePress(ordinary) else { fatalError("ordinary press refused") }
     guard let view = host.views[ordinary] else { fatalError("missing ordinary anchor") }
     func checkPagePopover(_ height: CGFloat) {
-      until("page popover at 150%") {
+      until("page popover \(height) at 150%") {
         anchored(to: view) && content.bounds.size == NSSize(width: 240, height: height)
           && content.convert(content.bounds, to: nil).size
             == NSSize(width: 360, height: height * 1.5)
@@ -160,9 +211,13 @@ extension ExactMacAppDelegate {
     }
     checkPagePopover(100)
     sendArrow(2)
+    _ = checkHover()
     guard !fixtureActivationRequested else { fatalError("ordinary popover activated the app") }
     guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
     checkPagePopover(180)
+    // The button moved away from the resting pointer.
+    until("hover follows the content") { host.snapshot?.text(find("hovered")) != "resize" }
+    precondition(host.hoveredNode != find("resize"))
     dialogs.dismissDialog(find("panel"), notifyClose: true)
   }
 }

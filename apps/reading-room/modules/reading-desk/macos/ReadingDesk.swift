@@ -11,10 +11,24 @@ final class ReadingDeskModule: ExactModule {
   }
 }
 
+@MainActor private struct Tab {
+  let instance: ExactNativeInstance
+  let page: WKWebView
+  let files: ArticleFiles
+
+  func close() {
+    page.isInspectable = false
+    page.uiDelegate = nil
+    files.close()
+    instance.destroy()
+  }
+}
+
 private final class Article: LocalReadingDesk_ArticlePane {
   private let pane = ReadingPane()
-  private let files = ArticleFiles()
-  private var tab: ExactNativeInstance?
+  private var tabs: [Tab] = []
+  private var home: String?
+  private var selected = 0
   private var closed = false
   private var capture: Task<Void, Never>?
 
@@ -22,18 +36,76 @@ private final class Article: LocalReadingDesk_ArticlePane {
 
   override func update(_ props: Props) throws {
     guard !closed else { throw ModuleCallError.cancelled(requestId: 0) }
-    if let tab {
-      try tab.setProps(["src": props.src])
+    guard props.src != home else { return }
+    if let first = tabs.first {
+      try first.instance.setProps(["src": props.src])
+      if selected != 0 { select(0) }
+    } else {
+      pane.bar.send = { [weak self] in self?.handle($0) }
+      pane.closedPanel = { [weak self] in self?.report("Article docked") }
+      try open(props.src)
+    }
+    home = props.src
+  }
+
+  private func open(_ src: String) throws {
+    guard tabs.count < ReadingBar.limit else {
+      report("Close a tab before opening another article")
       return
     }
+    let files = ArticleFiles()
     let events = ExactNativeEvents(
-      emit: { [weak self] _, text in self?.receive(text) }, onIntrinsicSize: { _ in })
-    let browser = try makeBrowser(src: props.src, events: events, downloads: files)
-    tab = browser.instance
-    files.status = { [weak self] in self?.report($0) }
+      emit: { [weak self, weak files] _, text in
+        if let files { self?.receive(text, from: files) }
+      }, onIntrinsicSize: { _ in })
+    let browser = try makeBrowser(src: src, events: events, downloads: files)
+    files.status = { [weak self, weak files] text in
+      guard let self, tabs.indices.contains(selected), tabs[selected].files === files else {
+        return
+      }
+      report(text)
+    }
     files.page = browser.page
     browser.page.uiDelegate = files
-    pane.attach(browser.page)
+    tabs.append(Tab(instance: browser.instance, page: browser.page, files: files))
+    select(tabs.count - 1)
+  }
+
+  private func select(_ index: Int) {
+    guard tabs.indices.contains(index) else { return }
+    capture?.cancel()
+    selected = index
+    pane.select(tabs[index].page)
+    refresh()
+  }
+
+  private func refresh() {
+    let title = pane.bar.update(pages: tabs.map(\.page), selected: selected)
+    report(title)
+  }
+
+  private func handle(_ action: ReadingBar.Action) {
+    guard !closed, let home else { return }
+    let tab = tabs[selected]
+    do {
+      switch action {
+      case .new: try open(home)
+      case .close:
+        guard tabs.count > 1 else { return }
+        let removed = tabs.remove(at: selected)
+        pane.discardPage()
+        select(min(selected, tabs.count - 1))
+        removed.close()
+      case .select(let index): select(index)
+      case .find(let query):
+        try tab.instance.command("find", args: ["query": query, "backwards": false])
+      case .zoom(let delta):
+        let zoom = delta == 0 ? 1 : min(5, max(0.25, tab.page.pageZoom + delta))
+        try tab.instance.command("zoom", args: ["factor": zoom])
+      case .navigate(let name):
+        try tab.instance.command(name, args: [:])
+      }
+    } catch { report("Article command unavailable") }
   }
 
   private func report(_ text: String) {
@@ -41,27 +113,32 @@ private final class Article: LocalReadingDesk_ArticlePane {
     do { try emitOnstatus(text) } catch { NSLog("Cannot report article status.") }
   }
 
-  private func receive(_ text: String) {
-    guard let event = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+  private func receive(_ text: String, from files: ArticleFiles) {
+    guard !closed, let index = tabs.firstIndex(where: { $0.files === files }),
+      let event = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       let args = event["args"] as? [Any]
     else { return }
-    switch event["exact:event"] as? String {
-    case "onstate":
-      if let state = args.first as? [String: Any], let title = state["title"] as? String,
-        !title.isEmpty
-      {
-        report(title)
-      }
+    let name = event["exact:event"] as? String
+    guard index == selected else {
+      if name == "onstate" { pane.bar.updateTitle(tabs[index].page, at: index) }
+      return
+    }
+    switch name {
+    case "onstate": refresh()
     case "onfailure": report(args.first as? String ?? "Load failed")
-    case "onpopup": report("Link requested a separate tab")
+    case "onfind": report(args.first as? Bool == true ? "Match found" : "No match")
+    case "onpopup":
+      guard let url = args.first as? String, !tabs[index].page.isHiddenOrHasHiddenAncestor else {
+        return
+      }
+      do { try open(url) } catch { report("Cannot open this article") }
     default: break
     }
   }
 
   override func perform(_ command: Command) throws {
-    guard let tab, let page = pane.page, !closed else {
-      throw ModuleCallError.cancelled(requestId: 0)
-    }
+    guard let page = pane.page, !closed else { throw ModuleCallError.cancelled(requestId: 0) }
+    let tab = tabs[selected].instance
     capture?.cancel()
     switch command {
     case .focus:
@@ -104,105 +181,11 @@ private final class Article: LocalReadingDesk_ArticlePane {
   override func destroy() {
     closed = true
     capture?.cancel()
-    files.close()
-    pane.close()
-    tab?.destroy()
-    tab = nil
-  }
-}
-
-private final class ReadingPane: NSView, NSWindowDelegate {
-  private let snapshot = NSImageView()
-  private var panel: NSPanel?
-  private(set) var page: WKWebView?
-  var floating: Bool { panel != nil }
-  var showingSnapshot: Bool { snapshot.image != nil }
-
-  func attach(_ page: WKWebView) {
-    self.page = page
-    page.frame = bounds
-    page.autoresizingMask = [.width, .height]
-    addSubview(page)
-  }
-
-  func show(_ image: NSImage) {
-    dock()
-    snapshot.image = image
-    snapshot.frame = bounds
-    snapshot.autoresizingMask = [.width, .height]
-    snapshot.imageScaling = .scaleProportionallyUpOrDown
-    addSubview(snapshot)
-    page?.isHidden = true
-  }
-
-  func showPage() {
-    if showingSnapshot {
-      snapshot.removeFromSuperview()
-      snapshot.image = nil
-      page?.isHidden = false
-    }
-  }
-
-  func togglePanel() {
-    guard let page else { return }
-    if floating {
-      dock()
-      return
-    }
-    showPage()
-    let panel = ReadingPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 400, height: 260),
-      styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered,
-      defer: false)
-    panel.title = "Reading Room"
-    panel.isReleasedWhenClosed = false
-    panel.level = .floating
-    panel.delegate = self
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    self.panel = panel
-    page.isHidden = false
-    panel.contentView?.addSubview(page)
-    page.frame = panel.contentView!.bounds
-    if window?.isVisible == true {
-      panel.center()
-      panel.orderFront(nil)
-    }
-  }
-
-  func dock() {
-    guard let panel, let page else { return }
-    panel.delegate = nil
-    panel.orderOut(nil)
-    self.panel = nil
-    attach(page)
-  }
-
-  func windowWillClose(_ notification: Notification) { dock() }
-
-  override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    handleShortcut(event, in: window) || super.performKeyEquivalent(with: event)
-  }
-
-  func handleShortcut(_ event: NSEvent, in window: NSWindow?) -> Bool {
-    guard let page, !page.isHiddenOrHasHiddenAncestor, let window, page.window === window,
-      let responder = window.firstResponder as? NSView, responder.isDescendant(of: page),
-      event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
-    else { return false }
-    switch event.charactersIgnoringModifiers {
-    case "r": page.reload()
-    case "[": page.goBack()
-    case "]": page.goForward()
-    default: return false
-    }
-    return true
-  }
-
-  func close() {
-    dock()
-    showPage()
-    page?.isInspectable = false
-    page?.uiDelegate = nil
-    page = nil
+    pane.closedPanel = nil
+    pane.bar.send = nil
+    pane.discardPage()
+    for tab in tabs { tab.close() }
+    tabs.removeAll()
   }
 }
 

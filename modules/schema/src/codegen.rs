@@ -938,7 +938,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    service::results("Linux", schema, &mut out)?;
+    service::results("Linux", false, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
     Ok(out)
@@ -948,14 +948,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     const HOST: &str = "Windows";
     let id = &schema.package_id;
-    if !schema.views.is_empty() {
-        return Err(format!("Windows cannot show the native views of {id} yet"));
-    }
-    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
-        return Err(format!(
-            "Windows has no streams or published values for {id} yet"
-        ));
-    }
+    let operations = worker_operations(HOST, schema)?;
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
         if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
         {
@@ -964,22 +957,54 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
             ));
         }
     }
-    let operations: Vec<_> = schema.operations.iter().collect();
-    if let Some(op) = operations
-        .iter()
-        .find(|op| op.affinity != ExecutionAffinity::Pool)
-    {
-        return Err(format!(
-            "Windows runs `async` and `read` operations. Change `present {}` of {id}",
-            op.name
-        ));
-    }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_windows_app::modules::{windows_sys, Context};\n");
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
-    service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &operations, &mut out)?;
+    service::results(HOST, false, schema, &mut out)?;
+    service::operations(HOST, false, &operations, &mut out)?;
     Ok(out)
+}
+
+/// Emit the Rust interface of a provider that an iOS app links (LLP 1172.008.003 D3).
+/// The build puts it beside the provider and the `worker` that runs it.
+pub fn generate_ios_rust(schema: &ModuleSchema) -> Result<String, String> {
+    let operations = worker_operations("Rust on iOS", schema)?;
+    if operations.is_empty() {
+        return Err(format!("{} needs an operation in Rust", schema.package_id));
+    }
+    let mut out = rust_bindings(schema, "core", true)?.content;
+    out.push_str("pub use super::worker::Context;\n");
+    out.push_str("use super::worker::{Fields, Json, Service};\n");
+    service::results("Rust", true, schema, &mut out)?;
+    service::operations("Rust", true, &operations, &mut out)?;
+    Ok(out)
+}
+
+/// A worker thread answers `async` and `read` operations. It has no view and no way to publish.
+fn worker_operations<'a>(
+    host: &str,
+    schema: &'a ModuleSchema,
+) -> Result<Vec<&'a OperationDecl>, String> {
+    let id = &schema.package_id;
+    if !schema.views.is_empty() {
+        return Err(format!("{host} cannot show the native views of {id} yet"));
+    }
+    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+        return Err(format!(
+            "{host} has no streams or published values for {id} yet"
+        ));
+    }
+    let operations: Vec<_> = schema.operations.iter().collect();
+    match operations
+        .iter()
+        .find(|op| op.affinity != ExecutionAffinity::Pool)
+    {
+        Some(op) => Err(format!(
+            "{host} runs `async` and `read` operations. Change `present {}` of {id}",
+            op.name
+        )),
+        None => Ok(operations),
+    }
 }
 
 fn emit_rust_validation(out: &mut String, f: &FieldDecl) {

@@ -1000,3 +1000,28 @@ component App:
         }
     }
 }
+
+/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
+#[test]
+fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
+
+    let source = r#"use SummaryCard, DoneMark from "exact:content"
+
+component Week:
+  view:
+    column:
+      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
+      DoneMark(caption="Monday", done=true)
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
+        let apple = matches!(host, UIKit | AppKit);
+        let target = NativeTarget {
+            host,
+            scene_admission: apple.then_some(true),
+        };
+        let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
+        assert!(linked.is_ok(), "{:?}", linked.err());
+    }
+}

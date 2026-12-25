@@ -73,498 +73,136 @@ fn seeded_script_and_style_breakout_escaped_preserving_css_combinators() {
     assert!(!st.to_ascii_lowercase().contains("</style") && !st.contains("<!--"));
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use std::collections::BTreeMap;
+
+fn punct(token: &TokenTree, ch: char) -> bool {
+    matches!(token, TokenTree::Punct(p) if p.as_char() == ch)
 }
 
-fn is_raw_string_start(bytes: &[u8], i: usize) -> bool {
-    if bytes.get(i) != Some(&b'r') {
-        return false;
-    }
-    if i > 0
-        && is_ident_byte(bytes[i - 1])
-        && !(bytes[i - 1] == b'b' && (i == 1 || !is_ident_byte(bytes[i - 2])))
-    {
-        return false;
-    }
-    let mut j = i + 1;
-    while bytes.get(j) == Some(&b'#') {
-        j += 1;
-    }
-    bytes.get(j) == Some(&b'"')
+fn spelling(tokens: &[TokenTree]) -> String {
+    TokenStream::from_iter(tokens.iter().cloned()).to_string()
 }
 
-/// Scans a Rust character or byte literal (`'x'`, `'\''`, `'\u{...}'`) starting at `'`.
-/// Returns `Some(end_exclusive)` for a literal, or `None` for a lifetime such as `'a`.
-fn scan_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start) != Some(&b'\'') {
+// Only a single call qualifies. A suffix such as + raw or .replace(...) can undo escaping.
+fn escaper(tokens: &[TokenTree]) -> Option<String> {
+    if let [TokenTree::Group(group)] = tokens {
+        if group.delimiter() == Delimiter::Parenthesis {
+            return escaper(&group.stream().into_iter().collect::<Vec<_>>());
+        }
+    }
+    let (TokenTree::Group(args), path) = tokens.split_last()? else {
         return None;
-    }
-    let next = *bytes.get(start + 1)?;
-    if next == b'\\' {
-        let mut i = start + 2;
-        if i >= bytes.len() {
-            return None;
-        }
-        i += 1;
-        while i < bytes.len() && i <= start + 12 {
-            if bytes[i] == b'\'' {
-                return Some(i + 1);
-            }
-            i += 1;
-        }
-        return None;
-    }
-    if next != b'\'' {
-        let ch = std::str::from_utf8(&bytes[start + 1..])
-            .ok()?
-            .chars()
-            .next()?;
-        let close = start + 1 + ch.len_utf8();
-        if bytes.get(close) == Some(&b'\'') {
-            return Some(close + 1);
-        }
-    }
-    None
+    };
+    (args.delimiter() == Delimiter::Parenthesis && !args.stream().is_empty())
+        .then(|| spelling(path).replace(" :: ", "::"))
 }
 
-/// Scans a Rust normal string `"..."` or raw string `r#"..."#` starting at `start`.
-/// Returns `Some((end_exclusive, decoded_content))` or `None` if unterminated.
-fn scan_rust_string(bytes: &[u8], start: usize) -> Option<(usize, String)> {
-    if bytes.get(start) == Some(&b'"') {
-        let mut i = start + 1;
-        let mut out = String::new();
-        while i < bytes.len() {
-            if bytes[i] == b'\\' {
-                let next = *bytes.get(i + 1)?;
-                out.push(match next {
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b't' => '\t',
-                    b'\\' => '\\',
-                    b'"' => '"',
-                    other => other as char,
-                });
-                i += 2;
-                continue;
-            }
-            if bytes[i] == b'"' {
-                return Some((i + 1, out));
-            }
-            let ch = std::str::from_utf8(&bytes[i..]).ok()?.chars().next()?;
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-        return None;
-    }
-    if bytes.get(start) == Some(&b'r') {
-        let mut j = start + 1;
-        let mut hashes = 0usize;
-        while bytes.get(j) == Some(&b'#') {
-            hashes += 1;
-            j += 1;
-        }
-        if bytes.get(j) != Some(&b'"') {
-            return None;
-        }
-        let content_start = j + 1;
-        let mut k = content_start;
-        while k < bytes.len() {
-            if bytes[k] == b'"'
-                && bytes
-                    .get(k + 1..k + 1 + hashes)
-                    .is_some_and(|s| s.iter().all(|&b| b == b'#'))
-            {
-                let content = std::str::from_utf8(&bytes[content_start..k])
-                    .ok()?
-                    .to_owned();
-                return Some((k + 1 + hashes, content));
-            }
-            k += 1;
-        }
-        return None;
-    }
-    None
-}
+type Scope = BTreeMap<String, Option<String>>;
 
-/// Strips `//` and nested `/* ... */` comments outside Rust string/char literals.
-/// Returns `None` if any string literal or block comment is unterminated.
-fn strip_rust_comments(src: &str) -> Option<String> {
-    let bytes = src.as_bytes();
-    let mut out = String::with_capacity(src.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'\'' {
-            if let Some(end) = scan_char_literal(bytes, i) {
-                out.push_str(&src[i..end]);
-                i = end;
-                continue;
+fn shadow(scope: &mut Scope, pattern: &[TokenTree]) {
+    for token in pattern {
+        match token {
+            TokenTree::Ident(name) => {
+                scope.insert(name.to_string(), None);
             }
-        }
-        if bytes[i] == b'"' || is_raw_string_start(bytes, i) {
-            let (end, _) = scan_rust_string(bytes, i)?;
-            out.push_str(&src[i..end]);
-            i = end;
-            continue;
-        }
-        if bytes.get(i..i + 2) == Some(b"//") {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes.get(i..i + 2) == Some(b"/*") {
-            let mut depth = 1usize;
-            i += 2;
-            while i < bytes.len() && depth > 0 {
-                if bytes.get(i..i + 2) == Some(b"/*") {
-                    depth += 1;
-                    i += 2;
-                } else if bytes.get(i..i + 2) == Some(b"*/") {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            if depth != 0 {
-                return None;
-            }
-            out.push(' ');
-            continue;
-        }
-        let ch = src[i..].chars().next()?;
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    Some(out)
-}
-
-/// Strips one pair of outer `(...)` ONLY when the opening `(` matches the final `)`.
-fn strip_outer_parens(s: &str) -> Option<&str> {
-    let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'(') || bytes.last() != Some(&b')') {
-        return None;
-    }
-    let mut i = 0usize;
-    let mut depth = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'\'' {
-            if let Some(end) = scan_char_literal(bytes, i) {
-                i = end;
-                continue;
-            }
-        }
-        if bytes[i] == b'"' || is_raw_string_start(bytes, i) {
-            let (end, _) = scan_rust_string(bytes, i)?;
-            i = end;
-            continue;
-        }
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (i + 1 == bytes.len()).then_some(&s[1..i]);
-                }
+            TokenTree::Group(group) => {
+                shadow(scope, &group.stream().into_iter().collect::<Vec<_>>());
             }
             _ => {}
         }
-        i += 1;
     }
-    None
 }
 
-/// True iff `expr` is strictly a single call to one of `escapers` (optionally parenthesized),
-/// with NO trailing operators, concatenations, or method chains.
-fn is_escaped_expr(expr: &str, escapers: &[&str]) -> bool {
-    let mut e = expr.trim();
-    while let Some(inner) = strip_outer_parens(e) {
-        e = inner.trim();
-    }
-    let Some(rest) = escapers.iter().find_map(|p| e.strip_prefix(p)) else {
-        return false;
+fn record_statement(scopes: &mut [Scope], stmt: &[TokenTree]) {
+    let Some(eq) = stmt.iter().position(|t| punct(t, '=')) else {
+        if matches!(stmt.first(), Some(TokenTree::Ident(keyword)) if keyword == "let") {
+            shadow(scopes.last_mut().unwrap(), &stmt[1..]);
+        }
+        return;
     };
-    strip_outer_parens(rest.trim_start()).is_some_and(|inner| !inner.trim().is_empty())
-}
-
-fn is_ident(s: &str) -> bool {
-    !s.is_empty() && !s.as_bytes()[0].is_ascii_digit() && s.bytes().all(is_ident_byte)
-}
-
-enum ScopeEvent<'a> {
-    Stmt(&'a str),
-    EnterBlock,
-    ExitBlock,
-}
-
-/// Splits comment-stripped Rust `code` into top-level statements and lexical `{` / `}` block
-/// boundaries outside string/char literals, tracking paren/bracket nesting accurately.
-fn scan_rust_scope_events(code: &str) -> Vec<ScopeEvent<'_>> {
-    let bytes = code.as_bytes();
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut stack: Vec<u8> = Vec::new();
-    while i < bytes.len() {
-        if bytes[i] == b'\'' {
-            if let Some(end) = scan_char_literal(bytes, i) {
-                i = end;
-                continue;
-            }
-        }
-        if bytes[i] == b'"' || is_raw_string_start(bytes, i) {
-            if let Some((end, _)) = scan_rust_string(bytes, i) {
-                i = end;
-                continue;
-            }
-        }
-        match bytes[i] {
-            b'(' | b'[' => stack.push(bytes[i]),
-            b'{' => {
-                out.push(ScopeEvent::Stmt(&code[start..i]));
-                out.push(ScopeEvent::EnterBlock);
-                start = i + 1;
-                stack.push(b'{');
-            }
-            b')' | b']' => {
-                stack.pop();
-            }
-            b'}' => {
-                out.push(ScopeEvent::Stmt(&code[start..i]));
-                out.push(ScopeEvent::ExitBlock);
-                start = i + 1;
-                stack.pop();
-            }
-            b';' if !matches!(stack.last(), Some(b'(' | b'[')) => {
-                out.push(ScopeEvent::Stmt(&code[start..i]));
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
+    let rhs = &stmt[eq + 1..];
+    if rhs.first().is_some_and(|t| punct(t, '=')) {
+        return;
     }
-    if start < bytes.len() {
-        out.push(ScopeEvent::Stmt(&code[start..]));
-    }
-    out
-}
-
-/// True iff `pat` contains `name` as an identifier token (e.g. tuple/struct destructuring).
-fn pattern_mentions_ident(pat: &str, name: &str) -> bool {
-    let bytes = pat.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if is_ident_byte(bytes[i]) {
-            let start = i;
-            while i < bytes.len() && is_ident_byte(bytes[i]) {
-                i += 1;
-            }
-            if &pat[start..i] == name {
-                return true;
-            }
-        } else {
-            i += 1;
-        }
-    }
-    false
-}
-
-/// Resolves whether the lexically visible binding for `name` at the end of comment-stripped
-/// `code` (scanned from file start to preserve exact `{`/`}` scope nesting) is strictly bound
-/// to one of `escapers`.
-fn latest_binding_escaped(code: &str, name: &str, escapers: &[&str]) -> bool {
-    let mut scopes: Vec<Option<bool>> = vec![None];
-    for event in scan_rust_scope_events(code) {
-        match event {
-            ScopeEvent::EnterBlock => scopes.push(None),
-            ScopeEvent::ExitBlock => {
-                if scopes.len() > 1 {
-                    scopes.pop();
+    let lhs = &stmt[..eq];
+    if let [TokenTree::Ident(keyword), pattern @ ..] = lhs {
+        if keyword == "let" {
+            let scope = scopes.last_mut().unwrap();
+            let pattern = match pattern {
+                [TokenTree::Ident(m), rest @ ..] if m == "mut" => rest,
+                _ => pattern,
+            };
+            match pattern {
+                [TokenTree::Ident(name), ..] => {
+                    scope.insert(name.to_string(), escaper(rhs));
                 }
+                _ => shadow(scope, pattern),
             }
-            ScopeEvent::Stmt(stmt) => {
-                let s = stmt.trim();
-                if let Some(rest) = s.strip_prefix("let ") {
-                    let rest = rest.trim_start();
-                    let rest = rest.strip_prefix("mut ").unwrap_or(rest).trim_start();
-                    let ident_len = rest.bytes().take_while(|&b| is_ident_byte(b)).count();
-                    if ident_len > 0 && &rest[..ident_len] == name {
-                        let after = rest[ident_len..].trim_start();
-                        let val = if let Some((_, rhs)) = after.split_once('=') {
-                            !rhs.starts_with('=') && is_escaped_expr(rhs, escapers)
-                        } else {
-                            false
-                        };
-                        *scopes.last_mut().unwrap() = Some(val);
-                    } else if let Some((pat, _)) = rest.split_once('=') {
-                        if pattern_mentions_ident(pat, name) {
-                            *scopes.last_mut().unwrap() = Some(false);
-                        }
-                    } else if pattern_mentions_ident(rest, name) {
-                        *scopes.last_mut().unwrap() = Some(false);
-                    }
-                } else if let Some(rest) = s.strip_prefix(name) {
-                    if rest.as_bytes().first().is_none_or(|&b| !is_ident_byte(b)) {
-                        let after = rest.trim_start();
-                        let is_plain_assign = after.starts_with('=') && !after.starts_with("==");
-                        let is_compound = after.starts_with("+=");
-                        if is_plain_assign || is_compound {
-                            let new_val = is_plain_assign && is_escaped_expr(&after[1..], escapers);
-                            let cur = scopes.len() - 1;
-                            if let Some(target) = scopes.iter().rposition(|slot| slot.is_some()) {
-                                if target == cur {
-                                    scopes[target] = Some(new_val);
-                                } else if !new_val {
-                                    // Inner-block mutation can taint an outer binding, never
-                                    // conditionally sanitize an outer raw binding.
-                                    scopes[target] = Some(false);
-                                }
-                            } else if !new_val {
-                                scopes[0] = Some(false);
-                            }
-                        }
-                    }
-                }
-            }
+            return;
         }
     }
-    scopes.iter().rev().flatten().next().copied() == Some(true)
-}
-
-struct FormatCall {
-    template: String,
-    value_args: Vec<String>,
-}
-
-/// Parses a `format!`, `write!`, or `writeln!` macro head at `i` (allowing whitespace before `!`
-/// and before the opening `(`, `[`, or `{` delimiter).
-/// Returns `Some((is_write, open_byte, close_byte, body_start))`.
-fn match_format_macro_head(bytes: &[u8], i: usize) -> Option<(bool, u8, u8, usize)> {
-    if i > 0 && is_ident_byte(bytes[i - 1]) {
-        return None;
-    }
-    let rest = &bytes[i..];
-    let (is_write, name_len) = if rest.starts_with(b"writeln") {
-        (true, 7)
-    } else if rest.starts_with(b"format") {
-        (false, 6)
-    } else if rest.starts_with(b"write") {
-        (true, 5)
-    } else {
-        return None;
+    let (name, value) = match lhs {
+        [TokenTree::Ident(name)] => (name.to_string(), escaper(rhs)),
+        [TokenTree::Ident(name), op] if punct(op, '+') => (name.to_string(), None),
+        _ => return,
     };
-    let mut j = i + name_len;
-    if bytes.get(j).is_some_and(|&b| is_ident_byte(b)) {
-        return None;
+    if let Some(depth) = scopes.iter().rposition(|scope| scope.contains_key(&name)) {
+        // A conditional assignment can taint an outer binding but cannot prove it safe.
+        if depth + 1 == scopes.len() {
+            scopes[depth].insert(name, value);
+        } else if scopes[depth][&name] != value {
+            scopes[depth].insert(name, None);
+        }
     }
-    while bytes.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
-        j += 1;
-    }
-    if bytes.get(j) != Some(&b'!') {
-        return None;
-    }
-    j += 1;
-    while bytes.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
-        j += 1;
-    }
-    let (open, close) = match bytes.get(j) {
-        Some(&b'(') => (b'(', b')'),
-        Some(&b'[') => (b'[', b']'),
-        Some(&b'{') => (b'{', b'}'),
-        _ => return None,
-    };
-    Some((is_write, open, close, j + 1))
 }
 
-/// Parses every `format!`, `write!`, and `writeln!` invocation in `clean` (comment-stripped Rust)
-/// whose template contains `<script` or `<style`.
-fn extract_format_calls(clean: &str) -> Result<Vec<(usize, FormatCall)>, String> {
-    let bytes = clean.as_bytes();
-    let mut calls = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'\'' {
-            if let Some(end) = scan_char_literal(bytes, i) {
-                i = end;
-                continue;
-            }
+fn visit_tokens(
+    stream: TokenStream,
+    block: bool,
+    scopes: &mut Vec<Scope>,
+    check: &mut impl FnMut(&str, &[&[TokenTree]], &[Scope]) -> Result<(), String>,
+) -> Result<(), String> {
+    let tokens: Vec<_> = stream.into_iter().collect();
+    let mut start = 0;
+    for (i, token) in tokens.iter().enumerate() {
+        let before = &tokens[start..i];
+        if punct(token, ';') {
+            record_statement(scopes, before);
+            start = i + 1;
         }
-        if bytes[i] == b'"' || is_raw_string_start(bytes, i) {
-            let (end, _) = scan_rust_string(bytes, i)
-                .ok_or_else(|| "unterminated string literal".to_owned())?;
-            i = end;
-            continue;
-        }
-        let Some((is_write, _open_ch, close_ch, open)) = match_format_macro_head(bytes, i) else {
-            i += 1;
+        let TokenTree::Group(group) = token else {
             continue;
         };
-        let mut j = open;
-        let mut stack = vec![close_ch];
-        let mut args = Vec::new();
-        let mut arg_start = open;
-        while j < bytes.len() && !stack.is_empty() {
-            if bytes[j] == b'\'' {
-                if let Some(end) = scan_char_literal(bytes, j) {
-                    j = end;
-                    continue;
-                }
-            }
-            if bytes[j] == b'"' || is_raw_string_start(bytes, j) {
-                let (end, _) = scan_rust_string(bytes, j).ok_or_else(|| {
-                    "unterminated string inside format!/write!/writeln!".to_owned()
-                })?;
-                j = end;
-                continue;
-            }
-            match bytes[j] {
-                b'(' => stack.push(b')'),
-                b'[' => stack.push(b']'),
-                b'{' => stack.push(b'}'),
-                b')' | b']' | b'}' => {
-                    if stack.last() == Some(&bytes[j]) {
-                        stack.pop();
-                    } else {
-                        return Err("mismatched delimiter inside format!/write!/writeln!".into());
-                    }
-                    if stack.is_empty() {
-                        let tail = clean[arg_start..j].trim();
-                        if !tail.is_empty() {
-                            args.push(tail.to_owned());
+        if let [.., TokenTree::Ident(name), bang] = before {
+            if punct(bang, '!') && (name == "format" || name == "write" || name == "writeln") {
+                let body: Vec<_> = group.stream().into_iter().collect();
+                let mut args = body.split(|t| punct(t, ','));
+                if let Some(template) = args.nth(usize::from(name != "format")) {
+                    if let Ok(literal) = syn::parse_str::<syn::LitStr>(&spelling(template)) {
+                        let template = literal.value();
+                        if template.contains("<script") || template.contains("<style") {
+                            check(&template, &args.collect::<Vec<_>>(), scopes)?;
                         }
-                        break;
                     }
                 }
-                b',' if stack.len() == 1 => {
-                    args.push(clean[arg_start..j].trim().to_owned());
-                    arg_start = j + 1;
-                }
-                _ => {}
-            }
-            j += 1;
-        }
-        if !stack.is_empty() {
-            return Err("unterminated format!/write!/writeln! macro call".into());
-        }
-        let tpl_idx = usize::from(is_write);
-        if let Some(tpl_raw) = args.get(tpl_idx) {
-            if let Some((end, tpl)) = scan_rust_string(tpl_raw.as_bytes(), 0) {
-                if end == tpl_raw.len() && (tpl.contains("<script") || tpl.contains("<style")) {
-                    let value_args = args.get(tpl_idx + 1..).unwrap_or(&[]).to_vec();
-                    calls.push((
-                        i,
-                        FormatCall {
-                            template: tpl,
-                            value_args,
-                        },
-                    ));
-                }
             }
         }
-        i = open;
+        let nested = group.delimiter() == Delimiter::Brace;
+        if nested {
+            record_statement(scopes, before);
+            scopes.push(Scope::new());
+        }
+        visit_tokens(group.stream(), nested, scopes, check)?;
+        if nested {
+            scopes.pop();
+            start = i + 1;
+        }
     }
-    Ok(calls)
+    if block {
+        record_statement(scopes, &tokens[start..]);
+    }
+    Ok(())
 }
 
 /// Returns byte ranges `(body_start, body_end)` inside `template` belonging to `<tag...>` bodies.
@@ -661,9 +299,9 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
         return Ok(());
     }
 
-    let clean = strip_rust_comments(text)
-        .ok_or_else(|| format!("{}: unterminated string or comment", path.display()))?;
-    let calls = extract_format_calls(&clean).map_err(|e| format!("{}: {e}", path.display()))?;
+    let tokens = text
+        .parse::<TokenStream>()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     const SCRIPT_ESCAPERS: &[&str] = &[
         "escape_inline_script",
         "crate::sanitize::escape_inline_script",
@@ -675,40 +313,27 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
         "crate::sanitize::escape_inline_style",
     ];
 
-    for (offset, call) in calls {
-        let code_before = &clean[..offset];
-        let script_bodies = raw_text_tag_bodies(&call.template, "script");
-        let style_bodies = raw_text_tag_bodies(&call.template, "style");
+    let mut check = |template: &str, values: &[&[TokenTree]], scopes: &[Scope]| {
+        let script_bodies = raw_text_tag_bodies(template, "script");
+        let style_bodies = raw_text_tag_bodies(template, "style");
         let mut pos_index = 0usize;
-        for (at, slot) in template_placeholders(&call.template) {
-            let (name_raw, spec_opt) = match slot.split_once(':') {
-                Some((n, s)) => (n, Some(s)),
-                None => (slot.as_str(), None),
-            };
+        for (at, slot) in template_placeholders(template) {
+            let (name_raw, spec) = slot.split_once(':').unwrap_or((&slot, ""));
             let name = name_raw.trim();
             // Skip optional fill+align prefix (`[fill](<|^|>)`) before checking for dynamic
             // precision (`.*`), which consumes one extra positional argument in Rust `format_args!`.
-            let star_prec = if let Some(spec) = spec_opt {
-                let mut chars = spec.chars();
-                let after_align = match (chars.next(), chars.next()) {
-                    (Some(_), Some('<' | '^' | '>')) => chars.as_str(),
-                    _ => spec,
-                };
-                if after_align.contains(".*") {
-                    true
-                } else if after_align.contains('*') {
-                    return Err(format!(
-                        "{}: unsupported dynamic format spec {{{slot}}}",
-                        path.display()
-                    ));
-                } else {
-                    false
-                }
-            } else {
-                false
+            let mut chars = spec.chars();
+            let after_align = match (chars.next(), chars.next()) {
+                (Some(_), Some('<' | '^' | '>')) => chars.as_str(),
+                _ => spec,
             };
-            if star_prec {
+            if after_align.contains(".*") {
                 pos_index += 1;
+            } else if after_align.contains('*') {
+                return Err(format!(
+                    "{}: unsupported dynamic format spec {{{slot}}}",
+                    path.display()
+                ));
             }
             let this_pos = if name.is_empty() {
                 let cur = pos_index;
@@ -731,19 +356,33 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
                 STYLE_ESCAPERS
             };
             let kind = if in_script { "<script>" } else { "<style>" };
-            let check_expr = |expr: &str| -> bool {
-                let expr = expr.trim();
-                is_escaped_expr(expr, escapers)
-                    || (is_ident(expr) && latest_binding_escaped(code_before, expr, escapers))
+            let safe =
+                |binding: Option<&String>| binding.is_some_and(|f| escapers.contains(&f.as_str()));
+            let bound = |name: &str| {
+                safe(
+                    scopes
+                        .iter()
+                        .rev()
+                        .find_map(|s| s.get(name))
+                        .and_then(Option::as_ref),
+                )
             };
-            let guarded = if let Some(idx) = this_pos {
-                call.value_args.get(idx).is_some_and(|arg| check_expr(arg))
-            } else if let Ok(idx) = name.parse::<usize>() {
-                call.value_args.get(idx).is_some_and(|arg| check_expr(arg))
+            let check_expr = |expr: &[TokenTree]| match expr {
+                [TokenTree::Ident(name)] => bound(&name.to_string()),
+                _ => safe(escaper(expr).as_ref()),
+            };
+            let guarded = if let Some(idx) = this_pos.or_else(|| name.parse::<usize>().ok()) {
+                values.get(idx).is_some_and(|arg| check_expr(arg))
             } else {
-                let explicit = call.value_args.iter().find_map(|arg| {
-                    let (k, v) = arg.split_once('=')?;
-                    (!v.starts_with('=') && k.trim() == name).then_some(v.trim())
+                let explicit = values.iter().find_map(|arg| match *arg {
+                    [TokenTree::Ident(k), eq, rest @ ..]
+                        if k == name
+                            && punct(eq, '=')
+                            && !rest.first().is_some_and(|t| punct(t, '=')) =>
+                    {
+                        Some(rest)
+                    }
+                    _ => None,
                 });
                 if let Some(expr) = explicit {
                     check_expr(expr)
@@ -764,9 +403,7 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
                                 | "top"
                                 | "calls"
                         );
-                    style_const
-                        || route_launch_js
-                        || latest_binding_escaped(code_before, name, escapers)
+                    style_const || route_launch_js || bound(name)
                 }
             };
             if !guarded {
@@ -776,8 +413,9 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
                 ));
             }
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    visit_tokens(tokens, false, &mut vec![Scope::new()], &mut check)
 }
 
 #[test]
@@ -879,6 +517,14 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
         (
             "shadowed_binding.rs",
             "let user = escape_inline_script(a);\nlet user = raw;\nformat!(\"<script>{user}</script>\")",
+        ),
+        (
+            "block_initializer.rs",
+            "let user = quote(a);\nlet user = { raw };\nformat!(\"<script>{user}</script>\")",
+        ),
+        (
+            "block_tail.rs",
+            "let mut user = quote(a);\nif cond { user = raw }\nformat!(\"<script>{user}</script>\")",
         ),
         (
             "reassigned_binding.rs",
@@ -991,12 +637,7 @@ component App
     )
     .unwrap();
     let out = dir.path().join("site");
-    let built = crate::build(&crate::Build {
-        app: dir.path().to_path_buf(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let script_region = std::fs::read_dir(out.join("regions"))

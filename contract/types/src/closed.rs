@@ -40,6 +40,7 @@ const CLOSED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    "requires",
     "role",
     "surface",
     "swipeLeading",

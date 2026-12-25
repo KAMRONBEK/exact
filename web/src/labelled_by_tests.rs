@@ -799,6 +799,39 @@ fn refused(source: &str, reason: &str) {
 }
 
 #[test]
+fn alert_ids_are_reserved_before_a_branch_or_row_mounts() {
+    for view in [
+        "if shown:\n        text \"Other\" id=\"_exact_alert_2\"",
+        r#"text "Other" id=(shown ? "_exact_alert_2" : "normal")"#,
+        "for key in rows key=key:\n        text key id=`_exact_alert_${key}`",
+    ] {
+        let source = format!(
+            r#"component App:
+  state shown = false
+  state rows: string[1] = []
+  action show:
+    shown = true
+    rows = ["2"]
+  view:
+    column:
+      button "Show" press=show
+      {view}
+"#
+        );
+        let (_temp, request) = fixture(&source);
+        let entry = request.app.join("app.contract");
+        let findings = crate::check_source(&entry, &source);
+        assert!(
+            findings.iter().any(|d| d.message.contains("_exact_alert_")),
+            "{findings:?}"
+        );
+        assert!(
+            crate::check_source(&entry, &source.replace("_exact_alert_", "notice-")).is_empty()
+        );
+    }
+}
+
+#[test]
 fn repeated_alerts_reference_their_own_title_and_message() {
     let duplicate = r#"component App:
   view:
@@ -806,7 +839,7 @@ fn repeated_alerts_reference_their_own_title_and_message() {
       text "One" id="_exact_alert_x"
       text "Two" id="_exact_alert_x"
 "#;
-    refused(duplicate, "matches 2 elements");
+    refused(duplicate, "reserved for alert");
     let source = format!("component App:\n  view:\n    column:\n{ALERTS}");
     let (_temp, mut build) = fixture(&source);
     for development in [false, true] {
@@ -819,7 +852,7 @@ fn repeated_alerts_reference_their_own_title_and_message() {
             let collision = format!("{source}      text \"Other\" id=\"{id}\"\n");
             let (_temp, mut request) = fixture(&collision);
             request.development = development;
-            crate::regressions_tests::refused(&request, "matches 2 elements");
+            crate::regressions_tests::refused(&request, "reserved for alert");
         }
     }
 }

@@ -40,6 +40,7 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "surface",
     "swipeLeading",
     "swipeTrailing",

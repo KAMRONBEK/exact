@@ -429,6 +429,9 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
                 }));
             }
+            if f.platform() {
+                vs.push(arena.mk(DagNode::Str(exact_plan::page::HOST_PLATFORM.into())));
+            }
             if f.localized() {
                 vs.push(arena.mk(match ctx.px.format {
                     Some(slot) => DagNode::Slot(slot),

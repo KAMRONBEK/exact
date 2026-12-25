@@ -1,18 +1,6 @@
 use std::fs;
-use std::path::PathBuf;
 
-use crate::{agent_manifest::SIDECAR_PATH, build, build_with_agent_manifest, Build};
-
-fn temp_dir(label: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "exact-web-agent-manifest-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
+use crate::{agent_manifest::SIDECAR_PATH, build, build_with_agent_manifest};
 
 fn write_app(app_dir: &std::path::Path, contract_src: &str, app_json: &str) {
     fs::create_dir_all(app_dir).unwrap();
@@ -22,9 +10,10 @@ fn write_app(app_dir: &std::path::Path, contract_src: &str, app_json: &str) {
 
 #[test]
 fn seeded_agent_manifest_sidecar_is_opt_in_and_zero_js() {
-    let app_dir = temp_dir("app");
-    let out_default = temp_dir("out-default");
-    let out_manifest = temp_dir("out-manifest");
+    let temp = tempfile::tempdir().unwrap();
+    let app_dir = temp.path().join("app");
+    let out_default = temp.path().join("out-default");
+    let out_manifest = temp.path().join("out-manifest");
     let src = r#"routes nav
   home "/" render=build
   about "/about" render=build
@@ -46,12 +35,7 @@ component App
         r#"{"name":"Site","app":{"id":"com.example.site","name":"Site"}}"#,
     );
 
-    let env_default = build(&Build {
-        app: app_dir.clone(),
-        out: out_default.clone(),
-        development: false,
-        fragment: None,
-    });
+    let env_default = build(&crate::tests::options(&app_dir, &out_default));
     assert_eq!(
         env_default.verdict,
         exact_op::Verdict::Pass,
@@ -59,12 +43,7 @@ component App
     );
     assert!(!out_default.join(SIDECAR_PATH).exists());
 
-    let env_manifest = build_with_agent_manifest(&Build {
-        app: app_dir.clone(),
-        out: out_manifest.clone(),
-        development: false,
-        fragment: None,
-    });
+    let env_manifest = build_with_agent_manifest(&crate::tests::options(&app_dir, &out_manifest));
     assert_eq!(
         env_manifest.verdict,
         exact_op::Verdict::Pass,
@@ -93,8 +72,8 @@ component App
     assert_eq!(manifest["manifest_digest"].as_str().unwrap().len(), 64);
 
     // Seed: colliding route `/.well-known/exact-agent.json` is refused rather than overwritten.
-    let collide_dir = temp_dir("collide-app");
-    let collide_out = temp_dir("collide-out");
+    let collide_dir = temp.path().join("collide-app");
+    let collide_out = temp.path().join("collide-out");
     let collide_src = r#"routes nav
   home "/" render=build
   collide "/.well-known/exact-agent.json" render=build
@@ -115,22 +94,11 @@ component App
         collide_src,
         r#"{"name":"Collide","app":{"id":"com.example.collide","name":"Collide"}}"#,
     );
-    let env_collide = build_with_agent_manifest(&Build {
-        app: collide_dir.clone(),
-        out: collide_out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let env_collide = build_with_agent_manifest(&crate::tests::options(&collide_dir, &collide_out));
     assert_eq!(
         env_collide.verdict,
         exact_op::Verdict::Findings,
         "{env_collide:?}"
     );
     assert!(!collide_out.exists());
-
-    let _ = fs::remove_dir_all(&app_dir);
-    let _ = fs::remove_dir_all(&out_default);
-    let _ = fs::remove_dir_all(&out_manifest);
-    let _ = fs::remove_dir_all(&collide_dir);
-    let _ = fs::remove_dir_all(&collide_out);
 }

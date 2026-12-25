@@ -94,9 +94,5 @@ for (const [s0, first, rest, count, label, picked] of [
     if (result !== picked || reads !== 1) throw Error("pick " + s0);
 }}"#
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&probe);
 }

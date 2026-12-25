@@ -14,7 +14,7 @@ pub mod keyed;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
-pub use ordered::Ordered;
+pub use ordered::{small_map, Ordered};
 pub mod scene_delta;
 mod scene_delta_host;
 pub use scene_delta_host::HostPublication;

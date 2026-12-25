@@ -265,14 +265,15 @@ fn verify_columns(
             let c = c0;
             let cs = tree.style(kids[di]);
             let m = signed_h_margin(cs, calc)?;
-            let max_c = item_widths(ctx, kids[di], env, cold, budget)?.max_content;
+            let max_c = item_widths(ctx, kids[di], env, LayoutUnit::MAX, cold, budget)?.max_content;
             let col_w = cols[c].base;
             if max_c + m > col_w {
                 return None;
             }
             if max_c + m < col_w || shared {
                 let mut width = |j: usize| {
-                    let max = item_widths(ctx, kids[j], env, cold, budget)?.max_content;
+                    let max =
+                        item_widths(ctx, kids[j], env, LayoutUnit::MAX, cold, budget)?.max_content;
                     Some(max + signed_h_margin(tree.style(kids[j]), calc)?)
                 };
                 let filled = cells.iter().enumerate().any(|(j, cj)| {
@@ -321,7 +322,9 @@ fn auto_cols_hold_content(
         }
         let [track] = span else { return None };
         let margins = signed_h_margin(ctx.tree.style(ch), ctx.tree.calc_table())?;
-        if item_widths(ctx, ch, env, cold, budget)?.max_content + margins > track.base {
+        if item_widths(ctx, ch, env, LayoutUnit::MAX, cold, budget)?.max_content + margins
+            > track.base
+        {
             return None;
         }
     }

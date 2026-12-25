@@ -43,13 +43,10 @@ fn on_page(source: &str, settings: &str, kept: &str, check: &str) -> String {
          globalThis.localStorage={{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}};\
          let slots=[];const read=()=>slots;{helpers}\n{check}"
     );
-    let run = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&run.stderr);
-    assert!(run.status.success(), "{error}");
-    String::from_utf8(run.stdout).unwrap().trim().to_owned()
+    String::from_utf8(crate::tests::run_js(&script))
+        .unwrap()
+        .trim()
+        .to_owned()
 }
 
 #[test]

@@ -15,6 +15,8 @@ mod flex_bases;
 mod implicit_column;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
+#[path = "cold_and_general/keyword_widths.rs"]
+mod keyword_widths;
 #[path = "cold_and_general/lane_items.rs"]
 mod lane_items;
 #[path = "cold_and_general/lanes.rs"]

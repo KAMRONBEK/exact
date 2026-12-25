@@ -73,13 +73,8 @@ component App:
     let plan = contract::compile(source).unwrap();
     assert_eq!(plan.functions.len(), 1);
     let js = super::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
-    let run = crate::tests::bun::run(&format!("const s0=2; console.log({js})"));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(run.stdout, b"3924 2997\n");
+    let run = crate::tests::run_js(&format!("const s0=2; console.log({js})"));
+    assert_eq!(run, b"3924 2997\n");
 }
 
 #[test]
@@ -177,7 +172,7 @@ fn selection_count_indexes_the_selection_in_plain_and_metered_scripts() {
         },
     )
     .unwrap();
-    let run = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"
 const s0 = Array.from({{length:256}}, (_,i)=>i), s1 = s0.map(i=>i+256);
 let pageSteps = 512, kept = 0;
@@ -193,11 +188,6 @@ s1.includes = () => {{ throw Error('rescanned'); }};
 if ({plain} !== 4 || count() !== 4 || kept !== 4) throw Error('membership');
 "#
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
 }
 
 #[test]

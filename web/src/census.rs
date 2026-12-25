@@ -453,7 +453,9 @@ impl Census {
         site: &str,
         action: Option<exact_plan::ActionsId>,
     ) -> String {
-        let (value, errors) = crate::expr::collect_with_sites(plan, code, scope);
+        let mut scope = scope.clone();
+        scope.shares_fns = true;
+        let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {
             errors.into_iter().take(1).collect()

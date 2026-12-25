@@ -1209,7 +1209,9 @@ impl SimpleTree {
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()
-                        && s.flex_wrap != FlexWrap::Nowrap),
+                        && s.flex_wrap != FlexWrap::Nowrap)
+                    // The height counts the repeats, and so places the items in the columns.
+                    || s.grid_container.auto_repeat[1].is_some(),
             ),
             node_flags: 0,
         }

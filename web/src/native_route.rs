@@ -154,6 +154,14 @@ impl RouteRecord {
             undrawn: BTreeSet::new(),
         }
     }
+
+    fn scripted(&self, split: &SplitOutcome) -> bool {
+        self.activation_script && !split.stripped.contains(&self.file)
+    }
+
+    fn route(&self, plan: &Plan) -> Option<usize> {
+        (plan.route_pattern(&self.url)).or_else(|| plan.route_index().fallback())
+    }
 }
 
 fn candidate_route(plan: &Plan, url: &str) -> Option<usize> {
@@ -755,26 +763,51 @@ pub(crate) fn prove(
 /// tells of a link to a part of the page, which loads nothing.
 pub(crate) const RELOAD: &str = concat!("<script>", include_str!("back-reload.js"), "</script>");
 
-/// The documents that need [`RELOAD`]: those without a script that a query shell or another page with
-/// a script can open in place, because an action writes the address or the app follows its links itself.
+/// The pages that can open another one in place: those with a script, if an action writes the
+/// address or the app follows its links itself. Each has its route and the routes it cannot draw.
+#[derive(Default)]
+pub(crate) struct Openers(Vec<(Option<usize>, BTreeSet<String>)>);
+
+impl Openers {
+    pub(crate) fn new(plan: &Plan, records: &[RouteRecord], split: &SplitOutcome) -> Self {
+        let written =
+            (plan.router).is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
+        if !(written || crate::routes::input(plan) && crate::routes::stateful(plan)) {
+            return Self::default();
+        }
+        let opens = |page: &RouteRecord| {
+            // The query shell of a page draws every route.
+            let undrawn = match split.shells.iter().any(|(file, _)| *file == page.file) {
+                true => BTreeSet::new(),
+                false if page.scripted(split) => page.undrawn.clone(),
+                false => return None,
+            };
+            Some((page.route(plan), undrawn))
+        };
+        Self(records.iter().filter_map(opens).collect())
+    }
+
+    /// Whether one of them opens `route`. The pages of the `bare` routes are served without a script.
+    pub(crate) fn open(&self, plan: &Plan, route: Option<usize>, bare: &BTreeSet<usize>) -> bool {
+        let name = route.map_or("", |route| plan.str(plan.routes[route].name));
+        let opens = |(at, undrawn): &(Option<usize>, BTreeSet<String>)| {
+            !at.is_some_and(|at| bare.contains(&at)) && !undrawn.contains(name)
+        };
+        self.0.iter().any(opens)
+    }
+}
+
+/// The documents that need [`RELOAD`]: those without a script that another page can open in place.
 pub(crate) fn reloads(
     plan: &Plan,
     records: &[RouteRecord],
     split: &SplitOutcome,
+    openers: &Openers,
 ) -> BTreeSet<String> {
-    let written = (plan.router).is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
-    let moves = written || crate::routes::input(plan) && crate::routes::stateful(plan);
-    let (live, bare): (Vec<_>, Vec<_>) =
-        (records.iter()).partition(|r| r.activation_script && !split.stripped.contains(&r.file));
-    let opened = |page: &RouteRecord| {
-        let route = plan
-            .route_pattern(&page.url)
-            .or_else(|| plan.route_index().fallback());
-        let name = route.map_or("", |route| plan.str(plan.routes[route].name));
-        !split.shells.is_empty() || live.iter().any(|page| !page.undrawn.contains(name))
-    };
-    let bare = bare.into_iter().filter(|page| moves && opened(page));
-    bare.map(|page| page.file.clone()).collect()
+    let bare = records.iter().filter(|page| !page.scripted(split));
+    bare.filter(|page| openers.open(plan, page.route(plan), &BTreeSet::new()))
+        .map(|page| page.file.clone())
+        .collect()
 }
 
 pub(crate) fn settle_reasons(

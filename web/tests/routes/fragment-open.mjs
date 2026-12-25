@@ -501,6 +501,7 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
     ['no state', '', undefined],
     ['compatible', '', saved],
     ['stamped without scroll', '', stamped],
+    ['stamped fragment without scroll', '#pane-target', stamped],
     ['foreign', '', foreign],
     ['foreign fragment', '#pane-target', foreign],
     ['embedder', '#pane-target', {}],
@@ -526,6 +527,7 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
         if (back) assert.equal(restored.persisted, false, 'Back loads a document outside the back-forward cache');
         if (blocked) assert.deepEqual(restored.visit, state?.router?.stack.at(-1), 'blocked scripts leave the entry intact');
         else assert.ok(restored.visit, 'the session stamps the entry');
+        if (!blocked && hash) assert.ok(restored.paneVisible, `${kind} shows the fragment without a saved position`);
         results.push([restored.pane,restored.offset]);
       } finally { await target.close(); }
     }
@@ -535,6 +537,8 @@ async function paneEntryCases({page, context, origin, open, profile, engine, blo
     if (kind === 'no state') {
       assert.ok(cold[0] === 0 || cold[0] === 320, 'the browser resets the pane or restores its saved offset');
       assert.deepEqual(live, cold, 'an entry with no state keeps the browser positions');
+    } else if (hash) {
+      assert.equal(live[0], 900, 'the target follows 900 pixels of content');
     } else {
       const expected = kind === 'compatible' ? [320,30] : [0, kind === 'foreign' ? 0 : cold[1]];
       assert.deepEqual(live, expected, `${kind} on ${opening} uses the ordinary restore`);
@@ -582,7 +586,8 @@ async function paneOpenWork({context, page, open}, panes) {
   });
 }
 
-const resetUnrecordedPane = html => once(html, 'place=published||current()!==fresh', 'place=true');
+// Spend the opening mark before the first route verb can claim the pane.
+const resetUnrecordedPane = html => once(html, 'state===void 0&&fresh||{}', '(fresh=0,{})');
 
 async function cacheReturn({page, open}) {
   const initial = await open('/#x');
@@ -667,7 +672,7 @@ export function fragmentOpenTests({test, afterAll}) {
         () => run('pane-shared', profile, env => openingAction(env, point), refusedPublication(point, '/')), 60000);
     }
     test(`fragment open refuses losing the mark without a route verb/${profile}`, async () => {
-      const seed = html => refuseOpening(once(html, 'state===void 0&&fresh||{}', '{}'), 'stamp');
+      const seed = html => refuseOpening(resetUnrecordedPane(html), 'stamp');
       await assert.rejects(() => run('pane-shared', profile, env => openingAction(env, 'stamp'), seed),
         error => error.code === 'ERR_ASSERTION' && error.message.startsWith('the action keeps the browser target in view') &&
           error.actual[0] === 0 && error.actual[1] === false && error.expected[1] === true);
@@ -688,7 +693,10 @@ export function fragmentOpenTests({test, afterAll}) {
         () => run('pane', profile, paneEntryCases, undefined, false, engine), 60000);
     }
     test(`fragment open rejects resetting an unrecorded pane/${profile}`, async () => {
-      await assert.rejects(() => run('pane', profile, paneFragment, resetUnrecordedPane),
+      // A late browser jump can mask an earlier reset. Run the broken placement after load.
+      const seed = html => once(resetUnrecordedPane(html), 'live=published;',
+        "live=published,requestAnimationFrame=f=>addEventListener('load',()=>window.requestAnimationFrame(f));");
+      await assert.rejects(() => run('pane', profile, paneFragment, seed),
         error => error.code === 'ERR_ASSERTION' &&
           error.message.startsWith('the opening turn preserves the pane target and offset') &&
           error.actual[0] === 0 && error.actual[1] === false && error.expected[1] === true);

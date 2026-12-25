@@ -31,8 +31,8 @@ extension NSView {
 }
 
 extension SessionView {
-  func contentHit(at point: NSPoint) -> NSView? {
-    let root = pointerRoot
+  func contentHit(at point: NSPoint, in pane: NSView? = nil) -> NSView? {
+    let root = pane ?? pointerRoot
     guard root.bounds.contains(root.convert(point, from: nil)), let hit = root.windowHit(at: point),
       hit.isDescendant(of: root)
     else { return nil }

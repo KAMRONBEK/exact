@@ -82,7 +82,7 @@ pub struct IntrinsicInput {
     pub ignore_inline_bounds: bool,
     /// The caller reads only `max_content`. A solver may answer with a lower bound
     /// for `min_content` instead of measuring it, and a text leaf asks its host for
-    /// no minimum.
+    /// no minimum. Two answers can differ in it, so the caller also compares no minimum.
     pub max_content_only: bool,
     /// The caller fits a nested table to these sizes, and does not add them to its own:
     /// the percentages of the table's columns count.

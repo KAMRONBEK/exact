@@ -575,23 +575,93 @@ impl LayoutJob {
 
     /// That walk for a box a revalidation would isolate, a charge for each `LEVELS`
     /// levels of it.
-    pub(super) async fn isolates(&self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
+    pub(super) async fn isolates(&mut self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
         let Some(obs) = self.state.caches.observation(&node) else {
             return false;
         };
         let mut at = (node, obs, obs.several_layouts());
         let mut walked = 0;
-        loop {
+        // The nearest box whose widths were read without a record of the boxes inside.
+        let mut widths_of = None;
+        let asked = loop {
             match self.asked_above(at, true) {
                 Ok(above) => at = above,
-                Err(asked) => {
-                    return asked && (!self.state.txn.moved || self.contained(node, slices).await)
-                }
+                Err(asked) => break asked,
+            }
+            if widths_of.is_none() && at.1.unrecorded_widths() {
+                widths_of = Some(at.0);
             }
             walked += 1;
             if walked % super::LEVELS == 0 {
                 slices.charge().await;
             }
+        };
+        if !asked || self.state.txn.moved && !self.contained(node, slices).await {
+            return false;
+        }
+        let Some(above) = widths_of else {
+            return true;
+        };
+        self.hides_widths(node, above, slices).await || self.keeps_widths(node)
+    }
+
+    /// Whether `node`, or a box between it and `above`, is as wide for the boxes around it
+    /// whatever it holds. A box whose style changes in the turn can have had another width.
+    async fn hides_widths(
+        &self,
+        node: NodeKey,
+        above: NodeKey,
+        slices: &LayoutCheckpoints,
+    ) -> bool {
+        let mut next = Some(node).filter(|_| !self.state.txn.other_dirty);
+        let mut walked = 0;
+        while let Some(at) = next.filter(|at| *at != above) {
+            if self.tree.style(at).hides_content_width() {
+                return true;
+            }
+            next = self.tree.parent(at);
+            walked += 1;
+            if walked % super::LEVELS == 0 {
+                slices.charge().await;
+            }
+        }
+        false
+    }
+
+    /// Whether the edits of this turn left a leaf the intrinsic widths that the boxes around it
+    /// read. A minimum that is not in its memo was read by none. The box above it can then be
+    /// isolated too: one beside it whose widths changed has queued that box, and the leaf is not
+    /// isolated below a queued box.
+    fn keeps_widths(&mut self, node: NodeKey) -> bool {
+        let (memos, tree) = (&mut self.state.leaf_memos, &self.tree);
+        let accepted = self
+            .state
+            .caches
+            .observation(&node)
+            .and_then(|o| o.accepted());
+        let (Some(&old), Some(accepted)) = (memos.get(&node), accepted) else {
+            return false;
+        };
+        if self.state.txn.other_dirty
+            || old.epoch == tree.epoch(node)
+            || old.epoch != self.state.arena.with(accepted, |f| f.key.1)
+            || old.max_w == crate::NO_LEAF_UNIT
+        {
+            return false;
+        }
+        let Some(source) = tree.measured_leaf(node) else {
+            return false;
+        };
+        if old.min_w == crate::NO_LEAF_UNIT {
+            let new = crate::measure_leaf_natural(tree, node, source.as_ref(), old.env, memos);
+            matches!(new, Ok(Some((_, max, height, _)))
+                if [max.raw(), height.raw()] == [old.max_w, old.nat_h])
+        } else {
+            // Below zero, a leaf is asked for both.
+            let every = LayoutUnit::from_raw(-1);
+            crate::measure_leaf_over(tree, node, source.as_ref(), old.env, every, memos)
+                .is_some_and(|(min, max)| [min.raw(), max.raw()] == [old.min_w, old.max_w])
+                && memos.get(&node).is_some_and(|new| new.nat_h == old.nat_h)
         }
     }
 

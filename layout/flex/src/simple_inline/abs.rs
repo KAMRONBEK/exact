@@ -1,7 +1,7 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    scroll_axes, simple_childless_box, simple_content_width, ALLOW_BLOCK, ALLOW_GRID,
+    content_width_over, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -106,11 +106,10 @@ pub(super) fn place_simple_abs_children(
                 if !shrinks_to_max_content(cs) || holds_wrapping_column(tree, ctx.arena, ch) {
                     return None;
                 }
-                let given = (env, abs.space.percent_basis[0]);
-                let mut w = simple_content_width(ch, given, true, ctx, cold, budget, depth)?;
-                if w > abs.room[0] {
-                    w = simple_content_width(ch, given, false, ctx, cold, budget, depth)?
-                        .max(abs.room[0]);
+                let (room, given) = (abs.room[0], (env, abs.space.percent_basis[0]));
+                let mut w = content_width_over(ch, given, U::MAX, ctx, cold, budget, depth)?;
+                if w > room {
+                    w = content_width_over(ch, given, room, ctx, cold, budget, depth)?.max(room);
                 }
                 abs.space.available[0] = Available::Definite(w);
             }
