@@ -327,11 +327,7 @@ impl<'a> SuitePlan<'a> {
         for (name, spec) in streams {
             spec.resolve(plan, name)?;
         }
-        Ok(!streams.is_empty()
-            || plan
-                .resources
-                .iter()
-                .any(|r| crate::test_faults::local_stream(plan, plan.str(r.source))))
+        Ok(!streams.is_empty() || crate::state::streams::local_streams(plan).next().is_some())
     }
 
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {

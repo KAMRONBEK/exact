@@ -95,4 +95,84 @@ where
             self.deliver_action_args(slot, kind, &[record], writes)
         }
     }
+
+    // A user edit is sent once. A newer scene can overtake it while the same
+    // editor is still mounted, just as it can overtake a plain text input.
+    #[cfg(exact_host_appkit)]
+    pub(super) fn dispatch_text_edit(
+        &mut self,
+        target: Target,
+        raw: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        use EventKind::{Input, Selectionchange};
+        let scene = self.view.scene.snapshot();
+        if !(1..=scene.header.revision).contains(&target.revision) {
+            return Verdict::Dropped;
+        }
+        let Some(slot) = self.live_native_slot(target, true) else {
+            return Verdict::Dropped;
+        };
+        let session = self.session.as_ref().expect("mounted field");
+        let Some((Kind::Field, site)) = self.view.sites.site(session.core(), slot) else {
+            return Verdict::Dropped;
+        };
+        let multiline = scene
+            .item(target.node)
+            .is_some_and(|item| item.node.flags & exact_scene::flag::FIELDMULTILINE != 0);
+        if !multiline || self.locked_field(slot) || self.is_secure_slot(session, slot, site) {
+            return Verdict::Dropped;
+        }
+        let Some((kind, raw)) = raw.split_once('\n').filter(|(kind, _)| !kind.is_empty()) else {
+            return Verdict::AppRefused;
+        };
+        let Some(edit) = SelectionPayload::decode(raw, true, true, false, |_| ()) else {
+            return Verdict::AppRefused;
+        };
+        let input = session.handler(slot, Input).is_some();
+        let selection = session.handler(slot, Selectionchange).is_some();
+        if !input && !selection {
+            return Verdict::Dropped;
+        }
+        self.session.as_mut().unwrap().forget_selection_frame();
+        let value = Value::str(edit.text);
+        let record = |kind, data| {
+            input_record(
+                &value,
+                false,
+                edit.offsets.map(|n| n as usize),
+                edit.direction,
+                kind,
+                data,
+                false,
+            )
+        };
+        if input {
+            let data = edit.replacement.filter(|s| !s.is_empty());
+            let verdict =
+                self.deliver_action_args(slot, Input, &[value.clone(), record(kind, data)], writes);
+            if verdict != Verdict::Accepted
+                || !selection
+                || self.live_native_slot(target, true) != Some(slot)
+            {
+                return verdict;
+            }
+            // A controlled field can reject or rewrite the edit in its input handler.
+            let row = self.session.as_ref().and_then(|s| s.reader().get(slot));
+            if row
+                .and_then(|row| row.properties.string(StringProperty::Value))
+                .is_some_and(|text| text != edit.text)
+            {
+                return verdict;
+            }
+        }
+        let before = self.log.refused.len();
+        let verdict = self.deliver_action_args(slot, Selectionchange, &[record("", None)], writes);
+        // As with a control's trailing change, a failed listener cannot undo an accepted edit.
+        if input && verdict != Verdict::Accepted {
+            self.log.refused.truncate(before);
+            return Verdict::Accepted;
+        }
+        verdict
+    }
 }

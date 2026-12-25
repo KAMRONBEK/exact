@@ -12,6 +12,7 @@ use crate::cache::{CacheStats, SessionCache};
 use crate::cx::{contract_key, design_key, CompileCx};
 use crate::edits::CheckReport;
 use crate::forma_params::AppParams;
+use crate::lowered::CheckedSelection;
 use crate::retained::{Check, Retained, Stop};
 use crate::symbols::PartialSymbols;
 use crate::workspace_policy::ActivePolicy;
@@ -33,6 +34,8 @@ pub struct CompileSession {
     workspace_policy: Option<WorkspacePolicy>,
     retained: Option<Kept>,
     pub(crate) cache: SessionCache,
+    /// What the last call selected, if it was a language check for a target.
+    checked: Option<CheckedSelection>,
 }
 
 impl CompileSession {
@@ -182,12 +185,25 @@ impl CompileSession {
             authored_test: false,
             verification_entry: None,
             page_target: None,
+            selected: None,
+            checked: None,
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
         };
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
+        self.checked = cx.checked;
         result
+    }
+
+    /// Run `f` as the call that follows a language check: a program the check selected from the
+    /// same sources needs no second check.
+    fn with_checked_cx<R>(&mut self, f: impl FnOnce(&mut CompileCx<'_>) -> R) -> R {
+        let checked = self.checked.take();
+        self.with_cx(|cx| {
+            cx.checked = checked;
+            f(cx)
+        })
     }
 
     /// Compile the Contract program at `path` inside this session, reusing cached inputs and plans.
@@ -215,7 +231,7 @@ impl CompileSession {
         path: &Path,
         development_provenance: bool,
     ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             crate::map::compile_path_mapped_with_omissions_in(cx, path, development_provenance)
         })
     }
@@ -228,7 +244,7 @@ impl CompileSession {
         target: Option<&str>,
         files: &mut BTreeMap<String, String>,
     ) -> Result<PortCompiled, Vec<CompileError>> {
-        self.with_cx(|cx| {
+        self.with_checked_cx(|cx| {
             cx.diagnostic_sources = Some(BTreeMap::new());
             let mut compiled = crate::collection::compile_in(
                 cx,

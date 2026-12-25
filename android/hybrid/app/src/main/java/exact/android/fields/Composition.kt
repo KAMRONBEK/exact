@@ -15,7 +15,7 @@ internal object CompositionNative {
     ): Boolean
 }
 
-internal class FieldCompletion(val value: String, val data: String, val submit: Boolean, val flush: Boolean)
+internal class FieldCompletion(val data: String, val end: FieldEnd)
 
 internal open class CompositionHost : FieldSchemeHost() {
     var onCompletion: FieldDispatch<FieldCompletion>? = null
@@ -25,12 +25,16 @@ internal fun ExactFieldHost.bindCompletions(
     post: (Runnable) -> Boolean, session: () -> Long, now: () -> Long,
     settle: (Long, Long, Int, Int, Boolean, FieldSettlement) -> Unit,
 ) {
-    onCompletion = FieldDispatch { id, rev, gen, end, secure, onSettled ->
+    onCompletion = FieldDispatch { id, rev, gen, completion, secure, onSettled ->
         post(Runnable {
             val h = session()
+            val end = completion.end
             val ready = h != 0L &&
-                (!end.flush || Native.text(h, rev, id, gen, end.value, secure, now()))
-            val completed = ready && CompositionNative.finish(h, rev, id, gen, end.value, end.data, secure, now())
+                (!end.edit || Native.text(h, rev, id, gen, end.value, secure, now()))
+            val completed = ready &&
+                CompositionNative.finish(h, rev, id, gen, end.value, completion.data, secure, now()) &&
+                (!end.change ||
+                    Native.nativeEvent(h, rev, id, gen, changeEvent(secure), end.value, now()))
             val accepted = completed && (!end.submit || Native.submit(h, rev, id, gen, now()))
             settle(h, rev, id, gen, accepted, onSettled)
         })
@@ -78,7 +82,7 @@ internal fun ExactFieldHost.FieldBinding.sampleComposition() {
 }
 
 internal fun ExactFieldHost.finishComposition(
-    binding: ExactFieldHost.FieldBinding, submit: Boolean = false, flush: String? = null,
+    binding: ExactFieldHost.FieldBinding, end: FieldEnd? = null,
 ): Boolean {
     val data = binding.segment ?: return false
     val secure = binding.isSecure || binding.secureMark
@@ -88,9 +92,9 @@ internal fun ExactFieldHost.finishComposition(
         target.isReadonlyField || binding.fieldHints and COMPLETION_BIT == 0
     ) return false
     val deliver = onCompletion ?: return false
-    val end = FieldCompletion(flush ?: binding.view.text.toString(), data, submit, flush != null)
+    val completion = FieldCompletion(data, end ?: FieldEnd(binding.view.text.toString()))
     binding.pendingTextPosts++
-    deliver(binding.id, scene.revision, binding.generation, end, secure, binding)
+    deliver(binding.id, scene.revision, binding.generation, completion, secure, binding)
     return true
 }
 

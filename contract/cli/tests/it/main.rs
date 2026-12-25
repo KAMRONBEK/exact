@@ -132,6 +132,7 @@ mod package_icons;
 mod packages;
 mod page_transition;
 mod plan_surface;
+mod platform_arms;
 mod plurals;
 mod popover_surface;
 mod post_message;

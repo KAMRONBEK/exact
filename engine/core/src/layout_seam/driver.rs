@@ -330,6 +330,12 @@ impl super::LayoutRow {
             {
                 flags |= (width as u8) << 4;
             }
+            #[cfg(exact_host_appkit)]
+            if let Some(StyleValue::Keyword(value)) =
+                style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
+            {
+                flags |= (value as u8) << 2;
+            }
         }
         flags
     }
@@ -356,6 +362,10 @@ impl super::Extended {
     pub fn content_insets(&self) -> Option<[f32; 4]> {
         let edges = self.bounds.padding;
         (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
+    }
+
+    pub fn overscroll_y(&self) -> u8 {
+        (self.edge_flags & super::OVERSCROLL_Y) >> 2
     }
 
     pub fn scrollbar_width(&self) -> u8 {

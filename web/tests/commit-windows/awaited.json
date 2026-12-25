@@ -1,7 +1,7 @@
 {
   "drawing commitView wrapper/development": ["count", "draftNode", "focus", "paneNode", "recovery", "scroll", "selection", "unhandledError", "value"],
   "drawing commitView wrapper/release": ["count", "draftNode", "focus", "paneNode", "recovery", "scroll", "selection", "unhandledError", "value"],
-  "handoff install stamp/development": ["address", "detail", "draftNode", "focus", "history", "paneNode", "scroll", "selection", "value"],
+  "handoff install stamp/development": ["address", "draftNode", "focus", "history", "paneNode", "scroll", "selection"],
   "handoff install stamp/release": {
     "required": ["history"],
     "either": {

@@ -106,7 +106,7 @@ export async function refusesUnrecordedBoot(out, file, inline) {
   try {
     writeFileSync(document, changed);
     writeFileSync(record, JSON.stringify(seeded));
-    await refusesToListen(out, new RegExp('Missing recorded policy for ' + file.replace(/[./]/g, '\\$&') + ';'));
+    await refusesToListen(out, new RegExp('Missing recorded policy for ' + file.replace(/[./]/g, '\\$&') + '\\. '));
   } finally {
     writeFileSync(document, html);
     writeFileSync(record, original);

@@ -11,6 +11,8 @@ private final class UIKitPlacement: AppliedPlacement {
   var origin: CGFloat?
   var visible: [(id: UInt32, generation: UInt32, top: Float)] = []
   var resolved: (sequence: UInt32, shift: Double)?
+  /// Core's outstanding shift before the edit, for a reader shown at the start.
+  var start: Double?
 
   // A publication can cross several touch steps. Resolve it against the
   // displayed wrappers, retaining Core's total for the acknowledgement.
@@ -19,8 +21,15 @@ private final class UIKitPlacement: AppliedPlacement {
     defer {
       visible.removeAll(keepingCapacity: true)
       incoming = 0
+      start = nil
     }
     guard let row, row.sequence == incoming else { return }
+    // Core keeps a reader at the start there. Without a shift from Core
+    // the rows on screen at the start are the ones it knows about.
+    if let start, start == remainder(row) {
+      resolved = (row.sequence, Double(translation))
+      return
+    }
     guard !visible.isEmpty else { return }
     var votes = [Float: Int]()
     var first: Float?
@@ -70,6 +79,12 @@ private final class UIKitPlacement: AppliedPlacement {
       shifted.append((layer, layer.position.y))
       layer.position.y += shift
     }
+  }
+
+  /// A removal can leave the native start above the first translated row.
+  func holdStart(_ scroll: UIScrollView) {
+    let start = -scroll.adjustedContentInset.top - translation
+    if translation < 0 && scroll.contentOffset.y < start { scroll.contentOffset.y = start }
   }
 
   func restoreRows() {
@@ -145,17 +160,26 @@ private final class UIKitPlacement: AppliedPlacement {
 }
 
 extension SessionView {
-  func captureListRows(_ id: UInt32, _ sequence: UInt32) {
+  func captureListRows(_ row: ListPlacementRow) {
+    let id = row.node
     guard let snapshot, let scroll = views[id] as? UIScrollView,
       let node = snapshot.node(id)
     else { return }
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
-    guard sequence > state.sequence, sequence != state.resolved?.sequence else { return }
-    state.incoming = sequence
+    let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
+    guard row.sequence > state.sequence, row.sequence != earlier?.sequence,
+      !state.placesEnd(row)
+    else { return }
+    state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
     state.visible.removeAll(keepingCapacity: true)
     let inset = scroll.adjustedContentInset
     let start = Float(scroll.contentOffset.y + inset.top + state.translation)
+    // An answered request and a trip to the end hold no shift on screen.
+    let held = earlier.flatMap {
+      $0.sequence > state.sequence && !state.placesEnd($0) ? state.remainder($0) : nil
+    }
+    state.start = start <= 0 ? held ?? 0 : nil
     let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
     for child in snapshot.children(id) {
       guard let node = snapshot.node(child), node.height > 0,
@@ -194,7 +218,7 @@ extension SessionView {
     state.pendingHeight = nil
     guard size.height < scroll.contentSize.height,
       let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
-      row.sequence > state.sequence, row.kind == 1, state.shift(row) != 0
+      row.sequence > state.sequence, !state.placesEnd(row), state.shift(row) != 0
     else { return size }
     state.pendingHeight = size.height
     return CGSize(width: size.width, height: scroll.contentSize.height)
@@ -278,20 +302,16 @@ extension SessionView {
     return moved || (ending && state.moved) || reports.pending[id]?.interactive == true
   }
 
-  /// A removal can leave the native start above the first translated row.
   func boundListDrag(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard !reports.applying, let snapshot,
-      let state = ListPlacementHost.existing(on: snapshot)?.existingState(id),
-      state.translation < 0
+      let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
     else { return }
-    let start = -scroll.adjustedContentInset.top - state.translation
-    guard scroll.contentOffset.y < start else { return }
     // Setting the offset can reenter the delegate synchronously. The outer
     // callback owns this movement sample.
     let previous = state.lastY
     reports.applying = true
-    scroll.contentOffset.y = start
+    state.holdStart(scroll)
     reports.applying = false
     state.lastY = previous
   }
@@ -343,8 +363,14 @@ extension SessionView {
         }
         state.origin = nil
         if state.revealingStart { continue }
-        if row.sequence > state.sequence && row.kind == 1 {
+        if row.sequence > state.sequence && !state.placesEnd(row) {
           state.shiftRows(scroll, self, by: -CGFloat(state.shift(row)))
+          // A still finger reports no step that could bound the drag.
+          if state.gesture {
+            let step = scroll.contentOffset.y - state.lastY
+            state.holdStart(scroll)
+            state.lastY = scroll.contentOffset.y - step
+          }
         }
         continue
       }

@@ -238,6 +238,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -521,6 +522,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
+    fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
     assert!(!android.join("CompositionNative.class").exists());
@@ -577,6 +579,7 @@ object PlainStubParityTest {
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
                 "HitSlopStubKt",
+                "PressFeedbackStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",
@@ -633,6 +636,8 @@ object PlainStubParityTest {
             "StatusProjection.class",
             "ShadowHost.class",
             "HitSlopHost.class",
+            "PressHost.class",
+            "PressFeedback.class",
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "LinkRole.class",
@@ -935,6 +940,31 @@ object PlainStubParityTest {
             )
             .arg("exact.android.CanvasHandoffTest$PanelField"),
         "java editor in a moving panel without gestures",
+    );
+    let press_classes = stage.0.join("press-classes");
+    let mut press_kt = stub_kt.clone();
+    press_kt
+        .retain(|p| !p.ends_with("PressFeedbackStub.kt") && !p.ends_with("GrowingFieldStub.kt"));
+    press_kt.push(java.join("press/PressFeedback.kt"));
+    press_kt.push(java.join("fields/GrowingField.kt"));
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(&press_kt)
+            .arg("-d")
+            .arg(&press_classes),
+        "kotlinc press feedback without gestures",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([&gesture_classes, &press_classes, &android_jar, &stdlib])
+                    .unwrap(),
+            )
+            .arg("exact.android.PressFeedbackTest$Alone"),
+        "java press feedback without gestures",
     );
     let plain_run_cp = std::env::join_paths([
         &stub_android_classes,

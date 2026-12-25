@@ -8,6 +8,7 @@
 mod analysis;
 mod lex;
 mod locals;
+pub mod secrets;
 use analysis::{
     brace_opens_object_literal, eval_const_string_expr, find_matching_rparen, inspect_bracket_key,
     is_assignment_target, is_computed_member_bracket, is_continuation,
@@ -1393,6 +1394,7 @@ pub struct GrantExport {
     pub range: Range<usize>,
     /// Only the app plan can say whether another consumer needs these lines.
     pub fetch: Vec<String>,
+    pub secrets: Vec<String>,
     /// Every line, for a host that reads more than the fetch grants.
     pub lines: String,
 }
@@ -1436,15 +1438,18 @@ pub fn app_grant_export(
         }
         .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
         let mut fetch = Vec::new();
+        let mut secrets = Vec::new();
         for line in literal.lines().map(str::trim) {
+            let kind = line.split_whitespace().next();
             match line {
                 "clock" => grants.clock = true,
                 "timers" => return Err(error(STATELESS_TIMER_ERROR)),
                 "crypto.random" => grants.crypto_random = true,
-                _ if line.split_whitespace().next() == Some("net.fetch") => {
-                    fetch.push(line.to_owned())
+                _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
+                _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
+                    secrets.push(line.to_owned())
                 }
-                _ if line.split_whitespace().next() == Some("sqlite.open") => {
+                _ if kind == Some("sqlite.open") => {
                     return Err(error(
                         "Named TypeScript sources receive only their Contract arguments and have no SQLite provider. Remove `sqlite.open` from `grants`.",
                     ));
@@ -1455,6 +1460,7 @@ pub fn app_grant_export(
         return Ok(Some(GrantExport {
             range: export.span.start as usize..export.span.end as usize,
             fetch,
+            secrets,
             lines: literal.to_owned(),
         }));
     }

@@ -6,7 +6,7 @@ fn covered_rows_without_locals_share_one_set_of_removed_paths() {
         "../../apps/web-fixture/navigation-shell/app.contract"
     ))
     .unwrap();
-    let runtime = scope_runtime(&Plan::new(&compiled), "", None).unwrap();
+    let runtime = scope_runtime(&Plan::new(&compiled), "", None);
     let checks = r#"
 const gone='[[1,2]]',nested='[[1,2],[3,4]]',sibling='[[1,20]]';
 const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling]),
@@ -23,47 +23,12 @@ if(kept.children.size!==1||!kept.children.has('n2|'+sibling))throw Error('wrong 
 }
 
 #[test]
-fn seeded_viewport_members_refuse_missing_or_duplicate_hook() {
-    assert!(viewport_members(include_str!("binding-members.js")).is_ok());
-    assert!(viewport_members("").is_err());
-    assert!(viewport_members(&PRUNED_CHILD.repeat(2)).is_err());
-}
-
-#[test]
-fn seeded_membership_refuses_missing_or_duplicate_local_markers() {
-    let source = include_str!("binding-members.js");
-    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
-        for replacement in [String::new(), marker.repeat(2)] {
-            let damaged = source.replacen(marker, &replacement, 1);
-            assert!(membership_template(&damaged, false).is_err(), "{marker}");
-        }
-    }
-}
-
-#[test]
-fn seeded_membership_hooks_require_one_read_and_comparison() {
-    for flat in [false, true] {
-        let source = include_str!("binding-members.js");
-        let read = "version()";
-        assert!(membership_reader(source, flat, true).is_ok());
-        for anchor in [read, MEMBER_EQUAL] {
-            for replacement in [String::new(), anchor.repeat(2)] {
-                assert!(
-                    membership_reader(&source.replace(anchor, &replacement), flat, true).is_err()
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn seeded_scopes_allocate_only_for_the_first_owner_of_each_kind() {
     let compiled =
         contract::compile(include_str!("../../apps/web-fixture/tabs/app.contract")).unwrap();
     let mut plan = Plan::new(&compiled);
     let source = include_str!("route-instances.js");
-    let source = crate::routes::select_template(source, "mixed-kept", false);
-    let instances = crate::routes::select_template(&source, "owner-kept", false);
+    let instances = crate::tests::form(source, &["graph", "route-locals", "ordinary-local"]);
     let counters = r#"
 let sets=0,maps=0;
 class Set extends globalThis.Set { constructor(...args){ super(...args); sets++; } }
@@ -98,7 +63,7 @@ if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Err
 "#;
     for fast in [false, true] {
         plan.facts.release_single_session = fast;
-        let runtime = scope_runtime(&plan, &instances, Some(1)).unwrap();
+        let runtime = scope_runtime(&plan, &instances, Some(1));
         assert_eq!(runtime.contains("function addAll("), fast);
         let run = |source: &str| crate::tests::bun::run(&format!("{counters}{source}{checks}"));
         let result = run(&runtime);
@@ -120,30 +85,38 @@ if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Err
 
 #[test]
 fn seeded_scope_hooks_refuse_missing_and_duplicate_anchors() {
-    for rows in [SCOPE_INSTANCE_HOOKS, SCOPE_COMMIT_HOOKS] {
-        let source = rows
-            .iter()
-            .map(|(from, _)| *from)
-            .collect::<Vec<_>>()
-            .join(";");
-        assert!(hooks(&source, rows).is_ok());
-        for (from, _) in rows {
-            for to in [String::new(), from.repeat(2)] {
-                assert!(hooks(&source.replace(from, &to), rows).is_err());
-            }
+    let source = SCOPE_COMMIT_HOOKS
+        .iter()
+        .map(|(from, _)| *from)
+        .collect::<Vec<_>>()
+        .join(";");
+    assert!(hooks(&source, SCOPE_COMMIT_HOOKS).is_ok());
+    for (from, _) in SCOPE_COMMIT_HOOKS {
+        for to in [String::new(), from.repeat(2)] {
+            assert!(hooks(&source.replace(from, &to), SCOPE_COMMIT_HOOKS).is_err());
         }
     }
-    for marker in [
-        "return old.value;",
-        "const value=compute();",
-        "{inputs,value}",
-        "if(!visible)return old?.value||[];",
-    ] {
-        let mut missing = RUNTIME.replacen(marker, "", 1);
-        assert!(scoped_runtime(&missing).is_err());
-        missing.push_str(marker);
-        missing.push_str(marker);
-        assert!(scoped_runtime(&missing).is_err());
+}
+
+#[test]
+fn every_choice_in_the_cache_scripts_has_a_selection() {
+    let compiled = contract::compile(include_str!(
+        "../../apps/web-fixture/navigation-shell/app.contract"
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.binding_graph.set(true);
+    for on in [false, true] {
+        plan.facts.cache_journal.set(on);
+        plan.facts.route_blur.set(on);
+        plan.facts.flat_view.set(on);
+        for script in [
+            cache_runtime(&plan, on, false, true, on),
+            scope_runtime(&plan, "", on.then_some(1)),
+            crate::derive::runtime(on, on, false),
+        ] {
+            assert!(!script.contains("{*/"), "{script}");
+        }
     }
 }
 

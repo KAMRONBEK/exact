@@ -38,6 +38,7 @@ pub(crate) struct Features {
     select: bool,
     toggles: bool,
     hit_slop: bool,
+    press: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -112,6 +113,7 @@ impl Features {
             select: link::plan_uses_select(plan),
             toggles: exact_core_plan::needs_toggle(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
+            press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
@@ -177,6 +179,7 @@ impl Features {
             (self.child_order, "order", "ChildOrder"),
             (self.select, "pickers", "SelectMenu"),
             (self.hit_slop, "geometry", "HitSlop"),
+            (self.press, "press", "PressFeedback"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
@@ -440,6 +443,7 @@ pub(crate) fn compile_rust(
             .args(features.select.then_some("--features=select"))
             .args(features.toggles.then_some("--features=toggles"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
+            .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

@@ -15,7 +15,7 @@ struct ExactContentOwnerId {
 }
 
 struct ExactSceneChrome {
-  let header: UInt32 = 11
+  var header: UInt32 = 11
   let title_mode: UInt32 = 0
   let scroll: UInt32 = 0
 }
@@ -28,6 +28,7 @@ struct ExactSceneChromeItem {
   let route: UInt32 = 10
   var flags: UInt32 = 4
   let results: UInt32
+  var header: UInt32 = 11
 }
 struct ExactSceneControllerMargins {
   let minimum: UInt32
@@ -48,6 +49,7 @@ final class Snapshot {
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
   var scope: UInt32?
+  var toolbar: UInt32?
   var wrapped = false
   var allowed = true
   var first = "Current Collection"
@@ -71,9 +73,9 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
     if table == .controllermargins { return minimums[id] as? T }
-    if table == .chrome { return ExactSceneChrome() as? T }
+    if table == .chrome { return ExactSceneChrome(header: toolbar == nil ? 11 : 0) as? T }
     if id == 13, let scope { return ExactSceneChromeItem(node: id, flags: scope, results: 0) as? T }
-    return ExactSceneChromeItem(flags: searchFlags, results: target) as? T
+    return ExactSceneChromeItem(flags: searchFlags, results: target, header: toolbar ?? 11) as? T
   }
 }
 
@@ -91,6 +93,10 @@ enum FoldHost {
       CGRect(x: 320, y: 0, width: 480, height: height),
     ]
   }
+}
+
+@MainActor func bottomToolbar(_: UInt32, _: ExactSceneChrome?, in scene: Snapshot) -> UInt32? {
+  scene.toolbar
 }
 
 @MainActor func exact_session_update_owner(
@@ -168,7 +174,6 @@ extension ExactContentOwnerId {
   var kind: UInt32 { SceneKind.field.rawValue }
 }
 extension ExactSceneChrome { var bar: UInt32 { 0 } }
-extension ExactSceneChromeItem { var header: UInt32 { 11 } }
 func exact_snapshot_native_chrome_control_exposed(_ scene: Snapshot, _ id: UInt32) -> Bool {
   scene.presenterLive && scene.fields.contains(id)
 }
@@ -468,6 +473,11 @@ func checkSearchClear() {
   precondition(
     source.navigationItem.searchController == nil && host.views[12] == nil,
     "a removed field retained its search controller")
+  scene.fields = [12]
+  scene.toolbar = 40
+  refresh()
+  precondition(
+    source.navigationItem.searchController != nil, "search missed the bottom toolbar")
 }
 
 // A detached search bar can retain its last presentation until the sidebar returns.

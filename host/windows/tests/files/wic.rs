@@ -1,4 +1,7 @@
-use super::{super::PicturePreview, *};
+use super::{
+    super::{heif, PicturePreview},
+    *,
+};
 use exact_plan::Value;
 
 // Probe the installed codec independently, without the preview's format
@@ -103,7 +106,7 @@ fn seeded_wic_reads_only_still_brands_from_a_file_grant() {
         }
         let mut long = bytes.to_vec();
         long.resize((8 << 20) + 1, 0);
-        assert!(!heif(&long));
+        assert!(local.publish(&long).is_err());
         #[cfg(feature = "embedded-pictures")]
         {
             use base64::{engine::general_purpose::STANDARD, Engine};
@@ -146,7 +149,7 @@ fn seeded_wic_turns_and_mirrors_a_photo_as_its_file_says() {
             let mut file = bytes.to_vec();
             file[at..at + 4].copy_from_slice(kind);
             file[at + 4] = value;
-            let (raster, w, h) = decode(&file, 32).unwrap();
+            let (raster, w, h) = decode(&file, 32, &GUID_ContainerFormatHeif).unwrap();
             let case = format!("{format} {} {value}", kind.escape_ascii());
             let upright = kind == b"irot" && value % 2 == 1;
             let turned = |w, h| if upright { (h, w) } else { (w, h) };
@@ -178,8 +181,20 @@ fn seeded_wic_refuses_a_large_frame_before_reading_its_pixels() {
         eprintln!("HEIC unavailable on this host: {error}");
         return;
     }
-    let refused = decode(bytes, 192).map(|_| ()).unwrap_err();
+    let refused = decode(bytes, 192, &GUID_ContainerFormatHeif)
+        .map(|_| ())
+        .unwrap_err();
     assert_eq!(refused.code(), E_INVALIDARG);
+}
+
+#[test]
+fn seeded_wic_answers_when_the_codec_is_not_installed() {
+    // No codec has this format, so Windows looks for one as it does without the extension.
+    let missing = GUID::from_u128(0x7f0e_9a51_3c1d_4d0b_9a4e_0a6d_52c1_7e33);
+    let refused = decode(include_bytes!("red.heic"), 32, &missing);
+    let refused = refused.map(|_| ()).unwrap_err();
+    let missing = windows::Win32::Foundation::WINCODEC_ERR_COMPONENTNOTFOUND;
+    assert_eq!(refused.code(), missing);
 }
 
 #[test]
@@ -203,8 +218,8 @@ fn seeded_wic_decodes_in_the_apartment_of_its_caller() {
     // Test threads are reused, so give the apartment one of its own.
     let caller = std::thread::spawn(move || unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-        let first = decode(bytes, 32).map(|(raster, ..)| raster.width);
-        let second = decode(bytes, 32).map(|(raster, ..)| raster.width);
+        let first = decode(bytes, 32, &GUID_ContainerFormatHeif).map(|(raster, ..)| raster.width);
+        let second = decode(bytes, 32, &GUID_ContainerFormatHeif).map(|(raster, ..)| raster.width);
         // Still inside the apartment: another model is refused.
         let kept = CoInitializeEx(None, COINIT_MULTITHREADED);
         CoUninitialize();

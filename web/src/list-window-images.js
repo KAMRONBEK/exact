@@ -39,6 +39,6 @@ function windowFetch(row){
   };
   try{visit(windowResolve(null,row));}
   catch{/* The row reports its error when it mounts. */}
-  finally{if(!built){/*control.release-scope*/windowClearStub(row);}}
+  finally{if(!built){/*scoped{*/scopeRetire(null,row._scope);scopeRetire(row._scope,null);/*}else{*//*}scoped*/windowClearStub(row);}}
   return fetched;
 }

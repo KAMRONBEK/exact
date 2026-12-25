@@ -1,4 +1,4 @@
-use super::*;
+use super::{development_table::CONTRACT_REVISION, *};
 use std::path::Path;
 
 fn compare(map: &SourceMap, table: &DevelopmentTable, _root: &Path) -> Result<(), String> {

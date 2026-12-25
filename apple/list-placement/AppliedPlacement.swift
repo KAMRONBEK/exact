@@ -22,6 +22,12 @@
     Answer(generation: generation, epoch: epoch, sequence: 0, run: 0, applied: 0, cancelled: false)
   }
 
+  /// Whether the request goes to the end. A gesture begun since keeps the
+  /// rows on screen if the request says how far they moved.
+  func placesEnd(_ row: ListPlacementRow) -> Bool {
+    row.kind == 0 && (row.run == 0 || row.input_epoch >= epoch)
+  }
+
   func remainder(_ row: ListPlacementRow) -> Double {
     Double(row.total) - (run == row.run ? total : 0)
   }
@@ -38,14 +44,14 @@
     superseded: Bool = false
   ) -> (shift: Double, end: Bool, answer: Answer)? {
     guard let row, row.sequence > sequence else { return nil }
-    let toEnd = row.kind == 0
+    let toEnd = placesEnd(row)
     let stale = toEnd && row.input_epoch < epoch
     if !stale && live() { return nil }
     let cancelled = superseded || stale || (toEnd && leavingEnd)
     sequence = row.sequence
     var shift = 0.0
-    if !toEnd && !cancelled {
-      shift = remainder(row)
+    if !cancelled && row.run != 0 {
+      if !toEnd { shift = remainder(row) }
       (run, total) = (row.run, Double(row.total))
     }
     let answer = Answer(

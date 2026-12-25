@@ -1,6 +1,7 @@
 //! Declared, opt-in web replies (LLP 1016.000 and 1264.002 D4).
 use crate::events::Template;
 use crate::projection::{nodes, props};
+use crate::routes::select_template;
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
 use exact_kernel_style::PropId;
@@ -309,7 +310,7 @@ fn reads_current(plan: &Plan) -> bool {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
-    crate::routes::select_template(source, "stream", reads_current(plan))
+    select_template(source, "stream", reads_current(plan))
 }
 
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
@@ -334,18 +335,12 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         // The sections of `current` lie inside the others, so they are chosen first.
         let current = reads_current(plan);
         if sockets {
-            let socket =
-                crate::routes::select_template(include_str!("socket.js"), "current", current);
-            js.push_str(&crate::routes::select_template(
-                &socket,
-                "send",
-                replies.sends,
-            ));
+            let socket = select_template(include_str!("socket.js"), "current", current);
+            js.push_str(&select_template(&socket, "send", replies.sends));
         }
-        let events =
-            crate::routes::select_template(include_str!("event_stream.js"), "current", current);
-        let events = crate::routes::select_template(&events, "socket", sockets);
-        js.push_str(&crate::routes::select_template(
+        let events = select_template(include_str!("event_stream.js"), "current", current);
+        let events = select_template(&events, "socket", sockets);
+        js.push_str(&select_template(
             &events,
             "sse",
             replies.streams.values().any(|s| s.socket_url.is_none()),
@@ -358,18 +353,22 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
-            let select = |source| crate::routes::select_template(source, "atoms", replies.atoms);
+            let select = |source| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
-                js.push_str(&crate::routes::select_template(
+                js.push_str(&select_template(
                     &select(include_str!("styled_editor.js")),
                     "upgrade",
                     replies.upgrades(),
                 ));
             }
-            js.push_str(&select(include_str!("editor.js")));
+            js.push_str(&crate::routes::select_template(
+                &select(include_str!("editor.js")),
+                "format",
+                replies.markdown_editor,
+            ));
             let moves = crate::commands::selected(plan).block_moves.get();
             if moves || replies.handles() {
-                js.push_str(&crate::routes::select_template(
+                js.push_str(&select_template(
                     &select(include_str!("block-move.js")),
                     "commands",
                     moves,
@@ -396,14 +395,10 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
-        let reader = crate::routes::select_template(
-            include_str!("live_markdown.js"),
-            "editor",
-            replies.editor,
-        );
-        let reader = crate::routes::select_template(&reader, "preview", preview);
-        let reader = crate::routes::select_template(&reader, "mapped", mapped);
-        let reader = crate::routes::select_template(&reader, "ranges", mapped || replies.editor);
+        let reader = select_template(include_str!("live_markdown.js"), "editor", replies.editor);
+        let reader = select_template(&reader, "preview", preview);
+        let reader = select_template(&reader, "mapped", mapped);
+        let reader = select_template(&reader, "ranges", mapped || replies.editor);
         js.push_str(&reader.replace(
             "/*reader*/",
             &base64::engine::general_purpose::STANDARD.encode(module),

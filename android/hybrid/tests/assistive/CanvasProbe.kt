@@ -147,7 +147,7 @@ class ProbeActivity : Activity() {
         fields = ExactFieldHost(
             this, packageName, card.content, scene, canvas,
             onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-            onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+            onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
             onDispatchFocus = { _, _, _, _ -> },
         )
         fields.sync(false)
@@ -186,6 +186,7 @@ class CanvasProbe : Instrumentation() {
             }
             checkHardwareFrames()
             checkSelectMenu()
+            checkPressFeedback()
             targetContext.startActivity(
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
@@ -374,6 +375,74 @@ class CanvasProbe : Instrumentation() {
         }
     }
 
+    // At rest the root replays a display list. A press paints around it and must leave it as it was.
+    private fun checkPressFeedback() {
+        val activity = startActivitySync(
+            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val density = activity.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val drawn = CountDownLatch(1)
+        lateinit var view: ExactCanvasView
+        fun touch(action: Int) = onMain {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, px(30).toFloat(), px(30).toFloat(), 0)
+            try {
+                check(view.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        fun expect(state: String, margin: Int, face: Int) {
+            SystemClock.sleep(500)
+            val image = Bitmap.createBitmap(px(200), px(200), Bitmap.Config.ARGB_8888)
+            val copied = CountDownLatch(1)
+            onMain {
+                val origin = IntArray(2).also(view::getLocationInWindow)
+                val crop = Rect(0, 0, image.width, image.height).apply { offset(origin[0], origin[1]) }
+                PixelCopy.request(activity.window, crop, image, { copied.countDown() }, view.handler)
+            }
+            check(copied.await(5, TimeUnit.SECONDS)) { "Missing $state capture" }
+            val seen = listOf(25, 65, 100).map { image.getPixel(px(it), px(it)) }
+            check(seen == listOf(margin, face, Color.GREEN)) {
+                "The $state control painted ${seen.map { it.toUInt().toString(16) }}"
+            }
+        }
+        try {
+            onMain {
+                val scene = SceneState()
+                fun box(id: Int, inset: Float, size: Float, color: Int, vararg inside: Int) = SceneNode(id).also {
+                    it.parentId = id - 1
+                    it.x = inset
+                    it.y = inset
+                    it.width = size
+                    it.height = size
+                    it.bgColor = color
+                    it.children = inside
+                    scene.nodes[id] = it
+                }
+                scene.roots = intArrayOf(1)
+                box(1, 0f, 200f, Color.BLUE, 2)
+                val control = box(2, 20f, 160f, Color.WHITE, 3)
+                control.flags = FLAG_PRESSABLE
+                box(3, 70f, 20f, Color.GREEN)
+                val style = ByteBuffer.allocate(14).put(0x1c).putFloat(1f).putFloat(0.5f).putInt(Color.RED)
+                scene.readPress(control, style.rewind() as ByteBuffer)
+                view = probeCanvas(activity, scene)
+                activity.setContentView(view)
+                view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            }
+            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing press frame" }
+            expect("resting", Color.WHITE, Color.WHITE)
+            touch(MotionEvent.ACTION_DOWN)
+            expect("held", Color.BLUE, Color.RED)
+            touch(MotionEvent.ACTION_UP)
+            expect("released", Color.WHITE, Color.WHITE)
+        } finally {
+            onMain { activity.finish() }
+        }
+    }
+
     private fun checkGlassPixels(activity: Activity) {
         val ready = CountDownLatch(1)
         val density = activity.resources.displayMetrics.density
@@ -436,7 +505,7 @@ class CanvasProbe : Instrumentation() {
             fields = ExactFieldHost(
                 activity, activity.packageName, content, scene, view,
                 onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-                onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+                onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
                 onDispatchFocus = { _, _, _, _ -> },
             )
             fields.sync(false)

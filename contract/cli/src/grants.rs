@@ -29,8 +29,7 @@ pub(crate) struct FetchGrants {
 
 impl FetchGrants {
     #[cfg(feature = "ts-imports")]
-    pub(crate) fn read(program: &oxc_ast::ast::Program<'_>, text: &str) -> Option<Box<Self>> {
-        let export = exact_js_admit::app_grant_export(program, &mut Default::default()).ok()??;
+    pub(crate) fn read(export: exact_js_admit::GrantExport, text: &str) -> Option<Box<Self>> {
         if export.fetch.is_empty() {
             return None;
         }

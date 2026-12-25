@@ -76,6 +76,16 @@ pub fn run(request: &Request) -> Outcome {
         return run_once(&app, host, sim_arg);
     }
 
+    // Refuse an ambiguous Simulator before the web preview builds.
+    let mut ios = IosRunner::new(app.clone());
+    let mut ios_host = None;
+    if host == Some("ios") {
+        match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
+            Ok(chosen) => ios_host = chosen,
+            Err(err) => return Outcome::refused(vec![launch_refusal(&app, err)]),
+        }
+    }
+
     let start_web = |inputs: &mut InputWatch| -> Result<DevServer, String> {
         let mut server = DevServer::bind(app.clone(), port, lan)?;
         let first = server.rebuild();
@@ -120,13 +130,12 @@ pub fn run(request: &Request) -> Outcome {
     };
     let interactive = term.is_some();
 
-    let mut ios = IosRunner::new(app.clone());
     let mut macos = MacosRunner::new(app.clone());
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(&s.url());
     }
     let launch = match host {
-        Some("ios") => ios.launch(sim_arg, pick, &mut term),
+        Some("ios") => ios.stamp_and_launch(ios_host),
         Some("macos") => macos.launch(&mut inputs).map_err(Into::into),
         _ => Ok(()),
     };
@@ -171,7 +180,8 @@ pub fn run(request: &Request) -> Outcome {
                         }
                     }
                     key @ (b'i' | b'I') => {
-                        if let Err(err) = ios.launch(sim_arg, key == b'I', &mut term) {
+                        let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
+                        if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(&app, err);
                         }
                     }
@@ -291,7 +301,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
             Ok(host) => host,
             Err(error) => return Outcome::refused(vec![launch_refusal(app, error)]),
         };
-        let choice = resolve_simulator(app, sim_arg, false, &mut None)
+        let choice = resolve_simulator(app, sim_arg, false, None)
             .and_then(|sim| sim.ok_or_else(|| "no iOS Simulator selected".into()));
         let (sim, remember) = match choice {
             Ok(choice) => choice,
@@ -351,11 +361,12 @@ fn stamp_ios_once(
 }
 
 // A cancelled picker returns None. Only an explicit choice should be remembered.
+// Without `term`, there is no terminal to ask.
 fn resolve_simulator(
     app: &Path,
     sim_arg: Option<&str>,
     force_pick: bool,
-    term: &mut Option<TerminalGuard>,
+    term: Option<&mut Option<TerminalGuard>>,
 ) -> Result<Option<(HumanSimulator, bool)>, String> {
     let candidates = interactive::list_available().map_err(|e| e.to_string())?;
     let installed = installed_for_app(app, &candidates);
@@ -375,7 +386,7 @@ fn resolve_simulator(
             Selection::NotFound(msg) => return Err(msg),
         }
     };
-    let chosen = pick_simulator_interactive(&choices, remembered, term)?;
+    let chosen = pick_simulator_interactive(&choices, remembered, term.unwrap_or(&mut None))?;
     Ok(chosen.map(|sim| (sim, true)))
 }
 
@@ -428,23 +439,24 @@ impl IosRunner {
         Ok(preview.host)
     }
 
-    fn launch(
+    // `None` means that the picker was cancelled.
+    fn choose(
         &mut self,
         sim_arg: Option<&str>,
         force_pick: bool,
-        term: &mut Option<TerminalGuard>,
-    ) -> exact_apple_tool::Result<()> {
+        term: Option<&mut Option<TerminalGuard>>,
+    ) -> exact_apple_tool::Result<Option<InteractiveHost>> {
         let host = self.preflight(io::stderr())?;
-        let Some((chosen, remember)) = resolve_simulator(&self.app, sim_arg, force_pick, term)?
-        else {
+        let choice = resolve_simulator(&self.app, sim_arg, force_pick, term)?;
+        let Some((chosen, remember)) = choice else {
             eprintln!("exact dev: simulator selection cancelled");
-            return Ok(());
+            return Ok(None);
         };
         if remember {
             let _ = interactive::write_remembered(&self.app, &chosen.udid);
         }
         self.active_sim = Some(chosen);
-        self.stamp_and_launch(host)
+        Ok(Some(host))
     }
 
     fn reload(&mut self) -> exact_apple_tool::Result<()> {
@@ -452,12 +464,12 @@ impl IosRunner {
             return Ok(());
         }
         let host = self.preflight(io::stderr())?;
-        self.stamp_and_launch(host)
+        self.stamp_and_launch(Some(host))
     }
 
-    fn stamp_and_launch(&mut self, host: InteractiveHost) -> exact_apple_tool::Result<()> {
-        let Some(sim) = self.active_sim.clone() else {
-            return Err("no iOS Simulator selected".into());
+    fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
+        let (Some(sim), Some(host)) = (self.active_sim.clone(), host) else {
+            return Ok(());
         };
         prune_stale_runs(self.run_root.parent().unwrap());
         fs::create_dir_all(&self.run_root)

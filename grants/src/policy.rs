@@ -363,7 +363,7 @@ impl ResolvedPolicy {
     }
 
     /// True when `principal` is statically allowed to bind virtual capability specifier `cap_spec`
-    /// (`exact:http`, `exact:ws`, `exact:fs`, `exact:sqlite`, `exact:kv`, `exact:secret`,
+    /// (`exact:http`, `exact:ws`, `exact:fs`, `exact:sqlite`, `exact:kv`, `exact:secrets`,
     /// `exact:env`, or `exact:mod/<name>`).
     pub fn allows_capability_binding(&self, principal: &str, cap_spec: &str) -> bool {
         let grants = self.grants_for_principal(principal);
@@ -384,7 +384,7 @@ impl ResolvedPolicy {
         if cap_spec == "exact:kv" {
             return grants.iter().any(|g| matches!(g, Grant::StorageKv(_)));
         }
-        if cap_spec == "exact:secret" {
+        if cap_spec == "exact:secrets" {
             return grants.iter().any(|g| matches!(g, Grant::SecretKeep(_)));
         }
         if cap_spec == "exact:env" {

@@ -53,8 +53,9 @@ fn formats_use_the_language_and_the_hours_of_the_device() {
         &app,
         r#"component App:
   derive day = `${formatDate("2026-12-24", 0, "weekday-narrow")} ${formatDate("2026-12-24", 0, "weekday")}`
+  derive days = formatDateRange("2026-12-24", "2026-12-26", "medium")
   view:
-    text `${day} ${formatTime(46800000, 0, "short")}`
+    text `${day} ${formatTime(46800000, 0, "short")} ${days}`
 "#,
     )
     .unwrap()
@@ -70,12 +71,18 @@ fn formats_use_the_language_and_the_hours_of_the_device() {
         Ok((0., 0.))
     }
     let places: [(Place, &str); 3] = [
-        (|facts| put(facts, "de-DE", "de-DE"), "D Donnerstag 13:00"),
+        (
+            |facts| put(facts, "de-DE", "de-DE"),
+            "D Donnerstag 13:00 24.–26.12.2026",
+        ),
         (
             |facts| put(facts, "de-DE", "de-DE-u-hc-h12"),
-            "D Donnerstag 01:00 PM",
+            "D Donnerstag 01:00 PM 24.–26.12.2026",
         ),
-        (|facts| put(facts, "fr-FR", "fr-FR"), "J jeudi 13:00"),
+        (
+            |facts| put(facts, "fr-FR", "fr-FR"),
+            "J jeudi 13:00 24–26 déc. 2026",
+        ),
     ];
     for (place, expected) in places {
         let mut session =

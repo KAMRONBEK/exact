@@ -32,7 +32,7 @@ class FieldBatchTest {
     private val fields = ExactFieldHost(
         activity, activity.packageName, page, scene, canvas,
         onDispatchText = { id, _, _, value, _, _ -> sent += "$id=$value" },
-        onDispatchSubmit = { id, _, _, flush, _, _ -> sent += "$id submits $flush" }, onDispatchFocus = { _, _, _, _ -> },
+        onDispatchEnd = { id, _, _, end, _, _ -> sent += "$id submits ${end.value.takeIf { _ -> end.edit }}" }, onDispatchFocus = { _, _, _, _ -> },
     )
 
     private fun field(id: Int, what: Int = 0) {

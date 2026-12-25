@@ -189,9 +189,14 @@ public class View {
         if (r != null) r.run();
         return true;
     }
-    public boolean postDelayed(Runnable r, long delay) { return true; }
+    public Runnable delayedForTest;
+    public boolean postDelayed(Runnable r, long delay) {
+        delayedForTest = r;
+        return true;
+    }
     public boolean removeCallbacks(Runnable r) {
         if (frameForTest == r) frameForTest = null;
+        if (delayedForTest == r) delayedForTest = null;
         return true;
     }
     public boolean isAttachedToWindow() { return attachedToWindow; }

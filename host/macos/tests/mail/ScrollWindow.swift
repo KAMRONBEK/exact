@@ -730,6 +730,15 @@ extension ExactMacAppDelegate {
       abs(blend.redComponent - blend.blueComponent) < 0.15, rail.layer?.mask != nil
     else { fatalError("expected one translucent red fill over blue, got \(blend)") }
     checkAxis(true)
+    // This scroller has no travel, so its policy alone decides whether it has an extent row.
+    func checkEdge(_ policy: UInt32) {
+      let edge = host.views[find("edge")!] as! SceneScrollView
+      let row: ExactSceneScrollExtent? = host.snapshot?.row(edge.nodeId, .scrollextent)
+      guard edge.overscrollY == policy, (row == nil) == (policy == 0),
+        edge.verticalScrollElasticity == (policy == 2 ? .none : .automatic)
+      else { fatalError("expected overscroll \(policy), got \(edge.overscrollY)") }
+    }
+    checkEdge(1)
     snap("chapters", 150, 125)
     snap("chapters", 125 + pixel, 125)
     press("advance")
@@ -740,6 +749,7 @@ extension ExactMacAppDelegate {
       bare.blueComponent > max(bare.redComponent, bare.greenComponent) + 0.25
     else { fatalError("removing scroll paint left a fill or clip, got \(bare)") }
     checkAxis(false)
+    checkEdge(2)
     snap("chapters", 150, 124)
     snap("pages", 230, 400)
     snap("other-pages", 170, 182)
@@ -747,6 +757,7 @@ extension ExactMacAppDelegate {
     press("advance")
     expect("stage", "2")
     checkAxis(true)
+    checkEdge(0)
     snap("chapters", 150, 123)
     snap("pages", 420, 600)
     snap("other-pages", 220, 205)

@@ -103,6 +103,28 @@ fn rehydrate(input: &SimpleTree, root: NodeKey) -> SimpleTree {
     }
     t
 }
+/// A box measured at max-content also answers a definite width at which it comes out the same, so
+/// its key may name the first question. Everything else has to match.
+fn assert_matches_uncached(mut cached: CanonicalTree, uncached: CanonicalTree, seed: u32) {
+    assert_eq!(
+        cached.fragments.len(),
+        uncached.fragments.len(),
+        "uncached seed {seed}"
+    );
+    for (box_, expected) in cached.fragments.iter_mut().zip(&uncached.fragments) {
+        let mut asked = cached.spaces[box_.key.0 .0 as usize].clone();
+        let wanted = &uncached.spaces[expected.key.0 .0 as usize];
+        if let (Available::MaxContent, Available::Definite(_)) =
+            (asked.available[0], wanted.available[0])
+        {
+            asked.available[0] = wanted.available[0];
+        }
+        assert_eq!(&asked, wanted, "uncached seed {seed}, box {:?}", box_.node);
+        box_.key.0 = expected.key.0;
+    }
+    cached.spaces.clone_from(&uncached.spaces);
+    assert_eq!(cached, uncached, "uncached seed {seed}");
+}
 #[test]
 #[ignore = "hourly: compares 128 generated mixed trees"]
 fn insertion_reuse_without_origin_and_incremental_equals_fresh() {
@@ -143,10 +165,10 @@ fn insertion_reuse_without_origin_and_incremental_equals_fresh() {
             canonicalize_fragment_tree(fresh.arena(), id),
             "fresh seed {seed}"
         );
-        assert_eq!(
-            canonical,
+        assert_matches_uncached(
+            canonical.clone(),
             uncached::solve(job.tree(), root, space(w), &all_solvers()),
-            "uncached seed {seed}"
+            seed,
         );
         let releases = LayoutReleases::default();
         let mut restored = releases.job(3, 1, rehydrate(job.tree(), root), all_solvers());

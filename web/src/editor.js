@@ -18,8 +18,18 @@ function editorFacts(node,command='',arg=''/*atoms{*/,tokens/*}else{*//*}atoms*/
     /*}else{*//*}atoms*/liveReader.edit(node.selectionStart,node.selectionEnd,source.length,split);
   if(result)return JSON.parse(new TextDecoder().decode(new Uint8Array(liveReader.memory.buffer,result,liveReader.size())));
 }
+/*format{*/// Unbound fields also need composition tracking.
+for(const type of ['compositionstart','compositionend','input','focusout']){
+  r.addEventListener(type,e=>{
+    const n=e.target;
+    if(!n.hasAttribute('data-exact-editor'))return;
+    if(type==='input'&&!e.isTrusted||type==='focusout'&&document.hidden)return;
+    n._formatComposing=type==='compositionstart'||e.isComposing===true;
+  },true);
+}
+/*}else{*//*}format*/const canFormat=n=>n?.hasAttribute('data-exact-editor')&&!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._formatComposing;
 function formatEditor(node,name,arg){
-  if(!node.hasAttribute('data-exact-editor')||node.readOnly||node.disabled||node.composing||node._eventComposing)return;
+  if(!canFormat(node))return;
   const edit=editorFacts(node,name,arg);
   if(!edit?.replacements?.length)return;
   const source=node.value,parts=[];

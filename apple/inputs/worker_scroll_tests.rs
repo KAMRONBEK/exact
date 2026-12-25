@@ -128,11 +128,8 @@ fn held_scroll(fill_queue: bool, answer: bool) {
             return;
         }
         let accepted = report(60., 90.);
-        let invalid = [
-            report(70., -1.),
-            report(f64::NAN, 90.),
-            report(70., f64::INFINITY),
-        ];
+        let invalid =
+            crate::tests::INVALID_SCROLL_REPORTS.map(|(offset, maximum)| report(offset, maximum));
         drop(hold);
         let session = &mut *raw.cast::<WorkerSession>();
         session.worker.as_ref().unwrap().turns(0).unwrap();
@@ -140,7 +137,7 @@ fn held_scroll(fill_queue: bool, answer: bool) {
         let last = session.last_scroll_offset.get(&node.node).copied();
         exact_worker_free(raw);
         assert!(accepted);
-        assert_eq!(invalid, [false; 3]);
+        assert!(invalid.iter().all(|accepted| !accepted), "{invalid:?}");
         assert_eq!(last, (!cfg!(exact_host_appkit)).then_some(60.));
         assert!(shown.unwrap().iter().any(|s| s == "60/90"));
     }

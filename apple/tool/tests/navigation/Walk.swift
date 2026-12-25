@@ -179,6 +179,7 @@ extension FrameObserver {
       {
         return true
       }
+      if walk.count > 0, isTurning(window, steps[walk.count - 1]) { return true }
       #if CLOCK
         if walkNext > 0, steps[walkNext - 1]["observe-wake-pair"] != nil,
           let before = walk[walkNext - 1]["clockWakes"] as? Int

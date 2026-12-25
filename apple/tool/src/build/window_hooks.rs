@@ -523,7 +523,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
-            && (selection::header_search(plan)
+            && (selection::uikit_search(plan)
                 || plan.bindings.iter().any(|b| b.is_style(StyleId::SafeArea)));
     let chain = selection::native_chain(plan);
     let bar_width = exact_core_plan::geometry_bar(plan)

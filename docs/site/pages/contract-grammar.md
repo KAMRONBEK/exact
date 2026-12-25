@@ -1348,7 +1348,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | State | Hosts |
 | --- | --- |
 | `:hover`, `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
-| `:active` | Web, iOS. Android and macOS accept the block and show the resting style. iOS, Android and macOS take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
+| `:active` | Web, iOS, Android. macOS accepts the block and shows the resting style. iOS, Android and macOS take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
@@ -1401,7 +1401,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
-| `change`, `input` | A radio `input` | `value: string` | `InputEvent` | Android |
+| `change`, `input` | A radio `input` | `value: string` | `InputEvent` | None. Every host refuses the control. |
 | `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |

@@ -1,5 +1,5 @@
 //! Scroll observations for the plain reference and timing for the native wake.
-#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas, feature = "plain-scroll"))]
 use exact_apple_session::{exact_session_run, Session};
 #[cfg(exact_apple_canvas)]
 #[cfg(exact_canvas_seek)]
@@ -7,7 +7,7 @@ use exact_engine_api::ArmedDeadline;
 use exact_engine_api::Deadline;
 #[cfg(all(exact_apple_canvas, not(exact_canvas_seek)))]
 use exact_engine_api::Deadlines;
-#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas, feature = "plain-scroll"))]
 use {exact_engine_api::Event, exact_scene::Target, std::ffi::c_void};
 
 /// # Safety
@@ -15,8 +15,8 @@ use {exact_engine_api::Event, exact_scene::Target, std::ffi::c_void};
 /// along its main axis, aimed at the node as presented, and runs its turn. The caller
 /// coalesces: one report a frame for each scroller, its newest offset.
 /// Pass the publication generation captured with the target.
-#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
-#[cfg_attr(exact_apple_canvas, no_mangle)]
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas, feature = "plain-scroll"))]
+#[cfg_attr(any(exact_apple_canvas, feature = "plain-scroll"), no_mangle)]
 pub unsafe extern "C" fn exact_session_scrolled(
     raw: *mut c_void,
     session: u64,
@@ -27,6 +27,12 @@ pub unsafe extern "C" fn exact_session_scrolled(
     completed: bool,
 ) -> bool {
     let s = &mut *raw.cast::<Session>();
+    #[cfg(all(feature = "plain-scroll", not(exact_apple_canvas)))]
+    if !offset.is_finite() || !maximum.is_finite() || maximum < 0. {
+        return s.record(Err(
+            "report a finite scroll offset and a finite, nonnegative maximum".into(),
+        ));
+    }
     let (record, value) = exact_engine_api::scroll_observation(
         session,
         publication_generation,
@@ -90,11 +96,11 @@ macro_rules! scroll_entries {
 }
 pub(crate) use scroll_entries;
 
-#[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
+#[cfg(any(not(target_os = "ios"), exact_apple_canvas, feature = "plain-scroll"))]
 scroll_entries!(
     "exact_session_",
     Session,
-    exact_apple_canvas,
+    any(exact_apple_canvas, feature = "plain-scroll"),
     exact_session_scroll_quiet,
     exact_session_scroll_interactive,
     exact_session_take_renewed

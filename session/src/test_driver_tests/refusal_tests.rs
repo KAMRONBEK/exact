@@ -203,9 +203,7 @@ fn seeded_a_failure_before_the_first_step_points_at_the_line_that_caused_it() {
 
 #[test]
 fn seeded_hostless_tests_stop_at_the_first_command_that_needs_a_presenter() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"routes nav:
   home "/"
   note "/note"
@@ -230,10 +228,6 @@ component App:
       button "Open" press=open testId="open"
       button "Raise" press=raise testId="raise"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "select":
   tap "arm"
   tap "edit"
@@ -258,9 +252,7 @@ test "wrong before selection":
   tap "arm"
   tap "edit"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(
         out.text, "7 tests, 1 failed, 5 unknown",
         "{:?}",
@@ -298,9 +290,7 @@ test "wrong before selection":
 
 #[test]
 fn a_presenter_stop_keeps_delivered_replies_and_leaves_later_faults_unchecked() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"source load() -> string:
   url "https://fixture.example/item"
 component App:
@@ -316,10 +306,6 @@ component App:
       button "Select" press=selectDraft testId="select"
       button "Refresh" press=refreshItem testId="refresh"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "select before refresh":
   answer fetch "https://fixture.example/item" with 200 "\"Saved\""
   expect text "draft" == "Saved"
@@ -327,9 +313,7 @@ component App:
   tap "select"
   tap "refresh"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     let row = &out.result["tests"][0];
     assert_eq!(row["failures"], serde_json::json!([]));
     assert_eq!(row["injected"].as_array().unwrap().len(), 1);
@@ -646,9 +630,7 @@ fn expect_refusal_preserves_checkpoint_and_reopen_state() {
 
 #[test]
 fn expecting_a_refusal_does_not_consume_the_turn_record() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"component App:
   state n = 0.5
   state value = ""
@@ -659,10 +641,6 @@ fn expecting_a_refusal_does_not_consume_the_turn_record() {
       button "Disabled" disabled=true press=refuse testId="disabled"
       button "Refuse" press=refuse testId="refuse"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "a dropped input has no refused turn":
   tap "disabled" expect refusal
   expect no failures
@@ -677,9 +655,7 @@ test "each refused turn is reported once, even across reload":
   expect no failures
   expect no failures
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     let rows = failures(&out);
     assert_eq!(rows.len(), 2, "{:?}", out.findings);
     assert!(rows[0].1.is_empty(), "{rows:?}");
@@ -704,9 +680,7 @@ test "each refused turn is reported once, even across reload":
 
 #[test]
 fn a_refused_test_step_reports_only_its_own_cause() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"component App:
   state query = ""
   derive rows = range(query == "" ? 0 : 65537)
@@ -719,10 +693,6 @@ fn a_refused_test_step_reports_only_its_own_cause() {
       button "Off" disabled=true press=expand testId="off"
       text `Count ${rows.length}`
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "type":
   type "query" "x"
 
@@ -733,9 +703,7 @@ test "dropped after refusal":
   tap "expand" expect refusal
   tap "off"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     let rows = failures(&out);
     assert_eq!(rows.len(), 3, "{:?}", out.findings);
     for ((_, messages), step) in rows[..2].iter().zip(["Type", "Tap"]) {

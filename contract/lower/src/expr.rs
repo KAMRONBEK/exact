@@ -898,6 +898,7 @@ fn compile_call(
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
             l.date_fields.select(style);
         }
+        l.date_fields.ranges |= f == Stdlib::FormatDateRange;
         l.push_format_locale(asm)?;
     }
     asm.call(f);

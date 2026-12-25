@@ -123,11 +123,30 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
         }
         run(&args, true, &format!("{opened}{closed}"));
     }
+    for args in [
+        &["--exact-background", "--exact-script", "press:save"][..],
+        &["--exact-settings-dir", "settings"],
+        &["--exact-snapshot-png", "page.png", "--exact-probe"],
+        &["--exact-probe", "--exact-background"],
+    ] {
+        let error = run(args, false, "");
+        assert!(
+            error.contains("Provide --exact-probe <report.json>"),
+            "{error}"
+        );
+    }
+    let refused = "launch2.stop\nlaunch1.stop\ndelivery.refused\n";
+    let error = run(
+        &["--exact-background", "--fail-app"],
+        false,
+        &format!("launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\n{refused}"),
+    );
+    assert!(error.contains("cannot open Resources/plan.bin"), "{error}");
     fs::remove_file(&plan).unwrap();
     let error = run(
         &["--exact-background"],
         false,
-        "launch1.start\nlaunch2.start\nmenu\nlaunch2.stop\nlaunch1.stop\n",
+        &format!("launch1.start\nlaunch2.start\nmenu\n{refused}"),
     );
     assert!(error.contains("cannot read Resources/plan.bin"), "{error}");
 }

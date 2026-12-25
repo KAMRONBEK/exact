@@ -9,6 +9,10 @@ use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
+mod selected;
+pub(crate) use selected::CheckedSelection;
+use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
+
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
 type TypedHoles = std::collections::BTreeMap<(u32, u32, u32, u32), contract_types::HoleInfo>;
@@ -443,7 +447,7 @@ fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compile_loaded_lowered_with_holes(
+fn compile_loaded_once(
     cx: &mut CompileCx<'_>,
     path: &Path,
     app_root: &Path,
@@ -1125,6 +1129,8 @@ fn compile_file_as_shared<'a>(
     (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    // Every arm of the whole program is checked, those for the web too.
+    let web_target = web_target || cx.selected.is_some();
     let web_reservations =
         web_target && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true);
     let reserve_literals = web_reservations
@@ -1237,6 +1243,9 @@ fn compile_file_as_shared<'a>(
             fresh
         }
     };
+    if let Some(selected) = &mut cx.selected {
+        declare_inferred_types(selected, &checked);
+    }
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
     }
@@ -1308,7 +1317,8 @@ fn compile_file_as_shared<'a>(
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
                         continue;
                     }
-                    if let Err(message) = bake::page_answer(plan, row.ty, host) {
+                    let target = host.or(cx.page_target.as_deref());
+                    if let Err(message) = bake::page_answer(plan, row.ty, target) {
                         let root = &checked.expanded.root;
                         let decl = root.resources.iter().find(|r| r.name == plan.str(row.name));
                         return Err(vec![contract_lower::LowerError {

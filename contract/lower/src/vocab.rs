@@ -93,6 +93,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "Choose up to 16 arms. Each names a `style` or uses `none` to apply no style. The node's own attributes win within each state layer.",
     },
     CompileAttr {
+        name: "gesture",
+        accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
+        only: "an element of the view",
+        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs none. More: https://exact.expo.dev/docs/learn/motion#gestures",
+    },
+    CompileAttr {
         name: contract_syntax::anatomy::PART,
         accepts: "a non-empty string literal: `part=\"surface\"`",
         only: "an element of the component's own view",
@@ -217,6 +223,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
         "Publish a web preview with an absolute HTTPS or loopback HTTP src, a title and a literal sandbox. Set web_previews.origin in app.json for a bound URL or allow-same-origin. With allow-scripts and allow-same-origin, the preview receives an exact-preview-connect message and replies through its transferred port. A partition needs a native browser host.",

@@ -84,6 +84,7 @@ pub struct Server {
     options: crate::routes::codec::Options,
     asset_urls: Arc<BTreeMap<String, String>>,
     asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
+    templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
     control_paint: BTreeMap<usize, String>,
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
@@ -183,6 +184,7 @@ impl Server {
             options: plan.facts.route_options.clone(),
             asset_urls: plan.facts.asset_urls.clone(),
             asset_dims: plan.facts.asset_dims.clone(),
+            templates: plan.facts.templates.clone(),
             control_paint: census.control_paint.clone(),
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
@@ -248,6 +250,7 @@ impl Server {
         let _ = source.facts.view.page_scroll.set(self.page_scroll);
         source.facts.asset_dims = self.asset_dims.clone();
         source.facts.asset_urls = self.asset_urls.clone();
+        source.facts.templates = self.templates.clone();
         source.facts.route_options = self.options.clone();
         let mut census = Census::default();
         census.native = true;

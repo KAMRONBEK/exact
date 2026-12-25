@@ -405,24 +405,16 @@ async function countInList(e,send,windowed=false){
  if(windowed)await e('new Promise(resolve=>requestAnimationFrame(resolve))');
  expect(await listCount(e)).toBe('1');
 }
-function copiedLeaf(s){
- const row=s.match(/kept\('n7',k,\[(?:hostStyles,)?s0\],.+?(?=,kept\('n8')/)?.[0];
- expect(row).toContain('"count"');
- const kept=row.includes('[hostStyles,s0]')?'hostStyles':'';
- const inputs=kept?`${kept},s0`:'s0';
- const leaf=once(row,`kept('n7',k,[${inputs}],`,`leaf('n7',k,()=>[${inputs}],`).slice(0,-1)+',[0])';
- s=once(once(s,'const leafInputs=[1];','const leafInputs=[0,1];'),row,leaf);
- for(const n of ['n0','n6'])s=once(s,`kept('${n}',k,[${inputs}],`,`kept('${n}',k,[${kept}],`);
- return s;
-}
+// A virtual list copies its rows, so each row names what it reads.
+const unreadCounter=s=>once(s,"kept('n7',k,[s0,","kept('n7',k,[");
 for(const mode of ['release','development']){
  test(`${mode} counter directly in a copied list row updates and agrees with a cold rebuild`,async()=>{
   await page('list-counter',mode,countInList);
   await page('list-counter-styled',mode,(e,send)=>countInList(e,send,true));
   for(const mutate of [undefined,coldMarkup])expect(await page('list-counter-rebuilt',mode,listCount,mutate)).toBe('1');
  });
- test(`${mode} subscribing a copied list row freezes the counter`,async()=>{
-  await expect(page('list-counter',mode,countInList,copiedLeaf)).rejects.toThrow('Received: "0"');
+ test(`${mode} a copied list row that does not name the counter freezes it`,async()=>{
+  await expect(page('list-counter-styled',mode,(e,send)=>countInList(e,send,true),unreadCounter)).rejects.toThrow('Received: "0"');
  });
 }
 

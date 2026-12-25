@@ -3,6 +3,11 @@ use crate::{
     Range,
 };
 
+thread_local! {
+    /// How many markers the labels of link atoms have read on this thread.
+    pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const KINDS: &str = r#"[{"name":"citation","link":"t3-citation:"},{"name":"file","link":"relative"},{"name":"mention","prefix":"@","role":"link"},{"name":"skill","prefix":"$€"}]"#;
 
 fn atoms(faces: &[(&str, &str)]) -> Atoms {
@@ -350,4 +355,18 @@ fn plain_copy_of_a_selection_reads_it_as_the_whole_source_does() {
     assert_eq!(copy(s, "\u{E000}", "for", &a), "\u{E000} for");
     // Part of an atom copies its label: the reader sees one pill.
     assert_eq!(copy(s, "for", "@e", &a), "for Example label");
+}
+
+#[test]
+fn a_link_label_reads_only_the_markers_inside_it() {
+    let atoms = Atoms::parse(r#"[{"name":"cite","link":"cite:"}]"#, "[]");
+    // Nested emphasis, no formatting, no space between two links, and a link that never ends.
+    let row = "[a **b *c* d** `e`](cite:1) [é](cite:2)[~~*f*~~](cite:3) ";
+    let text = row.repeat(1000) + "[**g** h](cite:4";
+    READ.set(0);
+    let styled = style_with(&text, None, &atoms);
+    let labels: Vec<_> = styled.atoms.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(labels, ["a b c d e", "é", "f"].repeat(1000));
+    // Six, none and four inside the labels, and the marker that ends each of them.
+    assert_eq!(READ.get(), 13 * 1000);
 }

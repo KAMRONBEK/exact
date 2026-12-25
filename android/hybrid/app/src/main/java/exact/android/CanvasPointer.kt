@@ -8,7 +8,7 @@ internal fun ExactCanvasView.hitTest(
     hitTestScene(
         scene,
         renderRootOverride,
-        ::gestureTransform,
+        ::restingTransform,
         xDp,
         yDp,
         nativeViewsEnabled,

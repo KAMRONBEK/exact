@@ -856,6 +856,28 @@ struct ChromeBarItemsMain {
     let presses = session.pressed.count
     bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
     check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    // Search takes its authored place. A pass that changes nothing leaves UIKit's items alone.
+    if let place = searchToolbarItem(detailVC.navigationItem) {
+      snap.kids[40] = [41, 43, 42]
+      snap.kinds[43] = .field
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      snap.chromeItems[42]?.ordinal = 2
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      let items = detailVC.toolbarItems ?? []
+      check(
+        items.count == 3 && items[1] === place && items[2] === bottomItems.last,
+        "search must stand between the bottom actions")
+      detailVC.toolbarItems = items.reversed()
+      // The disabled, keyboard and correction flags belong to the field.
+      snap.chromeItems[43]?.flags |= (1 << 1) | (1 << 3) | (1 << 4)
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        detailVC.toolbarItems?.first === items.last,
+        "an unchanged search must leave the toolbar items alone")
+      snap.kinds[43] = nil
+      snap.chromeItems[43] = nil
+    }
     snap.kids[20] = [21]
     snap.covered[40] = nil
     snap.chromeItems[41] = nil
@@ -865,6 +887,33 @@ struct ChromeBarItemsMain {
     check(
       nav.isToolbarHidden && detailVC.toolbarItems == nil && session.pressed.count == presses + 1,
       "removed toolbar must leave no item or action")
+    if #available(iOS 26.0, *) {
+      snap.kids[20] = [21, 40]
+      snap.kids[40] = [41, 43]
+      snap.kinds[43] = .field
+      snap.covered[40] = ExactSceneCovered(node: 40, whole: 1)
+      snap.chromeItems[41] = ExactSceneChromeItem(
+        node: 41, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (1 << 7))
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        !nav.isToolbarHidden && detailVC.toolbarItems?.count == 2,
+        "a toolbar that draws only search must show")
+      // On a tab's stack the navigation bar shows the search.
+      detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        nav.isToolbarHidden && detailVC.toolbarItems == nil,
+        "a toolbar must hide when only spacers are left")
+      detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+      snap.kids[20] = [21]
+      snap.kinds[43] = nil
+      snap.covered[40] = nil
+      snap.chromeItems[41] = nil
+      snap.chromeItems[43] = nil
+      session.applyNavigationChrome(changed: true, coverage: [40])
+    }
 
     // Only the overlay and the outlet share a parent. A scroll view owns
     // the order of its document relative to the native edge and indicators.

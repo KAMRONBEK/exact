@@ -87,8 +87,7 @@ pub(crate) fn instances(
     let graph = plan.facts.binding_graph.get();
     let observers = !plan.conditional_mutations().is_empty();
     if graph {
-        runtime =
-            crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?;
+        runtime = crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()));
         if observers {
             runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;
         }

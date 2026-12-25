@@ -55,42 +55,34 @@ fn named() -> tempfile::TempDir {
     ])
 }
 
-/// Whether the add's named status failed after the given-back add, and the titles the next
-/// launch shows after a second add.
-fn given_back(swallow: bool) -> (bool, Vec<String>) {
-    let app = named();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap();
-    let door = move |worker, count| GivesBack {
+#[test]
+fn a_returned_post_fails_its_edit_and_releases_the_next_one() {
+    // Swallowing the first post leaves the next edit waiting forever.
+    for (swallow, failed, saved) in [(false, true, vec!["next"]), (true, false, vec![])] {
+        let app = named();
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().canonicalize().unwrap();
+        let mut first = launched_at(app.path(), &path, gives_back(swallow)).unwrap();
+        first.add("given back");
+        first.settle();
+        let screen = first.engine.screen().unwrap();
+        assert_eq!(screen.iter().any(|text| text == "Add failed"), failed);
+        first.add("next");
+        first.settle();
+        // The swallowed post will never get an answer.
+        first.engine.outstanding = 0;
+        drop(first);
+        let second = launched_at(app.path(), &path, Counting).unwrap();
+        assert_eq!(second.titles(), saved, "swallow={swallow}");
+    }
+}
+
+fn gives_back(swallow: bool) -> impl FnOnce(Worker<CollectionCapability>, Shared) -> GivesBack {
+    move |worker, count| GivesBack {
         counting: Counting(worker, count),
         gave: Cell::new(false),
         swallow,
-    };
-    let mut first = launched_at(app.path(), &path, door).unwrap();
-    first.add("given back");
-    first.settle();
-    let screen = first.engine.screen().unwrap();
-    let failed = screen.iter().any(|t| t == "Add failed");
-    first.add("next");
-    first.settle();
-    // What the seed swallowed is never answered: the end need not wait for it.
-    first.engine.outstanding = 0;
-    drop(first);
-    let second = launched_at(app.path(), &path, Counting).unwrap();
-    let titles = second.titles();
-    (failed, titles)
-}
-
-#[test]
-fn a_post_given_back_fails_its_edit_and_the_next_add_commits() {
-    assert_eq!(given_back(false), (true, vec!["next".to_owned()]));
-}
-
-/// The seed: the swallowed add never fails its named status, and the next add's edit is
-/// never released behind it, so the next launch shows no note.
-#[test]
-fn a_post_dropped_with_no_answer_is_refused() {
-    assert_eq!(given_back(true), (false, vec![]));
+    }
 }
 
 /// Two presses queued on add, drained by one synchronous question: the door gives back the
@@ -102,12 +94,7 @@ fn a_refusal_that_releases_the_next_edit_is_posted_in_the_same_pass() {
     let app = named();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap();
-    let door = move |worker, count| GivesBack {
-        counting: Counting(worker, count),
-        gave: Cell::new(false),
-        swallow: false,
-    };
-    let mut first = launched_at(app.path(), &path, door).unwrap();
+    let mut first = launched_at(app.path(), &path, gives_back(false)).unwrap();
     first.typed("twice");
     let node = first.node("add");
     for _ in 0..2 {

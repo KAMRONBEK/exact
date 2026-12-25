@@ -137,7 +137,7 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
         repository.file(file, &text);
     }
     for file in [
-        "apps/shop/modules/barcode/rust/target/debug/out",
+        "apps/shop/modules/barcode/rust/target/words.d",
         "apps/shop/modules/barcode/rust/vendor/bars/src/lib.rs",
         "apps/shop/modules/barcode/web/index.mjs",
         "crates/reader/Cargo.lock",
@@ -175,7 +175,7 @@ fn a_release_covers_what_a_build_script_can_read() {
         ("out/", true, true),
         ("out/.exact/words.txt", false, true),
         ("macros/Cargo.toml", true, true),
-        ("target/debug/out", false, false),
+        ("target/words.d", false, false),
         (".git/HEAD", false, false),
         (".exact/ios-cache/words.d", false, false),
     ] {

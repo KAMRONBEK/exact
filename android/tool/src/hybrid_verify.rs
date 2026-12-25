@@ -615,12 +615,17 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             application = tag == Some("application");
         }
         let app_child = application && line.starts_with("          E: ");
-        let rtl = application
+        let attribute = application
             && line
-                .starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+                .strip_prefix("        A: http://schemas.android.com/apk/res/android:")
+                .is_some_and(|name| {
+                    name.starts_with("supportsRtl(") || name.starts_with("appComponentFactory(")
+                });
         let queries = line.starts_with("      E: queries ");
-        let root = queries || line.starts_with("      E: uses-permission ");
-        if !(app_child || rtl || root) {
+        let root = queries
+            || line.starts_with("      E: uses-permission ")
+            || line.starts_with("      E: permission ");
+        if !(app_child || attribute || root) {
             host.push_str(line);
             continue;
         }
@@ -652,11 +657,11 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
                             .filter_map(verify::quoted)
                             .any(|name| PLAYBACK_PERMISSIONS.contains(&name))
                     });
-            required |= rtl
+            required |= attribute
                 || permission
                 || matches!(
                     tag,
-                    Some("provider" | "receiver" | "activity-alias" | "service")
+                    Some("provider" | "receiver" | "activity-alias" | "service" | "permission")
                 );
         }
         // Packaging can insert a feature before the application, shifting source lines.

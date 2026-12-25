@@ -28,6 +28,7 @@ others are called as functions.
 | `formatTime(ms, offsetMinutes, "short" or "2-digit")` | String; fixed offset east of UTC, in the [format locale](#formatting-by-locale) (`exactTime().utcOffset` is the zone's offset now, answered again when it changes). `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"` |
 | `formatShortcut(chord)` | String. Pass one `aria-keyshortcuts` chord. An invalid chord or a list gives `""`. The published HTML leaves the label empty until the page reads the keyboard platform. | `formatShortcut("Mod+Shift+O")` gives `"⇧⌘O"` on macOS and `"Ctrl+Shift+O"` on Windows |
 | `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso" or "month" or "month-short" or "weekday" or "weekday-short" or "weekday-narrow")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"month"` and `"month-short"` give standalone month names (`December`, `Dec` in en-US). `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give standalone weekdays (`Thursday`, `Thu`, `T` in en-US). The app selects the language. Argument two is the offset in minutes. A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
+| `formatDateRange(startKey, endKey, "medium" or "month-year" or "month-day")` | String; two `YYYY-MM-DD` keys as `Intl.DateTimeFormat`'s [`formatRange`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/formatRange) prints them with `formatDate`'s options for that style. A month or year that both dates share is written once where the locale does so: `Sep 3 – Oct 9, 2026` in en-US, `03.–09.09.2026` in de, `2026/09/03～2026/09/09` in ja. Dates in two years show both years, except with `"month-day"` in a few locales such as `fa`, as in `Intl`. Equal dates print one date, and `"month-year"` prints one month for two days of it. An end before the start keeps the order given. An invalid key prints `""` | `formatDateRange("2026-09-03", "2026-09-09", "medium")` is `"Sep 3 – 9, 2026"` in en-US |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator: `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([The date](../../../docs/site/pages/contract.md#the-date)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
 | `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "percent", digits)`, `formatNumber(n, "currency", "USD")` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole-number literal from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` moves the point two places before rounding. It uses zero fraction digits by default and the same literal `digits` rule as `"decimal"` (`formatNumber(0.996, "percent", 1)` is `99.6%`), `"currency"` takes an ISO 4217 code literal and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`); `NaN` and the infinities print `""`. The code is written with `"currency"` only (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
@@ -329,21 +330,21 @@ Exact 3 runtimes do not yet execute all of them:
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles`
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
-  `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on iOS, macOS and Windows. Android and Linux accept only the default
-  `en-US` format locale. They refuse an app that calls any of the four and has a
-  table that formats differently, such as `de` or `en-GB`. To show month or
-  weekday names in another language there, omit those calls, put the names in
-  the strings tables and read them with `t`.
+  `formatTime`, `formatDate`, `formatDateRange`, `formatNumber` and `formatDay`
+  use the selected table on iOS, macOS and Windows. Android and Linux accept
+  only the default `en-US` format locale. They refuse an app that calls any of
+  the five and has a table that formats differently, such as `de` or `en-GB`.
+  To show month or weekday names in another language there, omit those calls,
+  put the names in the strings tables and read them with `t`.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Standalone month and
-  weekday names follow the selected table. Other date styles, times, day
-  labels and numbers require the default `en-US` format locale, including
-  for constant arguments when a strings table formats differently.
+  weekday names follow the selected table. Other date styles, date ranges,
+  times, day labels and numbers require the default `en-US` format locale,
+  including for constant arguments when a strings table formats differently.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
@@ -368,8 +369,8 @@ saves the tag when local storage is available and switches when the table is
 ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
-The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
-`formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
+The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
+`formatDay` and `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
 For example, the formats for a `de` table include
 `26.09.2026`, `September 2026`, `13:02`, `1.234,5`, `26 %`, `1.234,50 €`,
 `1,2 Mio.` and `Heute, 13:02`. An app with no tables, or with only `en` and `en-US`

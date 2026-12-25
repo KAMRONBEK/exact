@@ -36,7 +36,7 @@ generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
 regions	4	0	0	0	0
-roster	59	0	3	0	1
+roster	59	0	4	0	1
 row-slots	224	0	0	0	0
 style-turns	2	0	0	0	0
 turns	2	0	0	0	0
@@ -1121,6 +1121,7 @@ case	roster	"log"	equal
 case	roster	"pow"	equal
 case	roster	"formatShortcut"	equal
 case	roster	"firstGraphemes"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"formatDateRange"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	generated/state	"state-0"	equal
 case	generated/state	"state-1"	equal
 case	generated/state	"state-2"	equal

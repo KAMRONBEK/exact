@@ -2,14 +2,15 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>] [--steps]
+# `--steps` prints the steps alone, without the notes of the tools or the sizes of the APK.
 # `--origin` sends requests whose URL starts with <from> to <to> instead (a local replay server
 # reached through `adb reverse`). It is local-dev only: it needs `--allow-cleartext`, and the
 # verifier refuses the rewrite in a release APK. Without it the APK carries no rewrite.
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>] [--steps]" >&2
     exit 2
 fi
 
@@ -26,6 +27,7 @@ back_to_first_tab="0"
 allow_cleartext="0"
 origin=""
 origin_set="0"
+report=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
         --back-to-first-tab) back_to_first_tab="1"; shift ;;
         --tier2) force_tier2="1"; shift ;;
         --allow-cleartext) allow_cleartext="1"; shift ;;
+        --steps) report=0; shift ;;
         --origin) origin="${2-}"; origin_set="1"; shift 2 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
@@ -71,18 +74,31 @@ if [ -d "$root/android/hosts" ]; then
     fi
 fi
 . "$root/android/hybrid/delivery.sh"
+# The steps have a descriptor of their own. R8 and other tools print notes to standard output.
+exec 3>&1
+[ "$report" = 1 ] || exec > /dev/null
+# Cargo is silent for minutes when a tool is new. A caller can capture standard output.
+compile_tools() {
+    if [ ! -x "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-core-link" ]; then
+        echo "Compiling the build tools. This takes a few minutes, and later builds reuse them." >&3
+    fi
+    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@"
+}
 host_tool() (
     name=$1
     shift
     if [ "$installed" = 1 ]; then
         exec "$root/bin/android/$name" "$@"
     fi
-    exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
-        -p "$name" --bin "$name" -- "$@"
+    export EXACT_ROOT="$root"
+    exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
 )
 out_dir=$storage
 if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
+
+# Built alone, each tool would select other features of the crates they share and compile them again.
+[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 
 # The package and numeric fields cannot contain colons. The label can.
 format=apk
@@ -262,7 +278,7 @@ if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
 fi
 android_jar="$platform/android.jar"
 
-echo "[1/6] Compiling Contract plan from $app_dir/app.contract..."
+echo "[1/6] Compiling Contract plan from $app_dir/app.contract..." >&3
 # `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
 # only when the build refuses.
 if ! host_tool contract \
@@ -326,7 +342,7 @@ if [ -f "$nv_stage/src/nv_entry.kt" ]; then
     has_native_views=1
 fi
 
-echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
+echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
 languages_source=clock/PreferredLanguagesStub.kt
 if [ "$has_catalogs" = 1 ]; then
@@ -524,6 +540,7 @@ for option in \
     "$has_status_bar:status-bar" \
     "$has_shadows:box-shadows" \
     "$has_hit_slop:hit-slop" \
+    "$has_press:press" \
     "$has_select:select" \
     "$has_toggles:toggles"; do
     if [ "${option%:*}" = 1 ]; then
@@ -628,6 +645,7 @@ else
     # shellcheck disable=SC2086
     (
         export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg"
+        compile_tools -p exact-core-link
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
@@ -681,6 +699,11 @@ sysroot=""
 if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sysroot 2>/dev/null || true); fi
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
+# Cargo compiles the host again for flags it has not seen.
+compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
+    echo "Compiling the Android host with the features this app uses. This takes a few minutes, and later builds reuse it." >&3
+fi
 if [ "$installed" = 1 ]; then
     if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
         echo "No verified Android library for selection $selection ($profile, minimum API $api_level) and these native links. Select a toolchain release with this host." >&2
@@ -714,6 +737,7 @@ else
             --target aarch64-linux-android --message-format=json-render-diagnostics
     )
 fi
+[ "$installed" = 1 ] || : > "$compiled"
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
 else
@@ -722,7 +746,7 @@ fi
 
 delivery_library
 if [ -n "$world_game" ]; then
-    echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..."
+    echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..." >&3
     require_ndk
     . "$root/android/hybrid/bake-world.sh"
     world_lock="$root/target/android/world-target-$pkg.lock"
@@ -746,7 +770,7 @@ if [ -n "$world_game" ]; then
     fi
 fi
 
-echo "[3/6] Compiling Kotlin/Java sources..."
+echo "[3/6] Compiling Kotlin/Java sources..." >&3
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 for f in "$host_dir"/*.kt; do
@@ -773,6 +797,7 @@ for f in "$host_dir"/*.kt; do
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
+        PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         WheelScrollStub.kt)
@@ -1059,7 +1084,7 @@ compile_host() {
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class
+            HitSlopStubKt.class PressFeedbackStubKt.class
     )
     if [ "$has_frames" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
@@ -1082,12 +1107,12 @@ compile_host() {
 }
 
 if host_dex load; then
-    echo "Reusing verified host DEX."
+    echo "Reusing verified host DEX." >&3
     rm "$stage/dex-key"
 else
     [ -f "$r8_jar" ] || require_build_tools d8
     if [ "$has_native_views$has_local_calls" != "00" ] && host_product classes load; then
-        echo "Reusing verified Android host classes and provider API."
+        echo "Reusing verified Android host classes and provider API." >&3
         rm "$stage/classes-key"
     else
         compile_host "$@"
@@ -1168,7 +1193,7 @@ else
     fi
 fi
 
-echo "[4/6] Packaging APK..."
+echo "[4/6] Packaging APK..." >&3
 manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
 if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
@@ -1311,7 +1336,7 @@ if [ ! -f "$keystore" ]; then
     mv -n "$stage/debug.keystore" "$keystore" 2>/dev/null || true
 fi
 
-echo "[5/6] Signing staged APK (v2/v3 only)..."
+echo "[5/6] Signing staged APK (v2/v3 only)..." >&3
 "$build_tools/apksigner" sign \
     --v1-signing-enabled false \
     --ks "$keystore" \
@@ -1321,7 +1346,7 @@ echo "[5/6] Signing staged APK (v2/v3 only)..."
     --out "$stage/signed.apk" \
     "$stage/aligned.apk"
 
-echo "[6/6] Verifying staged APK (exact-android-tool verify-hybrid)..."
+echo "[6/6] Verifying staged APK (exact-android-tool verify-hybrid)..." >&3
 set -- \
     verify-hybrid "$stage/signed.apk" \
     --app-dir "$app_dir" \

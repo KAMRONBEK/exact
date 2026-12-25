@@ -177,7 +177,7 @@ impl InlineStyle {
     ) -> Result<bool, CoreFault> {
         if let Some(v) = value {
             p.validate_operand(v)?;
-        } else if !(StylePropId::WIDTH.0..=StylePropId::LAST.0).contains(&p.0) && p.0 < 0x8000 {
+        } else if !p.available() {
             return Err(MalformedStyle);
         }
         let slice = self.as_slice();

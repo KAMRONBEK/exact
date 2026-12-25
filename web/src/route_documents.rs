@@ -237,6 +237,11 @@ pub(crate) fn project(
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
     let mut session_derives = None;
+    let scrollers = if census.split_regions {
+        crate::route_scroll::scroll_kinds(plan)
+    } else {
+        Vec::new()
+    };
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
     for (index, (url, file)) in docs.iter().enumerate() {
         OpenStage::Project(index + 1, docs.len()).report(options, census)?;
@@ -252,7 +257,8 @@ pub(crate) fn project(
         let starting = timed();
         // Only the booted view tells us which live styles are mounted. A style
         // in an inactive branch can still leave the page adopting rows by key.
-        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan))
+        let ordinals = !scrollers.is_empty()
+            || shared.tx_split && (pattern_shell || url_inputs::needed(plan))
             || shared.base_live && resource::adopts_by_key(plan, options.development)
             || control::submit::repeated(plan);
         let runner = plan.boot_document(url, ordinals);
@@ -354,6 +360,10 @@ pub(crate) fn project(
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
                 let live_page = shared.development_view || activates && base_live;
+                if live_page && !scrollers.is_empty() {
+                    projection_plan.facts.scroll_keys =
+                        crate::route_scroll::mounted_path_keys(plan, &runner, &scrollers);
+                }
                 let split = shared.tx_split && activates && base_live;
                 let arms = if split || local_actions {
                     Some(route_arms.clone())

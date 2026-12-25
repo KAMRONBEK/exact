@@ -725,9 +725,10 @@ final class SessionView: SessionViewBase {
     shortcutInput.cancel()
     if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
     fputs("exact-macos refusal: \(message)\n", stderr)
-    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
+    // Without a window or the report it was asked for, the app would run on unseen.
+    let unseen = ExactWindow.headless && isPrimaryWindow && firstFrameTime == nil
+    if unseen || probeArgument("--exact-probe") != nil {
       stopMacControlServer(self)
-      fflush(stderr)
       exit(1)
     }
   }
@@ -738,21 +739,13 @@ final class SessionView: SessionViewBase {
   }
 
   private func emitProbeIfRequested() {
-    guard isPrimaryWindow else { return }
-    let args = ProcessInfo.processInfo.arguments
-    guard
-      args.contains("--exact-probe") || args.contains("--exact-exit-after-probe")
-        || args.contains("--exact-snapshot-png")
-    else { return }
     func destination(_ flag: String) -> URL? {
       guard let path = probeArgument(flag), !path.isEmpty, !path.hasPrefix("--") else { return nil }
       return URL(fileURLWithPath: path)
     }
-    guard let report = destination("--exact-probe") else {
-      return presentRefusal("provide --exact-probe <report.json>")
-    }
+    guard isPrimaryWindow, let report = destination("--exact-probe") else { return }
     let png = destination("--exact-snapshot-png")
-    if args.contains("--exact-snapshot-png") {
+    if ProcessInfo.processInfo.arguments.contains("--exact-snapshot-png") {
       guard let png else { return presentRefusal("provide --exact-snapshot-png <image.png>") }
       let volume = try? report.deletingLastPathComponent().resourceValues(
         forKeys: [.volumeSupportsCaseSensitiveNamesKey])

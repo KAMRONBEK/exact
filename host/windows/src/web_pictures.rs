@@ -1,5 +1,6 @@
 //! Stills an app names by URL (LLP 1197 D1). Their workers are separate from the
 //! data reads, so a page of pictures cannot fill the queue a source needs.
+use crate::picture::{still, Codec};
 use display::{reads::Reads, Picture, Pictures};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -64,6 +65,7 @@ impl Web {
 }
 
 pub(crate) fn open(
+    codec: Codec,
     wake: Weak<impl Fn() + Send + Sync + 'static>,
 ) -> Result<(Pictures, Web), String> {
     let reads = Reads::open()?;
@@ -85,14 +87,23 @@ pub(crate) fn open(
                 .insert(url.to_owned(), (Instant::now(), State::Failed));
             return None;
         }
+        let again = matches!(held.0.get(url), Some((_, State::Failed)));
         let (kept, wake, key) = (kept.clone(), wake.clone(), url.to_owned());
-        let done = Box::new(move |raster: Option<exact_linux_api::Raster>| {
-            let state = raster
-                .and_then(|r| {
-                    let size = (r.width as f32, r.height as f32);
-                    Some((crate::picture::fit(r, 1024).ok()?, size))
-                })
-                .map_or(State::Failed, |(picture, size)| State::Ready(picture, size));
+        let codec = codec.clone();
+        let done = Box::new(move |bytes: Option<Vec<u8>>| {
+            let still = |b: Vec<u8>| still(&b, exact_linux_api::raster, &codec, 1024);
+            let state = match bytes.map(still) {
+                None => State::Failed,
+                Some(Ok((picture, size))) => State::Ready(picture, size),
+                Some(Err(error)) => {
+                    if !again {
+                        // What follows the address can be a secret.
+                        let address = key.split(['?', '#']).next().unwrap_or_default();
+                        eprintln!("Windows cannot show {address}: {error}");
+                    }
+                    State::Failed
+                }
+            };
             {
                 let mut kept = kept.lock().unwrap();
                 kept.0.insert(key, (Instant::now(), state));

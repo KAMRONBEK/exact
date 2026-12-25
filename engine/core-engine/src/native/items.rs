@@ -1,4 +1,7 @@
-use super::{encode_chrome_spec, fact, insert, side, ChromeItem, Navigation, Sides};
+use super::{
+    encode_chrome_spec, fact, insert, side, ChromeItem, Navigation, NodeNumbers, ReaderProjection,
+    Sides,
+};
 
 const TOOL: u32 = 1 << 6;
 const SPACE: u32 = 1 << 7;
@@ -31,7 +34,15 @@ impl Navigation {
         0
     }
 
-    pub(super) fn publish_toolbar(&self, sides: &mut Sides, route: u32) {
+    /// `search` says that the page's navigation item has room for a search controller.
+    pub(super) fn publish_toolbar(
+        &self,
+        reader: &ReaderProjection,
+        numbers: &NodeNumbers,
+        sides: &mut Sides,
+        route: u32,
+        mut search: bool,
+    ) {
         let Some(&bar) = self.nodes[&route].children.last() else {
             return;
         };
@@ -42,12 +53,23 @@ impl Navigation {
         // Cover the row only when UIKit can represent every visible child.
         let mut items = Vec::new();
         for (ordinal, &id) in row.children.iter().enumerate() {
-            if self.nodes[&id].props.facts & fact::HIDDEN != 0 {
+            let props = &self.nodes[&id].props;
+            if props.facts & fact::HIDDEN != 0 {
                 continue;
             }
-            let Some(item) = self.bar_item(sides, id, route, bar, ordinal, TOOL) else {
-                return;
+            let item = if props.facts & fact::SEARCH != 0 {
+                std::mem::take(&mut search).then(|| {
+                    let (flags, ..) = self.search_item(reader, numbers, id, route, bar);
+                    let flags = TOOL | flags | (u32::from(props.disabled) << 1);
+                    (
+                        ChromeItem::new(id, route, bar, ordinal as u32, flags, 0),
+                        encode_chrome_spec("", "", ""),
+                    )
+                })
+            } else {
+                self.bar_item(sides, id, route, bar, ordinal, TOOL)
             };
+            let Some(item) = item else { return };
             items.push(item);
         }
         if items.iter().any(|(item, _)| item.flags & SPACE == 0) {

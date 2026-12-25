@@ -1,4 +1,5 @@
 //! Pictures that a module of the app saved in the app's folder (LLP 1271.003 D1).
+use crate::picture::{still, Codec};
 use display::Picture;
 use exact_fs::AppDirectories;
 use exact_grants::GrantSet;
@@ -54,13 +55,16 @@ fn size(picture: &Picture) -> (f32, f32) {
 pub(crate) struct Files {
     own: Own,
     folder: PathBuf,
+    codec: Codec,
     wake: Option<Wake>,
-    work: Option<mpsc::Sender<String>>,
+    /// Each file's source, and whether it failed before.
+    work: Option<mpsc::Sender<(String, bool)>>,
 }
 
 impl Files {
     pub(crate) fn new(
         folder: PathBuf,
+        codec: Codec,
         wake: Weak<impl Fn() + Send + Sync + 'static>,
     ) -> (Self, Own) {
         let own = Own::default();
@@ -72,6 +76,7 @@ impl Files {
         let files = Self {
             own: own.clone(),
             folder,
+            codec,
             wake: Some(wake),
             work: None,
         };
@@ -93,11 +98,13 @@ impl Files {
             }
             _ => (),
         }
-        held.insert(source.into(), State::Loading);
+        let before = held.insert(source.into(), State::Loading);
+        let again = matches!(before, Some(State::Failed(_)));
         drop(held);
         if let Some(wake) = self.wake.take() {
-            let (work, asked) = mpsc::channel();
+            let (work, asked) = mpsc::channel::<(String, bool)>();
             let (own, folder) = (self.own.0.clone(), self.folder.clone());
+            let codec = self.codec.clone();
             std::thread::spawn(move || loop {
                 let next = if expire(&own) {
                     asked.recv_timeout(KEPT)
@@ -105,8 +112,17 @@ impl Files {
                     asked.recv().map_err(Into::into)
                 };
                 match next {
-                    Ok(source) => {
-                        settle(&own, &folder, source);
+                    Ok((source, again)) => {
+                        let state = match read(&folder, &source, &codec) {
+                            Ok(picture) => State::Ready(Instant::now(), picture),
+                            Err(error) => {
+                                if !again {
+                                    eprintln!("Windows cannot show {source}: {error}");
+                                }
+                                State::Failed(Instant::now())
+                            }
+                        };
+                        own.lock().unwrap().insert(source, state);
                         wake();
                     }
                     Err(RecvTimeoutError::Timeout) => (),
@@ -115,7 +131,7 @@ impl Files {
             });
             self.work = Some(work);
         }
-        let _ = self.work.as_ref()?.send(source.into());
+        let _ = self.work.as_ref()?.send((source.into(), again));
         None
     }
 }
@@ -127,18 +143,7 @@ fn expire(own: &Held) -> bool {
     held.values().any(|state| matches!(state, State::Ready(..)))
 }
 
-fn settle(own: &Held, folder: &Path, source: String) {
-    let state = match read(folder, &source) {
-        Ok(picture) => State::Ready(Instant::now(), picture),
-        Err(error) => {
-            eprintln!("Windows cannot show {source}: {error}");
-            State::Failed(Instant::now())
-        }
-    };
-    own.lock().unwrap().insert(source, state);
-}
-
-fn read(folder: &Path, source: &str) -> Result<Picture, String> {
+fn read(folder: &Path, source: &str, codec: &Codec) -> Result<Picture, String> {
     let mut names = source.strip_prefix(ROOT).unwrap_or_default().split('/');
     if names.any(|name| matches!(name, "" | "." | "..") || name.contains(['\\', '%'])) {
         return Err(
@@ -167,5 +172,6 @@ fn read(folder: &Path, source: &str) -> Result<Picture, String> {
     read.map_err(|e| e.to_string())?;
     // The module can still be writing.
     within(bytes.len() as u64)?;
-    crate::picture::fit(exact_linux_api::own_raster(&bytes)?, u16::MAX)
+    let (picture, _) = still(&bytes, exact_linux_api::own_raster, codec, u16::MAX)?;
+    Ok(picture)
 }

@@ -92,5 +92,6 @@
 # document transparent until then (+24 lines).
 # A route guard lets one page cover another, as an action does (+2 lines).
 # A link to a page whose view is left out loads its document (+1 line).
+# A return restores each scroll box of a repeated view by its key (+25 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6660
+lines = 6690

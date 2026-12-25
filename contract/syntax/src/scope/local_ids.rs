@@ -130,7 +130,7 @@ fn path(root: bool, at: Span, suffix: String) -> Expr {
     }
 }
 
-pub(crate) fn expand(file: &mut File) -> R {
+pub(crate) fn expand(file: &mut File, whole: bool) -> R {
     if file.fns.iter().any(|f| f.name == "localId")
         || file.shapes.iter().any(|s| s.name == "localId")
     {
@@ -181,7 +181,7 @@ pub(crate) fn expand(file: &mut File) -> R {
         c.members.outer = outer;
         result?;
         for (name, (at, seen)) in check.targets.unwrap().ids {
-            if !seen {
+            if whole && !seen {
                 return Err(error(
                     at,
                     format!("Bind this localId to one element in this component with `id={name}`."),

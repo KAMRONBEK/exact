@@ -27,8 +27,7 @@ fn stamp(app: &Path) {
 /// that changes after the compile never moves the rows to another id's partition.
 #[test]
 fn a_manifest_changed_after_the_compile_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    exact_session_copy(dir.path());
+    let dir = notes();
     let app = dir.path();
     std::fs::write(app.join("app.json"), manifest("dev.exact.a")).unwrap();
     let data = tempfile::tempdir().unwrap();
@@ -44,19 +43,23 @@ fn a_manifest_changed_after_the_compile_is_refused() {
             launch_prepared(tell, app, prepared, prepare, door)
         },
     );
-    let refusal = format!(
-        "the collection `notes` is kept under the app's id, and app.json states \
-         `dev.exact.b` where the compile read `dev.exact.a` from `{}`: make both state \
-         one id",
-        app.join("app.json").display()
-    );
-    assert_eq!(started.map(drop), Err(refusal));
+    assert_eq!(started.map(drop), Err(changed_id(&app.join("app.json"))));
     assert!(!data.exists(), "nothing is opened");
 }
 
-/// The fixture's sources in `to`.
-fn exact_session_copy(to: &Path) {
-    crate::copy_app(&app(), to).unwrap();
+fn changed_id(path: &Path) -> String {
+    format!(
+        "the collection `notes` is kept under the app's id, and app.json states \
+         `dev.exact.b` where the compile read `dev.exact.a` from `{}`: make both state \
+         one id",
+        path.display()
+    )
+}
+
+fn notes() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    crate::copy_app(&app(), dir.path()).unwrap();
+    dir
 }
 
 /// A generated `.shells/app.json` stating an id, beside an authored `app.json` that states
@@ -65,9 +68,8 @@ fn exact_session_copy(to: &Path) {
 fn a_generated_manifest_does_not_state_the_apps_id() {
     let refusal = "the collection `notes` is kept under the app's id; state `id` in app.json";
     for authored in [Some("{\"name\": \"Notes\"}"), None] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = notes();
         let app = dir.path();
-        exact_session_copy(app);
         std::fs::create_dir(app.join(".shells")).unwrap();
         std::fs::write(app.join(".shells/app.json"), manifest("dev.exact.notes")).unwrap();
         match authored {
@@ -83,23 +85,31 @@ fn a_generated_manifest_does_not_state_the_apps_id() {
     }
 }
 
+fn set_identity(app: &Path, id: &str) {
+    for path in ["app.json", ".shells/app.json"] {
+        std::fs::write(app.join(path), manifest(id)).unwrap();
+    }
+    stamp(app);
+}
+
+fn seed_rows(app: &Path, scratch: &Path) -> PathBuf {
+    std::fs::create_dir(app.join(".shells")).unwrap();
+    set_identity(app, "dev.exact.a");
+    let data = scratch.join("data");
+    let mut first = launched_at(app, &data, Counting).unwrap();
+    first.add("under a");
+    first.settle();
+    data
+}
+
 /// A stale generated id cannot reopen another app's partition. A generated
 /// manifest with a current stamp and a conflicting id also refuses the start.
 #[test]
 fn a_generated_manifest_that_names_another_id_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = notes();
     let app = dir.path();
-    exact_session_copy(app);
-    std::fs::create_dir(app.join(".shells")).unwrap();
-    std::fs::write(app.join(".shells/app.json"), manifest("dev.exact.a")).unwrap();
-    std::fs::write(app.join("app.json"), manifest("dev.exact.a")).unwrap();
-    stamp(app);
     let scratch = tempfile::tempdir().unwrap();
-    let data = scratch.path().join("data");
-    let mut first = launched_at(app, &data, Counting).unwrap();
-    first.add("under a");
-    first.settle();
-    drop(first);
+    let data = seed_rows(app, scratch.path());
     std::fs::write(app.join("app.json"), manifest("dev.exact.b")).unwrap();
     let before = super::shape::files(scratch.path());
     let stale = launched_at(app, &data, Counting).map(drop).unwrap_err();
@@ -111,14 +121,7 @@ fn a_generated_manifest_that_names_another_id_is_refused() {
     super::shape::assert_files(scratch.path(), &before);
     stamp(app);
     let started = launched_at(app, &data, Counting).map(drop);
-    let generated = app.join(".shells/app.json");
-    let refusal = format!(
-        "the collection `notes` is kept under the app's id, and app.json states \
-         `dev.exact.b` where the compile read `dev.exact.a` from `{}`: make both state \
-         one id",
-        generated.display()
-    );
-    assert_eq!(started, Err(refusal));
+    assert_eq!(started, Err(changed_id(&app.join(".shells/app.json"))));
     super::shape::assert_files(scratch.path(), &before);
 }
 
@@ -154,24 +157,11 @@ fn a_plain_app_starts_whatever_its_generated_manifest_names() {
 /// opens the rows. Restoring the authored id invalidates the earlier stamp.
 #[test]
 fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = notes();
     let app = dir.path();
-    exact_session_copy(app);
-    std::fs::create_dir(app.join(".shells")).unwrap();
-    let (authored, generated) = (app.join("app.json"), app.join(".shells/app.json"));
-    let state = |id: &str| {
-        std::fs::write(&authored, manifest(id)).unwrap();
-        std::fs::write(&generated, manifest(id)).unwrap();
-        stamp(app);
-    };
-    state("dev.exact.a");
     let scratch = tempfile::tempdir().unwrap();
-    let data = scratch.path().join("data");
-    let mut first = launched_at(app, &data, Counting).unwrap();
-    first.add("under a");
-    first.settle();
-    drop(first);
-    state("dev.exact.b");
+    let data = seed_rows(app, scratch.path());
+    set_identity(app, "dev.exact.b");
     let before = super::shape::files(scratch.path());
     let refused = launched_at(app, &data, Counting).map(drop);
     let whose = format!(
@@ -182,7 +172,7 @@ fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
     );
     assert_eq!(refused, Err(whose));
     super::shape::assert_files(scratch.path(), &before);
-    std::fs::write(&authored, manifest("dev.exact.a")).unwrap();
+    std::fs::write(app.join("app.json"), manifest("dev.exact.a")).unwrap();
     let restored = launched_at(app, &data, Counting).unwrap();
     let titles: Vec<_> = restored
         .window()
@@ -191,7 +181,7 @@ fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
         .collect();
     assert_eq!(titles, ["under a"]);
     drop(restored);
-    state("dev.exact.a");
+    set_identity(app, "dev.exact.a");
     let opened = launched_at(app, &data, Counting).unwrap();
     let titles: Vec<_> = opened.titles();
     assert_eq!(titles, ["under a"]);
@@ -203,8 +193,7 @@ fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
 /// another app's partition before its catalog is read, so the start's refusal is built here.
 #[test]
 fn rows_another_app_wrote_are_named_by_their_stored_collection() {
-    let dir = tempfile::tempdir().unwrap();
-    exact_session_copy(dir.path());
+    let dir = notes();
     let app = dir.path();
     let path = app.join(".exact/data");
     let refused = exact_origin_start::StartRefused {

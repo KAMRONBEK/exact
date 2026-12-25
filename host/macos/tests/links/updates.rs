@@ -39,13 +39,17 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
         .split_once("guard launchParts.start() else {")
         .unwrap();
     let (refusal, after_launch) = launch.split_once('}').unwrap();
-    assert!(refusal.contains("macDeliveryRefused()") && !refusal.contains("closeMacUpdates"));
+    assert!(refusal.contains("refuseLaunch("));
+    let (_, refuse) = app.split_once("func refuseLaunch(").unwrap();
+    let (refuse, _) = refuse.split_once("\n  }").unwrap();
+    assert!(refuse.contains("macDeliveryRefused()") && !refuse.contains("closeMacUpdates"));
+    assert!(refuse.contains("launchParts.stop()") && refuse.contains("exit(EXIT_FAILURE)"));
     let (menus, read) = after_launch
         .split_once("guard let bundledPlan else {")
         .unwrap();
     assert!(menus.contains("installStandardMenuBar()"));
     let (missing, load) = read.split_once('}').unwrap();
-    assert!(missing.contains("launchParts.stop()") && missing.contains("exit(EXIT_FAILURE)"));
+    assert!(missing.contains("refuseLaunch("));
     assert!(load.contains("loadMacLaunchPlan("));
     assert!(setup.contains("backgroundColor = macosHasWindowBackground ?"));
     assert!(setup.contains("if macosHasHiddenTitle, named,"));

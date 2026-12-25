@@ -347,6 +347,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::DIRECTION
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
+                | P::OVERSCROLL_BEHAVIOR_Y
                 | P::SCROLL_SNAP_TYPE
                 | P::SCROLL_SNAP_STOP
                 | P::SCROLL_SNAP_ALIGN

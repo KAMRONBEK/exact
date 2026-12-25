@@ -83,6 +83,42 @@ impl Handles {
                 )
             })
     }
+    fn running(
+        &self,
+        dir: &std::path::Path,
+        kind: &str,
+        host: &str,
+        url: String,
+        stage: &str,
+    ) -> WorkHandle {
+        let session = dir
+            .parent()
+            .and_then(|path| path.file_name())
+            .unwrap_or_default()
+            .to_string_lossy();
+        WorkHandle {
+            handle: format!("{session}/{kind}-{}", self.work.len() + 1),
+            kind: kind.into(),
+            host: host.into(),
+            url,
+            started_at_ms: now_ms(),
+            state: "running".into(),
+            stage: stage.into(),
+            stage_elapsed_ms: 0,
+            verdict: None,
+        }
+    }
+
+    fn remember(&mut self, info: WorkHandle, dir: PathBuf) -> WorkHandle {
+        let work = Work {
+            info: info.clone(),
+            dir,
+            finished: None,
+        };
+        self.work.insert(info.handle.clone(), work);
+        info
+    }
+
     pub fn start(
         &mut self,
         hosts: &mut Running,
@@ -91,46 +127,15 @@ impl Handles {
         live: bool,
         calls: Sender<Msg>,
     ) -> Result<WorkHandle, Refused> {
-        let mut parts = std::path::Path::new(&host).components();
-        if !matches!(
-            (parts.next(), parts.next()),
-            (Some(std::path::Component::Normal(_)), None)
-        ) {
-            return Err(Refused::new(
-                Code::NoHost,
-                "a host name must be one directory component; use web or ios",
-            ));
-        }
+        crate::hosts::check_name(&host, "use web or ios")?;
         let (mut task, dir) = hosts.detach(&host);
         if let Err(e) = stage::write(&dir, "launch") {
             hosts.adopt(task);
             return Err(Refused::new(Code::Malformed, e));
         }
-        let session = dir
-            .parent()
-            .and_then(|p| p.file_name())
-            .unwrap_or_default()
-            .to_string_lossy();
-        let handle = format!("{session}/open-{}", self.work.len() + 1);
-        let info = WorkHandle {
-            handle: handle.clone(),
-            kind: "open".into(),
-            host: host.clone(),
-            url: url.clone(),
-            started_at_ms: now_ms(),
-            state: "running".into(),
-            stage: "launch".into(),
-            stage_elapsed_ms: 0,
-            verdict: None,
-        };
-        self.work.insert(
-            handle.clone(),
-            Work {
-                info: info.clone(),
-                dir: dir.clone(),
-                finished: None,
-            },
-        );
+        let info = self.running(&dir, "open", &host, url.clone(), "launch");
+        let info = self.remember(info, dir.clone());
+        let handle = info.handle.clone();
         let worker = std::thread::spawn(move || {
             let done = catch_unwind(AssertUnwindSafe(|| {
                 crate::cli::open_host(&mut task, &host, url, live, &dir)
@@ -199,19 +204,9 @@ impl Handles {
         let n = self.work.len() + 1;
         let dir = session.join(format!("verify-{n}"));
         stage::write(&dir, "walk").map_err(|e| Refused::new(Code::Malformed, e))?;
-        let name = session.file_name().unwrap_or_default().to_string_lossy();
-        let handle = format!("{name}/verify-{n}");
-        let info = WorkHandle {
-            handle: handle.clone(),
-            kind: "verify".into(),
-            host: "hostless".into(),
-            url: format!("depth {:?}, states {:?}", request.depth, request.states),
-            started_at_ms: now_ms(),
-            state: "running".into(),
-            stage: "walk".into(),
-            stage_elapsed_ms: 0,
-            verdict: None,
-        };
+        let url = format!("depth {:?}, states {:?}", request.depth, request.states);
+        let info = self.running(&dir, "verify", "hostless", url, "walk");
+        let handle = info.handle.clone();
         if let Some(older) = self.stop_walk() {
             let wait = ["exact", "wait", &handle, "--within", "600000"];
             let fix = Fix::command(
@@ -254,16 +249,8 @@ impl Handles {
         walks
             .send(walk)
             .map_err(|_| Refused::new(Code::Malformed, "verify worker stopped"))?;
-        self.active = Some((handle.clone(), cancelled));
-        self.work.insert(
-            handle,
-            Work {
-                info: info.clone(),
-                dir,
-                finished: None,
-            },
-        );
-        Ok(info)
+        self.active = Some((handle, cancelled));
+        Ok(self.remember(info, dir))
     }
     fn stop_walk(&mut self) -> Option<String> {
         let (handle, cancelled) = self.active.take()?;
@@ -415,42 +402,21 @@ mod tests {
     #[test]
     fn blocked_rejects_edit_host_token_while_start_open_is_running() {
         let mut handles = Handles::default();
-        handles.work.insert(
-            "open-1".into(),
-            Work {
-                info: WorkHandle {
-                    handle: "open-1".into(),
-                    kind: "open".into(),
-                    host: "ios".into(),
-                    url: "/".into(),
-                    started_at_ms: 0,
-                    state: "running".into(),
-                    stage: "launching".into(),
-                    stage_elapsed_ms: 0,
-                    verdict: None,
-                },
-                dir: PathBuf::from("/tmp/nonexistent-exact-handle-test"),
-                finished: None,
-            },
-        );
-        let op = Op::EditHostToken {
-            host: "ios".into(),
+        let dir = tempfile::tempdir().unwrap();
+        let info = handles.running(dir.path(), "open", "ios", "/".into(), "launching");
+        handles.remember(info, dir.path().to_owned());
+        let edit = |host: &str| Op::EditHostToken {
+            host: host.into(),
             name: "accent".into(),
             value: "#112233".into(),
             range: None,
         };
         let blocked = handles
-            .blocked(&op)
+            .blocked(&edit("ios"))
             .expect("Op::EditHostToken must be blocked while StartOpen is running");
         assert_eq!(blocked.code, Code::Busy);
         assert!(blocked.message.contains("ios"), "{blocked:?}");
 
-        let other = Op::EditHostToken {
-            host: "web".into(),
-            name: "accent".into(),
-            value: "#112233".into(),
-            range: None,
-        };
-        assert!(handles.blocked(&other).is_none());
+        assert!(handles.blocked(&edit("web")).is_none());
     }
 }

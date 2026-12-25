@@ -341,7 +341,7 @@ internal class ExactDialogHost(
             for ((id, field) in bindings) {
                 field.view.clearFocus()
                 // A service can set text without focusing the editor.
-                if (field.changeDraftDirty) flushChangeDraft(id, field)
+                finishChange(id, field)
             }
         }
         if (act == null) return
@@ -959,9 +959,11 @@ internal class ExactDialogHost(
         }
         installAlertListeners(dialog, record)
         presented[spec.node] = record
-        // AlertDialog checks for text editors once, when show installs the content.
+        // AlertDialog checks for text editors once, when show installs the content. An inert field
+        // has no editor yet, and the window would refuse the keyboard for good.
         promptFields?.syncPromptDialogFields(spec.node, darkMode)
         dialog.show()
+        if (hasPromptField) dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         installOutsideTouchInterceptor(dialog, record)
         if (!useList) bindAlertButtons(dialog, record)
         if (preserved != null && preserved.generation == spec.generation) {

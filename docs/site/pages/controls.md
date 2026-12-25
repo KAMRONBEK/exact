@@ -11,7 +11,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
-| Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
+| Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
@@ -120,7 +120,7 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS, Linux and Windows refuse `input type="radio"`. Android accepts it but does not draw it yet.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. Every host refuses `input type="radio"`.
 
 On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 

@@ -270,7 +270,7 @@ impl Selected {
         if !self.config.playback.audio
             && !self.config.playback.video_policy
             && !self.config.playback.drives_video()
-            && self.config.data_actor.is_none()
+            && self.config.data_actor.is_empty()
             && !local
             && !self.config.field_decorations
             && !self.config.inline_atoms
@@ -786,7 +786,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     } else {
         "tier2-text"
     };
-    let actor = plan.data_actor.is_some();
+    let actor = !plan.data_actor.is_empty();
     let modules = plan.app_modules;
     let mut features = selected([
         (plan.tier2, text),
@@ -814,8 +814,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             format!("env.{name}.force=true"),
         ]);
     };
-    if let Some(name) = &plan.data_actor {
-        force(&mut args, "EXACT_DATA_ACTOR", name);
+    if actor {
+        force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
     if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
@@ -1063,7 +1063,8 @@ pub struct CoreArchivePlan {
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
-    pub data_actor: Option<String>,
+    /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
+    pub data_actor: Vec<String>,
     pub app_modules: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,
@@ -1266,7 +1267,10 @@ fn host_cfgs(
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (plan.list_selection, "exact_list_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
-        (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
+        (
+            mac && calls && plan.data_actor.is_empty(),
+            "exact_mac_calls",
+        ),
     ])
 }
 

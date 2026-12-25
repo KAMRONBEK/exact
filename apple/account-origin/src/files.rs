@@ -204,7 +204,7 @@ export async function cachePhoto() {
             &["cachePhoto".into()],
             true,
             &Default::default(),
-            None,
+            &[],
         )
         .unwrap();
         let carrier = IbexAppCarrier::from_plan(plan.clone(), script, Default::default()).unwrap();

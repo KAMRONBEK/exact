@@ -36,12 +36,14 @@ import AppKit
   private var scheduled = false
   private var changed = false
   private var last: NSRange?
+  private var reportedEdit = false
   var saved: NSRange?
   var direction = "none"
 
   func reset() {
     changed = false
     last = nil
+    reportedEdit = false
     saved = nil
     direction = "none"
   }
@@ -87,10 +89,21 @@ import AppKit
     return editor?.isDescendant(of: owner) == true
   }
 
+  // The engine delivers both handlers from this edit. Keep any later caret move.
+  func reported(_ range: NSRange) {
+    reportedEdit = true
+    changed = false
+    direction = "none"
+    last = range
+    saved = range
+    if macMeasuresRanges { refresh() }
+  }
+
   // An input method can replace the character before the caret without moving it.
   // The same range then belongs to a new source string.
   func edited() {
-    last = nil
+    if !reportedEdit { last = nil }
+    reportedEdit = false
     selectionChanged()
   }
 
@@ -112,7 +125,7 @@ import AppKit
   }
 
   @objc func refresh() {
-    guard !scheduled else { return }
+    guard !scheduled, changed || macMeasuresRanges else { return }
     scheduled = true
     DispatchQueue.main.async { [weak self] in self?.send() }
   }

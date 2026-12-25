@@ -446,7 +446,7 @@ fn build_at(
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
-        let search = enabled(selection::header_search);
+        let search = enabled(selection::uikit_search);
         own.config.bar_menus |= reloadable;
         own.config.arrangement = owner.arrangement || owner.route_bar;
         flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())

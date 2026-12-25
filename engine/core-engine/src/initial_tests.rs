@@ -596,6 +596,94 @@ fn selection_replacement_publishes_the_final_input_once() {
     );
 }
 
+#[cfg(all(exact_native, exact_host_appkit, exact_selection_events))]
+#[test]
+fn multiline_edits_follow_the_mount_across_scene_changes() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state draft = ""
+  state seen = ""
+  state locked = false
+  action edit(value: string, e: InputEvent):
+    if value != "no":
+      draft = value
+    let data = match e.data { case some(s) => s, case none => "-" }
+    seen = seen + `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`
+  action moved(e: InputEvent):
+    seen = seen + `move[${e.value}]${e.selectionStart}-${e.selectionEnd};`
+  action lock:
+    locked = true
+  view:
+    column:
+      textarea testId="draft" value=draft input=edit selectionchange=moved readonly=locked aria-label="Draft"
+      input testId="password" type="password" input=edit aria-label="Secret"
+      button "Lock" press=lock testId="lock"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let target = |host: &mut Host, name: &str| {
+        let node = host.node(name);
+        Target {
+            node,
+            generation: host.scene.item(node).unwrap().node.generation,
+            revision: host.scene.header.revision,
+        }
+    };
+    let draft = target(&mut host, "draft");
+    let password = target(&mut host, "password");
+    let send = |host: &mut Host, target, value: &str| {
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::RangeReplacement,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        host.engine.run()
+    };
+    let first = "insertFromPaste\n4\n🌊2 2 none measure\n🌊";
+    assert_eq!(send(&mut host, password, first), Verdict::Dropped);
+    let mut retired = draft;
+    retired.generation += 1;
+    assert_eq!(send(&mut host, retired, first), Verdict::Dropped);
+    let mut future = draft;
+    future.revision += 1;
+    assert_eq!(send(&mut host, future, first), Verdict::Dropped);
+    for bad in [
+        "\n1\na1 1 none measure\na",
+        "insertText\n4\n🌊1 1 none measure\n🌊",
+    ] {
+        assert_eq!(send(&mut host, draft, bad), Verdict::AppRefused);
+    }
+    assert_eq!(send(&mut host, draft, first), Verdict::Accepted);
+    host.apply(&Op::Present);
+    assert!(host.scene.header.revision > draft.revision);
+    let deletion = "deleteContentBackward\n0\n0 0 none measure\n";
+    assert_eq!(send(&mut host, draft, deletion), Verdict::Accepted);
+    host.apply(&Op::Present);
+    let refused = "insertText\n2\nno2 2 none measure\nno";
+    assert_eq!(send(&mut host, draft, refused), Verdict::Accepted);
+    host.apply(&Op::Present);
+    assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
+    assert_eq!(send(&mut host, draft, first), Verdict::Dropped);
+    let session = host.engine.session.as_ref().unwrap();
+    assert_eq!(
+        session.slot(exact_plan::SlotsId(0)),
+        Some(&exact_plan::Value::str(""))
+    );
+    assert_eq!(
+        session.slot(exact_plan::SlotsId(1)),
+        Some(&exact_plan::Value::str(
+            "insertFromPaste[🌊]2-2;move[🌊]2-2;deleteContentBackward[-]0-0;move[]0-0;insertText[no]2-2;"
+        ))
+    );
+}
+
 /// The replacement can be sent before the lock reaches the screen.
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]

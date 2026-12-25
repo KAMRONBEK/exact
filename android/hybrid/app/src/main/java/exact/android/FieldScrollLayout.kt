@@ -13,8 +13,11 @@ import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Whether a frame can scale, fade or move a node between two scenes. */
+internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK
+
 /** Whether a frame can move an editor between two scenes. */
-internal const val FIELD_MOTION = GESTURE_TRANSFORMS || LAYOUT_MOTION
+internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION
 
 // Walk from the editor toward the surface. Each viewport clips in editor
 // coordinates, before its own position is added to the running origin.
@@ -47,8 +50,8 @@ internal class FieldPlacement {
         bottom = field.height
         var node = field
         for (depth in 0 until scene.nodes.size) {
-            val sample = if (GESTURE_TRANSFORMS) transformFor(node.id) else null
-            alpha *= sample.opacityOr(node.opacity) * (sample?.opacity ?: 1f)
+            val sample = if (NODE_TRANSFORMS) transformFor(node.id) else null
+            alpha *= sample.drawnOpacity(node.opacity)
             if (node.id == root) return true
             if (node.isDialogRoot) return false
             if (sample != null) {
@@ -215,7 +218,7 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
             if (!edit.drawInPort || edit.visibility != VISIBLE || edit.viewportClip?.isEmpty == true) continue
             val save = canvas.save()
             // The canvas already includes the viewport's scale and that of its ancestors.
-            if (GESTURE_TRANSFORMS && edit.portScale != edit.scaleX) {
+            if (NODE_TRANSFORMS && edit.portScale != edit.scaleX) {
                 val correction = edit.portScale / edit.scaleX
                 canvas.scale(correction, correction, edit.portX, edit.portY)
             }
@@ -238,7 +241,7 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
         private val editor = path.first()
         // Capture the original pointer and screen sample before the sheet moves.
         val down = MotionEvent.obtain(event).apply {
-            if (GESTURE_TRANSFORMS) setLocation(x * edit.scaleX, y * edit.scaleY)
+            if (NODE_TRANSFORMS) setLocation(x * edit.scaleX, y * edit.scaleY)
             offsetLocation((edit.left - canvas.left).toFloat(), (edit.top - canvas.top).toFloat())
         }
         var scrolling = false

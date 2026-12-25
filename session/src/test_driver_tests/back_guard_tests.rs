@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn seeded_layout_and_name_follow_the_selected_tab_and_its_stack() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"routes nav:
   tab home "/":
     detail "/detail"
@@ -24,10 +22,6 @@ component App:
       row role="tablist":
         button "List" role="tab" aria-controls="panel-list" press=showList testId="list"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "retained entries":
   expect layout "open-home" width == 120
   expect name "open-home" == "Open home"
@@ -44,9 +38,7 @@ component App:
   expect layout "open-detail" width == 120
   expect name "open-detail" == "Open detail"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     let rows = failures(&out);
     assert_eq!(rows.len(), 1, "{:?}", out.findings);
     assert_eq!(
@@ -62,9 +54,7 @@ component App:
 
 #[test]
 fn selected_tab_keeps_its_split_placeholder() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"routes nav:
   tab home "/" Page
   tab inbox "/inbox" split Page width=240 minWidth=600 empty=Empty:
@@ -96,17 +86,13 @@ test "empty detail on the second tab":
   tap "Select"
   expect name "empty" == "Selected"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
 fn hostless_back_dispatches_active_navigation_back_guard_with_display_none() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"routes nav:
   home "/":
     entry "/entry"
@@ -159,10 +145,6 @@ component App:
         dialog id="confirm" aria-label="Confirm" cancel=cancel close=record("confirm "):
           text "Save changes?"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "Back reaches the page guard only after both dialogs close":
   tap "edit"
   tap "Pick"
@@ -198,18 +180,14 @@ test "Back skips stale dialogs and reaches the page guard":
   expect state saved == true
   tap "edit"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "3 tests, 0 failed");
 }
 
 #[test]
 fn hostless_back_guards_nested_routes_and_skips_inactive_tabs() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"routes nav:
   tab home "/":
     entry "/entry":
@@ -254,10 +232,6 @@ component App:
             if entry.name == "settings":
               text "Settings" testId="settings-marker"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "Dirty editor intercepts Back while unguarded routes and other tabs do not":
   tap "open-entry"
   tap "dirty"
@@ -281,18 +255,14 @@ test "Clean editor pops through its guard":
   expect tree missing "editor-marker"
   expect tree has "open-entry"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "2 tests, 0 failed");
 }
 
 #[test]
 fn hostless_back_refuses_disabled_guard_and_skips_inert_guard() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"routes nav:
   home "/":
     entry "/entry"
@@ -320,10 +290,6 @@ component App:
             button "Mute" press=mute testId="mute"
             text "Editing" testId="editing"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "Disabled guard drops Back":
   tap "open-entry"
   back
@@ -336,9 +302,7 @@ test "Inert guard is skipped and Back pops":
   expect tree missing "editing"
   expect tree has "open-entry"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(outcome.text, "2 tests, 1 failed");
     let ran = failures(&outcome);
     assert_eq!(ran.len(), 2, "{ran:?}");

@@ -134,7 +134,7 @@ place = ["display/place", "windows/Globalization", "windows/Foundation_Collectio
 storage = ["reads", "display/web-writes", "display/saved-state"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
 outside = ["shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
-artwork = ["web-pictures", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
+artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
@@ -254,9 +254,10 @@ picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image", "display
 local-photos = [
     "picture-preview",
     "exact-linux-api/local-photos",
-    "windows/Win32_Graphics_Imaging",
-    "windows/Win32_System_Com",
+    "system-codecs",
 ]
+# HEIC and AVIF stills, with the codecs that the person installed in Windows.
+system-codecs = ["windows/Win32_Graphics_Imaging", "windows/Win32_System_Com"]
 script-file = [
     "system-theme",
     "copy-text",

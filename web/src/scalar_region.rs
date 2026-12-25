@@ -14,7 +14,7 @@ pub(super) fn script(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     has_timers: bool,
-    emitted: Option<&BTreeMap<NodesId, bool>>,
+    emitted: Option<&BTreeMap<NodesId, SiteKey>>,
     literal_build: bool,
     presses: bool,
 ) -> Result<Option<String>, String> {
@@ -38,7 +38,15 @@ pub(super) fn script(
     if super::reads_entry_fragment(plan, super::node_codes(plan, true, &BTreeSet::new())) {
         return Ok(None);
     }
-    let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
+    let unique = |site| {
+        emitted.is_none_or(|sites| {
+            matches!(sites.get(&site), Some(SiteKey::Bare | SiteKey::Qualified))
+        })
+    };
+    let selector = |site: NodesId| match emitted.and_then(|sites| sites.get(&site)) {
+        Some(SiteKey::Qualified) => format!(r#"[data-k^="n{}["]"#, site.0),
+        _ => format!(r#"[data-k="n{}"]"#, site.0),
+    };
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
         let node = plan.node(site);
@@ -184,17 +192,17 @@ pub(super) fn script(
         }
         js.push_str(&crate::routes::href_helper(plan)?);
         for (site, value, away) in urls {
+            let key = selector(site);
             if let Some(link) = away {
-                js.push_str(&format!(r#"for(const [k,v]of Object.entries({{{link}}}))r.querySelector('[data-k="n{}"]').setAttribute(k,v);"#,site.0));
+                js.push_str(&format!(r#"for(const [k,v]of Object.entries({{{link}}}))r.querySelector('{key}').setAttribute(k,v);"#));
                 continue;
             }
             if !plan.facts.route_options.external_paths.is_empty() {
-                js.push_str(&format!(r#"{{const a=r.querySelector('[data-k="n{}"]'),s={value};a.setAttribute('href',routeHref(s));a.dataset.exactLocal=+(s!==a.getAttribute('href'));}}"#,site.0));
+                js.push_str(&format!(r#"{{const a=r.querySelector('{key}'),s={value};a.setAttribute('href',routeHref(s));a.dataset.exactLocal=+(s!==a.getAttribute('href'));}}"#));
                 continue;
             }
             js.push_str(&format!(
-                "r.querySelector('[data-k=\"n{}\"]').setAttribute('href',routeHref({value}));",
-                site.0
+                "r.querySelector('{key}').setAttribute('href',routeHref({value}));"
             ));
         }
     }
@@ -212,8 +220,9 @@ pub(super) fn script(
     }
     for (site, _) in &bindings {
         js.push_str(&format!(
-            "const n{}=r.querySelector('[data-k=\"n{}\"]');",
-            site.0, site.0
+            "const n{}=r.querySelector('{}');",
+            site.0,
+            selector(*site)
         ));
     }
     if let [(i, _)] = locals.as_slice() {
@@ -251,10 +260,13 @@ pub(super) fn script(
         let body = crate::expr::lower(plan, action.body, &scope)
             .map_err(|why| format!("Cannot lower action {} ({why})", plan.str(action.name)))?;
         if presses {
-            js.push_str(&format!("{{const n=r.querySelector('[data-k=\"n{}\"]');acts.set(n,n.onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}});}}",site.0));
+            js.push_str(&format!("{{const n=r.querySelector('{}');acts.set(n,n.onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}});}}",selector(site)));
             continue;
         }
-        js.push_str(&format!("r.querySelector('[data-k=\"n{}\"]').onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}};",site.0));
+        js.push_str(&format!(
+            "r.querySelector('{}').onclick=e=>{{e.stopPropagation();turn(()=>{{{body}}});}};",
+            selector(site)
+        ));
     }
     let finite = crate::expr::finite_helper(plan);
     let helpers = plan

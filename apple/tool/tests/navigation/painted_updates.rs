@@ -189,6 +189,7 @@ fn live_and_cold_paint_states_have_the_same_native_result() -> Result<()> {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     check_search_title_after_inline_header(&mut device)?;
+    check_search_between_bottom_actions(&mut device)?;
     device.delete()
 }
 
@@ -296,6 +297,81 @@ fn paint_only_changes_reconcile_the_affected_outlet() -> Result<()> {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     device.delete()
+}
+
+fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
+    let source = fixture("toolbar-search", include_str!("toolbar_search.contract"));
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "toolbar-search",
+        &source,
+    )?;
+    let step = |change: &str| json!({"toolbar-search":change, "check-search":"yes", "check-toolbar":"yes", "wait-for-clock":"settle"});
+    let steps = [
+        step("にほ"),
+        json!({"press-bar":"Filter", "check-search":"yes", "wait-for-clock":"settle"}),
+        step("landscape"),
+        step("portrait"),
+        json!({"unmark":"yes", "editor":"Search", "check-search":"yes", "wait-for-clock":"settle"}),
+        step("cancel"),
+    ];
+    let record = walk(device, &product, "/", &steps, "")?;
+    let states = record["walk"].as_array().unwrap();
+    let frame = |v: &Value, i: usize| v[i].as_f64().unwrap();
+    for state in [&states[0], last(&record)] {
+        assert_eq!(state["toolbarHidden"], false);
+        let field = &state["searchField"];
+        let [filter, add] = [0, 2].map(|i| &state["toolFrames"][i]);
+        assert!(
+            frame(filter, 0) + frame(filter, 2) <= frame(field, 0),
+            "{state}"
+        );
+        assert!(
+            frame(field, 0) + frame(field, 2) <= frame(add, 0),
+            "{state}"
+        );
+        assert!(
+            frame(field, 1) > 600.,
+            "the field left the bottom toolbar: {state}"
+        );
+        for action in [filter, add] {
+            assert!(
+                frame(action, 1) > 600. && frame(action, 2) > 0.,
+                "an action is missing from the bottom toolbar: {state}"
+            );
+        }
+        assert_eq!(state["searchText"], "");
+    }
+    for (index, state) in states.iter().enumerate() {
+        assert_eq!(state["refusal"], "");
+        let wide = frame(&state["windowSize"], 0) > frame(&state["windowSize"], 1);
+        assert_eq!(wide, index == 3, "the window did not turn: {state}");
+        assert_eq!(
+            state["toolsEnabled"][2],
+            index < 2,
+            "Filter did not change Add: {state}"
+        );
+        assert_eq!(state["searchEditors"], 1, "{state}");
+        assert_eq!(state["searchEditor"], states[0]["searchEditor"]);
+        assert_eq!(state["searchController"], states[0]["searchController"]);
+    }
+    for (index, state) in states[1..=5].iter().enumerate() {
+        let mark = if index < 4 { "にほ" } else { "" };
+        assert_eq!(state["searchMark"], mark, "{state}");
+        assert_eq!(state["searchText"], "にほ", "{state}");
+        let labels = state["labels"].as_array().unwrap();
+        assert!(
+            labels
+                .iter()
+                .any(|v| v["text"] == "Query: にほ" && v["shown"] == true),
+            "{state}"
+        );
+    }
+    Ok(())
 }
 
 fn check_search_title_after_inline_header(device: &mut Simulator) -> Result<()> {

@@ -292,35 +292,35 @@ async function manualBack(page, seed) {
   return readWindow(page, seed);
 }
 
-async function nestedTabChanges(page, seed) {
-  const {before, nested, outer, detached} = await page.evaluate(() => {
+// A press keeps the focus in the field, so removing the field would blur it during the patch.
+async function blurTabChange(page) {
+  const {before, after, paths, detached} = await page.evaluate(() => {
     const {click, node, read, set, hold} = scrollProbe;
     const input = node('field');
     input.focus({preventScroll:true});
     if (document.activeElement !== input) throw Error('The field did not receive focus');
     set(600);
-    const before = read(), nested = [];
-    let patch = true;
-    input.addEventListener('blur', event => {
-      nested.push([patch, event.isTrusted]);
-      click('b');
-      nested.push(read().slice(0, 2));
-      click('c');
-      nested.push(read().slice(0, 2));
-    }, {once:true});
+    const before = read();
     hold();
     click('outer');
-    patch = false;
-    const outer = read(), detached = !input.isConnected;
-    return {before, nested, outer, detached};
+    return {before, after:read().slice(0, 2), detached:!input.isConnected,
+      paths:navigation.entries().map(entry => new URL(entry.url).pathname)};
   });
   at(before, '/', 600);
-  assert.deepEqual(nested, [[true, true], ['/b', '/b'], ['/c', '/c']], 'removal blur nests two tab changes in the patch');
-  assert.deepEqual(outer.slice(0, 2), ['/c', '/c']);
   assert.equal(detached, true);
   await releaseAndSettle(page);
-  await page.evaluate(() => scrollProbe.click('b'));
-  return readWindow(page, seed);
+  await page.goBack();
+  const back = await page.evaluate(async () => {
+    const [path, text] = await scrollProbe.settle();
+    return [path, text, document.activeElement.dataset.testid];
+  });
+  // Back returned the focus to the field, so its handler decides this press too.
+  await page.evaluate(() => {
+    scrollProbe.set(600);
+    scrollProbe.click('outer');
+  });
+  await releaseAndSettle(page);
+  return {after, paths, back, again:await page.evaluate(() => scrollProbe.read())};
 }
 
 async function windowLink(page, seed) {
@@ -966,7 +966,6 @@ const asserted = [
   ['link-before-reset', departures, '/', returnToTab, ['/detail','/detail',0], 'the returning tab starts at the origin after the held link', ['/detail','/detail',1]],
   [split, split, '/', narrowSplit, 250, 'narrowing before placement preserves the detail offset', 0],
   ['manual-window-back', 'manual-window-back', '/other', manualBack, ['/other','/other',0], 'manual Back and the next tab changes settle at the origin', ['/other','/other',1]],
-  ['blur-two-tabs', 'blur-two-tabs', '/', nestedTabChanges, ['/b','/b',0], 'the tab revisited after nested blur starts at the origin', ['/b','/b',1]],
   ['window-link-home', 'window-link-home', '/', windowLink, ['/','/',0], 'a new entry through the Home link starts at the origin', ['/','/',1]],
   ['tab-owned', 'tab-owned', '/', tabOwned, 600, 'the returning tab preserves its own scroller', 0],
   ['retained-before-restore', split, '/', retainedBeforeRestore, [500,0], 'Back restores the live list and untouched detail', [250,0]],
@@ -982,6 +981,11 @@ const taskPlacement = [
     'Back restores the saved window and shared scroller after an early departure', [0,0],
     html => once(html, 'routeScrollRestore(true,true);', ';')],
   ['back-to-detail', departures, backToDetail, ['/detail','/detail',0], detailBackCheck, ['/detail','/detail',600]],
+  ['blur-two-tabs', 'blur-two-tabs', blurTabChange,
+    {after:['/b','/b'], paths:['/','/b'], back:['/','/','field'], again:['/b','/b',0]},
+    'a blur handler that changes the tab leaves one state in address, text and history',
+    {after:['/c','/c'], paths:['/','/c'], back:['/','/','field'], again:['/c','/c',0]},
+    html => once(html, 'a?.blur()', '0')],
   ['bound-offset-reset', 'bound-offset-reset', boundOffsetReset, ['/detail',300,0],
     'a fresh visit keeps the bound offset without a scrollend at zero', ['/detail',0,1],
     html => once(html, 'node._offsets?.scrollTop??0', '0')],
@@ -1310,7 +1314,6 @@ export function scrollOwnershipTests({test, afterAll}) {
       }
     }
     for (const [name, fixture, entry, journey, expected, assertion, seeded] of asserted) {
-      if (name === 'blur-two-tabs' && engine !== 'chromium') continue;
       const check = async seed => assert.deepEqual(
         await observe(fixture, entry, journey, engine, mode, seed), expected, assertion);
       test(label(name, engine, mode), () => check(false), 30_000);

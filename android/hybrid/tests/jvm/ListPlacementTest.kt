@@ -28,7 +28,8 @@ object ListPlacementTest {
             sequence: Int = 0, run: Int = 0, total: Float = 0f, epoch: Int = 0,
             mounted: Boolean = true, renewed: Boolean = false, requestsOnly: Boolean = false,
             top: Float? = null, quietHi: Float = Float.POSITIVE_INFINITY, placed: Boolean = mounted,
-            revision: Long = scene.revision + 1, incremental: Boolean = false, beforeCommit: () -> Unit = {},
+            revision: Long = scene.revision + 1, incremental: Boolean = false,
+            kind: Int = if (run == 0) 0 else 1, beforeCommit: () -> Unit = {},
         ) {
             val buf = ByteBuffer.allocate(256 + 100 * wrappers.size).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(revision).putInt(1).put((if (requestsOnly || incremental) 0 else 1).toByte())
@@ -69,7 +70,7 @@ object ListPlacementTest {
             if (placed) {
                 buf.putInt(1).putInt(7).putInt(generation).putInt(sequence)
                 if (sequence != 0) {
-                    buf.putInt(epoch).putInt(if (run == 0) 0 else 1).putInt(run).putFloat(total)
+                    buf.putInt(epoch).putInt(kind).putInt(run).putFloat(total)
                 }
             } else {
                 buf.putInt(0)
@@ -146,7 +147,10 @@ object ListPlacementTest {
                         viewport = w[1].toFloat()
                         extent = w[2].toFloat()
                         if (w.size == 3) publish(quietHi = extent)
-                        else publish(w[3].toInt(), w[6].toInt(), w[7].toFloat(), w[5].toInt(), quietHi = extent)
+                        else publish(
+                            w[3].toInt(), w[6].toInt(), w[7].toFloat(), w[5].toInt(),
+                            quietHi = extent, kind = w[4].toInt(),
+                        )
                     }
                     "begin" -> {
                         finger = 84f

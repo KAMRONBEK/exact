@@ -102,6 +102,19 @@ impl Fields {
     pub fn edit(&mut self, id: &str, text: &str) -> Verdict {
         self.shown(id, |t| ShownInput::text(t.node, text.into(), false))
     }
+
+    /// The text that a person leaves in a field with an `input` and a `change` handler.
+    #[cfg(exact_native)]
+    fn settle(&mut self, id: &str, text: &str, hidden: bool) -> Verdict {
+        self.shown(id, |target| {
+            ShownInput::from(Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::ControlChange,
+                request: u64::from(hidden),
+                value: text.into(),
+            })
+        })
+    }
 }
 
 #[cfg(exact_native)]
@@ -261,6 +274,61 @@ fn a_password_that_looks_like_punctuation_leaves_the_record_whole() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_settled_password_reaches_its_reader_and_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save(value: string):
+    saved = value
+  view:
+    input type="password" value=draft input=edit change=save aria-label="Password" testId="field"
+"#,
+    );
+    assert_eq!(fields.edit("field", "sample secret"), Verdict::Accepted);
+    fields.present();
+    assert_eq!(
+        fields.settle("field", "sample secret", false),
+        Verdict::Accepted
+    );
+    assert_eq!(fields.state("saved"), "sample secret");
+    let record = format!("{:?}", fields.engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
+/// A person can leave a password just before the app reveals the field.
+#[cfg(exact_native)]
+#[test]
+fn a_password_that_was_hidden_when_it_was_left_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state revealed = false
+  state saved = ""
+  action save(value: string):
+    saved = value
+  action reveal:
+    revealed = true
+  view:
+    column:
+      input type=(revealed ? "text" : "password") change=save aria-label="Password" testId="field"
+      button "Reveal" press=reveal testId="reveal"
+"#,
+    );
+    fields.press("reveal");
+    fields.present();
+    assert_eq!(
+        fields.settle("field", "sample secret", true),
+        Verdict::Accepted
+    );
+    assert_eq!(fields.state("saved"), "sample secret");
+    let record = format!("{:?}", fields.engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
 /// The app shows the text on screen, so the record of it is ordinary too.
 #[cfg(exact_native)]
 #[test]
@@ -325,6 +393,7 @@ fn an_edit_for_a_field_that_became_read_only_is_dropped() {
         })
     });
     assert_eq!(marked, Verdict::Dropped);
+    assert_eq!(fields.settle("note", "late", false), Verdict::Dropped);
     let node = fields.node("note");
     let settled = exact_scene::Observation {
         session: 7,

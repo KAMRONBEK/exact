@@ -878,7 +878,7 @@ disallow-source-disclosure, cohort, reset-id, clear.
 in a terminal.
 
 Hosts: none; it takes no host.
-Target: <action>, optional. Feedback subcommand (defaults to `status`).
+Target: <action>, optional. Feedback subcommand (default status).
 Arguments:
   --kind <string>  optional. Note kind: workaround | rough | win.
   --area <string>  optional. Feature area or checkpoint stage.
@@ -2397,7 +2397,7 @@ Arguments:
   --settled <integer>  optional. A ticket, answered or cancelled.
   --within <integer>  required. The bound, in milliseconds.
 Flags:
-  --presented  Wait for presentation (default: latest revision).
+  --presented  Wait for presentation (default latest revision).
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -4874,10 +4874,10 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]
 
-Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals.
+Reports failures, replies and checkpoints.
 
 Hosts: web; optional (with none, runs hostless).
-Target: <file>, optional. Test or component file, or app folder.
+Target: <file>, optional. Test or component file, or app folder (default app.test.contract).
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4967,14 +4967,14 @@ exact verify: Check hostless app facts and print a receipt.
 
 Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
-Stops the previous walk for this app and waits for a verdict.
+Stops this app's previous walk and waits for a verdict.
 Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 
 Hosts: none; it takes no host.
-Target: <folder>, optional. App folder (defaults to .).
+Target: <folder>, optional. App folder (default .).
 Arguments:
   --depth <integer>  optional. Max inputs after open (default 6).
   --states <integer>  optional. Max states (default 400).

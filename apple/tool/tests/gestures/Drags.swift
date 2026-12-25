@@ -267,11 +267,21 @@ final class Observe: XCTestCase {
     expect("short swipe inside a button", [6: 1])
     try drag("Hold", [.zero], step: 0.8)
     expect("hold inside a button", [5: 1])
-    let hold = app.buttons["Hold"].frame
-    let first = CGPoint(x: hold.midX - 12, y: hold.midY)
-    let second = CGPoint(x: hold.midX + 12, y: hold.midY)
-    try touches([[(first, 0), (first, 0.2)], [(second, 0.1), (second, 0.3)]])
+    /// Rests two fingers, each `apart` from the middle of its button. They land and lift at
+    /// once, because XCTest can swap the paths of two fingers with different times.
+    func rest(_ labels: [String], apart: CGFloat = 0) throws {
+      let points = zip(labels, [-apart, apart]).map { label, dx in
+        let frame = app.buttons[label].frame
+        return CGPoint(x: frame.midX + dx, y: frame.midY)
+      }
+      try touches(points.map { [($0, 0), ($0, 0.2)] })
+    }
+    try rest(["Hold", "Hold"], apart: 12)
     expect("two fingers on a gesture inside a button", [6: 1])
+    try rest(["Card", "Card"], apart: 15)
+    expect("two fingers on a pan inside a button", [6: 1])
+    try rest(["Card", "Slip"])
+    expect("two buttons at once", [6: 2])
     app.buttons["Line"].tap()
     expect("tap on a button in a list", [6: 1])
     try drag("Line", [y(-16)])

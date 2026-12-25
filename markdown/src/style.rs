@@ -481,6 +481,8 @@ fn analyze(
             }
         }
         if !atoms.is_empty() {
+            // Nested markup emits markers out of order. A link atom searches them in source order.
+            out.hidden.sort_unstable_by_key(|(m, _)| m.start);
             let found = atoms::recognize(source, &block.content, out, atoms);
             if !found.is_empty() {
                 // A lone image or link that is an atom is a pill in a line of

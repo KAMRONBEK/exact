@@ -7,10 +7,6 @@ fn failure(why: impl Into<String>) -> Diagnostic {
     explained(ids::SESSION_REFUSED, why)
 }
 
-fn ios(host: Option<&str>) -> bool {
-    host.and_then(|host| host.split('#').next()) == Some("ios")
-}
-
 pub(super) struct SiteResult {
     pub file: String,
     pub site: Site,
@@ -27,7 +23,7 @@ pub(super) fn site(
     let selected = subject.source(&r.cwd)?;
     let mut geometry = None;
     let (file, site, revision) = match r.host {
-        Some(host) if host.split('#').next() == Some("web") && (lines || r.target.is_some()) => {
+        Some(host) if crate::is_web(host) && (lines || r.target.is_some()) => {
             let query = if lines {
                 SiteRead::TextLines {
                     id: subject.address.clone(),
@@ -75,7 +71,7 @@ pub(super) fn site(
         (Some(sources), _) => sources,
         (_, Some(revision)) => selection::snapshot(&r.cwd, &file, &revision)?,
         _ => crate::authored::Sources::read(&r.cwd).map_err(|error| {
-            if ios(r.host) && site.contract_revision.is_some() {
+            if r.host.is_some_and(crate::is_ios) && site.contract_revision.is_some() {
                 failure(format!("{file} differs from the mounted publication. Repair the source and reopen the app. {error}"))
             } else {
                 failure(error)
@@ -171,7 +167,7 @@ fn mapped(
             &mut own
         }
     };
-    if r.host.and_then(|host| host.split('#').next()) == Some("web") {
+    if r.host.is_some_and(crate::is_web) {
         session
             .compile_path_mapped_with_omissions(&entry, true)
             .map_err(|errors| {
@@ -287,7 +283,7 @@ pub fn lookup(request: &Request) -> Outcome {
         let located = match r.host {
             Some("web") => web_lookup(r, client, at)?,
             Some(host) => {
-                let source_revision = if ios(Some(host)) && at.col.is_none() {
+                let source_revision = if crate::is_ios(host) && at.col.is_none() {
                     let local = (|| {
                         let sources = crate::authored::Sources::read(&r.cwd).map_err(failure)?;
                         // A line the local source lacks is still sent with its revision: the
@@ -345,34 +341,9 @@ pub fn lookup(request: &Request) -> Outcome {
     })
 }
 
-#[derive(Debug)]
-pub(super) struct Inspection {
-    pub place: Value,
-    pub component: String,
-    pub chain: Vec<Value>,
-    pub styles: Vec<Value>,
-    pub instance: Option<Value>,
-    presentation: Option<(String, Value)>,
-}
-
-impl Inspection {
-    pub(super) fn details(self, shown: &mut String, result: &mut Value) {
-        use std::fmt::Write as _;
-        if let Some((text, presentation)) = self.presentation {
-            shown.push_str(&text);
-            result["presentation"] = presentation;
-        }
-        if let Some(instance) = self.instance {
-            let _ = writeln!(
-                shown,
-                "Instance at {}:{}:{}",
-                instance["file"].as_str().expect("instance has a file"),
-                instance["line"],
-                instance["col"],
-            );
-            result["instance"] = instance;
-        }
-    }
+fn location(place: &Value) -> String {
+    let file = place["file"].as_str().expect("a source place has a file");
+    format!("{file}:{}:{}", place["line"], place["col"])
 }
 
 struct MountedDeclaration {
@@ -389,7 +360,8 @@ fn mounted_declaration(
     site: &Site,
     sources: &crate::authored::Sources,
 ) -> Result<MountedDeclaration, Diagnostic> {
-    let verify = ios(r.host) && (site.instance.is_some() || site.contract_revision.is_some());
+    let verify = r.host.is_some_and(crate::is_ios)
+        && (site.instance.is_some() || site.contract_revision.is_some());
     let changed = || {
         failure(format!(
             "{file}: the source differs from the mounted publication; reopen the app"
@@ -477,7 +449,7 @@ fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Optio
     use std::fmt::Write as _;
 
     let shape = mounted.map.presentation(mounted.id)?;
-    let web = r.host.and_then(|host| host.split('#').next()) == Some("web");
+    let web = r.host.is_some_and(crate::is_web);
     let (layout, reason, incompatible) = match shape {
         Grouped(Ok(why)) => ("value-row", why, None),
         Grouped(Err((span, why))) => ("custom", why, Some(span)),
@@ -499,7 +471,7 @@ fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Optio
         },
     };
     let mut result = json!({"layout":layout, "reason":reason});
-    let presenter = if ios(r.host) {
+    let presenter = if r.host.is_some_and(crate::is_ios) {
         match site.presenter {
             Some(Presenter::Labels {
                 count,
@@ -539,15 +511,32 @@ fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Optio
 pub(super) fn inspection(
     r: &Request,
     client: &Client,
-    file: &str,
-    site: &Site,
     subject: &selection::Subject,
-    sources: &crate::authored::Sources,
-) -> Result<Inspection, Diagnostic> {
-    let mounted = mounted_declaration(r, file, site, sources)?;
+    observed: SiteResult,
+) -> Done {
+    use std::fmt::Write as _;
+    let SiteResult {
+        file,
+        site,
+        sources,
+        geometry,
+    } = observed;
+    let missing = |what| {
+        failure(format!(
+            "{file}: the inspected {what} is unavailable; reopen the app"
+        ))
+    };
+    let source = sources.text(&file).ok_or_else(|| missing("source"))?;
+    let range = site.source.start as usize..site.source.end as usize;
+    let text = source.get(range).ok_or_else(|| missing("range"))?;
+    let mounted = mounted_declaration(r, &file, &site, &sources)?;
     let rows: Value = serde_json::from_str(&mounted.map.json(&mounted.plan_bytes))
         .map_err(|e| internal(&e.to_string()))?;
     let node = &rows["nodes"][mounted.id];
+    let component = node["component"]
+        .as_str()
+        .expect("map node has a component");
+    let mut shown = format!("{component} at {file}: {text}\n{:?}\n", site.tokens);
     let mut chain = node["chain"]
         .as_array()
         .expect("map node has a call chain")
@@ -557,6 +546,8 @@ pub(super) fn inspection(
         call["file"] = json!(sources
             .name_at(Path::new(path))
             .ok_or_else(|| failure("the component call has no public source name"))?);
+        let caller = call["component"].as_str().unwrap();
+        let _ = writeln!(shown, "Called from {caller} at {}", location(call));
     }
     let design = std::cell::OnceCell::new();
     let mut styles = vec![];
@@ -636,15 +627,28 @@ pub(super) fn inspection(
         };
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
-    Ok(Inspection {
-        presentation: presentation(r, site, &mounted),
-        place: mounted.place,
-        component: node["component"]
-            .as_str()
-            .expect("map node has a component")
-            .into(),
-        chain,
-        styles,
-        instance: mounted.instance,
-    })
+    let tokens: Vec<_> = site
+        .tokens
+        .iter()
+        .map(|(property, token)| json!({ "property": property, "token": token }))
+        .collect();
+    let mut result = json!({
+        "checkpoint": client.checkpoint(), "target": subject.label, "file": file, "text": text, "tokens": tokens,
+        "place": mounted.place, "component": component, "chain": chain, "styles": styles,
+    });
+    if let Some((text, presentation)) = presentation(r, &site, &mounted) {
+        shown.push_str(&text);
+        result["presentation"] = presentation;
+    }
+    if let Some(instance) = mounted.instance {
+        let _ = writeln!(shown, "Instance at {}", location(&instance));
+        result["instance"] = instance;
+    }
+    if let Some(geometry) = geometry {
+        result["geometry"] = json!(geometry);
+        if !r.flag("json") {
+            let _ = writeln!(shown, "{:#}", result["geometry"]);
+        }
+    }
+    Ok(Outcome::new(result, shown))
 }

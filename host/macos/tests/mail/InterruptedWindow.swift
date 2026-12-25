@@ -133,6 +133,9 @@ extension ExactMacAppDelegate {
           mode(change)
           let text = "\(change) ka"
           precondition(shown(name) == text, "\(change) dropped the composition of \(name)")
+          if change == "saving", name == "note" {
+            precondition(page(name) == "saving ", "a disabled editor sent its draft")
+          }
           mode("")
           // A moved field goes on with its edit and reports it at the end.
           if change == "framed" { window.makeFirstResponder(nil) }
@@ -147,6 +150,12 @@ extension ExactMacAppDelegate {
           }
           window.makeFirstResponder(nil)
           settle()
+          if change == "saving", name == "note" {
+            let report = page("report")
+            guard report == "insertText[ka]9;move[saving ka]9;" else {
+              fatalError("resumed edit received \(report)")
+            }
+          }
           if name == "note" || name == "search" {
             precondition(Int(page("inputs")) == inputs + 1, "\(name) sent its text more than once")
           }

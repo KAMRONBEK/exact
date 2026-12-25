@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn hostless_tap_toggles_change_only_switch_checkbox_bind_and_accessible_names() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"component App:
   state shared = false
   state agreed = false
@@ -52,10 +50,6 @@ fn hostless_tap_toggles_change_only_switch_checkbox_bind_and_accessible_names() 
       input type="checkbox" aria-label="Default value" checked=defaulted change=recordDefault testId="default-val"
       input type="checkbox" aria-label="Row" checked=picked change=pickRow("r1") testId="curried"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "change-only switch toggles by testId and accessible name":
   tap "toggle"
   expect state shared == true
@@ -107,9 +101,7 @@ test "bind switch, dual input+change, InputEvent record, and curried args":
   expect state picked == true
   expect state curried == "r1:true"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(
         outcome.findings.is_empty(),
         "toggle tap tests must pass under exact test: {:?}",
@@ -120,9 +112,7 @@ test "bind switch, dual input+change, InputEvent record, and curried args":
 
 #[test]
 fn hostless_tap_prefers_explicit_press_over_change_on_checkbox() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"component App:
   state checked = false
   state presses = 0
@@ -135,19 +125,13 @@ fn hostless_tap_prefers_explicit_press_over_change_on_checkbox() {
   view:
     input type="checkbox" aria-label="Explicit" checked=checked press=onPress change=onChange testId="explicit"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "explicit press handler stays preferred":
   tap "explicit"
   expect state presses == 1
   expect state changes == 0
   expect state checked == false
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "1 tests, 0 failed");
 }

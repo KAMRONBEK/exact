@@ -457,6 +457,8 @@ where
             let remeasures = session.window_remeasures(id);
             if let Some((offset, maximum)) = session.observed_window_position(id) {
                 let mut at = apply(offset, maximum)?;
+                #[cfg(exact_native)]
+                let reported = at;
                 // A window with no scroll listeners may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
@@ -497,7 +499,13 @@ where
                 #[cfg(exact_native)]
                 if let (Some(limit), Some(pixel)) = (native_maximum, self.view.places_lists) {
                     let clip = at;
-                    at = session.report_list(id, at, limit, self.view.scroll_live, pixel);
+                    // A drag into added rows is above the gesture's own start.
+                    let from = if cfg!(exact_android_canvas) {
+                        reported
+                    } else {
+                        at
+                    };
+                    at = session.report_list(id, from, limit, self.view.scroll_live, pixel);
                     drawn = at - clip;
                 }
                 let mut maximum = maximum;
@@ -931,6 +939,7 @@ pub(crate) fn placement_row<const SELECT: u32>(
     };
     let (kind, run, total) = match row.payload {
         PlacementPayload::End => (0, 0, 0.),
+        PlacementPayload::Follow { run, total } => (0, run, total as f32),
         PlacementPayload::Delta { run, total } => (1, run, total as f32),
     };
     let placement = ScrollPlacement::new(node, row.sequence, row.input_epoch, kind, run, total);

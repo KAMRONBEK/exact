@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { decodePng } from '../../../tools/browser/png.mjs';
+import { decodePng, encodePng } from '../../../tools/browser/png.mjs';
 
 export async function componentPercent(publish, visit) {
   const html = publish('component-percent', `fn pct(n: number) -> string = \`\${round(n)}%\`
@@ -179,7 +179,9 @@ component App:
       else:
         button (on ? "Yes" : "Toggle") press=toggle
 `);
-    expect(app.read('index.html')).not.toContain('<script');
+    // The page without a session has only the script that reloads it on Back.
+    expect(app.read('index.html')).not.toContain("'online'");
+    expect(app.read('routes/2.html')).toContain("'online'");
     expect(app.result.static_route_reasons?.['index.html']).toBeUndefined();
     await visitMark(visit, app, undefined, {
       html:app.read('routes/2.html'), path:'/page0/42',
@@ -541,4 +543,135 @@ component Options(shown: bool, setShown: action(bool)):
     await open();
     await check(true, true);
   }, path => path === '/' ? new Response(current, {headers: {'content-type': 'text/html'}}) : undefined);
+}
+
+async function templateImages(build, visit, engine) {
+  const app = {id: 'dev.exact.badges', name: 'Badges'};
+  const web_image_templates = {stamp: 'assets/stamp.svg', seal: 'assets/seal.png'};
+  const data = new Uint8Array(8 * 4 * 4);
+  for (let i = 0; i < 32; i++) {
+    const alpha = i % 8 < 2 ? 255 : i % 8 < 5 ? 0 : 128;
+    data.set([0, 0, 255, alpha], i * 4);
+  }
+  const files = {
+    'app.json': JSON.stringify({app, web_image_templates}),
+    'assets/stamp.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="4" cy="8" r="3.5" fill="red"/><path d="M20 0h12v16H20z" fill="red" fill-opacity=".5"/></svg>',
+    'assets/seal.png': encodePng({width: 8, height: 4, data}),
+  };
+  const file = (out, path) => /^\/assets\/(stamp|seal)\.[a-f0-9]{12}\.(svg|png)$/.test(path)
+    ? new Response(Bun.file(join(out, path))) : undefined;
+  const {result, out} = build('badges-' + engine, `style Ink:
+  -exact-tint-color="currentColor"
+component App:
+  state full = false
+  state other = false
+  state ink = "#0000ff"
+  action flip:
+    full = !full
+    ink = "#ffff00"
+  action choose:
+    other = !other
+  view:
+    column align-items="start":
+      row background-color="#ffffff" testId="badges":
+        image (other ? "seal" : "stamp") width=32 height=32 color="#008000" -exact-tint-color=(full ? "unset" : "currentColor") alt="Badge"
+        image "seal" width=32 height=32 color="#008000" style=[full ? none : Ink] alt="Seal"
+        image "stamp" width=32 height=32 color=ink -exact-tint-color="#ff00ff" alt="Fixed tint"
+      button "Change" press=flip
+      button aria-label="Choose" press=choose:
+        image (other ? "stamp" : "seal") width=32 height=16
+`, false, files);
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.goto(url.href);
+    const choose = page.getByRole('button', {name: 'Choose'});
+    const change = page.getByRole('button', {name: 'Change'});
+    // Each badge is opaque, then clear, then half transparent over white.
+    const expectInks = async (...inks) => {
+      const {data, width} = decodePng(await page.getByTestId('badges').screenshot());
+      inks.forEach((ink, badge) => [[3, 1], [14, 0], [27, .5]].forEach(([x, alpha]) => {
+        const offset = 4 * (16 * width + 32 * badge + x);
+        ink.forEach((channel, i) => {
+          const wanted = 255 + (channel - 255) * alpha;
+          expect(Math.abs(data[offset + i] - wanted), `badge ${badge} at ${x}`).toBeLessThan(3);
+        });
+      }));
+    };
+    const green = [0, 128, 0], red = [255, 0, 0], blue = [0, 0, 255], pink = [255, 0, 255];
+    await expectInks(green, green, pink);
+    await change.click();
+    await expectInks(red, blue, pink);
+    await choose.click();
+    await expectInks(blue, blue, pink);
+    await change.click();
+    await expectInks(green, green, pink);
+    expect(await choose.locator(':scope > svg').getAttribute('aria-hidden')).toBe('true');
+    expect(await page.getByRole('img', {name: 'Badge'}).count()).toBe(1);
+  }, path => file(out, path));
+
+  // With a portable icon, a name that exists only at run time can be a template, an icon or a URL.
+  const names = build('badge-names-' + engine, `component App:
+  state name = "stamp"
+  action edit(value: string):
+    name = value
+  view:
+    column:
+      input value=name input=edit aria-label="Name"
+      image name width=32 height=16 alt="Badge"
+      image (name.startsWith("/") ? "symbol:icon.sun" : name) width=32 height=16 -exact-tint-color="#ff00ff" alt="Tinted"
+`, false, {
+    ...files,
+    'app.forma': `forma badges
+icons
+  icon.sun = icon(sf "sunrise.fill", svg "icons/sun.svg")
+`,
+    'assets/icons/sun.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2H22V22H2Z"/></svg>\n',
+  });
+  expect(names.result.exitCode, names.result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(names.out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.goto(url.href);
+    const badge = page.getByRole('img', {name: 'Badge'});
+    const tinted = page.getByRole('img', {name: 'Tinted'});
+    expect(await badge.locator('image').getAttribute('href')).toMatch(/stamp/);
+    await page.getByRole('textbox').fill('seal');
+    expect(await badge.locator('image').getAttribute('href')).toMatch(/seal/);
+    const {data, width} = decodePng(await tinted.screenshot());
+    const inside = 4 * (8 * width + 3);
+    expect(Array.from(data.subarray(inside, inside + 3))).toEqual([255, 0, 255]);
+    await page.getByRole('textbox').fill('/photo.png');
+    expect(await badge.getAttribute('src')).toBe('/photo.png');
+    expect(await tinted.locator('path').count()).toBe(1);
+  }, path => file(names.out, path));
+
+  // This page has no other changing styles or rows.
+  const choice = build('badge-choice-' + engine, `component App:
+  state other = false
+  action choose:
+    other = !other
+  view:
+    column:
+      image (other ? "seal" : "stamp") width=32 height=16 alt="Badge"
+      button "Choose" press=choose
+`, false, files);
+  expect(choice.result.exitCode, choice.result.stdout.toString()).toBe(0);
+  await visit(readFileSync(join(choice.out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.goto(url.href);
+    const shown = () => page.getByRole('img', {name: 'Badge'}).locator('image').getAttribute('href');
+    expect(await shown()).toMatch(/stamp/);
+    await page.getByRole('button', {name: 'Choose'}).click();
+    expect(await shown()).toMatch(/seal/);
+  }, path => file(choice.out, path));
+}
+
+export function templateImageTests(build, visit, suiteBrowser) {
+  for (const engine of ['chromium', 'webkit', 'firefox']) {
+    test(`local template images keep their alpha and original colors in ${engine}`, async () => {
+      const host = await suiteBrowser(engine);
+      try {
+        await templateImages(build, (html, run, answer) => visit(html, run, answer, host), engine);
+      } finally {
+        await host.close();
+      }
+    });
+  }
 }

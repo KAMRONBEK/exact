@@ -138,6 +138,18 @@ fn module_tags_distinguish_app_props_from_package_declarations() {
 }
 
 #[test]
+fn a_scroller_and_a_paragraph_lead_to_what_they_can_hold() {
+    let scroll = stdout(&vocab(&["scroll"]));
+    assert!(scroll.contains("`contract vocab snap`"), "{scroll}");
+    let text = stdout(&vocab(&["text"]));
+    assert!(text.contains("`contract vocab rich-text`"), "{text}");
+    let snap = stdout(&vocab(&["carousel"]));
+    for name in ["scroll-snap-type", "scroll-snap-align", "scroll-snap-stop"] {
+        assert!(snap.contains(name), "{name}: {snap}");
+    }
+}
+
+#[test]
 fn compiler_attributes_answer_in_text_json_and_listings() {
     for source in [
         "style Card\n  padding=12\ncomponent App\n  view\n    column class=Card -exact-row-look=\"platform\"\n      text \"a\"\n",
@@ -155,6 +167,7 @@ fn compiler_attributes_answer_in_text_json_and_listings() {
         ),
         ("part", "string literal", "parts"),
         ("cardInset", "cardInset=8", "inset-grouped"),
+        ("gesture", "gesture=\"tap(taps=2)\"", "swiperight"),
         ("-exact-row-look", "platform", "grouped list"),
     ] {
         let text = stdout(&vocab(&[name]));

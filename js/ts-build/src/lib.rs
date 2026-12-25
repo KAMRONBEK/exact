@@ -16,6 +16,7 @@ mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
+use exact_js_admit::secrets;
 pub use exact_js_admit::{app_grant_export, check_app_grants, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
@@ -191,6 +192,7 @@ pub struct BuiltBundle {
     grants: GrantedCapabilities,
     // A retained import can have no grants. Its carrier will refuse to load it.
     fetch: Option<Vec<String>>,
+    secrets: Option<Vec<String>>,
     pub bundle_mjs: BundleSource,
     pub manifest: BundleManifest,
     pub manifest_json: String,
@@ -201,6 +203,7 @@ impl BuiltBundle {
     pub fn needs_host_capabilities(&self) -> bool {
         self.grants != GrantedCapabilities::default()
             || self.fetch.is_some()
+            || self.secrets.is_some()
             || self.manifest.exports.iter().any(|name| name == local::PUMP)
     }
 }
@@ -398,14 +401,24 @@ fn build_staged(
             skip_typecheck: true,
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
-    if snapshot.work.http && !skip {
-        fs::write(
-            stage.join("exact-http.d.ts"),
+    for (used, name, declarations) in [
+        (
+            snapshot.work.http,
+            "exact-http.d.ts",
             include_str!("exact-http.d.ts"),
-        )?;
-        types
-            .to_mut()
-            .insert_str(0, "/// <reference path=\"./exact-http.d.ts\" />\n");
+        ),
+        (
+            snapshot.work.secrets,
+            "exact-secrets.d.ts",
+            include_str!("exact-secrets.d.ts"),
+        ),
+    ] {
+        if used && !skip {
+            fs::write(stage.join(name), declarations)?;
+            types
+                .to_mut()
+                .insert_str(0, &format!("/// <reference path=\"./{name}\" />\n"));
+        }
     }
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
     let checker = (!skip)
@@ -424,10 +437,13 @@ fn build_staged(
     let mut built = bundle(
         tools, &snapshot, req, public_env, grants, checker, output, confined,
     )?;
-    if let Some(lines) = &mut built.fetch {
-        *lines = exact_js_admit::check_app_grants(&original)
+    if built.fetch.is_some() || built.secrets.is_some() {
+        if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
-            .map_or_else(Vec::new, |export| export.fetch);
+        {
+            built.fetch = built.fetch.map(|_| export.fetch);
+            built.secrets = built.secrets.map(|_| export.secrets);
+        }
     }
     Ok(built)
 }
@@ -438,6 +454,29 @@ pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, B
 
 /// Compile an admitted [`BuiltBundle`] into verified `ibex3` `.ibc` bytecode (`LLP 1208` S1).
 pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
+    if built.secrets.is_some() {
+        return Err(BuildError::new(
+            "contract-ts-admission",
+            "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
+        ));
+    }
+    compile_with_reservations(built, &Default::default())
+}
+
+/// A caller with the full Contract and manifest must supply their reserved names.
+pub fn compile_with_reservations(
+    built: &BuiltBundle,
+    reserved: &secrets::Reservations,
+) -> Result<Vec<u8>, BuildError> {
+    let mut kept = Vec::new();
+    if let Some(lines) = &built.secrets {
+        let arena = oxc_allocator::Allocator::default();
+        let parsed =
+            oxc_parser::Parser::new(&arena, &built.bundle_mjs, oxc_span::SourceType::mjs()).parse();
+        kept = reserved
+            .admit(lines, &parsed.program, Default::default())
+            .map_err(|(id, message, _)| BuildError::new(id, message))?;
+    }
     if let Some(err) = &built.bundle_mjs.native_error {
         return Err(err.clone());
     }
@@ -451,6 +490,9 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
         if built.fetch.is_some() {
             input = input.with_http();
         }
+        if built.secrets.is_some() {
+            input = input.with_secrets();
+        }
         exact_js_ibex_compile::compile_bundle(
             BUNDLE_FILENAME,
             &input,
@@ -463,8 +505,9 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
         .map(|module| {
             let module = module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
-                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default());
-            if built.bundle_mjs.runtime_keys.is_empty() {
+                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default())
+                .with_secret_grants(&kept);
+            if built.bundle_mjs.runtime_keys.is_empty() && built.secrets.is_none() {
                 module.bytes
             } else {
                 module.confined_stateless().bytes
@@ -573,9 +616,9 @@ fn run_bundler(
                 "--sources-content=false",
                 "--metafile=meta.json",
                 "--tsconfig-raw={}",
-                // The one virtual capability app code may import; ibex binds it
-                // under the app's net.fetch grants (LLP 1209.001 D1).
+                // Ibex binds virtual imports under the entry grants.
                 "--external:exact:http",
+                "--external:exact:secrets",
             ])
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
@@ -599,7 +642,7 @@ fn run_bundler(
     if out
         .imports
         .iter()
-        .any(|import| import.path != HTTP_CAPABILITY)
+        .any(|import| !matches!(import.path.as_str(), HTTP_CAPABILITY | secrets::IMPORT))
     {
         let paths: Vec<_> = out
             .imports
@@ -716,9 +759,11 @@ fn bundle(
         },
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| bundle_error(e.to_string()))?;
+    let retains = |path: &str| out.imports.iter().any(|i| i.path == path);
     Ok(BuiltBundle {
         grants,
-        fetch: (!out.imports.is_empty()).then(Vec::new),
+        fetch: retains(HTTP_CAPABILITY).then(Vec::new),
+        secrets: retains(secrets::IMPORT).then(Vec::new),
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),

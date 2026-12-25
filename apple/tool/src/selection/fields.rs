@@ -64,6 +64,17 @@ pub fn textarea(plan: &Plan) -> bool {
     textareas(plan).next().is_some()
 }
 
+pub fn textarea_input(plan: &Plan) -> bool {
+    textareas(plan).any(|node| {
+        node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == EventKind::Input
+                && (handles(plan, &node, EventKind::Selectionchange)
+                    || plan.takes_record(std::iter::once(handler), 1, |_| true))
+        })
+    })
+}
+
 pub fn search_field(plan: &Plan) -> bool {
     field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
 }

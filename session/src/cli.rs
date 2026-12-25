@@ -20,10 +20,12 @@ use std::time::Instant;
 #[path = "lookup.rs"]
 mod lookup;
 pub use lookup::{lookup, provenance};
+mod answers;
 mod frames;
 mod selection;
 mod unsaved;
 mod web_test;
+pub use answers::{answer, requests, wait};
 pub use selection::{deselect, select};
 pub(crate) use unsaved::not_saved;
 
@@ -175,10 +177,7 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
                 None
             }
             Ok(compiled) => {
-                let plan = match &compiled {
-                    contract::PortCompiled::Ordinary(plan, _) => plan,
-                    contract::PortCompiled::Collection(app) => app.plan.plan(),
-                };
+                let plan = test_driver::test_plan(&compiled);
                 if let Some(name) = &root {
                     if let Err(why) = test_driver::standalone(name, plan) {
                         return refused(why);
@@ -447,51 +446,23 @@ fn step(client: &Client, host: &str, record: Record) -> Done {
         .iter()
         .map(|w| w.capability.ticket)
         .collect();
-    let mut position = None;
-    let mut now_ms = None;
-    let mut reply_refusal = None;
     let reply_ticket = match &record {
         Record::Reply { capability, .. } => Some(capability.ticket),
         _ => None,
     };
-    let through = match on(client, host, record)? {
-        Hosted::Scrolled {
-            position: p,
-            through,
-        } => {
-            position = Some(p);
-            Some(through)
+    let answer = on(client, host, record)?;
+    match answer {
+        Hosted::Input { verdict, .. } if verdict != Verdict::Accepted => {
+            return Err(engine_refused("the input", verdict))
         }
-        Hosted::Clocked { now_ms: now } => {
-            now_ms = Some(now);
-            None
-        }
-        Hosted::Input {
-            verdict: Verdict::Accepted,
-            through,
-        } => Some(through),
-        Hosted::Input { verdict, .. } => return Err(engine_refused("the input", verdict)),
         Hosted::Replied(Verdict::OwnerGone) if reply_ticket.is_some() => {
             return Err(reply_owner_refused(reply_ticket.unwrap(), Some(host)));
         }
         Hosted::Replied(v) if !v.delivered() => return Err(engine_refused("the answer", v)),
-        Hosted::Replied(v @ (Verdict::CommitRefused | Verdict::ReplyRefused)) => {
-            reply_refusal = Some((v, None));
-            None
-        }
-        Hosted::ReplyCommitRefused { cause } => {
-            reply_refusal = Some((Verdict::CommitRefused, Some(cause)));
-            None
-        }
-        Hosted::ReplyRefused { cause } => {
-            reply_refusal = Some((Verdict::ReplyRefused, Some(cause)));
-            None
-        }
-        _ => None,
-    };
+        _ => {}
+    }
     let after = host_requests(client, host, live)?;
-    let new = |w: &&Work<CapabilityInfo>| !before.contains(&w.capability.ticket);
-    let released: Vec<Value> = after.iter().filter(new).map(released).collect();
+    let released = released_since(&before, &after);
     let (Hosted::Cancelled(cancelled), Hosted::Url(url)) = (
         on(client, host, Record::Cancelled)?,
         on(client, host, Record::Url)?,
@@ -499,15 +470,30 @@ fn step(client: &Client, host: &str, record: Record) -> Done {
         return Err(internal("the host answered another kind"));
     };
     let mut done = settled(client, url, released, cancelled);
-    if let Some((verdict, cause)) = reply_refusal {
-        report_reply_refusal(&mut done, verdict, cause.as_deref());
-    }
-    if let Some(p) = position {
-        done.result["position"] = json!(p);
-    }
-    if let Some(now) = now_ms {
-        done.result["now_ms"] = json!(now);
-    }
+    let through = match answer {
+        Hosted::Scrolled { position, through } => {
+            done.result["position"] = json!(position);
+            Some(through)
+        }
+        Hosted::Input { through, .. } => Some(through),
+        Hosted::Clocked { now_ms } => {
+            done.result["now_ms"] = json!(now_ms);
+            None
+        }
+        Hosted::Replied(v @ (Verdict::CommitRefused | Verdict::ReplyRefused)) => {
+            report_reply_refusal(&mut done, v, None);
+            None
+        }
+        Hosted::ReplyCommitRefused { cause } => {
+            report_reply_refusal(&mut done, Verdict::CommitRefused, Some(&cause));
+            None
+        }
+        Hosted::ReplyRefused { cause } => {
+            report_reply_refusal(&mut done, Verdict::ReplyRefused, Some(&cause));
+            None
+        }
+        _ => None,
+    };
     if let Some(through) = through {
         done.result["through"] = json!(match through {
             Through::Platform => "platform".to_string(),
@@ -541,6 +527,14 @@ fn find(client: &Client, test_id: &str) -> Result<u32, Diagnostic> {
 
 fn progress(client: &Client) -> Result<api::Progress, Diagnostic> {
     ask(client, Op::Progress, pick!(Answer::Progress, p => p))
+}
+
+fn released_since(before: &[Ticket], after: &[Work<CapabilityInfo>]) -> Vec<Value> {
+    after
+        .iter()
+        .filter(|work| !before.contains(&work.capability.ticket))
+        .map(released)
+        .collect()
 }
 
 fn released(w: &Work<CapabilityInfo>) -> Value {
@@ -719,52 +713,48 @@ pub fn type_text(request: &Request) -> Outcome {
 /// Scroll only a container; the answer states its clamped position.
 pub fn scroll(request: &Request) -> Outcome {
     use exact_engine_api::ScrollMotion;
+    let pixels = |value: &str| value.parse::<f64>().ok().filter(|n| n.is_finite());
+    let usage = "give `--to start|end|<px>` or `--by <px>`";
+    let to = request.string("to");
+    let by = request.string("by");
     if let Some(duration_ms) = request.integer("drag-ms") {
-        let by = request.string("by").and_then(|n| n.parse::<f64>().ok());
-        let (Some("ios"), None, Some(by)) = (
-            request.host,
-            request.string("to"),
-            by.filter(|n| n.is_finite() && *n != 0.),
-        ) else {
+        let distance = by.and_then(pixels).filter(|n| *n != 0.);
+        let (Some("ios"), None, Some(by)) = (request.host, to, distance) else {
             return conflicting(
                 "Use `scroll ios <test-id> --by <nonzero distance> --drag-ms <ms>`.",
             );
         };
         return run(request, |r, client| {
+            let test_id = target(r).into();
+            let duration_ms = duration_ms as u32;
             step(
                 client,
                 "ios",
                 Record::Drag {
-                    test_id: target(r).into(),
+                    test_id,
                     by,
-                    duration_ms: duration_ms as u32,
+                    duration_ms,
                 },
             )
         });
     }
-    let motion = match (request.string("to"), request.string("by")) {
+    let motion = match (to, by) {
         (Some("start"), None) => ScrollMotion::Start,
         (Some("end"), None) => ScrollMotion::End,
-        (Some(px), None) => match px.parse::<f64>() {
-            Ok(n) if n.is_finite() => ScrollMotion::Offset(n),
-            _ => return conflicting("give `--to start|end|<px>` or `--by <px>`"),
+        (Some(px), None) => match pixels(px) {
+            Some(n) => ScrollMotion::Offset(n),
+            None => return conflicting(usage),
         },
-        (None, Some(px)) => match px.parse::<f64>() {
-            Ok(n) if n.is_finite() => ScrollMotion::By(n),
-            _ => return conflicting("give a finite pixel count with `--by`"),
+        (None, Some(px)) => match pixels(px) {
+            Some(n) => ScrollMotion::By(n),
+            None => return conflicting("give a finite pixel count with `--by`"),
         },
-        _ => return conflicting("give `--to start|end|<px>` or `--by <px>`"),
+        _ => return conflicting(usage),
     };
     run(request, |r, client| {
         if let Some(host) = r.host {
-            return step(
-                client,
-                host,
-                Record::Scroll {
-                    test_id: target(r).into(),
-                    motion,
-                },
-            );
+            let test_id = target(r).into();
+            return step(client, host, Record::Scroll { test_id, motion });
         }
         let node = find(client, target(r))?;
         let event = Event::Scroll {
@@ -849,203 +839,15 @@ pub fn show(request: &Request) -> Outcome {
     })
 }
 
-pub fn requests(request: &Request) -> Outcome {
-    run(request, |r, client| {
-        let work = listed(r, client)?;
-        let line =
-            |w: &Work<CapabilityInfo>| format!("{} {} {}\n", w.capability.ticket, w.method, w.url);
-        let mut text: String = work.iter().map(line).collect();
-        let outstanding: Vec<Value> = work.iter().map(released).collect();
-        let calls = match r.host {
-            Some(_) => vec![],
-            None => ask(client, Op::Calls, pick!(Answer::Calls, c => c))?,
-        };
-        for c in &calls {
-            let (ticket, source, args, settled) = (c.ticket, &c.source, &c.args, &c.settled);
-            text += &format!("{ticket} call {source} {args} {settled}\n");
-        }
-        let calls = serde_json::to_value(calls).map_err(|e| internal(&e.to_string()))?;
-        let result = json!({ "checkpoint": client.checkpoint(), "outstanding": outstanding, "calls": calls });
-        Ok(Outcome::new(result, text))
-    })
-}
-
 fn conflicting(message: &str) -> Outcome {
     Outcome::refused(vec![explained(ids::SESSION_CONFLICTING_ARGUMENTS, message)])
-}
-
-pub fn answer(request: &Request) -> Outcome {
-    let (body, failed) = (
-        request.path("body"),
-        request.string("failed").map(String::from),
-    );
-    let reply = match (body, failed, request.integer("status")) {
-        // The table bounds the status to 100..=599.
-        (Some(body), None, status) => match std::fs::read(&body) {
-            Ok(body) => Reply::Response {
-                status: status.unwrap_or(200) as u16,
-                headers: vec![],
-                body,
-            },
-            Err(e) => return Outcome::refused(vec![internal(&e.to_string())]),
-        },
-        (None, Some(message), None) => Reply::Failed {
-            kind: exact_engine_api::FailureKind::Network,
-            message,
-        },
-        _ => return conflicting("give `--body` (with `--status` if not 200) or `--failed`"),
-    };
-    let ticket: Option<u64> = target(request).parse().ok();
-    run(request, |r, client| {
-        let unknown = || engine_refused("the ticket", Verdict::UnknownCapability);
-        let mut listed = listed(r, client)?.into_iter().map(|w| w.capability);
-        let found = listed.find(|c| Some(c.ticket) == ticket);
-        let capability = found.ok_or_else(unknown)?;
-        if let Some(host) = r.host {
-            return step(client, host, Record::Reply { capability, reply });
-        }
-        let from = progress(client)?.next_turn;
-        let ticket = capability.ticket;
-        let delivery = ask(
-            client,
-            Op::AnswerReport { capability, reply },
-            pick!(Answer::DeliveryReport, report => report),
-        )?;
-        match delivery.verdict {
-            v if v.delivered() => {
-                let (mut outcome, _) = settle(client, from, Some(ticket))?;
-                if matches!(v, Verdict::CommitRefused | Verdict::ReplyRefused) {
-                    report_reply_refusal(&mut outcome, v, delivery.refusal.as_deref());
-                }
-                Ok(outcome)
-            }
-            Verdict::StaleGeneration => Err(record(
-                ids::SESSION_STALE_GENERATION,
-                format!("answering {ticket}: the session abandoned this release by restoring a checkpoint"),
-                Fix::command(
-                    "Discard the old reply. Find a current request and answer it with its own reply.",
-                    Applicability::MachineApplicable,
-                    ["exact", "requests"],
-                ),
-            )),
-            Verdict::OwnerGone => Err(reply_owner_refused(ticket, None)),
-            v => Err(engine_refused(&format!("answering {ticket}"), v)),
-        }
-    })
-}
-
-pub fn wait(request: &Request) -> Outcome {
-    // The table bounds both to non-negative values.
-    let within_ms = request.integer("within").unwrap_or_default() as u64;
-    let shows = request.string("shows").map(String::from);
-    let state = request.string("state");
-    let presented = request.flag("presented");
-    if !presented && state.is_none() {
-        if let (Some(handle), None, None, None) = (
-            request.target.clone(),
-            shows.as_ref(),
-            request.integer("settled"),
-            request.host,
-        ) {
-            return run(request, |_, client| wait_handle(client, handle, within_ms));
-        }
-    }
-    let until =
-        match (
-            request.target.clone(),
-            shows,
-            request.integer("settled"),
-            state,
-            presented,
-        ) {
-            (None, None, None, Some(expression), false) => {
-                match crate::condition::compile(&request.cwd, expression) {
-                    Ok(until) => until,
-                    Err(message) => {
-                        return Outcome::refused(vec![explained(ids::SESSION_REFUSED, message)])
-                    }
-                }
-            }
-            (revision, None, None, None, true) => {
-                let revision = match revision.map(|v| v.parse::<u64>()).transpose() {
-                    Ok(value) => value,
-                    Err(_) => {
-                        return conflicting("a presented revision must be a non-negative integer")
-                    }
-                };
-                Until::Presented(revision)
-            }
-            (Some(test_id), Some(text), None, None, false) => Until::Shows { test_id, text },
-            (None, None, Some(ticket), None, false) => Until::Settled(ticket as u64),
-            _ => return conflicting(
-                "give `--state`, `--presented`, a test id with `--shows`, `--settled`, or a handle",
-            ),
-        };
-    run(request, |r, client| {
-        let host = r.host.map(String::from);
-        let op = Op::Wait {
-            until,
-            within_ms,
-            host,
-        };
-        let held = asked(client, r.host, op, pick!(Answer::Held, h => h))?;
-        let result = json!({ "checkpoint": client.checkpoint(), "held": held });
-        Ok(Outcome::new(result, format!("{held}\n")))
-    })
 }
 
 pub fn inspect(request: &Request) -> Outcome {
     run(request, |r, client| {
         let subject = selection::subject(r, client)?;
-        let lookup::SiteResult {
-            file,
-            site,
-            sources,
-            geometry,
-        } = lookup::site(r, client, &subject, r.flag("text-lines"))?;
-        let source = sources.text(&file).ok_or_else(|| {
-            explained(
-                ids::SESSION_REFUSED,
-                format!("{file}: the inspected source is unavailable; reopen the app"),
-            )
-        })?;
-        let range = site.source.start as usize..site.source.end as usize;
-        let text = source.get(range).ok_or_else(|| {
-            explained(
-                ids::SESSION_REFUSED,
-                format!("{file}: the inspected range is unavailable; reopen the app"),
-            )
-        })?;
-        let token = |(p, t): &(String, String)| json!({ "property": p, "token": t });
-        let tokens: Vec<Value> = site.tokens.iter().map(token).collect();
-        let inspected = lookup::inspection(r, client, &file, &site, &subject, &sources)?;
-        use std::fmt::Write as _;
-        let mut shown = format!(
-            "{} at {file}: {text}\n{:?}\n",
-            inspected.component, site.tokens
-        );
-        for call in &inspected.chain {
-            let _ = writeln!(
-                shown,
-                "Called from {} at {}:{}:{}",
-                call["component"].as_str().unwrap(),
-                call["file"].as_str().unwrap(),
-                call["line"],
-                call["col"]
-            );
-        }
-        let mut result = json!({
-            "checkpoint": client.checkpoint(), "target": subject.label, "file": file, "text": text, "tokens": tokens,
-            "place": inspected.place, "component": inspected.component, "chain": inspected.chain, "styles": inspected.styles,
-        });
-        inspected.details(&mut shown, &mut result);
-        if let Some(geometry) = geometry {
-            result["geometry"] = json!(geometry);
-            if !r.flag("json") {
-                let _ = writeln!(shown, "{:#}", result["geometry"]);
-            }
-        }
-        Ok(Outcome::new(result, shown))
+        let observed = lookup::site(r, client, &subject, r.flag("text-lines"))?;
+        lookup::inspection(r, client, &subject, observed)
     })
 }
 
@@ -1437,10 +1239,10 @@ pub(crate) fn open_host(
     };
     let result = (|| {
         // A read launches a held host. A new live host has no prior requests.
-        let before = if first_live {
+        let before: Vec<_> = if first_live {
             vec![]
         } else if let Hosted::Requests(work) = on(Record::Requests)? {
-            work
+            work.iter().map(|w| w.capability.ticket).collect()
         } else {
             return Err(internal("no requests"));
         };
@@ -1456,12 +1258,7 @@ pub(crate) fn open_host(
         let Hosted::Requests(after) = on(Record::Requests)? else {
             return Err(internal("no requests"));
         };
-        let fresh = |w: &&Work<CapabilityInfo>| {
-            !before
-                .iter()
-                .any(|b| b.capability.ticket == w.capability.ticket)
-        };
-        let released = after.iter().filter(fresh).map(released).collect();
+        let released = released_since(&before, &after);
         let (Hosted::Cancelled(cancelled), Hosted::Url(url)) =
             (on(Record::Cancelled)?, on(Record::Url)?)
         else {

@@ -855,9 +855,9 @@ impl Pass<'_> {
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
             IsEmpty | StartsWith | EndsWith => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
-            ToString | FormatTime | FormatDate | FormatNumber | FormatDecimal | FormatDay
-            | FormatShortcut | ToFixed | T | EncodeURIComponent | EncodeRouteSegment
-            | ReplaceAll | EscapeHtml | ToLowerCase | ToUpperCase => {
+            ToString | FormatTime | FormatDate | FormatDateRange | FormatNumber | FormatDecimal
+            | FormatDay | FormatShortcut | ToFixed | T | EncodeURIComponent
+            | EncodeRouteSegment | ReplaceAll | EscapeHtml | ToLowerCase | ToUpperCase => {
                 self.unknown_call(Form::Text, args, input)
             }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint

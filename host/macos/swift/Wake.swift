@@ -28,6 +28,7 @@ final class MacWakeHost {
   private var occlusionObserver: NSObjectProtocol?
   private weak var observedWindow: NSWindow?
   private var armedAt: Double?
+  private var armedVisible = false
   private var armedToken: OpaquePointer?
 
   init(framePaced: Bool = false) {
@@ -42,7 +43,7 @@ final class MacWakeHost {
   func cancel() {
     if let token = disarm(keepTimer: false) { releaseAppDeadlineArm(token) }
     stopDisplayLink()
-    removeOcclusionObserver()
+    observeWindow(nil)
   }
 
   private func stopTimer() {
@@ -64,26 +65,23 @@ final class MacWakeHost {
     displayLinkHost = nil
   }
 
-  private func removeOcclusionObserver() {
-    if let obs = occlusionObserver {
-      NotificationCenter.default.removeObserver(obs)
+  private func observeWindow(_ host: SessionView?) {
+    if let window = host?.window, window === observedWindow { return }
+    if let observer = occlusionObserver {
+      NotificationCenter.default.removeObserver(observer)
       occlusionObserver = nil
     }
-    observedWindow = nil
-  }
-
-  private func observeWindowOcclusionIfNeeded(_ host: SessionView, window: NSWindow) {
-    guard observedWindow !== window else { return }
+    observedWindow = host?.window
+    guard let window = observedWindow else { return }
     stopDisplayLink()
-    removeOcclusionObserver()
-    observedWindow = window
     occlusionObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didChangeOcclusionStateNotification,
       object: window,
       queue: .main
     ) { [weak self, weak host] _ in
       guard let self, let host else { return }
-      self.rearm(host)
+      // A fired timer waits for the worker's next deadline.
+      self.rearm(host, queued: true)
     }
   }
 
@@ -116,16 +114,12 @@ final class MacWakeHost {
     if armedAt == nil { cancel() }
   }
 
+  private func timerTolerance(_ leeway: Double) -> DispatchTimeInterval {
+    .microseconds(Self.clampedMicros(armedVisible ? min(leeway, 500) : leeway, minimum: 100))
+  }
+
   func rearm(_ host: SessionView, queued: Bool = false) {
     guard let session = host.session else { return cancel() }
-    let canPace: Bool
-    if framePaced, let window = host.window {
-      observeWindowOcclusionIfNeeded(host, window: window)
-      canPace = window.occlusionState.contains(.visible)
-    } else {
-      removeOcclusionObserver()
-      canPace = false
-    }
     var at = 0.0
     var leeway = 0.0
     var token: OpaquePointer?
@@ -135,10 +129,12 @@ final class MacWakeHost {
       if queued && timer != nil { return }
       return cancel()
     }
+    observeWindow(host)
+    let visible = host.window.map { window in window.occlusionState.contains(.visible) } ?? false
     let delayMs = max(0, at - now)
-    let wantLink = canPace && delayMs <= 25.0
+    let wantLink = framePaced && visible && delayMs <= 25.0
     if let prevAt = armedAt, abs(prevAt - at) < 0.01,
-      sameAppDeadlineArm(armedToken, token),
+      sameAppDeadlineArm(armedToken, token), armedVisible == visible,
       wantLink ? displayLink != nil : timer != nil
     {
       if let tok = token { releaseAppDeadlineArm(tok) }
@@ -146,6 +142,7 @@ final class MacWakeHost {
     }
     if let old = disarm(keepTimer: !wantLink) { releaseAppDeadlineArm(old) }
     armedAt = at
+    armedVisible = visible
     armedToken = token
 
     if wantLink {
@@ -162,7 +159,7 @@ final class MacWakeHost {
     stopDisplayLink()
     timerHost = host
     let deadline = DispatchTime.now() + .microseconds(Self.clampedMicros(delayMs))
-    let tol = DispatchTimeInterval.microseconds(Self.clampedMicros(leeway, minimum: 100))
+    let tol = timerTolerance(leeway)
     if let source = timer {
       source.schedule(deadline: deadline, repeating: .never, leeway: tol)
       return

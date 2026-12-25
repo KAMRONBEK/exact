@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
+import { inlineDevelopment } from './support/route-scripts.mjs';
 
 const sizes = [8, 64, 512];
 const layouts = ['covered', 'visible'];
@@ -56,9 +57,10 @@ function publish(layout, app, mode, publisher = exact, root = temp) {
     if (run.exitCode) throw Error(run.stdout.toString() + run.stderr.toString());
   }
   const routes = JSON.parse(readFileSync(resolve(out, 'routes.json'), 'utf8'));
+  const read = file => inlineDevelopment(out, readFileSync(resolve(out, file), 'utf8'));
   return {
-    home: readFileSync(resolve(out, 'index.html'), 'utf8'),
-    detail: readFileSync(resolve(out, routes.find(row => row.pattern === '/detail/:id').document), 'utf8'),
+    home: read('index.html'),
+    detail: read(routes.find(row => row.pattern === '/detail/:id').document),
   };
 }
 
@@ -564,10 +566,10 @@ component App:
       const document = publish('flat-visit', app, mode);
       await adopt(document);
       if (mode === 'development' && !process.env.EXACT_PUSH_CONTROL) {
-        const home = once(document.home, /\(v1\[0\]===routeTop\(\)\[0\]\)/,
-          () => '(items[0][0]===routeTop()[0])');
+        const home = once(document.home, /\(items\[0\]\[0\]===routeTop\(\)\[0\]\)/,
+          () => '(v1[0]===routeTop()[0])');
         await expect(adopt({...document, home})).rejects.toThrow(
-          /Visit adoption: (items is not defined|Can't find variable: items)/);
+          /Visit adoption: (v1 is not defined|Can't find variable: v1)/);
       }
     }
   }, 60000);

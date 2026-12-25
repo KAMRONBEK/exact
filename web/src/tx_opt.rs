@@ -83,153 +83,20 @@ pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
     })
 }
 
-// Use the complete alternative so pruning leaves specialized definitions intact.
-fn definition(signature: &str) -> &'static str {
-    let source = include_str!("mutation.js");
-    let start = source.find(signature).expect("mutation helper");
-    source[start..]
-        .split_once("/*}else{*/")
-        .expect("end of mutation helper")
-        .0
-}
-
-fn decoders(plan: &Plan) -> [(&'static str, bool); 2] {
-    [
-        ("scalar", plan.facts.scalar_decoder.get()),
-        ("array", plan.facts.array_decoder.get()),
-    ]
-}
-
-/// Prune dead empty-resource loops and unused queue/parallel mutation branches inside the
-/// single transactional runtime (matching LLP 1172.011 E16).
-pub(crate) fn prune_runtime(
-    plan: &Plan,
-    development: bool,
-    delivery: bool,
-    cold_patch: bool,
-    mut runtime: String,
-) -> String {
-    // The guards of a page read and note in `saved` what waits for the commit, also in its first turn.
-    if cold_patch && plan.route_guards.is_empty() {
-        // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
-        // cold boot (`coldPatch === true`) where `body` is a no-op, so no state needs a rollback.
-        runtime = runtime.replace(
-            "const saved=snapshot();",
-            "const saved=coldPatch?null:snapshot();",
-        );
-        // Even without a snapshot, a refused view must discard its cache writes.
-        let close = pick(plan.facts.binding_graph.get(), "else cacheRefuse();");
-        let undo = format!("if(saved)putBack(saved);{close}");
-        runtime = runtime.replace("putBack(saved);", &undo);
-    }
-    if !delivery || !no_resources(plan, development) {
-        return runtime;
-    }
-    let newest_only = newest_only_no_resources(plan, development);
-
-    for dead in [
-        definition("function reconcile("),
-        "function gates(){const before=resources.map(r=>r.enabled);let changed;do{changed=false;for(const r of resources){const enabled=r.gate();if(enabled!==r.enabled){r.enabled=enabled;r.pending=enabled;r.failed=false;r.failure=null;changed=true;}}}while(changed);resources.forEach((r,index)=>{if(!r.enabled){r.pending=false;r.failed=false;r.failure=null;r.active=null;}else if(r.enabled!==before[index]||forced.has(index)){r.pending=true;r.failed=false;r.failure=null;r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};}});forced.clear();}",
-        "function routeGates(){forced.clear();}",
-    ] {
-        runtime = runtime.replace(dead, "");
-    }
-    if newest_only {
-        for dead in [
-            "function basis(",
-            "function idle(",
-            "function scan(",
-            "function conclude(",
-        ] {
-            runtime = runtime.replace(definition(dead), "");
-        }
-        // The finite argument check is optional in both versions of send.
-        let send = definition("function send(");
-        let newest = "function send(index,source,args){args.forEach(finite);const mutation=mutations[index],head={mutation:index,source,args,number:++sequence};head.request=requestFor(source,args);mutation.active=[head];}";
-        runtime = runtime.replace(send, newest);
-        let without_check = |s: &str| s.replace("args.forEach(finite);", "");
-        runtime = runtime.replace(&without_check(send), &without_check(newest));
-        runtime = runtime.replace(
-            "function land(){if(hidden)return verdict='Accepted';pumping=true;let result='Accepted';while(true){const due=mutations.flatMap((m,i)=>[{m,i,at:m.due,kind:0},{m,i,at:m.next,kind:1}]).filter(t=>Number.isFinite(t.at)&&t.at<=sample()).sort((a,b)=>a.at-b.at||a.kind-b.kind||a.i-b.i)[0];if(!due)break;const {m,i,kind}=due;if(kind===0){m.due=Infinity;result=turn(m.then);}else{m.next=Infinity;result=turn(()=>{const head=m.waiting.shift();m.failure=null;head.request=requestFor(head.source,head.args);m.active.push(head);});if(result==='CommitRefused'){m.next=Infinity;m.stalled=basis();}}if(result==='CommitRefused')break;}pumping=false;schedule();return verdict=result;}",
-            "function land(){if(hidden)return verdict='Accepted';pumping=true;let result='Accepted';while(true){const due=mutations.map((m,i)=>({m,i,at:m.due})).filter(t=>Number.isFinite(t.at)&&t.at<=sample()).sort((a,b)=>a.at-b.at||a.i-b.i)[0];if(!due)break;due.m.due=Infinity;result=turn(due.m.then);if(result==='CommitRefused')break;}pumping=false;schedule();return verdict=result;}",
-        );
-    }
-
-    // Remaining empty-resource call sites and fields.
-    for (from, to) in [
-        ("forced=new Set(),", ""),
-        ("forced=new Set();", ""),
-        ("forced.clear();", ""),
-        (",ended=new Set()", ""),
-        ("ended=new Set();", ""),
-        ("for(const m of ended)reconcile(m);", ""),
-        ("if(mutation.active.length)ended.add(index);", ""),
-        ("if(!success)reconcile(entry.mutation);", ""),
-        (
-            "if(success){for(const r of mutation.refresh)forced.add(r);}",
-            "",
-        ),
-        ("resources:resources.map(r=>({...r})),", ""),
-        (
-            "resources.splice(0,resources.length,...saved.resources);",
-            "",
-        ),
-        ("routeGates();", ""),
-        ("gates();", ""),
-        (
-            "const wanted=[...resources.map(r=>r.active).filter(Boolean),...mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number)];",
-            "const wanted=mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number);",
-        ),
-        (
-            "if(request.method==='GET')options.cache=forced?'reload':'default';",
-            "",
-        ),
-        (
-            "const row=entry.mutation===undefined?resources[entry.resource]:mutations[entry.mutation],source=entry.mutation===undefined?row.source:sourceNames[entry.source],origin=entry.mutation===undefined?row.origin:origins[entry.source];",
-            "const row=mutations[entry.mutation],source=sourceNames[entry.source],origin=origins[entry.source];",
-        ),
-        (
-            "if(entry.mutation===undefined){const row=resources[entry.resource];row.active=null;row.pending=false;row.failed=!success;row.failure=answer.failure||null;if(success)row.value=answer.value;}else{const mutation=mutations[entry.mutation];",
-            "{const mutation=mutations[entry.mutation];",
-        ),
-    ] {
-        runtime = runtime.replace(from, to);
-    }
-
-    // Remaining queue/parallel call sites when all mutations use `mode: "newest"`.
-    if newest_only {
-        for (from, to) in [
-            ("scan(true);", ""),
-            ("scan(false);", ""),
-            (
-                "if(conclude(mutation,entry.number)){mutation.failure=answer.failure||null;if(success)mutation.value=answer.value;}",
-                "mutation.failure=answer.failure||null;if(success)mutation.value=answer.value;",
-            ),
-            (",waiting:[...m.waiting]", ""),
-            (
-                "m.pending=!!(m.active.length||m.waiting.length);",
-                "m.pending=!!m.active.length;",
-            ),
-            (
-                "if(mutations.some(m=>Number.isFinite(m.due)||Number.isFinite(m.next)))",
-                "if(mutations.some(m=>Number.isFinite(m.due)))",
-            ),
-            (
-                "for(const m of mutations){m.waiting=[];m.due=m.next=Infinity;}",
-                "for(const m of mutations)m.due=Infinity;",
-            ),
-        ] {
-            runtime = runtime.replace(from, to);
-        }
-    }
-
-    // The mutation table can be a decoder's only caller.
-    for (name, used) in decoders(plan) {
-        if !used {
-            runtime = runtime.replace(definition(&format!("function {name}(")), "");
-        }
-    }
-    runtime
+/// The guards of a page read and note in `saved` what waits for the commit, also in its first
+/// turn. On other pages the body of the settled cold turn does nothing and no state needs a
+/// rollback, so it needs no copy of large state tables. A refused view must still discard its
+/// cache writes.
+pub(crate) fn skip_cold_snapshot(plan: &Plan, js: &str) -> String {
+    let close = pick(plan.facts.binding_graph.get(), "else cacheRefuse();");
+    js.replace(
+        "const saved=snapshot();",
+        "const saved=coldPatch?null:snapshot();",
+    )
+    .replace(
+        "putBack(saved);",
+        &format!("if(saved)putBack(saved);{close}"),
+    )
 }
 
 /// Whether an action assigns a newest mutation that the page sends and that refreshes a
@@ -816,8 +683,6 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // The tail owns focus, scroll, commit, pop, entrychange and pageshow.
     let mut tail_part = rest.to_owned();
     tail_part.patch("function routeCommit(){", "function _routeCommit(){")?;
-    // Remove dead `function routeGates(){forced.clear();}` (no resources on defer_nav).
-    tail_part = tail_part.replace("function routeGates(){forced.clear();}", "");
     // Convert `navigation.addEventListener('currententrychange',(...)=>{...});addEventListener('pageshow'`
     // into `const onEntryChange=(...)=>{...};addEventListener('pageshow'`.
     tail_part.patch(
@@ -1200,9 +1065,14 @@ pub(crate) fn emit_sibling_mutation_registration(
         muts.join(",")
     );
     // A route can open from any document, including one with no mutation handlers.
-    for (name, used) in decoders(plan) {
-        if used && !common.contains(name) {
-            registration.push_str(definition(&format!("function {name}(")));
+    for (name, used) in [
+        ("scalar", &plan.facts.scalar_decoder),
+        ("array", &plan.facts.array_decoder),
+    ] {
+        if used.get() && !common.contains(name) {
+            let source = include_str!("mutation.js");
+            let start = source.find(&format!("function {name}(")).expect("decoder");
+            registration.extend(source[start..].split("/*}else{*/").next());
         }
     }
     if registration.contains("urlEncode(") && !common.contains("urlEncode") {

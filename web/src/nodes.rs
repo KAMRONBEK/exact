@@ -697,30 +697,32 @@ pub(crate) fn plan_element_in(
         }
         if id == PropId::ImageSource {
             let source = crate::lowering::text(plan, b.expr).ok().flatten();
-            if !plan.icons.is_empty() && source.is_none() {
+            if super::props::artwork::dynamic(plan, node) {
                 return Ok(("img".into(), HTML));
             }
-            let mut symbol = None;
+            let symbol = |source: &str| super::props::artwork::is_symbol(plan, source);
             if let Some(value) = source {
-                symbol = value.starts_with("symbol:").then_some(value);
+                if symbol(&value) {
+                    return Ok(("svg".into(), SVG));
+                }
             } else if let Some(scope) = scope {
-                let mut other_source = false;
+                let (mut art, mut url) = (false, false);
                 let choices = crate::expr::finite(plan, b.expr, scope, &mut |value| {
-                    if let Some(name) = value.as_str().filter(|s| s.starts_with("symbol:")) {
-                        symbol.get_or_insert_with(|| name.to_owned());
+                    if value.as_str().is_some_and(symbol) {
+                        art = true;
                     } else {
-                        other_source = true;
+                        url = true;
                     }
                     Ok(String::new())
                 });
-                if symbol.is_some() && (choices.is_err() || other_source) {
+                if art && (choices.is_err() || url) {
                     return Err(
                         "Use separate image nodes for symbol and browser URL sources".into(),
                     );
                 }
-            }
-            if let Some(source) = symbol {
-                props.set(id, source.into());
+                if art {
+                    return Ok(("svg".into(), SVG));
+                }
             }
         }
         if matches!(id, PropId::SemanticTag | PropId::Fe)
@@ -746,7 +748,6 @@ pub(crate) fn plan_element_in(
         return Err(FILE_INPUT.into());
     }
     if kind == NodeType::Image
-        && props.str(PropId::ImageSource).is_none()
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());

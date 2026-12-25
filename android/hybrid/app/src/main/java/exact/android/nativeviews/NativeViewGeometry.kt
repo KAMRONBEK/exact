@@ -619,7 +619,7 @@ internal fun projectNativeViewGeometryCore(
     val gtSelf = transformFor(node.id)
     val effH = gtSelf.heightOr(node.shownHeight)
     if (effH <= 0f) return null
-    var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
+    var effAlpha = gtSelf.mountedOpacity(node.opacity)
     if (effAlpha <= 0f) return null
     val isInert = node.inert
     val isDisabled = node.isDisabled
@@ -634,7 +634,7 @@ internal fun projectNativeViewGeometryCore(
         if (p.isCovered || p.opacity <= 0f || (hiddenReorderRowId != 0 && pid == hiddenReorderRowId)) return null
         if (rootOverride != 0 && pid == rootOverride) {
             val pgt = transformFor(pid)
-            effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
+            effAlpha *= pgt.mountedOpacity(p.opacity)
             if (effAlpha <= 0f) return null
             if (p.isAxHidden) isAxHidden = true
             chain[depth++] = pid
@@ -643,7 +643,7 @@ internal fun projectNativeViewGeometryCore(
         }
         if (p.isDialogRoot) return null
         val pgt = transformFor(pid)
-        effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
+        effAlpha *= pgt.mountedOpacity(p.opacity)
         if (effAlpha <= 0f) return null
         if (p.isAxHidden) isAxHidden = true
         chain[depth++] = pid

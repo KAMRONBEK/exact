@@ -1,0 +1,24 @@
+routes nav:
+  home "/"
+component App:
+  state query = ""
+  state locked = false
+  action edit(value: string):
+    query = value
+  action lock:
+    locked = !locked
+  action add:
+    query = "added"
+  view:
+    main navigationBack="" width="100%" height="100%" navigationKey=`${top(nav).id}` viewport-fit="cover":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="cards" position="absolute" inset=0 background-color="#ffffff":
+          header:
+            h2 "Cards"
+          scroll id="cards" flex=1 min-height=0 width="100%":
+            text `Query: ${query}`
+            text "First card" height=1200
+          row role="toolbar" toolbarPlacement="bottom":
+            button "Filter" press=lock
+            input type="search" value=query input=edit aria-label="Search" placeholder="Search cards"
+            button "Add" press=add disabled=locked

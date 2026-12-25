@@ -251,7 +251,7 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end(),
     );
     let definitions = super::url_prelude(plan) + encoder;
-    let options = request_options(",referrer", plan.has_timeouts());
+    let options = request_options(",referrer", plan.has_timeouts(), false);
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
         format!("return fetch(request.url,options){response};")
@@ -502,6 +502,8 @@ pub(crate) struct Transport {
     pub after_history: bool,
     pub keyed: bool,
     pub mutations: bool,
+    /// Whether the page delivers to writes alone.
+    pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
     pub account: bool,
@@ -509,7 +511,8 @@ pub(crate) struct Transport {
     pub timeouts: bool,
 }
 
-const TRACE_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
+const READ_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;";
+const TRACE_REQUEST: &str = "work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
 // Claim before yielding so the launch script's retirement preserves the reply.
 const LAUNCH_TAKE: &str = "const {request,forced=false}=entry,held=launch?.take(entry.resource,request,forced,routeTop()[2]);if(held)entry.controller=held.controller;";
 const LAUNCH_TAKE_KEYED: &str = "const {request,forced=false}=entry,held=launch?.take(resources[entry.resource]?.family??entry.resource,request,forced,routeTop()[2]);if(held)entry.controller=held.controller;";
@@ -793,7 +796,7 @@ pub(crate) fn wire_transport(
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(",referrer", transport.timeouts);
+            let options = request_options(",referrer", transport.timeouts, transport.bare);
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
@@ -806,7 +809,7 @@ pub(crate) fn wire_transport(
             };
             format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced))")
         } else {
-            let options = request_options("", transport.timeouts);
+            let options = request_options("", transport.timeouts, transport.bare);
             format!("{options}fetch(request.url,options)")
         };
         format!("function carry(capability,request,controller,forced){{{send}{response};}}")
@@ -816,10 +819,13 @@ pub(crate) fn wire_transport(
     } else {
         ",controller=new AbortController();Object.assign(entry,{capability,controller,status:'Pending'});book.set(capability,entry);"
     };
+    let trace = pick(transport.development, TRACE_REQUEST);
     let send = match (transport.startup, transport.development) {
-        (true, true) => format!("{TRACE_REQUEST}carry(entry);"),
         (true, false) => "carry(entry);".into(),
-        (false, _) => format!("{TRACE_REQUEST}carry(capability,request,controller,forced);"),
+        (true, true) => format!("{READ_REQUEST}{trace}carry(entry);"),
+        (false, _) => {
+            format!("{READ_REQUEST}{trace}carry(capability,request,controller,forced);")
+        }
     };
     // A synchronous dispatch error must settle like a rejected fetch after history commits.
     let send = if transport.after_history {
@@ -829,6 +835,8 @@ pub(crate) fn wire_transport(
     };
     let decode = if !transport.mutations {
         "const row=resources[entry.resource],{source,origin}=row;"
+    } else if transport.bare {
+        "const row=mutations[entry.mutation],source=sourceNames[entry.source],origin=origins[entry.source];"
     } else {
         "const row=entry.mutation===undefined?resources[entry.resource]:mutations[entry.mutation],source=entry.mutation===undefined?row.source:sourceNames[entry.source],origin=entry.mutation===undefined?row.origin:origins[entry.source];"
     };
@@ -892,9 +900,13 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
-fn request_options(referrer: &str, timeouts: bool) -> String {
+fn request_options(referrer: &str, timeouts: bool, bare: bool) -> String {
     let limit = pick(timeouts, TIME_LIMIT);
-    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};if(request.method==='GET')options.cache=forced?'reload':'default';")
+    let cache = pick(
+        !bare,
+        "if(request.method==='GET')options.cache=forced?'reload':'default';",
+    );
+    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
 }
 
 fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result<String, String> {

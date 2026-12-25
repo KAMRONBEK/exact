@@ -220,7 +220,7 @@ component App:
             let commits = [false, true].map(|journal| {
                 plan.facts.cache_journal.set(journal);
                 let turn = crate::mutation::route_turn(
-                    &plan, crate::mutation::full_transaction(), false, false,
+                    &plan, crate::mutation::full_transaction(), [false; 2], false,
                 ).unwrap();
                 let (_, tail) = turn.split_once("commitView();").unwrap();
                 let (accept, _) = tail.split_once("/*mode.accept*/").unwrap();

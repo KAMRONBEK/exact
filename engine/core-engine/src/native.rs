@@ -231,7 +231,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
-                bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
+                bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
                         matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
                     }),
@@ -448,7 +448,9 @@ impl Navigation {
                 }
             }
             if !self.drawn_bars {
-                self.publish_toolbar(sides, r.node);
+                let search =
+                    bar != Bar::Hidden as u32 && shape.as_ref().is_none_or(|s| s.search.is_none());
+                self.publish_toolbar(reader, numbers, sides, r.node, search);
             }
             let implicit_backgrounds =
                 if r.key

@@ -47,6 +47,16 @@ pub(crate) const WIDTH_PREFIX: &str = "@width ";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
 pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
+    normalize(file, true)
+}
+
+/// Normalize a program that `select_platform` made. An arm that was left out can hold the element
+/// of a `localId`.
+pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
+    normalize(file, false)
+}
+
+fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
@@ -55,7 +65,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
         crate::inline::routes::normalize_stack_splits(file);
-        return crate::scope::local_ids::expand(file);
+        return crate::scope::local_ids::expand(file, whole);
     }
 
     // 1. Explicit `app RootComponent uses [...]` reorders the root to index 0.
@@ -105,20 +115,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     resolve_style_inheritance(file)?;
 
     // Only invoked fragments can contribute styles or an outlet.
-    if let Some(vnext) = file.names.vnext().filter(|v| !v.fragments.is_empty()) {
-        for c in &mut file.components {
-            let local_frags: BTreeMap<_, _> = vnext
-                .fragments
-                .iter()
-                .filter(|((comp, _), _)| comp == &c.name)
-                .map(|((_, name), decl)| (name.as_str(), decl))
-                .collect();
-            if !local_frags.is_empty() {
-                c.view = expand_fragments(&c.view, &local_frags, &mut Vec::new())?;
-            }
-        }
-    }
-
+    expand_local_fragments(file)?;
     fold_media(file)?;
 
     let route_comps: BTreeSet<String> = file
@@ -175,7 +172,25 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     crate::scope::fill_shape_field_defaults(file);
     declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
-    crate::scope::local_ids::expand(file)
+    crate::scope::local_ids::expand(file, whole)
+}
+
+/// Replace each call of a component's own fragment by its body.
+pub(crate) fn expand_local_fragments(file: &mut File) -> Result<(), SyntaxError> {
+    if let Some(vnext) = file.names.vnext().filter(|v| !v.fragments.is_empty()) {
+        for c in &mut file.components {
+            let local_frags: BTreeMap<_, _> = vnext
+                .fragments
+                .iter()
+                .filter(|((comp, _), _)| comp == &c.name)
+                .map(|((_, name), decl)| (name.as_str(), decl))
+                .collect();
+            if !local_frags.is_empty() {
+                c.view = expand_fragments(&c.view, &local_frags, &mut Vec::new())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `style=[...]`, whose name differs between an element and a call.

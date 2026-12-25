@@ -1,13 +1,4 @@
-// Unbound fields also need composition tracking.
-for(const type of ['compositionstart','compositionend','input','focusout']){
-  r.addEventListener(type,e=>{
-    const n=e.target;
-    if(!n.hasAttribute('data-exact-editor'))return;
-    if(type==='input'&&!e.isTrusted||type==='focusout'&&document.hidden)return;
-    n._blockComposing=type==='compositionstart'||e.isComposing===true;
-  },true);
-}
-const canMove=n=>n?.hasAttribute('data-exact-editor')&&/*atoms{*/!n._atoms?.plain&&/*}else{*//*}atoms*/!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._blockComposing;
+const canMove=n=>canFormat(n)/*atoms{*/&&!n._atoms?.plain/*}else{*//*}atoms*/;
 function blockEdit(value,start,end,target){
   const source=new TextEncoder().encode(value),at=liveReader.prepare(source.length);
   if(!at)return;

@@ -380,10 +380,10 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
         | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | UtcOffsetAt | Open | Push | Replace | Back | Select | Go
-        | Reset | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
-        | Pow | FirstGraphemes | Fragment => true,
+        | Trim | First | At | FormatDate | FormatDateRange | StartsWith | EndsWith
+        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | Open | Push
+        | Replace | Back | Select | Go | Reset | FormatShortcut | FormatDay | Sin | Cos | Sqrt
+        | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => true,
     }
 }
 
@@ -399,10 +399,10 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
         | QuerySelectorAll | Open | Push | Replace | Back | Select | Go | Reset | SharedFiles
         | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
-        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
-        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
-        | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
-        | FirstGraphemes | Fragment => false,
+        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
+        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
+        | UtcOffsetAt | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp
+        | Log | Pow | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -419,9 +419,10 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatShortcut | FormatDay | Sin | Cos
-        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
+        | Trim | First | At | FormatDate | FormatDateRange | StartsWith | EndsWith
+        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
+        | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+        | FirstGraphemes | Fragment => false,
     }
 }
 
@@ -438,8 +439,9 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | RangeFrame | Measure | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | FormatDate | StartsWith | EndsWith | Ceil | Round | FormatShortcut | FormatDay
-        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
+        | Trim | FormatDate | FormatDateRange | StartsWith | EndsWith | Ceil | Round
+        | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+        | FirstGraphemes | Fragment => false,
     }
 }
 

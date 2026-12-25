@@ -16,6 +16,7 @@ pub(crate) const TIMESTAMP_BUTTON: &str = r#"component App:
       text formatDate(stamp, 60, "weekday-short") testId="short"
       text formatDate(stamp, -60, "month") testId="month"
       text formatDate(stamp, -60, "month-short") testId="brief"
+      text formatDateRange(formatDate(stamp, 60, "iso"), "1970-01-09", "medium") testId="range"
       text formatDate(formatDate(stamp, 60, "iso"), -720, "weekday-narrow") testId="narrow"
       button "Reset" press=reset testId="run"
 "#;
@@ -57,6 +58,69 @@ fn english_months_share_the_utc_date_table() {
     let html = build(TIMESTAMP_BUTTON).unwrap();
     assert_eq!(html.matches("'January'").count(), 1);
     assert!(!html.contains("Intl.DateTimeFormat"));
+}
+
+#[test]
+fn a_range_ships_its_helper_only_in_a_page_that_changes_it() {
+    use crate::expr::Helper;
+    for route in ["", BUILD_ROUTE] {
+        let source = format!(
+            r#"{route}component App:
+  state last = "2026-09-03"
+  action next:
+    last = "2026-09-09"
+  view:
+    button press=next:
+      text formatDateRange("2026-09-03", last, "medium") testId="label"
+"#
+        );
+        let html = build(&source).unwrap();
+        assert_eq!(engine(&source, &["label".into()])["label"], "Sep 3, 2026");
+        assert!(html.contains(">Sep 3, 2026<"));
+        let counts = [Helper::Date, Helper::DateRange, Helper::Weekday]
+            .map(|helper| html.matches(helper.source()).count());
+        assert_eq!(counts, [1, 1, 0]);
+        let dead = unused(&html);
+        assert!(dead.is_empty(), "unused helpers {dead:?} in {source}");
+        let fixed = source
+            .replace("last = \"2026-09-03\"", "last = \"2026-09-09\"")
+            .replace("  action next:\n    last = \"2026-09-09\"\n", "")
+            .replace("button press=next", "column");
+        let html = build(&fixed).unwrap();
+        assert!(html.contains(">Sep 3 – 9, 2026<") && !html.contains("<script"));
+    }
+}
+
+#[test]
+fn a_live_range_reads_as_the_runner_prints_it() {
+    let days = [
+        "2026-09-03",
+        "2026-09-09",
+        "2026-12-29",
+        "2027-09-03",
+        "0000-01-01",
+        "2026-02-30",
+    ];
+    let mut source = row_fixture();
+    let mut ids = Vec::new();
+    for style in ["medium", "month-year", "month-day"] {
+        for from in days {
+            for to in days {
+                // A part of the row keeps the publisher from computing the text.
+                let case = format!("{style}-{from}-{to}");
+                source.push_str(&format!(
+                    "        text formatDateRange(`${{r.id.slice(0, 0)}}{from}`, \"{to}\", \"{style}\") testId=`{case}-${{r.id}}`\n"
+                ));
+                for row in rows().as_array().unwrap() {
+                    ids.push(format!("{case}-{}", row["id"].as_str().unwrap()));
+                }
+            }
+        }
+    }
+    let expected = engine(&source, &ids);
+    let label = &expected["medium-2026-09-09-2026-09-03-a"];
+    assert_eq!(label, "Sep 9 – 3, 2026");
+    assert_eq!(pages(&[build(&source).unwrap()], &ids)[0], expected);
 }
 
 #[test]

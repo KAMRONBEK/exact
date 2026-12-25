@@ -3,9 +3,7 @@ use super::*;
 /// A live read never goes idle, so only the test's own clock steps may ask again.
 #[test]
 fn a_live_read_asks_again_only_when_the_test_moves_the_clock() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"type Note = { title: string }
 source load() -> Note:
   url "https://rooms.example/note"
@@ -24,10 +22,6 @@ component App:
       text feed.title testId="title"
       button "Save" press=save testId="save"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "another user's change":
   answer fetch "https://rooms.example/note" with 200 {"title":"one"}
   reload
@@ -56,8 +50,6 @@ test "a long wait":
   expect fetch "https://rooms.example/note" times == 62
   expect no failures
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }

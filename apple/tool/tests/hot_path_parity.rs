@@ -422,7 +422,7 @@ final class MeasuredScroll: UIScrollView {
   // A drag supersedes an earlier end placement.
   scroll30.contentOffset.y = 123
   snap.placements[30] = ExactSceneScrollPlacement(
-    node: 30, sequence: 2, input_epoch: 0, kind: 0, run: 3, total: 0)
+    node: 30, sequence: 2, input_epoch: 0, kind: 0, run: 0, total: 0)
   host.noteListPlacements([30])
   scroll30.insetReads = 0
   host.applyListPlacements()

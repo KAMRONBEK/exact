@@ -64,13 +64,19 @@ impl StatelessGrants {
 
 const FETCH_TAG: &[u8] = b"XF01";
 
+pub(super) const SECRET_TAG: &[u8] = b"XS01";
+
 /// Append the app's `net.fetch` grant lines after any flag section.
 pub fn append_fetch_grants(lines: &[String], bytes: &mut Vec<u8>) {
+    append_lines(FETCH_TAG, lines, bytes);
+}
+
+pub(super) fn append_lines(tag: &[u8], lines: &[String], bytes: &mut Vec<u8>) {
     if lines.is_empty() {
         return;
     }
     let text = lines.join("\n");
-    bytes.extend_from_slice(FETCH_TAG);
+    bytes.extend_from_slice(tag);
     bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
     bytes.extend_from_slice(text.as_bytes());
 }
@@ -78,6 +84,18 @@ pub fn append_fetch_grants(lines: &[String], bytes: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeded_secrets_require_an_opted_in_reader() {
+        let mut bytes = Vec::new();
+        StatelessGrants::CLOCK.append_to(&mut bytes);
+        append_fetch_grants(&["net.fetch https://a.test".into()], &mut bytes);
+        let start = bytes.len();
+        append_lines(SECRET_TAG, &["secret.keep totp.entries".into()], &mut bytes);
+        assert_eq!(&bytes[start..], b"XS01\x18\0\0\0secret.keep totp.entries");
+        assert!(StatelessGrants::decode(&bytes).is_none());
+        assert!(StatelessGrants::decode(&bytes[start..]).is_none());
+    }
 
     /// Lines round-trip after the flags; a carrier must refuse what it cannot read.
     #[test]

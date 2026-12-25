@@ -740,54 +740,42 @@ mod receipt_quadrant_tests {
 
     #[test]
     fn orthogonal_execution_by_coverage_quadrants_obey_honesty_and_exit_law() {
-        // 1. (ZeroDefects, Complete) -> verified, exit_ok == true
-        let r1 = Receipt::new("app".into(), vec!["hostless".into()], all_held()).unwrap();
-        assert_eq!(r1.execution(), ExecutionOutcome::ZeroDefects);
-        assert_eq!(r1.coverage(), CoverageOutcome::Complete);
-        assert!(r1.exit_ok());
-        assert!(r1.verdict().starts_with("verified "));
+        use CoverageOutcome::{Complete, Incomplete};
+        use ExecutionOutcome::{Failed, ZeroDefects};
 
-        // 2. (ZeroDefects, Incomplete) -> incomplete (NEVER "verified"), exit_ok == false
-        let mut c2 = all_held();
-        c2[0].outcome = Outcome::Unknown { obligation: "fold runtime absent".into() };
-        let r2 = Receipt::new("app".into(), vec!["hostless".into()], c2).unwrap();
-        assert_eq!(r2.execution(), ExecutionOutcome::ZeroDefects);
-        assert_eq!(r2.coverage(), CoverageOutcome::Incomplete);
-        assert!(!r2.exit_ok());
-        assert!(!r2.verdict().contains("verified"));
-        assert!(r2.verdict().starts_with("incomplete "));
-
-        // 3. (Failed, Complete) -> not verified, exit_ok == false
-        let mut c3 = all_held();
-        c3[0].outcome = Outcome::False {
-            evidence: Evidence::Tested(walked()),
-            counterexample: Replayed {
-                inputs: vec!["press a".into()],
-                checkpoint: "cp1".into(),
-                test_contract: None,
-            },
-        };
-        let r3 = Receipt::new("app".into(), vec!["hostless".into()], c3).unwrap();
-        assert_eq!(r3.execution(), ExecutionOutcome::Failed);
-        assert_eq!(r3.coverage(), CoverageOutcome::Complete);
-        assert!(!r3.exit_ok());
-        assert!(r3.verdict().starts_with("not verified "));
-
-        // 4. (Failed, Incomplete) -> not verified, incomplete, exit_ok == false
-        let mut c4 = all_held();
-        c4[0].outcome = Outcome::False {
-            evidence: Evidence::Tested(walked()),
-            counterexample: Replayed {
-                inputs: vec!["press a".into()],
-                checkpoint: "cp1".into(),
-                test_contract: None,
-            },
-        };
-        c4[1].outcome = Outcome::Unknown { obligation: "unbounded loop".into() };
-        let r4 = Receipt::new("app".into(), vec!["hostless".into()], c4).unwrap();
-        assert_eq!(r4.execution(), ExecutionOutcome::Failed);
-        assert_eq!(r4.coverage(), CoverageOutcome::Incomplete);
-        assert!(!r4.exit_ok());
-        assert!(r4.verdict().starts_with("not verified, incomplete "));
+        let cases = [
+            (ZeroDefects, Complete, "verified "),
+            (ZeroDefects, Incomplete, "incomplete "),
+            (Failed, Complete, "not verified "),
+            (Failed, Incomplete, "not verified, incomplete "),
+        ];
+        for (execution, coverage, prefix) in cases {
+            let mut claims = all_held();
+            if execution == Failed {
+                claims[0].outcome = Outcome::False {
+                    evidence: Evidence::Tested(walked()),
+                    counterexample: Replayed {
+                        inputs: vec!["press a".into()],
+                        checkpoint: "cp1".into(),
+                        test_contract: None,
+                    },
+                };
+            }
+            if coverage == Incomplete {
+                let (index, reason) = match execution {
+                    ZeroDefects => (0, "fold runtime absent"),
+                    Failed => (1, "unbounded loop"),
+                };
+                claims[index].outcome = Outcome::Unknown { obligation: reason.into() };
+            }
+            let receipt = Receipt::new("app".into(), vec!["hostless".into()], claims).unwrap();
+            assert_eq!(receipt.execution(), execution);
+            assert_eq!(receipt.coverage(), coverage);
+            assert_eq!(receipt.exit_ok(), prefix == "verified ");
+            assert!(receipt.verdict().starts_with(prefix), "{receipt}");
+            if prefix == "incomplete " {
+                assert!(!receipt.verdict().contains("verified"));
+            }
+        }
     }
 }

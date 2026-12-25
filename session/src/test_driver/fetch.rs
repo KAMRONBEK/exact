@@ -91,43 +91,39 @@ pub(super) fn expect(
                 fail(why);
             }
         }
-        Step::ExpectNoRequests { .. } => {
+        Step::ExpectNoRequests { .. } | Step::ExpectRequest { .. } => {
+            use crate::request_json::{matches_request, parse_expected};
+            let expected = match step {
+                Step::ExpectRequest {
+                    method, url, body, ..
+                } => Some((method, url, body, parse_expected(body.as_deref())?)),
+                _ => None,
+            };
             let (issued, labels) = take_requests(client, Some(faults))?;
-            if !issued.is_empty() {
-                fail(format!(
-                    "expected no HTTP requests, released {}",
-                    format_requests(&issued, &labels)
-                ));
-                result.request_mismatches.push((step.span().line, issued));
-            }
-        }
-        Step::ExpectRequest {
-            method, url, body, ..
-        } => {
-            let expected = crate::request_json::parse_expected(body.as_deref())?;
-            let (issued, labels) = take_requests(client, Some(faults))?;
-            if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
-                let wanted = match body {
-                    Some(b) => format!("exactly one {method} {url} {b}"),
-                    None => format!("exactly one {method} {url}"),
-                };
-                let body_hint = match (body, issued.as_slice()) {
-                    (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
-                        " (request carried a JSON body; include the expected body after the URL)"
+            let (wanted, hint) = match expected {
+                None if issued.is_empty() => return Ok(()),
+                None => ("no HTTP requests".into(), String::new()),
+                Some((method, url, body, parsed)) => {
+                    if matches_request(method, url, parsed.as_ref(), &issued)? {
+                        return Ok(());
                     }
-                    _ => "",
-                };
-                let unsent = if issued.is_empty() {
-                    faults.lock().unsent()
-                } else {
-                    String::new()
-                };
-                fail(format!(
-                    "expected {wanted}, released {}{body_hint}{unsent}",
-                    format_requests(&issued, &labels)
-                ));
-                result.request_mismatches.push((step.span().line, issued));
-            }
+                    let wanted = match body {
+                        Some(body) => format!("exactly one {method} {url} {body}"),
+                        None => format!("exactly one {method} {url}"),
+                    };
+                    let hint = match (body, issued.as_slice()) {
+                        (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
+                            " (request carried a JSON body; include the expected body after the URL)".into()
+                        }
+                        (_, []) => faults.lock().unsent(),
+                        _ => String::new(),
+                    };
+                    (wanted, hint)
+                }
+            };
+            let released = format_requests(&issued, &labels);
+            fail(format!("expected {wanted}, released {released}{hint}"));
+            result.request_mismatches.push((step.span().line, issued));
         }
         _ => unreachable!("only request assertions reach this check"),
     }

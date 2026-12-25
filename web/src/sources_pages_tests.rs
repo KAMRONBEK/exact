@@ -613,7 +613,7 @@ component App:
         let app = crate::app_data::esm::runtime(&plan);
         let runtime = crate::admission::clock::wire(&plan, runtime, true, false, false).unwrap();
         let clock = "globalThis.exactClock={now:()=>0,set(){},clear(){}};";
-        let journal = include_str!("binding-journal.js");
+        let journal = crate::tests::form(include_str!("binding-journal.js"), &["journal"]);
         let transaction = &runtime[..runtime.find("addEventListener('pagehide'").unwrap()];
         let failed = &runtime[runtime.find("function failedTurn(").unwrap()..];
         let test = r#"

@@ -19,6 +19,14 @@ pub(crate) struct Fixture {
     events: Arc<[(u32, StreamEvent)]>,
 }
 
+pub(crate) fn local_streams(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = &exact_plan::ResourcesRow> {
+    plan.resources
+        .iter()
+        .filter(|row| local_stream(plan, plan.str(row.source)))
+}
+
 impl Table {
     pub fn prepare_streams(
         &mut self,
@@ -29,24 +37,18 @@ impl Table {
             return Ok(());
         }
         let mut add = |name: &str, provider| {
-            self.streams.insert(
-                name.to_owned(),
-                Fixture {
-                    provider,
-                    events: Arc::default(),
-                },
-            );
+            let fixture = Fixture {
+                provider,
+                events: Arc::default(),
+            };
+            self.streams.insert(name.to_owned(), fixture);
         };
         for (name, spec) in map.event_streams()? {
             add(name, Provider::Http(spec.resolve(plan, name)?));
         }
-        for row in &plan.resources {
-            if local_stream(plan, plan.str(row.source)) {
-                add(
-                    plan.str(row.name),
-                    Provider::Module(Shape::from_plan(plan, row.ty)?),
-                );
-            }
+        for row in local_streams(plan) {
+            let shape = Shape::from_plan(plan, row.ty)?;
+            add(plan.str(row.name), Provider::Module(shape));
         }
         Ok(())
     }
@@ -222,13 +224,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             let verdict = self.engine.test_stream(cap, &event);
             let ending = matches!(event, TestStream::End(..));
             let refused = matches!(verdict, Verdict::ReplyRefused | Verdict::CommitRefused);
-            if !refused && verdict != Verdict::Accepted {
+            let rejected = !refused && verdict != Verdict::Accepted;
+            if rejected {
                 table.error(format!(
                     "Stream {} delivery was refused ({verdict:?})",
                     work.target
                 ));
             }
-            let ended = ending || !refused && verdict != Verdict::Accepted;
+            let ended = ending || rejected;
             if ended {
                 self.books.outstanding.remove(&ticket);
                 self.streams.remove(&ticket);

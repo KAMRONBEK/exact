@@ -1,10 +1,7 @@
 use super::*;
 
 fn check(app: &str, test: &str, passed: usize) {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    std::fs::write(dir.0.join("app.test.contract"), test).unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    let outcome = run_fixture(app, test);
     assert!(outcome.findings.is_empty(), "{:#?}", outcome.findings);
     assert_eq!(outcome.text, format!("{passed} tests, 0 failed"));
 }

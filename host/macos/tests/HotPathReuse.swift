@@ -136,7 +136,9 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
       })
     let button = host.views[1] as! SceneControlView
     let cell = button.subviews.compactMap { $0 as? MacButtonFace }.first?.cell
-    precondition(boxed ? cell == nil : cell?.isEnabled == false)
+    let appKit = NSButton()
+    if let cell { appKit.cell = cell }
+    precondition(boxed ? cell == nil : cell?.isEnabled == false && appKit.bezelColor == nil)
     precondition(button.alphaValue == (boxed ? 0.45 : 1), "Dim a disabled button exactly once")
   }
   host.snapshot?.accentButton = nil

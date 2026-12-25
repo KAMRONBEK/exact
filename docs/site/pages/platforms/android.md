@@ -38,7 +38,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build compiles the Android host, which takes a few minutes. After an edit, build and install again: a rebuild reuses the host and takes seconds.
+The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. When an edit uses a host feature the app did not use before, such as haptics or images, the host compiles once more.
 
 ## Diagnose a style refusal
 
@@ -73,7 +73,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-The canvas draws switches, checkboxes, progress bars and spinners in the accent colour. Radio buttons and inputs for a time or for a date with a time do not appear on Android yet. An app with an input for a colour, a month or a week does not start. `exact check android` does not report any of these. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
+The canvas draws switches, checkboxes, progress bars and spinners in the accent colour. Inputs for a time or for a date with a time do not appear on Android yet. An app with an input for a colour, a month or a week does not start. `exact check android` does not report any of these. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. It also refuses `input type="radio"`: use a `select` or a `radiogroup` of buttons. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 

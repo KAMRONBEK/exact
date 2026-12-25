@@ -136,8 +136,13 @@ impl Uikit {
                 self.write(self.end());
                 false
             }
+            Payload::Follow { run, total } if row.input_epoch >= self.epoch => {
+                self.write(self.end());
+                (state.run, state.total) = (run, f64::from(total as f32));
+                false
+            }
             Payload::Delta { .. } if !self.anchor_mounted => true,
-            Payload::Delta { run, total } => {
+            Payload::Follow { run, total } | Payload::Delta { run, total } => {
                 // ScrollPlacement carries the total as f32. UIKit widens it for the answer.
                 let total = f64::from(total as f32);
                 let applied = if state.run == run && self.mutant != Mutant::AppliesTotal {

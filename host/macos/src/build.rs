@@ -740,7 +740,7 @@ fn build_compiled(
     )?;
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
-    selected.archive_plan.data_actor = manifest.data_actor().map(str::to_owned);
+    selected.archive_plan.data_actor = manifest.data_actor();
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package =
@@ -802,7 +802,7 @@ fn build_compiled(
         selected.archive_plan.mac_split_resize = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
-    let local_dev = !options.release && ordinary_core && manifest.data_actor().is_none();
+    let local_dev = !options.release && ordinary_core && manifest.data_actor().is_empty();
     let reuse_host =
         local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.

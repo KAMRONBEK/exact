@@ -160,9 +160,7 @@ test "the selected failure survives a change of fixture":
 
 #[test]
 fn defer_send_reaches_a_mutation_of_a_child_component() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"component App:
   view:
     column:
@@ -176,10 +174,6 @@ component Card(id: string):
   view:
     button("Save", press=save, disabled=pending(saved), testId=`save-${id}`)
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "both cards wait":
   answer call "store" with "A"
   defer send saved
@@ -195,9 +189,7 @@ component Card(id: string):
 test "no such mutation":
   defer send save
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
     assert_eq!(out.result["tests"][0]["held_sends"]["6"]["saved"], 2);
     let why = format!("{:?}", out.findings);

@@ -3782,6 +3782,12 @@
           "u32",
           [0, 1],
           "Report the start of a user drag on this scroller (LLP 1172.002 E7)."
+        ],
+        [
+          "overscroll_y",
+          "u32",
+          [0, 2],
+          "Vertical boundary behavior in CSS overscroll-behavior-y order (auto, contain, none)."
         ]
       ],
       "presented": true,
@@ -4488,7 +4494,7 @@
       ],
       "rules": {
         "sequence": "Strictly increasing within the node's generation, which a reused node advances (LLP 1172.002.001 D2).",
-        "kind": "0 places the viewport at the measured end; 1 moves it by total less what the host applied for run.",
+        "kind": "0 places the viewport at the measured end, or acts as 1 if a gesture began since input_epoch and run is not 0; 1 moves it by total less what the host applied for run.",
         "total": "The signed displacement in points since run began."
       }
     },
@@ -5805,8 +5811,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 326,
-  "admission_version": 327,
+  "native_version": 330,
+  "admission_version": 331,
   "field_traits": {
     "content": [
       [
@@ -6519,8 +6525,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 328,
-  "admission_vector_version": 329,
+  "native_vector_version": 332,
+  "admission_vector_version": 333,
   "vector_kinds": [
     {
       "name": "Svg",

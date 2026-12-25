@@ -811,13 +811,17 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
+    let search = include_str!("../../search/HeaderSearch.swift");
+    let start_place = search.find("@MainActor\nfunc searchToolbarItem(").unwrap();
+    let end_place = start_place + search[start_place..].find("\n}").unwrap() + 2;
     let commands = include_str!("../../keyboard/Shortcuts.swift").replace(
         "UIDevice.current.userInterfaceIdiom",
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\nextension SessionView {{\n{}\n}}\n{commands}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{commands}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
+        &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
         &navigation[start..end],
         include_str!("../../system-bars/MenuCommands.swift"),
@@ -1040,6 +1044,11 @@ extension SessionView {{
             "if item.hidesSearchBarWhenScrolling != hides",
             "if old == nil",
             "retained search ignored sticky",
+        ),
+        (
+            "bottomToolbar(entry.node, chrome, in: scene) ?? 0",
+            "0",
+            "search missed the bottom toolbar",
         ),
         (
             "item.flags & 8 == 0",

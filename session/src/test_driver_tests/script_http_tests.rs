@@ -144,6 +144,7 @@ test "a lost connection on the second request":
   expect fetch "https://api.example.test/item" times == 2
   expect no failures
 "#);
+    assert_eq!(rows.len(), 4, "{rows:?}");
     for (row, replies) in rows.iter().zip([1, 1, 1, 2]) {
         assert!(row.2.is_empty() && row.1 == replies, "{row:?}");
     }
@@ -209,6 +210,7 @@ test "another send succeeds":
   tap "save"
   expect fetch "https://api.example.test/" times == 2
 "#);
+    assert_eq!(rows.len(), 4, "{rows:?}");
     for (row, named) in rows.iter().zip([true, false, false, true]) {
         let [failure] = row.2.as_slice() else {
             panic!("{row:?}");

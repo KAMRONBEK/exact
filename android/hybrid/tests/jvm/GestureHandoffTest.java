@@ -129,6 +129,7 @@ public final class GestureHandoffTest {
         reducedMotion(false);
         CanvasContactTest.full();
         CanvasHandoffTest.run();
+        PressFeedbackTest.run();
         System.out.println("GestureHandoffTest passed");
     }
 }
@@ -194,6 +195,13 @@ final class Native {
     static double gestureNextDeadline(long handle) { return -1; }
     static int[] gestureTakeHaptics(long handle) { return null; }
     static String[] gestureTakeCommits(long handle) { return null; }
-    static boolean gestureReorderLifted(long handle, double time, long[] nodes, double[] values) { return false; }
+    static int liftedRow;
+    static boolean gestureReorderLifted(long handle, double time, long[] nodes, double[] values) {
+        nodes[0] = nodes[2] = liftedRow;
+        values[2] = 200;
+        values[3] = 100;
+        values[6] = values[8] = 1;
+        return liftedRow != 0;
+    }
     static double[] gestureReorderSiblingOffsets(long handle, double time) { return null; }
 }

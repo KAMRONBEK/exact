@@ -1162,6 +1162,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         HitSlop,
         InitialColour,
         Range,
+        Radio,
         PullToRefresh,
         Frame(String),
         FrameCommand(String),
@@ -1180,6 +1181,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for node in exact_core_plan::range_inputs(p) {
         record(Gap::Range, AdmissionSite::Node(node));
+    }
+    for (i, node) in p.nodes.iter().enumerate() {
+        let radio = node.node_type == exact_core_plan::vocab::NodeType::Control as u8
+            && exact_core_plan::node_bindings(p, &node).any(|b| {
+                b.is_prop(exact_core_plan::vocab::PropId::Type) && b.direct_text(p) == Some("radio")
+            });
+        if radio {
+            record(Gap::Radio, AdmissionSite::Node(NodesId(i as u32)));
+        }
     }
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
@@ -1298,6 +1308,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "input.range".into(),
                 "Android cannot display or adjust `input type=\"range\"`.".into(),
                 "Use buttons to set the value or change it by one step.".into(),
+            ),
+            Gap::Radio => (
+                "host.android.unpresented-control.radio".into(),
+                "Android cannot display `input type=\"radio\"`.".into(),
+                "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.".into(),
             ),
             Gap::PullToRefresh => (
                 "host.android.pull-to-refresh".into(),

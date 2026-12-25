@@ -56,6 +56,8 @@ fn dev_ios(app: &Path, sim: &str) -> Command {
         .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env("EXACT_APPLE_TOOLS", app)
         .env("CARGO_NET_OFFLINE", "true")
+        // An empty Cargo cache refuses the resident host build without Xcode or the network.
+        .env("CARGO_HOME", app.join(".exact/cargo"))
         .args(["dev", "ios", "--sim", sim, "--json"]);
     dev
 }
@@ -69,13 +71,7 @@ fn dev_ios_once_reaches_the_resident_build_for_a_native_drop_target() {
     let saved = app.join(".exact/simulator");
     fs::write(&saved, "previous\n").unwrap();
 
-    // Stop at the resident host build without requiring Xcode or the network.
-    let cache = TempDir::new().unwrap();
-    let output = dev_ios(app, "probe")
-        .env("CARGO_HOME", cache.path())
-        .arg("--once")
-        .output()
-        .unwrap();
+    let output = dev_ios(app, "probe").arg("--once").output().unwrap();
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(3), "{result}");
     let finding = &result["findings"][0];
@@ -128,6 +124,7 @@ fn dev_ios_selects_a_simulator_for_the_meter_provider() {
         assert_eq!(output.status.code(), Some(3), "{result}");
         let message = result["findings"][0]["message"].as_str().unwrap();
         assert!(message.contains("simulator matches `missing`"), "{message}");
+        assert!(!app.join(".exact/dev-web").exists()); // No web build.
     }
 }
 
@@ -136,9 +133,9 @@ fn dev_ios_selects_a_simulator_for_the_meter_provider() {
 fn dev_ios_identifies_both_web_build_results() {
     let dir = dev_ios_fixture();
     let app = dir.path();
-    // A missing simulator ends the foreground command after the first web report.
+    // The iOS host build ends the foreground command after the first web report.
     let check = |report: &str| {
-        let output = dev_ios(app, "missing")
+        let output = dev_ios(app, "probe")
             .args(["--port", "0"])
             .output()
             .unwrap();

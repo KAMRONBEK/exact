@@ -320,8 +320,8 @@ pub(crate) struct ClampedEllipsis {
     advance: f32,
     x_offset: f32,
     y_offset: f32,
-    // The content edge, present when either horizontal inset is nonzero.
-    inset_left: Option<f32>,
+    // The left content edge. A left-to-right line without insets has none and keeps its position.
+    content_left: Option<f32>,
     width: f32,
 }
 
@@ -371,15 +371,14 @@ pub(crate) fn encode_glyph_lines(
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
-        let inset = marker.and_then(|el| el.inset_left);
-        let prepend = rtl && inset.is_some();
-        if let (Some(el), Some(left)) = (marker, inset) {
-            // Keep the first glyph even when it and the marker need clipping.
+        let content_left = marker.and_then(|el| el.content_left);
+        if let (Some(el), Some(left)) = (marker, content_left) {
+            // Keep the glyph at the start edge even when it and the marker need clipping.
             // Positions, unlike advances, include the spacing between glyphs.
             let start = if rtl { origin_x + used } else { origin_x };
             while visible.len() > 1 && used + el.advance > el.width {
                 used = if rtl {
-                    visible.split_off_first();
+                    visible = &visible[1..];
                     start - visible[0].position.x.raw() as f32 / 64.0
                 } else {
                     let edge = visible.split_off_last().unwrap();
@@ -389,7 +388,8 @@ pub(crate) fn encode_glyph_lines(
             }
             let width = used + el.advance;
             let x = if rtl { start - width } else { start };
-            origin_x = x.clamp(left, left + (el.width - width).max(0.));
+            let end = left + (el.width - width).max(if rtl { f32::MIN } else { 0. });
+            origin_x = x.clamp(end.min(left), end);
             shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
@@ -431,7 +431,7 @@ pub(crate) fn encode_glyph_lines(
             i = end;
         }
         if let Some(el) = marker {
-            if inset.is_none() && el.width > 0. && used + el.advance > el.width {
+            if content_left.is_none() && el.width > 0. && used + el.advance > el.width {
                 'trim: while let Some(run) = exgl_runs.last_mut() {
                     while run.glyphs.pop().is_some() {
                         let edge = visible.split_off_last().unwrap();
@@ -448,7 +448,7 @@ pub(crate) fn encode_glyph_lines(
                     g.x += shift;
                 }
             }
-            let el_x = if prepend { origin_x } else { origin_x + used };
+            let el_x = if rtl { origin_x } else { origin_x + used };
             used += el.advance;
             let el_src = line.source.end.min(source_text.len()) as u32;
             let glyph = ExglGlyph {
@@ -459,7 +459,7 @@ pub(crate) fn encode_glyph_lines(
                 source_start: el_src,
                 source_end: el_src,
             };
-            let edge = if prepend {
+            let edge = if rtl {
                 exgl_runs.first_mut()
             } else {
                 exgl_runs.last_mut()
@@ -468,7 +468,7 @@ pub(crate) fn encode_glyph_lines(
                 edge.filter(|r| r.face_index == el.face && r.size_bits == default_size_bits)
             {
                 run.glyphs
-                    .insert(if prepend { 0 } else { run.glyphs.len() }, glyph);
+                    .insert(if rtl { 0 } else { run.glyphs.len() }, glyph);
             } else {
                 let run = ExglRun {
                     face_index: el.face,
@@ -477,7 +477,7 @@ pub(crate) fn encode_glyph_lines(
                     decorations: default_decorations,
                     glyphs: vec![glyph],
                 };
-                exgl_runs.insert(if prepend { 0 } else { exgl_runs.len() }, run);
+                exgl_runs.insert(if rtl { 0 } else { exgl_runs.len() }, run);
             }
         }
         lines.push(ExglLine {
@@ -859,7 +859,7 @@ impl CoreLayoutDriver {
                     advance: g.advance,
                     x_offset: g.x_offset,
                     y_offset: g.y_offset,
-                    inset_left: (insets > 0).then_some(left as f32 / 64.),
+                    content_left: (rtl || insets > 0).then_some(left as f32 / 64.),
                     width,
                 })
             });

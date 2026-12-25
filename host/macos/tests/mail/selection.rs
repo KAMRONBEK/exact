@@ -4,6 +4,12 @@ fn selection_commands_on_appkit() {
     for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
+            "MultilineInput",
+            include_str!("multiline-input.contract"),
+            include_str!("MultilineInput.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
             "Replacement",
             include_str!("replacement.contract"),
             include_str!("ReplacementWindow.swift"),

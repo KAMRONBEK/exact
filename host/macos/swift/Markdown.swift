@@ -288,10 +288,15 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
     }
     area.breakUndoCoalescing()
+    // The command selects inside its replacement. Publish after that selection settles.
+    area.writingValue = true
     undoMarkdown(area.undoManager, area, before, edit.selections, select) {
       area.insertText(edit.text, replacementRange: edit.span)
     }
     select(area, edit.selections)
+    area.writingValue = false
+    let line = command == "newline" || command == "paragraph"
+    area.publishEdit(line ? "insertLineBreak" : "insertReplacementText", data: edit.text.string)
     area.breakUndoCoalescing()
     return true
   }

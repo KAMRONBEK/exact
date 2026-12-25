@@ -988,7 +988,7 @@ handler = "crate::ops::verify::wait"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = false, help = "Handle, test id, or revision." }
-flags = [{ name = "presented", help = "Wait for presentation (default: latest revision)." }]
+flags = [{ name = "presented", help = "Wait for presentation (default latest revision)." }]
 args = [
   { name = "state", type = "string", required = false, help = "Boolean Contract expression." },
   { name = "shows", type = "string", required = false, help = "A text the node shows." },
@@ -2085,9 +2085,9 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals."
+description = "Reports failures, replies and checkpoints."
 handler = "crate::ops::verify::test"
-target = { name = "file", required = false, help = "Test or component file, or app folder." }
+target = { name = "file", required = false, help = "Test or component file, or app folder (default app.test.contract)." }
 hosts = ["web"]
 without_host = "runs hostless"
 side_effects = ["writes-files", "spawns"]
@@ -2111,13 +2111,13 @@ output = """
 verb = "verify"
 summary = "Check hostless app facts and print a receipt."
 description = """
-Stops the previous walk for this app and waits for a verdict.
+Stops this app's previous walk and waits for a verdict.
 Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions."""
 handler = "crate::ops::verify::verify"
-target = { name = "folder", required = false, help = "App folder (defaults to .)." }
+target = { name = "folder", required = false, help = "App folder (default .)." }
 flags = [
     { name = "handle", help = "Return a handle now. Get the verdict with exact wait." },
 ]
@@ -2799,7 +2799,7 @@ disallow-source-disclosure, cohort, reset-id, clear.
 in a terminal."""
 handler = "crate::ops::feedback::run"
 hosts = []
-target = { name = "action", required = false, help = "Feedback subcommand (defaults to `status`)." }
+target = { name = "action", required = false, help = "Feedback subcommand (default status)." }
 flags = [
   { name = "surface", help = "Attach compiler-emitted identifier-free Tier 2 structural summary." },
   { name = "include-surface", help = "With `always`, allow unattended Tier 2 structural summary." },

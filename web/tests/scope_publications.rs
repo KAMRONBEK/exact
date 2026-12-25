@@ -420,7 +420,7 @@ component App
   action setPurpose
     dest = "/docs#purpose"
   action refuse
-    dest = "/missing#purpose"
+    dest = "/docs/%zz#purpose"
   view
     main navigationKey=`${current.id}` navigate=follow
       if current.name == "form"
@@ -449,7 +449,7 @@ fn action_fragment_selects_the_fragment_wrapper() {
 fn fragment_selection_follows_reaching_values() {
     let safe = ACTION_FRAGMENT
         .replace("dest = \"/docs#purpose\"", "dest = \"/docs\"")
-        .replace("dest = \"/missing#purpose\"", "dest = \"/docs\"");
+        .replace("dest = \"/docs/%zz#purpose\"", "dest = \"/docs\"");
     let input = safe
         .replace(
             "  view\n    main",
@@ -468,7 +468,7 @@ fn fragment_selection_follows_reaching_values() {
             "    dest = \"/docs#purpose\"",
             "    dest = target\n    target = \"/docs#purpose\"",
         )
-        .replace("dest = \"/missing#purpose\"", "dest = \"/docs\"");
+        .replace("dest = \"/docs/%zz#purpose\"", "dest = \"/docs\"");
     let output = tempfile::tempdir().unwrap();
     for (name, source, wrapper) in [
         ("safe", safe, false),

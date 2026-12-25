@@ -79,7 +79,7 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         req.expected_sources,
         true,
         &env,
-        None,
+        &[],
     )
     .unwrap();
     assert!(ibc.starts_with(b"XSC1"));

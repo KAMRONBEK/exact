@@ -28,8 +28,12 @@ worker_ffi! {
             // A shared field editor can detach while a newer scene is being applied.
             Ok(Event::Native {
                 target,
-                kind:
-                    exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
+                kind: exact_scene::NativeEvent::SelectionChange,
+                ..
+            } | Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::RangeReplacement,
+                request: 1..,
                 ..
             }) if _shown_rev != Some(target.revision) => false,
             Ok(input) => s.queue_input(*target, identity, input, queued),

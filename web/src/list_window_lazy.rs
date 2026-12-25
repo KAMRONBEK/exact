@@ -1,6 +1,5 @@
 //! Lazy virtualized row materialization and same-frame slot recycling helpers.
-use crate::control_emission::{choose, pick, when};
-use crate::list_window::{Selection, Window};
+use crate::list_window::Window;
 use crate::plan::{descendants, Plan};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode};
@@ -84,200 +83,9 @@ pub(crate) fn lazy_parent(
     crate::list_window::pitch(plan, p).filter(|w| w.lazy)
 }
 
-pub(super) fn parts(
-    development: bool,
-    selection: Selection,
-    keep_baked: bool,
-    mixed_items: bool,
-    mixed_recycle: bool,
-    retained: bool,
-    (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
-) -> Result<(String, String), String> {
-    let dev = when(development);
-    let measured = when(selection.estimated);
-    let lazy = when(selection.lazy);
-    let recycle = when(selection.recycle);
-    let discover = when(!development && selection.lazy);
-    let recycle_guard = if mixed_recycle { "state.recycle&&" } else { "" };
-    let lazy_scoped = when(selection.lazy && scoped);
-    let slot_scope_drop = lazy_scoped(
-        "if(slot._windowScope){scopeRetire(slot._windowScope,null);slot._windowScope=null;}",
-    );
-    let drop_node_scope = lazy_scoped(
-        "if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}",
-    );
-    let close_scopes = format!(
-        "{}{}",
-        lazy_scoped("for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}"),
-        recycle("state.pool.length=0;")
-    );
-    let clear_stub = lazy("windowClearStub(state.rows?.[i]);");
-    let leave_slot = if selection.recycle {
-        let work_leave =
-            dev("const work=state.node.windowRowWork;work.positions++;work.removed++;");
-        let unobs = measured("state.observer?.unobserve(s);");
-        let s_scope = lazy_scoped(
-            "if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}",
-        );
-        format!(
-            "const s=slots.get(i);if(s&&{recycle_guard}s.firstElementChild){{{work_leave}{s_scope}{unobs}s.remove();slots.delete(i);s._windowItem=null;windowClearStub(state.rows?.[i]);state.pool.push(s);}}else windowRemoveSlot(state,i,s);"
-        )
-    } else {
-        "windowRemoveSlot(state,i,slots.get(i));".into()
-    };
-    let enter_slot = if selection.recycle {
-        format!(
-            "let slot;if({recycle_guard}state.pool.length)slot=windowTakePool(state.pool,state,i);else{{const fragment=document.createDocumentFragment();patch(fragment,[windowSlot(state,i)]);slot=fragment.firstElementChild;}}"
-        )
-    } else {
-        "const fragment=document.createDocumentFragment();patch(fragment,[windowSlot(state,i)]);const slot=fragment.firstElementChild;".into()
-    };
-    let patch_runtime = if selection.patch_items {
-        crate::control_emission::parts(
-            include_str!("list-window-patch.js"),
-            &[
-                // Until the first frame, the adopted rows can be anywhere in the list.
-                ("keep-baked", pick(keep_baked, "!state.rows||")),
-                ("patch-resolve", lazy("row=windowResolve(slot,row);")),
-            ],
-        )?
-    } else {
-        String::new()
-    };
-    let slot_children = if selection.lazy {
-        "children:[windowResolve(null,row)]"
-    } else {
-        "children:[row]"
-    };
-    let slot_item = if mixed_items {
-        format!("...(state.patchItems?{{windowItem:row}}:{{{slot_children}}})")
-    } else if selection.patch_items {
-        "windowItem:row".into()
-    } else {
-        slot_children.into()
-    };
-    let lazy_runtime = if selection.lazy {
-        let scope = when(scoped);
-        let ids = when(scoped_ids);
-        let reuse = if selection.recycle {
-            // Rebinding changes keys below the slot as well as on the rail.
-            let reset = when(retained);
-            crate::control_emission::parts(
-                include_str!("list-window-reuse.js"),
-                &[
-                    ("style", dev(crate::mutation::BIND_STYLE)),
-                    ("reset-node", reset("node._slots=null;")),
-                    ("reset-slot", reset("slot._slots=null;")),
-                ],
-            )?
-        } else {
-            String::new()
-        };
-        let prefix = if qualified_keys {
-            "const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';"
-        } else {
-            "const pre='r'+regionId+':';"
-        };
-        let key = choose(
-            qualified_keys,
-            "nodeKey+pre+JSON.stringify(rk)+']]'",
-            "nodeKey+pre+rk",
-        );
-        let mut runtime = crate::control_emission::parts(
-            include_str!("list-window-lazy.js"),
-            &[
-                ("lazy-prefix", prefix),
-                ("lazy-key", key),
-                (
-                    "page-window",
-                    pick(selection.page_items_indexed.is_some(), "if(src.chain)return windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId);"),
-                ),
-                (
-                    "lazy-scope-open",
-                    scope("const prev=routeSeen,scope=scopeNew();routeSeen=scope;"),
-                ),
-                (
-                    "lazy-ids-open",
-                    ids("$ids.push(rk);"),
-                ),
-                (
-                    "lazy-ids-close",
-                    ids("$ids.pop();"),
-                ),
-                (
-                    "lazy-scope-close",
-                    scope("routeSeen=prev;row._scope=scope;"),
-                ),
-                (
-                    "lazy-scope-sync",
-                    scope("if(slot&&slot._windowScope!==row._scope){scopeRetire(slot._windowScope,row._scope);slot._windowScope=row._scope;}"),
-                ),
-                (
-                    "lazy-stub-clear",
-                    scope("row._scope=null;"),
-                ),
-                ("lazy-reuse", &reuse),
-            ],
-        )?;
-        if let Some(indexed) = selection.page_items_indexed {
-            runtime.push_str(&crate::control_emission::parts(
-                include_str!("list-window-pages.js"),
-                &[
-                    ("key-budget", &exact_plan::strings::MAX_STRING.to_string()),
-                    ("lazy-prefix", prefix),
-                    ("lazy-key", key),
-                    ("page-item", choose(indexed, "[view.at(i),i]", "view.at(i)")),
-                ],
-            )?);
-        }
-        if selection.images {
-            runtime.push_str(&crate::control_emission::parts(
-                include_str!("list-window-images.js"),
-                &[(
-                    // No slot owns the scope yet, so take and drop its references together.
-                    "release-scope",
-                    scope("scopeRetire(null,row._scope);scopeRetire(row._scope,null);"),
-                )],
-            )?);
-        }
-        runtime
-    } else {
-        String::new()
-    };
-    let pool = if mixed_recycle {
-        "recycle:row.windowRecycle,pool:[],"
-    } else {
-        pick(selection.recycle, "pool:[],")
-    };
-    let source = crate::control_emission::parts(
-        include_str!("list-window.js"),
-        &[
-            ("recycle-selection", pool),
-            ("close-scopes", &close_scopes),
-            (
-                "discover-open",
-                discover("if(!(rows._same&&before._same===rows._same)){"),
-            ),
-            ("discover-close", discover("}")),
-            ("slot-scope-drop", slot_scope_drop),
-            ("clear-stub", clear_stub),
-            ("leave-slot", &leave_slot),
-            ("enter-slot", &enter_slot),
-            (
-                "pool-drain",
-                recycle("while(state.pool.length>6)patch(state.pool.pop(),[]);"),
-            ),
-            ("drop-node-scope", drop_node_scope),
-            ("item-runtime", &patch_runtime),
-            ("slot-item", &slot_item),
-        ],
-    )?;
-    Ok((source, lazy_runtime))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::Selection;
+    use crate::list_window::Selection;
     use crate::plan::Plan;
 
     #[test]
@@ -357,7 +165,7 @@ component App:
             (false, false),
             false,
             selection,
-            "",
+            false,
             Default::default(),
             false,
             false,

@@ -1347,11 +1347,12 @@ fn markdown_return_mode_tracks_the_live_editor() {
   view:
     column:
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
+      textarea bind=body testId="smart" aria-label="Smart" markup="markdown" -exact-smart-dashes=true
       button "Next" testId="next" press=advance
 "#;
-    let (mut engine, mut snapshot, nodes) =
-        mount(compile_app(manifest, source).unwrap(), &["body", "next"]);
-    let [body, next] = nodes[..] else {
+    let names = ["body", "smart", "next"];
+    let (mut engine, mut snapshot, nodes) = mount(compile_app(manifest, source).unwrap(), &names);
+    let [body, smart, next] = nodes[..] else {
         unreachable!()
     };
     for (step, expected) in [1, 2, 0, 1, 2].into_iter().enumerate() {
@@ -1362,5 +1363,10 @@ fn markdown_return_mode_tracks_the_live_editor() {
         }
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(body).unwrap();
         assert_eq!(row.markdown, expected, "step {step}");
+        // The system replaces neither quotes nor dashes in Markdown source.
+        let off = if expected == 0 { 0 } else { 3 };
+        assert_eq!(row.substitutions_off, off, "step {step}");
     }
+    let (row, _) = snapshot.row::<exact_scene::FieldHints>(smart).unwrap();
+    assert_eq!(row.substitutions_off, 1);
 }

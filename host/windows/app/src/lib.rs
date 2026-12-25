@@ -55,7 +55,7 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
 #[derive(Default)]
 pub struct Standard {
     #[cfg(feature = "standard")]
-    artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
+    pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
     #[cfg(feature = "standard")]
     app: Option<App>,
     /// The part of app.json that the window library reads.

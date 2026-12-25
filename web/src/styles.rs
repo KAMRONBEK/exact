@@ -608,6 +608,12 @@ pub(crate) fn node_styles(
                 continue;
             }
         };
+        if id == StyleId::TintColor
+            && node.style.mask.has(id)
+            && super::props::artwork::templated(plan, &plan.node(exact_plan::NodesId(site)))
+        {
+            declaration.push_str(&super::props::artwork::tint(&declaration));
+        }
         if id == StyleId::ColorScheme
             && !node.style.written.has(StyleId::AccentColor)
             && crate::tint::enabled(plan)

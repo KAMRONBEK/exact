@@ -406,7 +406,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
         val child = scene.nodeById(cid) ?: continue
         if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
-        if (GESTURE_TRANSFORMS) {
+        if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
         }
@@ -588,15 +588,20 @@ internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boo
         }
     } ?: 0f
 
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun SceneState.scrollStart(node: SceneNode, across: Boolean): Float =
+    if (LIST_PLACEMENT && !across) placements.gestureMinY(node) else 0f
+
 internal fun SceneState.scrollLimit(node: SceneNode, across: Boolean): Float =
     if (across) node.maxScrollX else if (LIST_PLACEMENT) placements.gestureMaxY(node) else node.maxScrollY
 
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {
+    val minimum = scene.scrollStart(node, across)
     val maximum = scene.scrollLimit(node, across)
     val coast = abs(velocity) >= minVelocity
-    if (maximum <= 0f || (!coast && !SCROLL_SNAP)) return false
+    if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
     if (coast) {
@@ -604,7 +609,7 @@ internal fun OverScroller.releaseScroll(
         if (across) {
             fling(x, y, velocity.roundToInt(), 0, 0, limit, y, y)
         } else {
-            fling(x, y, 0, velocity.roundToInt(), x, x, 0, limit)
+            fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
         }
     }
     if (!SCROLL_SNAP) return coast

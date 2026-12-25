@@ -51,8 +51,59 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+- To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
+  (`contract vocab snap`).
 
 More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+
+## snap: a scroller that comes to rest on a card or a page
+names: snapping, scroll-snap, paging, pager, carousel
+
+Put `scroll-snap-type` on the `scroll` and `scroll-snap-align` on each element it can rest on.
+
+```contract
+component App
+  view
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Cards"
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center"
+          text name
+```
+
+- `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
+  `"y"` and `"both"` do so only near one.
+- `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
+- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
+  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+
+## rich-text: a highlighted or pressable word in a paragraph
+names: runs, highlight, attributed-string, inline-link
+
+Put `text` inside a `text`. Each inner one keeps its own font, colour and action, and the
+words wrap as one paragraph. A `button` or `link` cannot go there.
+
+```contract
+component App
+  state shown = false
+  action show
+    shown = !shown
+  view
+    column padding=16 gap=12
+      text
+        text "Read the "
+        text "rules" role="link" color="LinkText" press=show
+        text " and fill in the "
+        text "marked" background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields."
+      if shown
+        text "No shoes on the mats."
+```
+
+- `press` needs a `role`. With `role="link"` it works on the web, iOS, Android and macOS; macOS
+  ignores a click on a word with `role="button"`. For a location, write `href` in its place.
+- On Linux and Windows a word in a paragraph takes no press. Put a `button` beside the text.
+- macOS and the Linux desktop do not draw a word's `background-color`. Set its `color` or
+  `font-weight` too.
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame

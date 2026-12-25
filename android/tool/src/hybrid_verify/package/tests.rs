@@ -706,6 +706,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
+    assert!(plain.contains("PressFeedbackStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -1217,17 +1218,23 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
-fn only_hit_slop_ships_its_reader() {
+fn only_hit_slop_and_press_feedback_ship_their_readers() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (style, reads) in [("", false), (r#" -exact-hit-slop="0 0 0 4px""#, true)] {
+    for (style, slop, press) in [
+        ("", false, false),
+        (r#" -exact-hit-slop="0 0 0 4px""#, true, false),
+        (" -exact-press-opacity=0.5", false, true),
+    ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
             .kotlin_sources(&root, dir.path())
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("geometry/HitSlop.kt"), reads);
-        assert_eq!(has("HitSlopStub.kt"), !reads);
+        assert_eq!(has("geometry/HitSlop.kt"), slop);
+        assert_eq!(has("HitSlopStub.kt"), !slop);
+        assert_eq!(has("press/PressFeedback.kt"), press);
+        assert_eq!(has("PressFeedbackStub.kt"), !press);
     }
 }
 

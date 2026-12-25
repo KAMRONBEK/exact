@@ -158,6 +158,13 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   fileprivate var lastReportedOffset = 0.0
   var stripReader = MacStripReader()
   var reportAxis: UInt32 = 0
+  var overscrollY: UInt32 = 0 {
+    didSet {
+      if overscrollY != oldValue {
+        verticalScrollElasticity = overscrollY == 2 ? .none : .automatic
+      }
+    }
+  }
   var snapAxis: UInt32 = 0
   var isLiveScrolling = false {
     didSet {
@@ -390,9 +397,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       let coarse =
         !event.hasPreciseScrollingDeltas
         && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-      if let target = wheelParent(
-        dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, coarse: coarse)
-      {
+      let route = wheelRoute(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, coarse: coarse)
+      if route.held { return }
+      if let target = route.parent {
         target.scrollWheel(with: event)
         return
       }
@@ -413,6 +420,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if !wheelState.dragging && momentum.isEmpty && wheelState.parentIncarnation != nil {
       wheelState = MacWheelState()
     }
+    // Fingers that come to rest start another gesture.
+    if phase == .mayBegin { wheelState.held = false }
     // A zero-delta start carries no direction. The first movement can also
     // reach this view without a start, for example after a hierarchy change.
     let firstMove = phase == .changed && !wheelState.dragging
@@ -425,10 +434,10 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         return
       }
       let captures = dy > abs(dx) && pull?.begin() == true
-      let target = captures ? nil : wheelParent(dx: dx, dy: dy)
-      wheelState = MacWheelState(
-        dragging: true, parent: target, parentIncarnation: target?.incarnation)
-      if let began { target?.scrollWheel(with: began) ?? super.scrollWheel(with: began) }
+      wheelState = captures ? MacWheelState() : wheelRoute(dx: dx, dy: dy)
+      wheelState.dragging = true
+      if wheelState.held { return }
+      if let began { wheelState.parent?.scrollWheel(with: began) ?? super.scrollWheel(with: began) }
     } else if wheelState.unsentBegan != nil {
       if phase == .ended || phase == .cancelled { wheelState = MacWheelState() }
       return
@@ -436,6 +445,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if phase == .ended || phase == .cancelled || !momentum.isEmpty {
       wheelState.dragging = false
     }
+    if wheelState.held { return }
     if let incarnation = wheelState.parentIncarnation {
       let target = wheelState.parent
       if phase == .cancelled || momentum == .ended || momentum == .cancelled {
@@ -448,19 +458,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
     super.scrollWheel(with: event)
     pull?.update(event)
-  }
-
-  func canConsumeWheel(dx: CGFloat, dy: CGFloat, coarse: Bool = false) -> Bool {
-    let (m, vertical) = (contentView.scrollMetrics(), abs(dy) >= abs(dx))
-    let position = coarse ? lineWheel?.target ?? m.position : m.position
-    let (delta, origin, limit) =
-      vertical ? (dy, position.y, m.range.height) : (dx, position.x, m.range.width)
-    let tolerance = contentView.scrollPixel / 2
-    return limit > tolerance && (delta > 0 ? origin : limit - origin) > tolerance
-  }
-
-  private func wheelParent(dx: CGFloat, dy: CGFloat, coarse: Bool = false) -> SceneScrollView? {
-    canConsumeWheel(dx: dx, dy: dy, coarse: coarse) ? nil : macScrollOwner(self)
   }
 
   // Keep the document's toolbar credit independent of authored indicator margins.
@@ -1324,6 +1321,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     )
     (lastClipOffset, lastReportedOffset, measuredPort, listRowCount) = (.zero, 0, .zero, 0)
     (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
+    overscrollY = 0
     paneClamp = nil
     incarnation &+= 1
     syncAccessibility(label: "", identifier: "", hidden: false)

@@ -730,7 +730,7 @@ fn crypto_probe(sem: &Semantic<'_>, id: NodeId, locals: &mut Locals) -> Option<(
     Some(())
 }
 
-fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
+pub(super) fn binding(sem: &Semantic<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
     let Expression::Identifier(id) = expr else {
         return None;
     };
