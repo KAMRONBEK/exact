@@ -17,6 +17,7 @@ exact-game-music = { path = "../music", optional = true }
 exact-game-host = { path = "../host" }
 
 [dev-dependencies]
+exact-game-audio-player = { path = ".", features = ["music"] }
 exact-game-hosted = { path = "../hosted" }
 exact-game-music = { path = "../music" }
 exact-game-render-core.workspace = true

@@ -300,7 +300,10 @@ tracks can overlap during a fade.
 
 A native host that already renders sound with `exact-game-audio-player`
 (`engine/game/player`) can turn on that crate's `music` feature.
-`MusicBridge::render_mixed` then mixes music and effects into one buffer.
+`MusicBridge::render_mixed` then mixes music and effects into one buffer. It
+clamps the sum once, after the master gain you give the bridge, so leave the
+sound bank's master bus at its default. When the player pauses, music fades out
+with the effects and later continues from the same place.
 
 ## Draw text with system fonts
 
