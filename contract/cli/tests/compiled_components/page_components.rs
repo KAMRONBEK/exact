@@ -96,9 +96,19 @@ fn a_copied_page_component_reads_the_router_and_not_a_name_of_its_holder() {
         beside,
         &format!("{}{tile}", card("", "      Badge()\n")),
     ));
+    // A router that the holder declares under that name serves the copy.
+    let handed = card("(nav: Router)", "      text top(nav).name\n      Badge()\n");
+    assert_like_inline(&page("Card(nav=nav) key=k", &handed));
     let own = card("(nav: string)", "      text nav\n      Badge()\n");
     let refused = contract::compile(&page("Card(nav=\"mine\") key=k", &own)).unwrap_err();
     assert_eq!(refused.id, "lower-component-key", "{refused}");
+}
+
+/// The root of `Badge` is another component, which then also stands under a key.
+#[test]
+fn a_component_at_the_root_of_a_page_component_can_stand_under_a_key() {
+    let nested = "component Badge(id: string = \"none\")\n  view\n    Inner(id=id)\ncomponent Inner(id: string)\n  view\n    column\n      text id\n";
+    assert_like_inline(&page("Inner(id=\"x\") key=k", nested));
 }
 
 /// Such a `Badge` does not read the router, so a `Card` that declares the name can hold a copy.

@@ -1126,16 +1126,25 @@ pub(crate) fn prepare_with_expanded_tier(
         });
         copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
-    // A copy reads the router by name, so a body that declares the name itself cannot hold one.
-    let named = |test: &dyn Fn(&Component) -> bool| -> BTreeSet<&str> {
-        let found = file.components.iter().filter(|c| test(c));
-        found.map(|c| c.name.as_str()).collect()
+    // A copy reads the router by name, so a body that gives the name to another value cannot
+    // hold one. A router that the body declares under the name serves the copy.
+    let bodies = || file.components.iter().zip(&types.components);
+    let readers: BTreeSet<&str> = bodies()
+        .filter(|(c, _)| copied.contains(c.name.as_str()) && reads_router(c))
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    let router = (types.shapes.route_slot.as_deref()).filter(|_| !readers.is_empty());
+    let hides = |c: &Component, ct: &contract_types::ComponentTypes, name: &str| {
+        declares(c, name)
+            && !matches!(
+                types.component_scope(c, ct).lookup(name),
+                Some((_, contract_types::Ty::Record(record))) if record == "Router"
+            )
     };
-    let readers = named(&|c| copied.contains(c.name.as_str()) && reads_router(c));
-    let hiders = named(&|c| {
-        let router = types.shapes.route_slot.as_deref();
-        !readers.is_empty() && router.is_some_and(|name| declares(c, name))
-    });
+    let hiders: BTreeSet<&str> = bodies()
+        .filter(|(c, ct)| router.is_some_and(|name| hides(c, ct, name)))
+        .map(|(c, _)| c.name.as_str())
+        .collect();
     let may_copy = |holder: &str, child: &str| {
         copied.contains(child) && !(readers.contains(child) && hiders.contains(holder))
     };
