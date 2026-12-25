@@ -833,6 +833,7 @@ pub(crate) fn prepare(
         capture_callers,
         false,
         None,
+        &mut false,
         work,
     )
 }
@@ -865,6 +866,8 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
+/// With `apart`, the components that draw `children` at more than one place expand. Without it,
+/// admission sets `apart` when only that can give the page's types.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -872,6 +875,7 @@ pub(crate) fn prepare_with_expanded_tier(
     capture_callers: bool,
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
+    apart: &mut bool,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -959,6 +963,8 @@ pub(crate) fn prepare_with_expanded_tier(
         })
     };
     let placed_vars = crate::var_tokens::placed(file);
+    let repeats = crate::components_frames::draw_children_twice(&file.components);
+    let expands = |name: &str| *apart && repeats.contains(name);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -996,7 +1002,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if placed_vars.contains(c.name.as_str()) {
+        let candidate = if expands(&c.name) {
+            Err("repeated-children")
+        } else if placed_vars.contains(c.name.as_str()) {
             Err("scoped-property")
         } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
@@ -1131,7 +1139,7 @@ pub(crate) fn prepare_with_expanded_tier(
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
         // A child copied into a shared wrapper also loses the caller's ancestors.
-        copied.retain(|name| !placed_vars.contains(name));
+        copied.retain(|name| !placed_vars.contains(name) && !expands(name));
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
@@ -1313,18 +1321,6 @@ pub(crate) fn prepare_with_expanded_tier(
             allowed_sites = None;
             continue;
         }
-        // `keep` without `names` and what needs them, or None when another try cannot differ.
-        let without = |names: &BTreeSet<&str>| {
-            let mut next = keep.clone();
-            next.retain(|name| !names.contains(name.as_str()));
-            if allow_frames {
-                crate::components_frames::prune_nested_dag(file, &mut next, &copied);
-            }
-            let mut dropped = keep.difference(&next).peekable();
-            let tries =
-                dropped.peek().is_some() && !dropped.any(|name| expanded.unexpanded.contains(name));
-            tries.then_some(next)
-        };
         match site_step(
             &contexts,
             body_sites,
@@ -1337,7 +1333,16 @@ pub(crate) fn prepare_with_expanded_tier(
                 continue;
             }
             SiteStep::Inline { names, nested } => {
-                let Some(next) = without(&names) else {
+                next_keep.retain(|name| !names.contains(name.as_str()));
+                if allow_frames {
+                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+                }
+                let dropped = keep.difference(&next_keep);
+                if keep.len() == next_keep.len()
+                    || dropped
+                        .clone()
+                        .any(|name| expanded.unexpanded.contains(name))
+                {
                     if let Some(cs) = census.as_deref_mut() {
                         cs.reject_all_unset(if nested {
                             "uncovered-body-site-fallback"
@@ -1346,9 +1351,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         });
                     }
                     return None;
-                };
+                }
                 if let Some(cs) = census.as_deref_mut() {
-                    for name in keep.difference(&next) {
+                    for name in dropped {
                         let why = if !names.contains(name.as_str()) {
                             "nested-dag-pruned"
                         } else if nested {
@@ -1359,7 +1364,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         cs.drop_candidate(name, why);
                     }
                 }
-                keep = next;
+                keep = next_keep;
                 allowed_sites = None;
                 continue;
             }
@@ -1376,21 +1381,12 @@ pub(crate) fn prepare_with_expanded_tier(
             return None;
         }
         let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
-            // A retained call holds its fill once, however many places draw it.
-            let names = crate::components_frames::draw_children_twice(&file.components);
-            let next = without(&names);
             if let Some(cs) = census.as_deref_mut() {
-                let why = "type-projection-fallback";
-                match &next {
-                    Some(next) => keep
-                        .difference(next)
-                        .for_each(|name| cs.drop_candidate(name, why)),
-                    None => cs.reject_all_unset(why),
-                }
+                cs.reject_all_unset("type-projection-fallback");
             }
-            keep = next?;
-            allowed_sites = None;
-            continue;
+            // A kept call holds its `children` once, however many places draw them.
+            *apart = !*apart && !repeats.is_empty();
+            return None;
         };
         return Some(Prepared {
             types,

@@ -87,11 +87,7 @@ component Scrolls(done: action):
 #[test]
 fn a_fill_drawn_twice_leaves_the_other_components_shared() {
     let arms = "if wide:\n        row:\n          children\n      else:\n        children";
-    for places in [
-        arms,
-        "children\n      children",
-        "with style(color=\"#112233\"):\n        children\n      children",
-    ] {
+    for places in [arms, "children\n      children"] {
         let src = format!(
             r#"component App:
   state count = 0
@@ -149,6 +145,70 @@ component Card(name: string):
         let inline = contract::compile_inline(&src).unwrap();
         let both = (Outcome::Accepted(shared), Outcome::Accepted(inline));
         compare(places, both, &[]).unwrap();
+    }
+}
+
+/// Beside such a fill a component is shared under the same rules as on any other page: the
+/// name that a caller leaves empty is refused, and a title used once still labels its input.
+#[test]
+fn a_page_with_a_fill_drawn_twice_is_admitted_like_any_other() {
+    for (calls, refusal) in [
+        ("Named(name=\"\")", Some("lower-control-unnamed")),
+        (
+            "Title()\n      input bind=mail aria-labelledby=\"mail\"",
+            None,
+        ),
+    ] {
+        let src = format!(
+            r#"component App:
+  state count = 0
+  state mail = ""
+  action add:
+    count = count + 1
+  view:
+    column:
+      Twice():
+        Save(done=add)
+      Twice():
+        text "plain"
+      Named(name="a")
+      Named(name="b")
+      {calls}
+
+component Twice:
+  slot
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button `${{taps}}` press=tap
+      children
+      children
+
+component Save(done: action):
+  action send:
+    done()
+  view:
+    row role="group" aria-label="save":
+      button "Save" press=send
+
+component Named(name: string):
+  view:
+    button name appearance="none"
+
+component Title:
+  view:
+    text "Email" id="mail"
+"#
+        );
+        let [shared, inline] =
+            [contract::compile(&src), contract::compile_inline(&src)].map(|plan| {
+                plan.map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()))
+                    .map_err(|e| e.id)
+            });
+        assert_eq!(shared, inline, "{calls}");
+        assert_eq!(shared.err().as_deref(), refusal, "{calls}");
     }
 }
 

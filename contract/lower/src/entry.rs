@@ -416,17 +416,25 @@ fn lower_expanded<'a>(
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
-    let mut selective = if compile_components && origin.is_none() {
+    let admit = |checked: &Checked<'_>,
+                 expanded: &contract_syntax::Expanded,
+                 census: Option<&mut crate::FramingCensus>,
+                 apart: &mut bool| {
         crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
-            full_ex,
+            expanded,
             capture != CaptureSites::Verification,
             tier.compiles_frames(),
-            census.as_mut(),
+            census,
+            apart,
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
         )
+    };
+    let mut apart = false;
+    let mut selective = if compile_components && origin.is_none() {
+        admit(checked, full_ex, census.as_mut(), &mut apart)
     } else {
         if let Some(c) = &mut census {
             c.reject_all_unset(if !compile_components {
@@ -460,6 +468,10 @@ fn lower_expanded<'a>(
     } else {
         (checked, full_ex)
     };
+    // This page has every component expanded, so its admission is that of any other page.
+    if apart {
+        selective = admit(checked, full_ex, census.as_mut(), &mut apart);
+    }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(&mut prep.expanded.root.view, &var_tokens);
@@ -568,7 +580,7 @@ fn lower_expanded<'a>(
     }
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
-        let tier = if used_fallback {
+        let tier = if used_fallback && selective.is_none() {
             ComponentTier::Inline
         } else {
             tier
