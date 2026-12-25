@@ -246,6 +246,12 @@ impl Plan {
             row: row as u32,
             field,
         };
+        #[cfg(exact_date_styles)]
+        if !self.date_styles.is_empty()
+            && !matches!(&self.date_styles[..], [row] if row.mask > 0 && row.mask < 1 << crate::DATE_STYLES.len())
+        {
+            return Err(bad("date_styles", 0, "mask"));
+        }
         match self.locale {
             Some(id) => {
                 let slot = self.slot(id);

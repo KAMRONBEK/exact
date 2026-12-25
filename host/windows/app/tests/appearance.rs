@@ -3,8 +3,10 @@
 mod support;
 use exact_windows::{
     paint::{Contrast, Palette},
-    Held, Input,
+    Display, Held, Input,
 };
+use exact_windows_app::Standard;
+use std::{cell::Cell, rc::Rc};
 use support::*;
 
 const PAGE: &str = r##"type Page = { platform: string, hasFocus: bool, visibilityState: string }
@@ -134,4 +136,56 @@ fn seeded_an_app_reads_its_platform_and_its_window() {
     assert_eq!(said(false, false), format!("{os} false visible"));
     assert_eq!(said(true, true), format!("{os} false hidden"));
     assert_eq!(said(true, false), format!("{os} true visible"));
+}
+
+#[test]
+fn seeded_a_hidden_app_keeps_time_and_counts_each_return() {
+    let plan = contract::compile(
+        r#"type Page = { visibilityState: string, persisted: bool, restores: number }
+component App:
+  state ticks = 0
+  resource page = exactPage() as shape Page
+  task tick mount:
+    every(1000, step)
+  action step:
+    ticks = ticks + 1
+  action away:
+    hideWindow()
+  action back:
+    focus()
+  view:
+    column:
+      button press=away testId="away":
+        text "Away"
+      button press=back testId="back":
+        text "Back"
+      text `${page.visibilityState} ${page.persisted} ${page.restores} ${ticks}` testId="page"
+"#,
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = exact_windows_api::describe(folder.path(), false).unwrap();
+    app.id = "test.exact.hidden".into();
+    app.window.keep_running = true;
+    let mut display = launch(folder.path(), app, plan.unwrap(), None, || {});
+    let watch = display.targets().watch();
+    let now = Rc::new(Cell::new(0.));
+    let clock = now.clone();
+    let lent = Box::new(move || clock.get());
+    display.host.lend_clock(lent).unwrap();
+    let said = |display: &mut Display<Standard>, kept: bool, restores: u16| {
+        display.host.follow_kept(true, kept, restores).unwrap();
+        now.set(now.get() + 1000.);
+        display.host.wake(now.get()).unwrap();
+        show(display);
+        watch.tree().items.last().unwrap().name.clone()
+    };
+    assert_eq!(said(&mut display, false, 0), "visible false 0 1");
+    click(&mut display, "away");
+    assert_eq!(display.host.take_window(), Some(false));
+    assert_eq!(said(&mut display, true, 0), "hidden true 0 2");
+    assert_eq!(said(&mut display, true, 0), "hidden true 0 3");
+    click(&mut display, "back");
+    assert_eq!(display.host.take_window(), Some(true));
+    assert_eq!(display.host.take_window(), None);
+    assert_eq!(said(&mut display, false, 1), "visible false 1 4");
 }

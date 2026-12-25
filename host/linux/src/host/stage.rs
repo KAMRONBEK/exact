@@ -53,6 +53,12 @@ where
         std::mem::take(&mut self.closed)
     }
 
+    /// `true` when the app wants its window in front, `false` when it wants it hidden.
+    #[cfg(feature = "kept-window")]
+    pub fn take_window(&mut self) -> Option<bool> {
+        self.asked_window.take()
+    }
+
     /// Refill a locally drawn list before resolving the press. Only the
     /// final state is frozen. The list program excludes scroll handlers.
     #[cfg(feature = "desktop")]
@@ -236,6 +242,10 @@ where
                 self.note_closed(dialog);
                 self.engine.close_terminal_modal_silently(dialog);
             }
+            #[cfg(feature = "kept-window")]
+            ("hideWindow", _) => self.asked_window = Some(false),
+            #[cfg(feature = "kept-window")]
+            ("focus", None) => self.asked_window = Some(true),
             #[cfg(feature = "web-links")]
             ("setScheme", Some(scheme)) => {
                 self.scheme = match scheme {

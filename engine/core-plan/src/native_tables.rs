@@ -610,6 +610,7 @@ native_readers! {
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
+        "kept-window" => [kept_window],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -677,6 +678,8 @@ impl NativeTables {
             "command.saveFile.text" => self.text_export,
             #[cfg(feature = "web-links")]
             "command.openURL" => self.web_links,
+            #[cfg(feature = "kept-window")]
+            "command.hideWindow" => self.kept_window,
             _ => false,
         }
     }
@@ -759,6 +762,13 @@ impl NativeTables {
     #[cfg(feature = "web-links")]
     pub const fn with_web_links(mut self) -> Self {
         self.web_links = true;
+        self
+    }
+
+    /// A portable presenter whose app can go on without its window.
+    #[cfg(feature = "kept-window")]
+    pub const fn with_kept_window(mut self) -> Self {
+        self.kept_window = true;
         self
     }
 

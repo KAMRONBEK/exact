@@ -2700,7 +2700,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -10119,14 +10119,14 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 
 ```text
 On `…` a native … supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page.
-`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android.
+`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target.
 ```
 
 ### `mouse-offset-target`
 
 ```text
-On iOS a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
-`…` cannot locate a press within its element. Omit `…` or target web, iOS or macOS.
+On `…` a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
+`…` cannot locate a press within its element. Omit `…` or use a web or native window target.
 ```
 
 ### `ndjson-post-target`

@@ -1,58 +1,10 @@
 import {expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {readFileSync} from 'node:fs';
 import {countDoors} from './route-loading/literal-browser.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {edits, exerciseSource} from './support/exercise-source.mjs';
 
 function exercise(fixture, run) {
   return exerciseSource(readFileSync(new URL(`./routes/${fixture}.contract`, import.meta.url)), [[], ['--dev']], run);
-}
-
-const edits = {name:'Edits', app:{id:'dev.exact.edits', name:'Edits'}};
-
-async function exerciseSource(source, builds, run, manifest = edits) {
-  const dir = mkdtempSync(join(tmpdir(), 'exact-routed-edit-'));
-  let browser;
-  try {
-    const app = join(dir, 'app');
-    mkdirSync(app);
-    writeFileSync(join(app, 'app.contract'), source);
-    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
-    browser = await suiteBrowser();
-    for (const flags of builds) {
-      const out = join(dir, flags.length ? 'development' : 'release');
-      const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, ...flags, '--out', out, '--json']);
-      expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
-      const page = await browser.newPage();
-      try {
-        page.setDefaultTimeout(5000);
-        const serve = route => {
-          const path = new URL(route.request().url()).pathname;
-          const shell = manifest.web_routes?.client_shell && route.request().isNavigationRequest();
-          return route.fulfill({path:join(out, shell || path === '/' ? 'index.html' : path)});
-        };
-        await page.route('https://app.test/**', serve);
-        const errors = [];
-        page.on('pageerror', error => errors.push(error.message));
-        await run(page, {
-          serve,
-          file: pathToFileURL(join(out, 'index.html')).href,
-          click: name => page.getByRole('button', {name, exact:true}).click(),
-          show: text => page.getByText(text, {exact:true}).waitFor(),
-          edit: name => page.getByRole('textbox', {name, exact:true}),
-        });
-        expect(errors).toEqual([]);
-      } finally {
-        await page.close();
-      }
-    }
-  } finally {
-    await browser?.close();
-    rmSync(dir, {recursive:true, force:true});
-  }
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
@@ -803,6 +755,51 @@ component App:
   });
 }, 30000);
 
+for (const [writer, mutation, start, count] of [
+  ['reply', '  mutation saved as shape bool then landed\n', '    send saved = save("title")', 3],
+  ['timer', '  state started = false\n  task later when started:\n    after(1, landed)\n', '    started = true', 2],
+]) {
+  test(`a ${writer} handler can replace the argument of a pending read`, async () => {
+    const source = `${saveSource}
+source detail(id: string) -> string:
+  url "https://save.example/detail/{id}"
+  header "X-Mode" "detail"
+
+component App:
+  state selectedId = "one"
+  resource item = detail(selectedId) as shape string
+${mutation}  action landed:
+    selectedId = "two"
+  action submit:
+${start}
+  view:
+    column:
+      button "Save" press=submit
+      text \`\${selectedId} / \${item}\` testId="detail"
+`;
+    await exerciseSource(source, [['--dev']], async (page, {click, show}) => {
+      await page.route('https://save.example/**', () => {});
+      await page.goto('https://app.test/');
+      await click('Save');
+      await page.evaluate(() => {
+        const {exact} = document.body;
+        const write = exact.work.findIndex(r => new URL(r.url).pathname === '/write');
+        if (write >= 0) exact.deliver(exact.capabilities[write], {status:200, body:'true', headers:[]});
+      });
+      await show('two /');
+      expect(await page.evaluate(() => {
+        const {exact} = document.body;
+        const reply = (path, value) => {
+          const at = exact.work.findIndex(r => new URL(r.url).pathname === path);
+          return at < 0 ? 'not asked' : exact.deliver(exact.capabilities[at], {status:200, body:JSON.stringify(value), headers:[]});
+        };
+        return [reply('/detail/one', 'old'), reply('/detail/two', 'new'), exact.work.length,
+          document.querySelector('[data-testid=detail]').textContent];
+      })).toEqual(['Cancelled', 'Accepted', count, 'two / new']);
+    });
+  }, 30000);
+}
+
 test('a split route uses its own list arguments after request navigation', async () => {
   const source = `routes nav:
   home "/" render=request
@@ -921,6 +918,74 @@ component App:
     await show('false / 2');
   });
 }, 30000);
+
+test('a queue keeps a failure handler and the next send until a turn is accepted', async () => {
+  // The page cannot show a failure before Repair, so the reply and its recovery are both refused.
+  const source = `${saveSource}
+component App:
+  state divisor = 0
+  state handled = 0
+  mutation saved as shape bool queue
+    on failed(e):
+      handled = handled + 1
+  derive witness = 1 / (failed(saved) ? divisor : 1)
+  action submit:
+    send saved = save("first")
+    send saved = save("second")
+  action repair:
+    divisor = 1
+  view:
+    column:
+      button "Save" press=submit
+      button "Repair" press=repair
+      text \`\${handled} / \${failed(saved)} / \${witness}\` testId="status"
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(async () => {
+      const {exact} = document.body;
+      const [save, repair] = document.querySelectorAll('button');
+      const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+      const seen = () => [document.querySelector('[data-testid=status]').textContent, exact.work.length];
+      save.click();
+      exact.deliver(exact.capabilities[0], {status:500, body:'', headers:[]});
+      await settled();
+      const refused = seen();
+      repair.click();
+      await settled();
+      return [refused, seen()];
+    })).toEqual([['0 / false / 1', 1], ['1 / false / 1', 2]]);
+  });
+}, 30000);
+
+test('a refused action opens no window', async () => {
+  const source = `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state items: number[2] = [0]
+  action add:
+    openWindow("/other")
+    items = items.concat([1])
+  view:
+    column:
+      button "Add" press=add
+      text \`\${items.length} \${top(nav).url}\` testId="count"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.addInitScript(() => {
+      self.opened = [];
+      window.open = url => { self.opened.push(url); return null; };
+    });
+    await page.goto('https://app.test/');
+    for (let i = 0; i < 2; i++) {
+      await click('Add');
+      expect(await page.evaluate(() => self.opened)).toEqual(['/other']);
+      expect(await page.getByTestId('count').textContent()).toBe('2 /');
+    }
+  });
+}, 20000);
 
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));

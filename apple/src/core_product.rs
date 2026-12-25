@@ -451,6 +451,8 @@ fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
     engine.set_native_button_sizing(true);
+    #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+    engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including
     // secondary windows that run their launch actions inside the constructor.
     #[cfg(exact_host_appkit)]

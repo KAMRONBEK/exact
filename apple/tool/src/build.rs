@@ -669,7 +669,11 @@ fn build_at(
         } else if selected_inputs.is_some() {
             if !clock {
                 "shown"
-            } else if typography && !native_hints && !(own.is_core() || own.is_dynamic_core()) {
+            } else if typography
+                && !native_hints
+                && origin.is_none()
+                && !(own.is_core() || own.is_dynamic_core())
+            {
                 "images"
             } else {
                 "inputs"

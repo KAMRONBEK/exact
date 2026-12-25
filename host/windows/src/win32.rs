@@ -54,6 +54,8 @@ pub(crate) mod forms;
 pub(crate) mod options;
 #[cfg(feature = "place")]
 pub use clock::place;
+#[cfg(feature = "resident")]
+pub mod resident;
 #[cfg(feature = "shell")]
 pub mod shell;
 #[cfg(feature = "system-theme")]
@@ -344,6 +346,8 @@ pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 struct Port {
     #[cfg(feature = "shell")]
     minimum: Option<(f64, f64)>,
+    #[cfg(feature = "resident")]
+    keep: bool,
     #[cfg(feature = "shell")]
     moved: shell::Moved,
     #[cfg(feature = "global-shortcuts")]
@@ -482,6 +486,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
         minimum: app.shell.as_ref().map(|s| s.minimum),
+        #[cfg(feature = "resident")]
+        keep: app.shell.as_ref().is_some_and(|s| s.keep),
         #[cfg(feature = "shell")]
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
@@ -1184,6 +1190,9 @@ fn engine<C: crate::Sources>(
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),
             }
+            // A hidden window draws nothing, as a minimized one.
+            #[cfg(feature = "resident")]
+            let minimized = minimized || targets.look.kept.now().0;
             #[cfg(feature = "appearance")]
             targets.look.apply(&mut display, minimized)?;
             if app.animation.is_none() {
@@ -1240,6 +1249,10 @@ fn engine<C: crate::Sources>(
                     }
                 }
                 break;
+            }
+            #[cfg(feature = "resident")]
+            if let Some(show) = display.host.take_window() {
+                resident::ask(handle, show);
             }
             #[cfg(feature = "post-attention")]
             if let Some(slot) = &targets.attention {
@@ -1374,7 +1387,7 @@ fn blit(
         let painted = draw_frame(dc, frame, pixels);
         ReleaseDC(hwnd, dc);
         let painted = painted?;
-        if !painted && IsIconic(hwnd) == 0 {
+        if !painted && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0 {
             return Err("could not display the window frame".into());
         }
         #[cfg(feature = "titlebar")]

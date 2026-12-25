@@ -7,7 +7,8 @@ pub const fn dynamic_desktop(column: StyleColumn) -> Links {
     const NATIVE: &NativeTables = &NativeTables::DYNAMIC
         .with_scroll_spacing()
         .with_text_export()
-        .with_web_links();
+        .with_web_links()
+        .with_kept_window();
     let links = dynamic_images(column);
     Links {
         native: Some(NATIVE),

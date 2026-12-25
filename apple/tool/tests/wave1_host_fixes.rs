@@ -1250,8 +1250,12 @@ fn outgoing_video_pauses_without_losing_its_frame() {
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     let policy = exact_apple_tool::admit::Playback::default().swift();
-    check_simulator_probe(
-        &format!("{policy}{view}}}\n{files}\n{probe}"),
+    check_simulator_sources(
+        &[
+            &format!("{policy}{view}}}\n{files}\n{probe}"),
+            include_str!("../../swift/FieldCommands.swift"),
+            include_str!("../../video/VideoSeek.swift"),
+        ],
         "video retirement passed",
     );
 }

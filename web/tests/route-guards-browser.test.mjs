@@ -536,6 +536,39 @@ ${follow}  view:
   await heading(page, 'login');
 });
 
+for (const [what, name, state] of [['with', 'guard-link-stays', `  state count = 0
+  action more:
+    count = count + 1
+`], ['without', 'guard-link-bare', '']]) {
+  published(`a link that a guard refuses keeps the address, ${what} an action`, name, `routes nav:
+  home "/" render=client Home
+    when "no" == "yes" else redirect login
+  other "/other" render=client Other
+  login "/login" render=client Login
+component App:
+${state}  view:
+    column:
+${state && '      button `Count ${count}` press=more\n'}      outlet
+component Home:
+  view:
+    h1 "home"
+component Other:
+  view:
+    h1 "other"
+component Login:
+  view:
+    column:
+      h1 "login"
+      link "Other" href="/other"
+`, '/', async page => {
+    await heading(page, 'login');
+    // The first page is under the other one, and its guard refuses it.
+    await page.getByRole('link', {name: 'Other'}).click();
+    await page.waitForFunction(() => !navigation.transition && location.pathname === '/login');
+    await heading(page, 'login');
+  });
+}
+
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
   constructor "/" render=request
   item "/item/:id" render=request

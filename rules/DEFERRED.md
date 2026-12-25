@@ -254,11 +254,15 @@ than the beta still needs that reason answered.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
+- **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
+  2026-12-23 covers month and weekday names in the selected format locale
+  for calendar menus and column headings.
+
 - **Live number styles on the web** (LLP 1172.011 E1 and E10). The owner
   waiver of 2026-12-23 covers live `formatNumber` calls in the default
   `en-US` locale with currency, compact, decimal and percent styles.
   Decimal and percent accept a literal fraction digit count.
-  Other format locales remain deferred. The contributor reports a shipping
+  Other number format locales remain deferred. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
@@ -294,10 +298,9 @@ than the beta still needs that reason answered.
   longer write. The waiver covers only the test driver and its syntax.
 
 - **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
-  of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
-  Android. A press without a pointer sequence has a click count of zero.
-  The waiver also covers `MouseEvent.offsetX` and `offsetY` on the web,
-  AppKit and UIKit. Android, Linux and Windows refuse these two reads.
+  of 2026-12-23 covers `MouseEvent.detail`, `offsetX` and `offsetY` on
+  the web, AppKit, UIKit, Android, Linux and Windows. A press without a
+  pointer sequence has a click count of zero.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
@@ -390,8 +393,9 @@ than the beta still needs that reason answered.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
-  Keep ordinary app output unchanged. General actor streaming, WebSocket, CRDTs
-  and rich-text editing keep their prior milestones.
+  The owner waiver of 2026-12-23 also covers declared web WebSocket streams.
+  Keep ordinary app output unchanged. General actor streaming, CRDTs and
+  rich-text editing keep their prior milestones.
 
 
 - **Minimal release fault capture and offline sidecar symbolication**
@@ -500,8 +504,8 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`, and `fastSeek` moves a Web `video` or `audio` (owner waiver
-  2026-12-23).
+  `currentTime` and `fastSeek`. `fastSeek` also moves a Web `video` or `audio` and a video of a
+  standalone iOS app (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

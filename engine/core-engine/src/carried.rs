@@ -445,6 +445,10 @@ pub(crate) fn spacing(value: exact_core::style_ir::StyleValue) -> Option<f32> {
             let px = f32::from_bits(bits);
             (px.is_finite() && px >= 0.0).then_some(px)
         }
+        // What layout puts between two boxes that are not text.
+        StyleValue::SYSTEM_GAP if exact_core::style_ir::SYSTEM_SPACING => {
+            Some(exact_schema::spacing::BETWEEN_BOXES)
+        }
         _ => None,
     }
 }

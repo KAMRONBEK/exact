@@ -87,28 +87,14 @@ pub(crate) fn live_length(plan: &Plan, binding: &exact_plan::BindingsRow) -> boo
 
 fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     plan.facts.changing_slots.get_or_init(|| {
-        let scheduled = plan
-            .timers
-            .iter()
-            .map(|timer| timer.action)
-            .chain(plan.mutation_actions())
-            .flat_map(|action| plan.action(action).writes.iter())
-            .map(|write| plan.write(write).slot);
         // Resource values have their own table. Mutation replies also write a slot.
         let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
+        let host = [plan.router, plan.locale, plan.format];
+        let others = delivered.chain(host.into_iter().flatten());
         crate::active::writable(plan)
             .iter()
             .copied()
-            .chain(
-                scheduled
-                    .chain(delivered)
-                    .chain(
-                        [plan.router, plan.locale, plan.format]
-                            .into_iter()
-                            .flatten(),
-                    )
-                    .map(|slot| slot.0),
-            )
+            .chain(others.map(|slot| slot.0))
             .collect()
     })
 }

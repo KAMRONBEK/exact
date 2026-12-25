@@ -71,3 +71,27 @@ component App:
         include_str!("GradientWindow.swift"),
     );
 }
+
+/// A header of a picture, two texts and a button is as high as SwiftUI's, also after the
+/// window's pixels to a point change.
+#[test]
+#[ignore = "builds a release app and reads its boxes in an offscreen AppKit window"]
+fn system_spacing_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Spacing",
+            r#"component App:
+  action zoom:
+    setPageZoom(2)
+  view:
+    column gap="-exact-system" padding="-exact-system" align-items="start":
+      view width=96 height=96 testId="image"
+      text "Headline" font="-exact-headline" testId="title"
+      text "Caption" font="-exact-caption1" testId="caption"
+      button "Larger" press=zoom testId="button"
+"#,
+            include_str!("SpacingWindow.swift"),
+        );
+    }
+}

@@ -56,7 +56,7 @@ fn helper_uses_include_reachable_helper_dependencies_only() {
     use crate::expr::{Helper::Parsed, Helpers};
     let page = Helpers::default()
         .with(Parsed)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     assert!(unused(&format!("{page}$parsed([],0)")).is_empty());
     assert_eq!(unused(&page), vec!["$num", "$parsed"]);
@@ -68,7 +68,7 @@ fn unused_trig_helpers_are_refused() {
     let all = Helpers::default()
         .with(Sin)
         .with(Cos)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     assert_eq!(unused(&all), ["$trig", "$sin", "$cos"]);
     assert_eq!(unused(&format!("{all}$sin(0)")), ["$cos"]);

@@ -311,11 +311,14 @@ const EVENTS: &[EventKind] = {
 };
 
 const COMMANDS: &[(&str, u64)] = &[
+    ("focus", 0),
     ("focus", 1),
     ("preventDefault", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
+    ("close", 0),
     ("close", 1),
+    ("hideWindow", 0),
     ("blur", 0),
     ("copyText", 1),
     ("openURL", 1),
@@ -618,9 +621,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     });
     exact_core_plan::any_command(plan, |name, arity| {
         outside |= matches!(
-            name,
-            "blur" | "copyText" | "openURL" | "saveFile" | "setScheme"
+            (name, arity),
+            (
+                "blur" | "copyText" | "hideWindow" | "openURL" | "saveFile" | "setScheme",
+                _
+            ) | ("close" | "focus", 0)
         );
+        if name == "hideWindow" && !app.window.keep_running {
+            report.refuse(
+                "hideWindow() requires a primary window with keepRunning. Set `\"keepRunning\": true` under `host.windows.window` in app.json, so that the app can go on without its window.".into(),
+                None,
+            );
+        }
         let grant = GRANTS.iter().find(|(command, _)| *command == name);
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
@@ -768,7 +780,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
-    let plain = !page && !saved && !outside && !translated;
+    let plain = !page && !saved && !outside && !translated && !app.window.keep_running;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }

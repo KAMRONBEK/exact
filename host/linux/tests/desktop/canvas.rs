@@ -1110,3 +1110,41 @@ fn seeded_local_accent_selects_the_drawing_ink_in_its_nearest_scheme() {
     let request = engine.take_draws().unwrap().pop().unwrap();
     assert_eq!(request.environment.current_color, Some([169, 45, 33, 255]));
 }
+
+#[test]
+fn seeded_canvas_button_receives_the_release() {
+    let (mut app, thread) = mounted(drawing(
+        r#"component App:
+  state n = 0
+  action pick(e: MouseEvent):
+    n = e.detail
+  view:
+    column:
+      button "Press" press=pick id="button"
+      text `${n}` id="count"
+      if n > 5:
+        canvas surface=chart(1) width=120 height=40
+"#,
+    ));
+    let first = crate::paint::paint(&app.surface().view);
+    app.hold();
+    app.present(first, &[]).unwrap();
+    let node = named(&app.display, "button");
+    let t = Target {
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+        visit: 1,
+    };
+    app.input(Action::Click(
+        t,
+        crate::Held::default().release([10., 12.], Some([2., 4.]), 2),
+    ))
+    .unwrap();
+    app.picture(0.).unwrap();
+    assert_eq!(
+        crate::paint::label(&app.scene, named(&app.display, "count")),
+        "2"
+    );
+    drop(app);
+    thread.join().unwrap();
+}

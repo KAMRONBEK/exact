@@ -1,6 +1,8 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+use core::cell::Cell;
 
 #[inline]
 fn style_val_hash(v: StyleValue) -> u64 {
@@ -385,7 +387,12 @@ impl CoreSession {
 }
 
 enum HostText {
-    Platform(points::PlatformText),
+    Platform(
+        points::PlatformText,
+        /// The display's pixels to a point.
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        Option<Rc<Cell<f32>>>,
+    ),
     Custom(Box<dyn TextMeasurer>),
 }
 
@@ -407,6 +414,15 @@ impl TextSource {
         self.buttons.as_ref()
     }
 
+    /// The display's pixels to a point.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub fn pixels(&self) -> f32 {
+        match self.host.as_deref() {
+            Some(HostText::Platform(_, Some(pixels))) => pixels.get(),
+            _ => 1.,
+        }
+    }
+
     /// The session uses the built-in hostless grid.
     pub fn uses_default_grid(&self) -> bool {
         self.host.is_none()
@@ -423,7 +439,7 @@ impl core::ops::Deref for TextSource {
 
     fn deref(&self) -> &Self::Target {
         match self.host.as_deref() {
-            Some(HostText::Platform(host)) => host,
+            Some(HostText::Platform(host, ..)) => host,
             Some(HostText::Custom(host)) => host.as_ref(),
             None => &MONOSPACE,
         }
@@ -484,6 +500,9 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub border_grid: Option<BorderGrid>,
+    /// The display's pixels to a point. A window can move to another display.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub pixels: Option<Rc<Cell<f32>>>,
     pub driver: Option<LayoutDriverFactory>,
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
     pub native_button_sizing: bool,
@@ -510,6 +529,8 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             border_grid: None,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            pixels: None,
             driver: None,
             native_button_sizing: false,
             #[cfg(exact_tier2_text)]
@@ -543,7 +564,13 @@ impl SessionInputs {
             result.layout.markdown_runs = self.markdown_runs;
         }
         result.layout.border_grid = self.border_grid;
-        let platform = |f| Rc::new(HostText::Platform(points::PlatformText(f)));
+        let platform = |f| {
+            Rc::new(HostText::Platform(
+                points::PlatformText(f),
+                #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+                self.pixels,
+            ))
+        };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
             #[cfg(exact_button_metrics)]

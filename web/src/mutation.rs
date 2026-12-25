@@ -299,7 +299,7 @@ pub(crate) fn script(
     }
     let texts = crate::texts::runtime(plan, census)?;
     if census.split_regions && crate::texts::loads(plan) {
-        (page.region_edits).extend(crate::texts::continued(&texts, js.len()));
+        (page.region_edits).extend(crate::texts::continued(plan, &texts, js.len()));
     }
     js.push_str(&texts);
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
@@ -950,7 +950,7 @@ pub(crate) fn script(
         .unwrap_or_default();
     let sheets = routed && crate::routes::split::declared_sheets(plan);
     if routed {
-        routes.push_str(&crate::route_window::runtime(plan, census, data_module));
+        routes.push_str(&crate::route_window::runtime(plan, census, true));
         if sheets {
             routes.push_str(&crate::routes::split::sheet_runtime(plan));
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");

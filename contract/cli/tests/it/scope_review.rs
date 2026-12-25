@@ -1406,11 +1406,12 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
 }
 
 #[test]
-fn narrow_weekdays_extend_only_the_plans_that_use_them() {
+fn standalone_labels_extend_only_the_plans_that_use_them() {
+    use exact_plan::{table_id, Plan, PlanError};
     let dir = Dir::new("weekday-data");
     dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
     dir.write("strings/ja.json", r#"{"hello":"こんにちは"}"#);
-    let data = |style| {
+    let compile = |style| {
         let root = dir.write(
             "app.contract",
             &format!(
@@ -1420,13 +1421,44 @@ fn narrow_weekdays_extend_only_the_plans_that_use_them() {
 "#
             ),
         );
-        let plan = contract::compile_path(&root).unwrap();
-        plan.format_data("ja").unwrap().0.to_owned()
+        contract::compile_path(&root).unwrap()
     };
-    let medium = data("medium");
-    assert_eq!(data("weekday"), medium);
+    let medium = compile("medium");
+    let base = medium.format_data("ja").unwrap().0;
+    assert_eq!(base.split('\u{1e}').count(), 38);
+    assert_eq!(compile("weekday").format_data("ja").unwrap().0, base);
+    const PRIOR: u128 = table_id::ALL_MASK & !(1 << table_id::DATE_STYLES);
     assert_eq!(
-        data("weekday-narrow"),
-        format!("{medium}\u{1e}日\u{1f}月\u{1f}火\u{1f}水\u{1f}木\u{1f}金\u{1f}土")
+        Plan::decode_admitted::<PRIOR>(&medium.encode()).unwrap(),
+        medium
     );
+    for (field, style, values) in [
+        (0, "weekday-narrow", "日 月 火 水 木 金 土"),
+        (
+            1,
+            "month",
+            "1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月",
+        ),
+        (
+            2,
+            "month-short",
+            "1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月",
+        ),
+        (3, "weekday-short", "日 月 火 水 木 金 土"),
+    ] {
+        let plan = compile(style);
+        let suffix = "\u{1e}".repeat(field + 1) + &values.replace(' ', "\u{1f}");
+        assert_eq!(plan.format_data("ja").unwrap().0, format!("{base}{suffix}"));
+        let bytes = plan.encode();
+        assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+        if field > 0 {
+            assert!(matches!(
+                Plan::decode_admitted::<PRIOR>(&bytes),
+                Err(PlanError::UnadmittedTable {
+                    id: table_id::DATE_STYLES,
+                    ..
+                })
+            ));
+        }
+    }
 }

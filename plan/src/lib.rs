@@ -76,6 +76,18 @@ impl Plan {
             false
         }
     }
+
+    /// Whether any code formats a standalone month or weekday name.
+    pub fn has_date_styles(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            !self.date_styles.is_empty()
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
 }
 
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).

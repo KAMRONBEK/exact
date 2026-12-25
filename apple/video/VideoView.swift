@@ -194,6 +194,14 @@ final class SceneVideoView: UIView {
     }
   }
 
+  /// Moves the player each time it is asked. A paused or a finished video waits there for Play.
+  func seek(to seconds: Double) {
+    guard let player else { return }
+    if player.rate == 0 && isAtEnd() { waitsForPlay = true }
+    requested = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+    seek(player, to: requested)
+  }
+
   private func updatePolicy(_ player: AVPlayer, in scene: UIScene.ActivationState?) -> Bool {
     let continues = continuesInBackground && !player.isMuted && player.volume > 0
     let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =

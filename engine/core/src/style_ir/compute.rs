@@ -58,6 +58,7 @@ impl StyleSite {
             style.text.presence &= !8;
             style.direction = p.direction;
             style.font_size = p.font_size;
+            style.system_line = p.system_line;
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
@@ -347,6 +348,11 @@ impl ComputedStyle {
 mod tests;
 
 impl ComputedStyle {
+    /// Whether each two boxes of this column have the distance that SwiftUI gives them.
+    pub fn system_gap(&self) -> bool {
+        super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
+    }
+
     /// A single scrolling axis takes precedence over the layout of the children.
     pub fn horizontal_scroll(&self) -> bool {
         // Layout computes visible (0) opposite hidden (1) as auto (3).

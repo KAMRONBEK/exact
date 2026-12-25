@@ -1,5 +1,7 @@
 //! Bind row titles when compiling a scene. HTML resolves the original ID list in the browser.
-use crate::a11y_merge::{as_string_expr, is_hidden_from_a11y, join_two, mark_aria_hidden};
+use crate::a11y_merge::{
+    a11y_visibility, as_string_expr, join_two, mark_aria_hidden, A11yVisibility,
+};
 use contract_syntax::{Attr, BinOp, Expr, Node, Span};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -237,19 +239,29 @@ fn collect_label<'a>(
                 span,
             );
         }
-        if tag == "text" && !is_hidden_from_a11y(attrs) {
-            if let Some(text) = positional.first() {
-                let part = flat(text);
-                *title = Some(match title.take() {
-                    Some(first) => join_two(first, part, " ", span),
-                    None => part,
-                });
-            }
+        let visibility = a11y_visibility(attrs);
+        let mut own = None;
+        if tag == "text" && !matches!(visibility, A11yVisibility::Hidden) {
+            own = positional.first().map(flat);
             if cx.native_scene {
-                mark_aria_hidden(attrs, span);
+                mark_aria_hidden(attrs, children, span);
             }
         }
-        collect_label(children, title, control, cx)?;
+        collect_label(children, &mut own, control, cx)?;
+        let own = match (own, visibility) {
+            (None, _) | (_, A11yVisibility::Hidden) => continue,
+            (Some(text), A11yVisibility::Visible) => text,
+            (Some(text), A11yVisibility::Conditional(shown)) => Expr::Ternary(
+                Box::new(shown),
+                Box::new(text),
+                Box::new(Expr::Str(String::new(), span)),
+                span,
+            ),
+        };
+        *title = Some(match title.take() {
+            Some(first) => join_two(first, own, " ", span),
+            None => own,
+        });
     }
     Ok(())
 }

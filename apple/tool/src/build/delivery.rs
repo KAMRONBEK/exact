@@ -406,6 +406,10 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
+            account.is_some_and(|a| a.archive.system_spacing),
+            "-spacing",
+        ),
+        (
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
         ),
@@ -433,6 +437,10 @@ pub(super) fn archive_command(
             (account.popover_side, "exact_popover_side"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
+            (
+                !(account.archive.system_spacing || development),
+                super::NO_SYSTEM_SPACING,
+            ),
             (account.archive.list_selection, "exact_list_selection"),
         ]));
         let clipboard = app.account_clipboard;

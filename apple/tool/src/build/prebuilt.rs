@@ -214,6 +214,10 @@ impl Recipe {
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
             (app.clock, "exact_canvas_seek"),
+            (
+                !(shared || development || app.system_spacing),
+                super::NO_SYSTEM_SPACING,
+            ),
         ])
         .collect();
         format!("['{}']", flags.join("','"))

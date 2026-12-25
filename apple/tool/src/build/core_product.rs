@@ -258,6 +258,7 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.audio
             && !self.config.playback.video_policy
+            && !self.config.playback.video_seek
             && self.config.data_actor.is_none()
             && !local
             && !self.config.field_decorations
@@ -500,6 +501,7 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
@@ -815,6 +817,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
+        (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
         (plan.live_options, "exact_live_options"),
@@ -868,7 +874,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.field_decorations, "exact_field_decorations"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
-            (plan.playback.audio_reports, "exact_audio_reports"),
+            (
+                plan.playback.audio_reports || plan.playback.video_seek,
+                "exact_audio_reports",
+            ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
@@ -1060,6 +1069,8 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
+    /// Whether a column or a row stands its boxes apart as SwiftUI does.
+    pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
     pub localized: bool,
@@ -1169,7 +1180,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.audio || plan.playback.video_policy || plan.playback.video_seek || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {

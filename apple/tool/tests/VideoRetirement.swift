@@ -14,9 +14,28 @@ func exact_snapshot_side_text(
 ) -> UnsafePointer<UInt8>? { nil }
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
 
-@MainActor final class SessionView {
+struct ExactSceneAcknowledgement {}
+typealias Receive = @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
+
+func takeFieldCommands(
+  _ owner: UnsafeMutableRawPointer, _ buffer: UnsafeMutableRawPointer, _ receive: Receive
+) -> UInt32 { 0 }
+func acknowledgeFieldCommands(
+  _ owner: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
+  _ buffer: UnsafeMutableRawPointer, _ receive: Receive
+) -> UInt32 { 0 }
+
+final class SessionView: UIView {
   var snapshot: Snapshot?
+  var session = UnsafeMutableRawPointer(bitPattern: 1)
   var views: [UInt32: UIView] = [:]
+
+  /// `fastSeek`, as the engine sends it for node 1.
+  func send(_ seconds: Double) {
+    let bits = seconds.bitPattern
+    let low = UInt32(truncatingIfNeeded: bits)
+    _ = applyFieldCommands(session!, [(80, 1), (81, low), (82, UInt32(bits >> 32))])
+  }
 }
 
 /// Hold seek completions while the player still reports its old time.
@@ -125,6 +144,18 @@ extension SceneVideoView {
     author(1 | 4, 0.5, 2, 4)
     precondition(player.volume == 0.5 && player.rate == 0, "a new speed started a paused video")
     waitFor("a paused video did not seek") { abs(player.currentTime().seconds - 4) < 0.05 }
+    // A command moves it each time, also to where it went before.
+    for _ in 0..<2 {
+      session.send(2)
+      waitFor("no seek to the sentence") { abs(player.currentTime().seconds - 2) < 0.01 }
+      player.seek(
+        to: CMTime(seconds: 5, preferredTimescale: 600), toleranceBefore: .zero,
+        toleranceAfter: .zero)
+      waitFor("the person did not move on") { abs(player.currentTime().seconds - 5) < 0.01 }
+    }
+    session.send(-1)
+    waitFor("no seek to the start") { player.currentTime().seconds < 0.01 }
+    precondition(player.rate == 0, "a seek started a paused video")
     author(4, 0.5, 2, 4)
     precondition(player.rate == 2, "the video did not start at its speed")
     author(4, 0.5, 0.5, 1)
@@ -192,6 +223,14 @@ extension SceneVideoView {
     author(1 | 4, 1, 1, -1)
     author(4, 1, 1, -1)
     waitFor("Play did not start a finished video over") { player.currentTime().seconds < 1 }
+    // A command moves a finished video, which waits there for the next Play.
+    author(4, 1, 1, 7.9)
+    waitFor("the video did not end before the command") { player.rate == 0 }
+    session.send(3)
+    waitFor("a finished video did not seek") { abs(player.currentTime().seconds - 3) < 0.01 }
+    NotificationCenter.default.post(
+      name: UIApplication.willEnterForegroundNotification, object: nil)
+    precondition(player.rate == 0, "the foreground started a video that a command had moved")
     resetRecycledVideo()
     // The looper adds its first item after `configure` returns.
     for next: UInt32 in [2, 0] {

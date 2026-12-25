@@ -78,8 +78,10 @@ impl From<std::path::PathBuf> for DocumentChoice {
 
 #[cfg(all(windows, feature = "place"))]
 pub use win32::place as system_place;
+#[cfg(all(windows, feature = "resident"))]
+pub use win32::resident::raise;
 #[cfg(all(windows, feature = "shell"))]
-pub use win32::shell::{alert, raise, Shell, Window};
+pub use win32::shell::{alert, Shell, Window};
 #[cfg(windows)]
 pub use win32::*;
 
@@ -550,6 +552,8 @@ impl Program {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
+            #[cfg(feature = "resident")]
+            ("close" | "focus" | "hideWindow", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
@@ -1191,7 +1195,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         Input::Close => return Ok(false),
         Input::Expose | Input::Tick => (),
     }
-    #[cfg(feature = "before-unload")]
+    #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
         return Ok(false);
     }

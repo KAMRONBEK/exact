@@ -554,6 +554,7 @@ impl Display {
         engine: &mut Collecting,
         button: Option<(Target, &str)>,
         name: &str,
+        release: Option<exact_engine_api::MouseRelease>,
     ) -> Result<(), String> {
         let Some(dialog) = self.companion.nodes.iter().find_map(|(&node, meta)| {
             (meta.id.as_deref() == Some(name) && meta.semantic_tag.as_deref() == Some("dialog"))
@@ -571,6 +572,7 @@ impl Display {
             .map(|(t, _)| (t.node, t.generation))
             .unwrap_or((dialog, generation));
         let input = exact_engine_api::DialogInput {
+            release,
             dialog,
             generation,
             name: name.into(),
@@ -693,7 +695,7 @@ impl Display {
                 }
                 if let Some(id) = modal {
                     #[cfg(feature = "commands")]
-                    return self.dialog(engine, None, id);
+                    return self.dialog(engine, None, id, None);
                     #[cfg(not(feature = "commands"))]
                     {
                         engine.close_terminal_modal_silently(id);
@@ -717,7 +719,12 @@ impl Display {
             {
                 return self.field(engine, t, FieldAction::Hover(entered));
             }
-            Action::Press(t) => {
+            Action::Click(t, _) | Action::Press(t) => {
+                let (event, release) = if let Action::Click(_, sample) = action {
+                    (sample.press(t.node), Some(sample))
+                } else {
+                    (Event::Press { node: t.node }, None)
+                };
                 #[cfg(feature = "commands")]
                 if let Some(meta) = self
                     .companion
@@ -727,7 +734,7 @@ impl Display {
                 {
                     // A shortcut can run its declared press handler, never the default link action.
                     return if meta.has_press {
-                        self.shown(engine, t.generation, Event::Press { node: t.node })
+                        self.shown(engine, t.generation, event)
                     } else {
                         Ok(())
                     };
@@ -739,9 +746,12 @@ impl Display {
                     .get(&t.node)
                     .and_then(|meta| meta.dialog_command.as_ref())
                 {
-                    return self.dialog(engine, Some((t, cmd)), id);
+                    return self.dialog(engine, Some((t, cmd)), id, release);
                 }
-                Event::Press { node: t.node }
+                if release.is_some() && self.identity.is_some() {
+                    return self.shown(engine, t.generation, event);
+                }
+                event
             }
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {

@@ -85,12 +85,30 @@ impl Window {
     /// Close the window as its close button does, and expect a normal exit.
     unsafe fn close(self) -> Result<()> {
         PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
-        assert_eq!(WaitForSingleObject(*self.process.0, 8000), WAIT_OBJECT_0);
-        let mut code = 1;
-        GetExitCodeProcess(*self.process.0, &mut code)?;
-        assert_eq!(code, 0);
-        Ok(())
+        ended(&self.process)
     }
+
+    #[cfg(feature = "standard")]
+    unsafe fn press(&self, name: &str) -> Result<()> {
+        let button: IUIAutomationInvokePattern = self.pattern(name, UIA_InvokePatternId);
+        button.Invoke()
+    }
+
+    #[cfg(feature = "standard")]
+    unsafe fn wait_visible(&self, visible: bool) {
+        until("the window to hide or return", || {
+            (IsWindowVisible(self.hwnd).as_bool() == visible).then_some(())
+        });
+    }
+}
+
+/// Expect a normal exit.
+unsafe fn ended(process: &process::Process) -> Result<()> {
+    assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    let mut code = 1;
+    GetExitCodeProcess(*process.0, &mut code)?;
+    assert_eq!(code, 0);
+    Ok(())
 }
 
 /// Whether nothing is drawn across the middle of a field.
@@ -112,14 +130,24 @@ fn packaged(
     source: &str,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
+    installed(program, source, false, check)
+}
+
+fn installed(
+    program: &str,
+    source: &str,
+    keep_running: bool,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().join("source");
     std::fs::create_dir(&root).unwrap();
     let plan = contract::compile(source).unwrap();
-    let app = App {
+    let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
         ..describe(&root, false).unwrap()
     };
+    app.window.keep_running = keep_running;
     let runner = admit(&plan, &app).unwrap();
     assert!(program.contains(&runner.program()), "{runner:?}");
     let art = Art::collect(&root, &plan).unwrap();
@@ -264,6 +292,81 @@ fn seeded_a_saved_value_outlives_the_end_of_the_session() -> Result<()> {
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_an_app_goes_on_without_its_window_until_it_closes_itself() -> Result<()> {
+    const PAGE: &str = r#"type Page = { visibilityState: string, restores: number }
+component App:
+  state unseen = 0
+  state away = false
+  resource page = exactPage() as shape Page
+  task tick mount:
+    every(50, step)
+  task pause when away:
+    after(200, back)
+  action step:
+    unseen = unseen + (page.visibilityState == "hidden" ? 1 : 0)
+  action leave:
+    away = true
+    hideWindow()
+  action back:
+    away = false
+    focus()
+  action quit:
+    close()
+  view:
+    column align-items="start":
+      text `Went on ${unseen > 3}`
+      text `Returns ${page.restores}`
+      button press=leave:
+        text "Leave"
+      button press=quit:
+        text "Quit"
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        window.shows("Went on false");
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        window.shows("Went on true");
+
+        let again = || process::start(desktop, program.to_str().unwrap(), "");
+        ended(&again()?.0)?;
+        window.wait_visible(true);
+        window.shows("Returns 1");
+
+        window.press("Leave")?;
+        window.shows("Returns 2");
+        window.wait_visible(true);
+
+        // A minimized window comes back as well, and was never away.
+        ShowWindowAsync(window.hwnd, SW_MINIMIZE).ok()?;
+        let iconic = |wanted| {
+            until("the window to change", || {
+                (IsIconic(window.hwnd).as_bool() == wanted).then_some(())
+            })
+        };
+        iconic(true);
+        ended(&again()?.0)?;
+        iconic(false);
+        window.shows("Returns 2");
+
+        window.press("Quit")?;
+        ended(&window.process)?;
+
+        // `exact dev windows` closes its input to end the app. This start has none.
+        let (dev, _) = process::start(desktop, program.to_str().unwrap(), "--dev")?;
+        ended(&dev)
+    }
+    installed(
+        env!("CARGO_BIN_EXE_exact-windows-standard"),
+        PAGE,
+        true,
+        check,
+    )
 }
 
 #[cfg(feature = "standard")]

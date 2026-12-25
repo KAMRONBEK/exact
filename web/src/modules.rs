@@ -625,7 +625,7 @@ fn check_account_providers(
     Ok(())
 }
 
-fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
+pub(crate) fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
     manifest
         .get("grants")
         .and_then(Value::as_array)

@@ -1,6 +1,29 @@
 package exact.android
 
+import android.view.KeyEvent
 import android.view.MotionEvent
+
+internal fun GestureController.pressSample(canvas: ExactCanvasView, event: MotionEvent, index: Int, id: Int, detail: Int): String {
+    var x = event.getX(index) / density
+    var y = event.getY(index) / density
+    val point = scene.tapPositions(longArrayOf(id.toLong()), canvasRoot, x, y, ::transformFor)
+    // A popover can own a smaller window. Both canvases share screen coordinates.
+    canvas.pressViewport?.let { viewport ->
+        val origin = IntArray(2).also(canvas::getLocationOnScreen)
+        val base = IntArray(2).also(viewport::getLocationOnScreen)
+        x += (origin[0] - base[0]) / density
+        y += (origin[1] - base[1]) / density
+    }
+    val state = event.metaState
+    var modifiers = 0
+    if (state and KeyEvent.META_SHIFT_ON != 0) modifiers = modifiers or 1
+    if (state and KeyEvent.META_CTRL_ON != 0) modifiers = modifiers or 2
+    if (state and KeyEvent.META_ALT_ON != 0) modifiers = modifiers or 4
+    if (state and KeyEvent.META_META_ON != 0) modifiers = modifiers or 8
+    val release = "$x,$y,$modifiers,$detail"
+    if (point.isEmpty()) return release
+    return "$release,${Double.fromBits(point[1])},${Double.fromBits(point[2])}"
+}
 
 // Track slop from touch-down, but project the lift in the canvas as it is now.
 internal fun GestureController.liftPositions(event: MotionEvent, index: Int, chain: LongArray): LongArray? {

@@ -1,6 +1,43 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testSwipeBack() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let review = app.buttons["Review"]
+    let below = app.staticTexts["Outside card"]
+    func open() {
+      XCTAssertTrue(review.waitForExistence(timeout: 8))
+      review.tap()
+      XCTAssertTrue(below.waitForExistence(timeout: 8))
+    }
+    func drag(_ y: CGFloat, _ x: CGFloat, to end: CGFloat, _ speed: XCUIGestureVelocity = 1000) {
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: 0, dy: below.frame.minY + y))
+      origin.withOffset(CGVector(dx: x, dy: 0)).press(
+        forDuration: 0, thenDragTo: origin.withOffset(CGVector(dx: end, dy: 0)),
+        withVelocity: speed, thenHoldForDuration: 0)
+    }
+    open()
+    let right = app.frame.maxX - 10
+    // At 8,000 points a second, one move passes the thresholds of both recognizers.
+    let swipes: [(CGFloat, CGFloat, XCUIGestureVelocity)] = [
+      (100, right, 200), (100, right, 8000), (right, 100, 1000),
+    ]
+    for (count, swipe) in swipes.enumerated() {
+      drag(-90, swipe.0, to: swipe.1, swipe.2)
+      let graded = app.staticTexts["Card \(count + 1)"]
+      XCTAssertTrue(graded.waitForExistence(timeout: 5), "swipe \(count + 1) did not grade")
+      XCTAssertFalse(review.exists, "swipe \(count + 1) went Back")
+    }
+    for (y, x) in [(120, 100), (-90, 3), (-90, 19)] as [(CGFloat, CGFloat)] {
+      drag(y, x, to: right)
+      open()
+      XCTAssertTrue(app.staticTexts["Card 3"].exists, "Back from \(x), \(y) also graded")
+    }
+  }
+
   func testListKeepsItsDrag() throws { try drive([]) }
   func testSeededListLosesItsDrag() throws {
     try drive(["--applier-seed", "coasting-pager-keeps-touch"])

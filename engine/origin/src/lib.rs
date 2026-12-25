@@ -235,6 +235,9 @@ impl Collecting {
         /// (`LLP 1251.000`).
         #[cfg(not(target_os = "android"))]
         pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>);
+        /// The display's pixels to a point, before the first open.
+        #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+        pub fn set_display_scale(&mut self, scale: f32);
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.

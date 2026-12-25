@@ -13,6 +13,9 @@ pub(crate) const TIMESTAMP_BUTTON: &str = r#"component App:
       text formatTime(stamp, 59.99999999999999, "short") testId="time"
       text formatDate(stamp, 59.99999999999999, "iso") testId="date"
       text formatDate(stamp, 60, "weekday") testId="weekday"
+      text formatDate(stamp, 60, "weekday-short") testId="short"
+      text formatDate(stamp, -60, "month") testId="month"
+      text formatDate(stamp, -60, "month-short") testId="brief"
       text formatDate(formatDate(stamp, 60, "iso"), -720, "weekday-narrow") testId="narrow"
       button "Reset" press=reset testId="run"
 "#;
@@ -50,6 +53,13 @@ fn timestamp_bindings_match_the_runner_with_and_without_a_route() {
 }
 
 #[test]
+fn english_months_share_the_utc_date_table() {
+    let html = build(TIMESTAMP_BUTTON).unwrap();
+    assert_eq!(html.matches("'January'").count(), 1);
+    assert!(!html.contains("Intl.DateTimeFormat"));
+}
+
+#[test]
 fn read_only_timestamp_bindings_ship_no_script() {
     for route in ["", BUILD_ROUTE] {
         let source = format!(
@@ -59,10 +69,16 @@ fn read_only_timestamp_bindings_ship_no_script() {
     column:
       text formatTime(stamp, 60, "short")
       text formatDate(stamp, 60, "iso")
+      text formatDate(stamp, 60, "month")
+      text formatDate(stamp, 60, "month-short")
+      text formatDate(stamp, 60, "weekday-short")
 "#
         );
         let html = build(&source).unwrap();
         assert!(html.contains(">12:30 AM<") && html.contains(">1970-01-02<"));
+        for label in ["January", "Jan", "Fri"] {
+            assert!(html.contains(&format!(">{label}<")));
+        }
         assert!(!html.contains("<script"));
     }
 }

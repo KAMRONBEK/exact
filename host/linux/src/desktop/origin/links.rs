@@ -1,6 +1,7 @@
 //! A queued click belongs to the destination and handler on the displayed control.
 use super::*;
 use exact_core_engine::TerminalNodeMeta;
+use exact_engine_api::MouseRelease;
 use futures_channel::oneshot;
 use std::sync::{Arc, Mutex};
 
@@ -14,6 +15,7 @@ type Addresses<'a> = std::cell::OnceCell<std::collections::HashSet<&'a str>>;
 
 pub struct Request {
     link: Arc<Link>,
+    pub release: Option<MouseRelease>,
     answer: oneshot::Sender<Grant>,
 }
 
@@ -35,17 +37,28 @@ impl Link {
             .contains(self.href.as_str())
     }
 
-    pub fn request(self: &Arc<Self>, target: Target) -> (Action, oneshot::Receiver<Grant>) {
+    pub fn request(
+        self: &Arc<Self>,
+        target: Target,
+        release: Option<MouseRelease>,
+    ) -> (Action, oneshot::Receiver<Grant>) {
         let (answer, reply) = oneshot::channel();
         let request = Request {
             link: self.clone(),
+            release,
             answer,
         };
         (Action::Link(target, request), reply)
     }
 
-    pub fn activate(self: &Arc<Self>, button: &gtk4::Button, target: Target, tx: &Sender<Action>) {
-        let (action, reply) = self.request(target);
+    pub fn activate(
+        self: &Arc<Self>,
+        button: &gtk4::Button,
+        target: Target,
+        release: Option<MouseRelease>,
+        tx: &Sender<Action>,
+    ) {
+        let (action, reply) = self.request(target, release);
         if tx.send(action).is_err() || self.handler_revision.is_some() || self.href.starts_with('/')
         {
             return;
@@ -106,7 +119,11 @@ impl Display {
         let Some(meta) = self.companion.nodes.get(&t.node) else {
             return Ok(());
         };
-        let Request { link, answer } = request;
+        let Request {
+            link,
+            release,
+            answer,
+        } = request;
         if meta.href.as_deref() != Some(&link.href)
             || meta.has_press.then_some(self.scene.header.revision) != link.handler_revision
             || !engine.engine().posted_is_empty()
@@ -117,7 +134,9 @@ impl Display {
             return Ok(());
         }
         if meta.has_press || link.href.starts_with('/') {
-            return self.shown(engine, t.generation, Event::Press { node: t.node });
+            let press = Event::Press { node: t.node };
+            let event = release.map_or(press, |r| r.press(t.node));
+            return self.shown(engine, t.generation, event);
         }
         let live = self
             .launches

@@ -275,6 +275,7 @@ pub struct Playback {
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    pub video_seek: bool,
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
@@ -285,7 +286,7 @@ pub(crate) fn playback(
     manifest: &serde_json::Value,
     standalone: bool,
 ) -> Result<Playback, (&'static str, &'static str)> {
-    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy};
+    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy, unlinked_video_seek};
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
         return Err((
@@ -297,12 +298,13 @@ pub(crate) fn playback(
     let is_audio = |n: &_| exact_core_plan::native_tables::is_audio(plan, n);
     let players = || plan.nodes.iter().filter(is_audio);
     let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
-    reject_if!(seeks && (audio.is_none() || seeks_video(plan)) => (
+    let video_seek = unlinked_video_seek(plan);
+    reject_if!(seeks && audio.is_none() && video_seek.is_none() => (
         "command.fastSeek",
-        "Give fastSeek the id of an audio. Bind currentTime to move a video.",
+        "Give fastSeek the id of a video or an audio.",
     ));
     let policy = unlinked_video_policy(plan);
-    let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
+    let_or_return!(Some(reason) = policy.or(audio).or(video_seek) => Ok(Playback::default()));
     reject_if!(!standalone => reason);
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
         return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
@@ -318,62 +320,16 @@ pub(crate) fn playback(
     }
     Ok(Playback {
         audio: audio.is_some(),
-        audio_reports: seeks
+        audio_reports: seeks && audio.is_some()
             || players().any(|n| {
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
         audio_ticks: players()
             .any(|n| exact_core_plan::handles(plan, &n, exact_plan::EventKind::Timeupdate)),
+        video_seek: video_seek.is_some(),
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
-    })
-}
-
-/// Whether a `fastSeek` starts with the literal `id` of a video. Only an audio takes it here.
-fn seeks_video(plan: &Plan) -> bool {
-    use exact_plan::{bytecode::instructions_of, bytecode::Instruction, Opcode as O, StrId};
-    let names_video = |id: &str| {
-        plan.nodes.iter().any(|n| {
-            n.node_type == NodeType::Video as u8
-                && !exact_core_plan::native_tables::is_audio(plan, &n)
-                && exact_core_plan::literal_text(plan, &n, PropId::Id) == Some(id)
-        })
-    };
-    // `a && b` and `a || b` bind `a`, and drop it again where it is the answer.
-    let joined = |ops: &[Instruction]| {
-        let branch = ops.iter().skip(2).find(|op| op.op != O::Not)?;
-        let kept = ops.iter().position(|op| op.pc as u64 == branch.args[0])?;
-        let drops = ops.get(kept + 1)?.op == O::DropLocal;
-        (branch.op == O::JumpIfFalse && ops[kept].op == O::LoadLocal && drops)
-            .then_some(ops[kept + 1].pc)
-    };
-    plan.actions.iter().any(|action| {
-        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
-            .flatten()
-            .collect();
-        // The text that the running statement, or its last branch, starts with.
-        let (mut first, mut starts, mut answer) = (None, true, None);
-        ops.iter().enumerate().any(|(at, ins)| {
-            if ins.op == O::BindLocal && answer.is_none() {
-                answer = joined(&ops[at..]);
-            }
-            if let Some(pc) = answer {
-                answer = Some(pc).filter(|pc| ins.pc < *pc);
-                return false;
-            }
-            let word = || plan.str(StrId(ins.args[0] as u32));
-            if ins.op == O::Str && starts {
-                first = Some(word());
-            }
-            let ends = matches!(
-                ins.op,
-                O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
-            );
-            starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
-            let target = if ends { first.take() } else { None };
-            ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
-        })
     })
 }
 

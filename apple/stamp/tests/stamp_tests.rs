@@ -548,6 +548,14 @@ fn development_hosts_refuse_unlinked_features() {
             .native_reasons
             .iter()
             .any(|r| r.kind == "audio_unlinked"));
+        for (command, refused) in [("fastSeek(\"clip\", 3)", true), ("paused = false", false)] {
+            let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused\n      button \"Back\" press=back\n");
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let video = classify_template(app.path(), sdk, &manifest);
+            let mut reasons = video.native_reasons.iter();
+            let found = reasons.any(|r| r.kind == "video_seek_unlinked");
+            assert_eq!(found, refused, "{sdk:?} {command}");
+        }
     }
 }
 

@@ -121,6 +121,16 @@ where
         Verdict::Accepted
     }
 
+    /// The display's pixels to a point, for the distances of `-exact-system`. Set it before
+    /// the first open. An iPhone's display does not change.
+    #[cfg(all(
+        target_vendor = "apple",
+        not(any(exact_host_appkit, exact_no_system_spacing))
+    ))]
+    pub fn set_display_scale(&mut self, scale: f32) {
+        self.host.display_scale = scale;
+    }
+
     /// Install the display scale before opening or reflow the mounted window.
     #[cfg(exact_host_appkit)]
     pub fn set_text_scale(&mut self, scale: f32) -> Verdict {

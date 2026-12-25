@@ -68,6 +68,8 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
         title: app.name,
         size: (app.window.width, app.window.height),
         minimum: (app.window.min_width, app.window.min_height),
+        #[cfg(feature = "standard")]
+        keep: app.window.keep_running,
         opened: dev.then(|| Box::new(report) as _),
     };
     exact_windows::run_app(plan, &app.start, calls, shell)

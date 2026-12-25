@@ -49,6 +49,7 @@ fn origin_archive_matches_the_swift_press_reader() {
             list_selection: false,
             code: Default::default(),
             localized: false,
+            system_spacing: false,
         };
         let catalogue = if press_detail { "rust-native" } else { "rust" };
         let mut command = |list_selection, images| {

@@ -128,6 +128,8 @@ outside = ["shell", "text-export", "display/web-links", "windows-sys/Win32_Syste
 artwork = ["web-pictures", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
+# An app that goes on while its window is hidden (LLP 1271.005 D6).
+resident = ["appearance", "place", "shell", "display/kept-window"]
 bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = [
     "windows/UI_ViewManagement",

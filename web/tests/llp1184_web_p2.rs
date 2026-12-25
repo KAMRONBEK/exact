@@ -1001,7 +1001,7 @@ const yielded = async (seed) => {
 if (await yielded([]) !== "1,0,true,error") throw new Error("a refused fence kept its lock or its requests: " + await yielded([]));
 for (const seed of [
   ["if(result!=='CommitRefused')return result;", "return result;"],
-  ["    accountFenceTurn();\n    accountRelease();", "    if(accountFenceTurn()==='Accepted')accountRelease();"],
+  ["accountFenceTurn();\naccountRelease();", "if(accountFenceTurn()==='Accepted')accountRelease();"],
 ]) {
   if (await yielded(seed) === "1,0,true,error") throw new Error("seed not refused: " + seed[0]);
 }

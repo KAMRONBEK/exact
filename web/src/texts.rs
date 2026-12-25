@@ -5,15 +5,55 @@ use crate::regions::Edit;
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
 use exact_core_engine::DevStyleSnapshot;
-use exact_plan::{Code, LocalesRow, Opcode};
-use std::collections::BTreeMap;
+use exact_plan::{Code, LocalesRow, Opcode, Stdlib, StrId};
+use std::collections::{BTreeMap, BTreeSet};
 
 const DIR: &str = "exact-texts";
 
-// The compiler bakes only keys used by runtime calls. A clock alone can
-// select locale names without contributing any messages.
+pub(crate) fn date_field(style: &str) -> Option<&'static str> {
+    exact_plan::DATE_STYLES
+        .into_iter()
+        .chain(["weekday", "weekday-narrow"])
+        .find(|&s| s == style)
+}
+
+// Lowering puts the style literal and format slot immediately before the call.
+fn date_fields<'a>(plan: &'a Plan) -> &'a BTreeSet<&'static str> {
+    plan.facts.date_fields.get_or_init(|| {
+        let mut fields = BTreeSet::new();
+        let bytes = plan.code_bytes();
+        let mut ops = exact_plan::bytecode::instructions(&bytes)
+            .flatten()
+            .peekable();
+        let mut style = None;
+        while let Some(op) = ops.next() {
+            if op.op == Opcode::LoadSlot
+                && ops.peek().is_some_and(|next| {
+                    next.op == Opcode::Call && next.args[0] == Stdlib::FormatDate as u64
+                })
+            {
+                if let Some(id) = style {
+                    fields.extend(date_field(plan.str(id)));
+                }
+            }
+            style = (op.op == Opcode::Str).then_some(StrId(op.args[0] as u32));
+        }
+        fields
+    })
+}
+
+// A language change updates standalone names and translations together.
+// A single format locale never needs a language change.
+pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
+    let locale = plan.locale.filter(|_| !plan.texts.is_empty());
+    let format = plan
+        .format
+        .filter(|_| plan.locales.len() > 1 && !date_fields(plan).is_empty());
+    locale.into_iter().chain(format).map(|id| id.0)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !plan.texts.is_empty()
+    writes(plan).next().is_some()
 }
 
 pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a str, bool) {
@@ -22,18 +62,22 @@ pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a st
     (tag, base.is_some_and(|row| row.rtl))
 }
 
-/// Whether the page can need the table of a language other than its base.
+/// Whether the page can change to a language other than its base.
 pub(crate) fn loads(plan: &Plan) -> bool {
     plan.locales.len() > 1 && slot(plan).is_some()
 }
 
-/// Whether one of these expressions shows a text of the reader's language, also as an argument
-/// of a component.
+fn slots<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
+    writes(plan).filter_map(|id| crate::resource::slots(plan).iter().position(|&s| s == id))
+}
+
+/// Whether one of these expressions shows a text or a date in the reader's language, also as an
+/// argument of a component.
 pub(crate) fn translated(plan: &Plan, shown: impl Iterator<Item = Code>) -> bool {
     let mut found = false;
     if loads(plan) {
         crate::active::view_inputs(plan, shown.collect(), false, |op, id| {
-            found |= op == Opcode::LoadSlot && plan.locale.is_some_and(|slot| slot.0 == id);
+            found |= op == Opcode::LoadSlot && writes(plan).any(|slot| slot == id);
         });
     }
     found
@@ -55,10 +99,29 @@ pub(crate) fn redraws(plan: &Plan, url: &str, page: &DevStyleSnapshot) -> bool {
 }
 
 fn slot(plan: &Plan) -> Option<usize> {
-    let locale = plan.locale.filter(|_| enabled(plan))?;
-    crate::resource::slots(plan)
-        .iter()
-        .position(|&id| id == locale.0)
+    slots(plan).next()
+}
+
+/// The browser and the initial document share the compiler's standalone names.
+pub(crate) fn date_names(plan: &Plan) -> String {
+    let styles = date_fields(plan);
+    let mut locales = BTreeMap::new();
+    for row in &plan.locales {
+        let data = plan.str(row.format);
+        let mut names = BTreeMap::new();
+        for &style in styles {
+            if let Some(list) =
+                exact_core_eval::format::date_names(data, style).filter(|s| !s.is_empty())
+            {
+                names.insert(style, list.split('\u{1f}').collect::<Vec<_>>());
+            }
+        }
+        locales.insert(plan.str(row.name), names);
+    }
+    format!(
+        "const $names=JSON.parse({});",
+        quote(&serde_json::to_string(&locales).unwrap())
+    )
 }
 
 fn reads_locale(plan: &Plan) -> bool {
@@ -154,7 +217,7 @@ fn table(plan: &Plan, row: &LocalesRow) -> String {
 }
 
 pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
-    if !enabled(plan) {
+    if plan.texts.is_empty() {
         return;
     }
     for row in plan.locales.iter().skip(1) {
@@ -222,9 +285,9 @@ fn clock_gate(plan: &Plan) -> String {
 }
 
 pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
-    let Some(i) = clock_slot(plan) else {
+    if clock_slot(plan).is_none() {
         return Ok(());
-    };
+    }
     // Route guards can read t(). Only a gated clock needs to wait for
     // the resource sweep to know whether it has opened in this turn.
     let gate = clock_gate(plan);
@@ -233,7 +296,8 @@ pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
     } else {
         "/*clock.prepare*/"
     };
-    runtime.before(at, &format!("{gate}s{i}=$textsReady;"))
+    let assign: String = slots(plan).map(|i| format!("s{i}=")).collect();
+    runtime.before(at, &format!("{gate}{assign}$textsReady;"))
 }
 
 // A routed turn can wait for a view module and run again. Publish the
@@ -256,7 +320,10 @@ pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
     if !clock {
         // Retry a refused table after the next successful action. Keep that
         // action independent so a bad translation cannot block other input.
-        accept.push_str(&format!("if({shown}!==$wanted&&$texts[$wanted]&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"));
+        let ready = choose(plan.texts.is_empty(), "$wanted", "$texts[$wanted]");
+        accept.push_str(&format!(
+            "if({shown}!==$wanted&&{ready}&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"
+        ));
     }
     turn.after("if(result==='Accepted'){", &accept)
 }
@@ -293,7 +360,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         js.push_str(&format!("const $textsKey={key};"));
         js.push_str(include_str!("locale.js"));
     }
-    if slot.is_some() {
+    if slot.is_some() && !plan.texts.is_empty() {
         messages(plan, &mut js);
     }
     let clock = reads_locale(plan);
@@ -306,37 +373,42 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push_str(&shown(plan, census, picker));
     let lookup = lookup(plan);
-    if let Some(slot) = slot.filter(|_| plan.locales.len() > 1) {
-        let (current, apply) = if clock {
+    if loads(plan) {
+        let mut write = comma(slots(plan).map(|i| format!("write({i},l)")));
+        if slots(plan).count() > 1 {
+            write = format!("({write})");
+        }
+        // A continuation can start with only the text slot in the reader's language.
+        let mut stale = slots(plan)
+            .map(|i| format!("s{i}!==l"))
+            .collect::<Vec<_>>()
+            .join("||");
+        if slots(plan).count() > 1 {
+            stale = format!("({stale})");
+        }
+        let (stale, apply) = if clock {
             (
-                "$textsReady".to_owned(),
+                "$textsReady!==l".to_owned(),
                 "$textsReady=l;platformSample(true);".to_owned(),
             )
         } else if picker {
-            (
-                format!("s{slot}"),
-                format!("turn(()=>{{if($wanted===l)write({slot},l);}});"),
-            )
+            (stale, format!("turn(()=>{{if($wanted===l){write};}});"))
         } else {
-            (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
+            (stale, format!("turn(()=>{write});"))
         };
         // A catalog is always an object. A null entry marks its pending
         // fetch until it completes or a failure makes the tag retryable.
-        js.push_str(&format!(
-            concat!(
-                "let $wanted;",
-                "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
-                "{lookup}const l=$wanted=resolved;",
+        js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
+        if !plan.texts.is_empty() {
+            js.push_str(&format!(concat!(
                 "if($texts[l]===null)return;if(!$texts[l]){{$texts[l]=null;",
                 "try{{const res=await fetch('/{dir}/'+l+'.json');",
                 "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
-                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}",
-                "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
-            ),
-            lookup = lookup,
-            dir = DIR,
-            current = current,
-            apply = apply
+                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}"
+            ), dir = DIR));
+        }
+        js.push_str(&format!(
+            "if($wanted===l&&!hidden&&r.isConnected&&{stale}){{{apply}}}"
         ));
     } else {
         js.push_str(&format!(
@@ -364,7 +436,7 @@ const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";
 /// The edits of a continuation to this `runtime`, which starts at `start` in the script. Its first
 /// view reads the language that the document has loaded. It requests a table that the document still
 /// waits for, but only once it runs, since a continuation can be replaced before.
-pub(crate) fn continued(runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
+pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
     let select = runtime.find(FIRST_SELECT).map(|at| {
         let later = format!(
             "regionSetup.push(()=>{});",
@@ -374,7 +446,8 @@ pub(crate) fn continued(runtime: &str, start: usize) -> impl Iterator<Item = Edi
     });
     let loaded = "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;";
     let end = start + runtime.len();
-    select.into_iter().chain([Edit::at(end, "", loaded.into())])
+    let texts = (!plan.texts.is_empty()).then(|| Edit::at(end, "", loaded.into()));
+    select.into_iter().chain(texts)
 }
 
 #[cfg(test)]
