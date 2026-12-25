@@ -65,8 +65,10 @@ extension ExactMacAppDelegate {
           let pixel = 1 / (window.backingScaleFactor * factor)
           let frame = pane.convert(pane.bounds, to: host)
           let split = container.frame
-          // The divider can leave a fractional gap at the trailing edge.
-          let gap = container.bounds.maxX - pane.convert(pane.bounds, to: container).maxX
+          // AppKit rounds the divider and both panes to display pixels, and their frames to five
+          // decimals. The last pane can end one pixel before the trailing edge or after it.
+          let gap = max(
+            0, container.bounds.maxX - pane.convert(pane.bounds, to: container).maxX)
           let right = extra.right + max(0, inherited.right - gap)
           observed =
             "zoom \(host.pageZoom.factor) bar \(top) row \(row) offset \(clipView.scrollPosition.y)/\(offset) clip \(clip) local \(local) expected \(expected) raw \(raw) native \(native) panel \(panel.frame) pane \(frame) split \(split) host \(host.bounds)"
@@ -78,9 +80,9 @@ extension ExactMacAppDelegate {
             && abs(row - (expected - offset) * factor) < 1 && abs(CGFloat(local) - expected) < 1
             && port.automaticallyAdjustsContentInsets && abs(clip.top - expected) < 0.01
             && abs(safe.top - rawTop) < 0.01
-            && raw == native && abs(frame.maxX - host.bounds.maxX) < 1
-            && clip.left == extra.left && abs(clip.right - right) < 0.01
-            && clip.bottom == inherited.bottom + extra.bottom
+            && raw == native && abs(frame.maxX - host.bounds.maxX) < max(1, pixel + 1e-4)
+            && abs(clip.left - extra.left) < 0.01 && abs(clip.right - right) < 0.01
+            && abs(clip.bottom - inherited.bottom - extra.bottom) < 0.01
         }, "\(observed) \(unitReading)")
     }
     verify(1)
@@ -207,7 +209,10 @@ extension ExactMacAppDelegate {
     // Only the portion below the first 100 window points reaches the session.
     func checkFit(_ cover: Bool, zoom: CGFloat, offset: CGFloat) {
       var diagnostics = ""
-      let pixel = 1 / (window.backingScaleFactor * zoom)
+      let pixel = 1 / (window.backingScaleFactor * zoom) + 1e-6
+      // Zooming moves the list by a display pixel. The insets can also end between two pixels
+      // of a 1x display.
+      let drift = window.backingScaleFactor == 1 ? 2 * pixel : pixel
       func matches(_ page: NSView, _ owner: AppRoutePane, _ probe: String) -> Bool {
         let edge = cover ? owner.bounds : owner.safeAreaRect
         let rect = page.frame
@@ -233,8 +238,8 @@ extension ExactMacAppDelegate {
           return fit == cover && host.pageZoom.factor == zoom && raw == expected
             && panel.window === window && detail.window === window && port === view("items")
             && matches(panel, pane, "panel-units") && matches(detail, body, "body-units")
-            && abs(clipView.scrollPosition.y - offset) <= pixel
-            && abs(top + offset - pane.safeAreaRect.minY) <= pixel
+            && abs(clipView.scrollPosition.y - offset) <= drift
+            && abs(top + offset - pane.safeAreaRect.minY) <= drift
             && !host.routeSheets.probePending
         }, "\(diagnostics) \(unitReading)")
       precondition(host.frame == frame && !window.styleMask.contains(.fullSizeContentView))

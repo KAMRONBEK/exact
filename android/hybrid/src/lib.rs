@@ -121,6 +121,10 @@ const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
 pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
 const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 
+/// Marks a `label`: a tap on it that no control takes goes to its checkbox or switch. Only a field
+/// sets this bit elsewhere.
+pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
+
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
 pub const FLAG_FIELD_BARE: u32 = 1 << 17;
@@ -782,10 +786,17 @@ impl Session {
         {
             return handled;
         }
+        #[cfg(all(exact_native, exact_android_toggles))]
+        let changed = crate::fields::checked(&self.snapshot, node).is_some()
+            && self.edit_control(now_ms, |engine| {
+                engine.edit_control(node, exact_core_engine::forms::ControlEdit::Toggle)
+            });
+        #[cfg(not(all(exact_native, exact_android_toggles)))]
+        let changed = false;
         let event = Event::Press { node };
         #[cfg(exact_native)]
         {
-            self.run_displayed(revision, generation, event.into(), now_ms, true)
+            self.run_displayed(revision, generation, event.into(), now_ms, true) || changed
         }
         #[cfg(not(exact_native))]
         {
@@ -895,10 +906,25 @@ impl Session {
         let Some(choice) = choices.options.iter().find(same) else {
             return false;
         };
+        self.edit_control(now_ms, |engine| engine.choose(node, choice))
+    }
+
+    /// Run a control's `input` and then its `change`. False if nothing listens.
+    #[cfg(all(exact_native, any(exact_select_control, exact_android_toggles)))]
+    fn edit_control(
+        &mut self,
+        now_ms: u64,
+        edit: impl FnOnce(&mut ActiveEngine) -> Result<bool, String>,
+    ) -> bool {
         self.drain_engine();
-        let chosen = self.engine_mut().choose(node, choice) == Ok(true);
+        let edited = edit(self.engine_mut()) == Ok(true);
+        #[cfg(exact_local_calls)]
+        if edited {
+            self.pump_after_activation(Verdict::Accepted, now_ms);
+            return true;
+        }
         self.pump_loader(now_ms);
-        chosen
+        edited
     }
 
     /// Post and run a field submit (`Event::Submit`) against a displayed submittable field

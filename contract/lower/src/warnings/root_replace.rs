@@ -36,7 +36,9 @@
 //! doubt, and a hidden or disabled button is left alone as plainly unused.
 
 use crate::LowerError;
-use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, Stmt, TemplatePart};
+use contract_syntax::{
+    inline::routes::asks_guards, Attr, BinOp, Component, Expr, Node, Span, Stmt, TemplatePart,
+};
 use contract_types::Checked;
 use exact_route::Table;
 use std::collections::BTreeSet;
@@ -647,6 +649,10 @@ impl App<'_> {
             };
             match route_named(cond, self.slot, Some(entry)) {
                 Some(route) if route == self.launched => {
+                    let then = match &then[..] {
+                        [Node::When { then: page, .. }] if asks_guards(then) => page,
+                        _ => then,
+                    };
                     for node in then {
                         let Node::Element { attrs, .. } = node else {
                             continue;

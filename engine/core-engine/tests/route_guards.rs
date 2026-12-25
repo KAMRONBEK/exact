@@ -99,6 +99,251 @@ fn a_view_without_an_outlet_shows_a_page_while_another_tab_waits() {
     }
 }
 
+#[test]
+fn a_refused_page_that_is_not_open_has_no_view_and_no_request() {
+    let tab = r#"tab home "/" Login
+  tab account "/account" Account:
+    when allowed else redirect login
+  login "/login" Login"#;
+    let around = r#"tab home "/" Login
+  area "/area" Area:
+    when allowed else redirect login
+    tab account "/area/account" Account
+  login "/login" Login"#;
+    let first = r#"account "/" Account
+    when allowed else redirect login
+  login "/login" modal Login"#;
+    for (routes, url) in [
+        (tab, "/"),
+        (tab, "/account"),
+        (around, "/"),
+        (first, "/"),
+        (first, "/login"),
+    ] {
+        let source = format!(
+            r#"
+type Profile = {{
+  name: string,
+}}
+source getProfile() -> Profile:
+  url "https://notes.example/profile"
+routes nav:
+  {routes}
+component App:
+  state allowed = false
+  action enter:
+    allowed = true
+  action leave:
+    allowed = false
+  view:
+    column:
+      button "Enter" press=enter testId="enter"
+      button "Leave" press=leave testId="leave"
+      outlet
+component Login:
+  view:
+    text "Login"
+component Area:
+  view:
+    text "Area"
+component Account:
+  resource profile = getProfile() as shape Profile
+  view:
+    column:
+      text "Account" testId="account"
+      if profile.name == "Ada":
+        text "Ada" testId="answer"
+"#
+        );
+        let mut engine = opened(&source, url);
+        assert_eq!(find(&mut engine, "account"), None, "{routes} at {url}");
+        assert_eq!(engine.take_work().len(), 0, "{routes} at {url}");
+        // Each time the guard allows the page again, the page asks again.
+        for _ in 0..2 {
+            press(&mut engine, "enter");
+            assert!(find(&mut engine, "account").is_some(), "{routes} at {url}");
+            assert_eq!(find(&mut engine, "answer"), None, "{routes} at {url}");
+            let mut work = engine.take_work();
+            assert_eq!(work.len(), 1, "{routes} at {url}");
+            let answer = Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: br#"{"name":"Ada"}"#.to_vec(),
+            };
+            let profile = work.remove(0).capability;
+            assert_eq!(engine.deliver(&profile, answer), Verdict::Accepted);
+            assert!(find(&mut engine, "answer").is_some(), "{routes} at {url}");
+            press(&mut engine, "leave");
+            assert_eq!(find(&mut engine, "account"), None, "{routes} at {url}");
+        }
+    }
+}
+
+#[test]
+fn a_covered_page_is_asked_for_its_own_address() {
+    // A derive has one value for all visits, that of the open page.
+    let page = "top(nav).params.id != hidden";
+    for (guard, derives, asked) in [
+        (page.to_owned(), String::new(), true),
+        (
+            "known".to_owned(),
+            format!("  derive known = {page}\n"),
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"
+routes nav:
+  home "/" Home
+  note "/note/:id" Note:
+    when {guard} else redirect home
+  help "/help" Help
+component App:
+  state hidden = "0"
+{derives}  action follow(url: string):
+    nav = push(nav, url)
+  action hide(id: string):
+    hidden = id
+  view:
+    column:
+      button "Note" press=follow("/note/7") testId="open"
+      button "Help" press=follow("/help") testId="cover"
+      button "Hide" press=hide("7") testId="hide"
+      outlet
+component Home:
+  view:
+    text "Home"
+component Note(id: string):
+  view:
+    text id testId="note"
+component Help:
+  view:
+    text "Help" testId="help"
+"#
+        );
+        let mut engine = opened(&source, "/");
+        press(&mut engine, "open");
+        let note = find(&mut engine, "note");
+        assert!(note.is_some(), "{guard}");
+        press(&mut engine, "cover");
+        assert!(find(&mut engine, "help").is_some(), "{guard}");
+        assert_eq!(find(&mut engine, "note"), note, "{guard}");
+        press(&mut engine, "hide");
+        assert_eq!(find(&mut engine, "note").is_none(), asked, "{guard}");
+        assert!(find(&mut engine, "help").is_some(), "{guard}");
+    }
+}
+
+/// `outer` guards the page around the tab `account`, and `inner` that tab. `outlet` stands in `view`.
+fn closed_tab(outer: &str, inner: &str, view: &str) -> CoreEngine {
+    let source = format!(
+        r#"
+routes nav:
+  tab home "/" Login
+  area "/area" Login:
+    when {outer} else redirect login
+    tab account "/area/account" Account:
+      when {inner} else redirect login
+  login "/login" Login
+component App:
+  state allowed = false
+  state count = -1
+  view:
+    column:
+{view}
+component Login:
+  view:
+    text "Login" testId="login"
+component Account:
+  view:
+    text "Account" testId="account"
+"#
+    );
+    opened(&source, "/")
+}
+
+#[test]
+fn each_guard_that_the_view_can_ask_keeps_a_refused_page_away() {
+    let outlet = "      outlet";
+    // A name that a component around the outlet binds is another one.
+    let wrapped = r#"      Frame():
+        outlet
+component Frame:
+  slot
+  view:
+    match some("text"):
+      some(allowed):
+        children
+      none:
+        text "None""#;
+    for (outer, inner, view) in [
+        ("allowed", "depth(nav) > 0", outlet),
+        ("depth(nav) > 0", "allowed", outlet),
+        ("allowed", "allowed", wrapped),
+    ] {
+        let mut engine = closed_tab(outer, inner, view);
+        assert_eq!(find(&mut engine, "account"), None, "{outer}, {inner}");
+        assert!(find(&mut engine, "login").is_some(), "{outer}, {inner}");
+    }
+}
+
+#[test]
+fn a_view_does_not_ask_a_guard_that_it_cannot_answer_for() {
+    let bound = r#"      match some("text"):
+        some(allowed):
+          outlet
+        none:
+          text "None""#;
+    for (guard, view) in [
+        ("range(count).length > 0", "      outlet"),
+        ("allowed", bound),
+    ] {
+        let mut engine = closed_tab(guard, guard, view);
+        assert!(find(&mut engine, "login").is_some(), "{guard}");
+    }
+}
+
+#[test]
+fn a_name_of_the_app_that_a_guard_would_read_differently_in_a_page_still_compiles() {
+    let own_top = "fn top(r: Router) -> number = stack(r).length\n";
+    for (own, param) in [("", "allowed"), (own_top, "name")] {
+        let source = format!(
+            r#"
+{own}type Profile = {{
+  name: string,
+}}
+source getProfile() -> Profile:
+  url "https://notes.example/profile"
+routes nav:
+  home "/" Home
+  account "/account" Account:
+    when allowed else redirect home
+component App:
+  state allowed = true
+  view:
+    column navigationKey="app":
+      outlet
+component Home:
+  view:
+    text "Home"
+component Account:
+  resource profile = getProfile() as shape Profile
+  state saved = ""
+  action save({param}: string):
+    saved = `${{profile.name}} ${{{param}}}`
+  view:
+    column:
+      button "Save" press=save("now") testId="save"
+      if saved == " now":
+        text "Saved" testId="saved"
+"#
+        );
+        let mut engine = opened(&source, "/account");
+        press(&mut engine, "save");
+        assert!(find(&mut engine, "saved").is_some(), "{param}");
+    }
+}
+
 fn visits(routes: &str) -> CoreEngine {
     let source = format!(
         r#"

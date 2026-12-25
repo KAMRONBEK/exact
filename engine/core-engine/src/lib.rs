@@ -24,6 +24,7 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::{Capability, DataPath};
@@ -796,6 +797,12 @@ where
         let inputs = self
             .host
             .session_inputs(self.view.scene.session(), &self.window);
+        #[cfg(exact_inline_atoms)]
+        let inputs = {
+            let mut inputs = inputs;
+            inputs.markdown_runs = Some(self.view.sites.atoms.runs());
+            inputs
+        };
         let launch_rooted =
             (ROUTES && self.window.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
         let split_geom = if ROUTES {

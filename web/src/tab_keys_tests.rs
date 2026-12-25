@@ -97,6 +97,44 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
 }
 
 #[test]
+fn only_a_page_with_a_menu_ships_home_and_end() {
+    for (list, keys, ends) in [
+        (r#"row role="menu""#, Keys::Roving, true),
+        (r#"row role="menu" popover="auto""#, Keys::Menus, true),
+        (r#"row role="menu" keydown=remember"#, Keys::Roving, false),
+        (r#"row role="toolbar""#, Keys::Roving, false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action remember(value: string):
+    key = value
+  view:
+    column:
+      {list}:
+        button "Open" tabindex=0
+        button "Save" tabindex=0
+      row role="radiogroup":
+        button "One" role="radio"
+      text key
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!((script.keys, script.ends), (Some(keys), ends), "{list}");
+        for fragment in [false, true] {
+            let script = install(script, fragment);
+            assert_eq!(script.contains("Home"), ends, "{list}");
+            assert_eq!(script.contains("scrollIntoView"), ends, "{list}");
+            // Home and End open no menu.
+            let opens = ends && keys == Keys::Menus;
+            assert_eq!(script.contains("enters=i<4&&"), opens, "{list}");
+            assert!(!script.contains("/*"), "{list}");
+        }
+    }
+}
+
+#[test]
 fn a_tab_that_names_a_panel_and_can_leave_its_list_selects_replacement() {
     let first = r#"button "One" role="tab" aria-controls="panel""#;
     let other = r#"button "Two" role="tab" aria-controls="panel""#;
@@ -351,6 +389,7 @@ component Item:
         menu: true,
         fieldset: false,
         replace: false,
+        ends: true,
         press: false,
     };
     assert_eq!(script, Some(expected));

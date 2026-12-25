@@ -942,6 +942,7 @@ fn lower_body<'a>(
             }
         }
     }
+    l.unsettle_late_properties();
     for (i, m) in root.mutations.iter().enumerate() {
         if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
             let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
@@ -1092,8 +1093,14 @@ impl<'a> Lowerer<'a> {
         parent_tag: Option<&str>,
         svg_limit: Option<keyframes::Limit>,
     ) -> Result<(), LowerError> {
-        if matches!(n, Node::Element { .. }) {
-            return self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+        if let Node::Element { tag, attrs, .. } = n {
+            let inner = self.property_scope(tag, attrs, scope, arm, locals)?;
+            let scope = inner.as_deref().unwrap_or(scope);
+            let result = self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+            if inner.is_some() {
+                self.pop_properties();
+            }
+            return result;
         }
         self.lower_other_node(n, parent, arm, order, scope, locals, parent_tag, svg_limit)
     }

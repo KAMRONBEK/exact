@@ -259,6 +259,16 @@ component Nothing:
 `,
 };
 
+// Here the list itself scrolls.
+for (const [name, box] of [['split', 'content-box'], ['declared', 'border-box']])
+  flows[`${name} scroller`] = {
+    ...flows[name],
+    source: once(flows[name].source, 'testId="home":',
+      `height=300 padding=10 box-sizing="${box}" overflow-y="auto" testId="home":`),
+    scroller: 'home',
+    y: 0,
+  };
+
 // A page whose size changes under a modal before another page covers it.
 const underModal = `routes nav:
   home "/" render=build:
@@ -603,10 +613,13 @@ describe('web inactive-route paint-through refusal', () => {
     const panel = page.closest('[role=tabpanel]');
     (panel ?? page).remove();
   }`;
+  // Scroll bars take room here on every platform.
+  const bars = "document.head.append(Object.assign(document.createElement('style'), {textContent: '::-webkit-scrollbar{width:15px}'}))";
   async function covered(product, {open, close, scroller, y}, mutate) {
     return withPage(product, async ({evaluate}) => {
+      await evaluate(bars);
       const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
-      const home = () => evaluate(`[get('home').offsetWidth, get('home').offsetHeight, get('${scroller}').scrollTop]`);
+      const home = () => evaluate(`[get('home').clientWidth, get('home').clientHeight, get('${scroller}').scrollTop]`);
       await evaluate(`get('${scroller}').scrollTop = 250; scrollTo(0, ${y})`);
       await evaluate(frames);
       const before = await home();
@@ -631,7 +644,7 @@ describe('web inactive-route paint-through refusal', () => {
       const product = await publish(name, 'release', flow.source);
       const inFlow = html => html.replaceAll('position:fixed!important', '');
       // The properties of a split bind nothing once its page is shown again.
-      const properties = name === 'split' || name === 'declared';
+      const properties = /split|declared/.test(name);
       const unmeasured = html => once(html, '&&node._box)', '&&false)');
       const stuck = html => once(html, 'if(row.inert&&node._box)', 'if(node._box)');
       const unnamed = html => once(html, "style:'',", '');
@@ -639,6 +652,12 @@ describe('web inactive-route paint-through refusal', () => {
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
       if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
       if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
+      if (flow.scroller === 'home') {
+        // The computed width of a border box includes its scroll bar.
+        const box = name === 'declared scroller' ? 'true' : 'false';
+        const wrong = html => once(html, "at.boxSizing==='content-box'", box);
+        expect((await covered(product, flow, wrong)).kept).toBe(false);
+      }
     }, 60000);
 
   test('a list keeps its place beside its detail in a wide window', async () => {

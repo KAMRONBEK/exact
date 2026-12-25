@@ -7,7 +7,7 @@
 use crate::block::{self, BlockKind, B};
 use crate::inline::Construct;
 use crate::offsets::Offsets;
-use crate::style::analyze_selection;
+use crate::style::{analyze_selection, Analysis};
 use crate::{Range, BOLD, CODE, ITALIC, LINK, STRIKE};
 
 /// What a toolbar button, a shortcut or the Return key asks for.
@@ -242,89 +242,166 @@ fn code_span(content: &str, ticks: usize, padded: bool) -> (String, String) {
     }
 }
 
-fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
-    let analysis = analyze_selection(source, &sel);
+/// A run such as `***` can belong to more than one format.
+fn between_markers(source: &str, at: usize) -> bool {
+    let markers = ['*', '_', '~'];
+    source[..at].ends_with(markers) && source[at..].starts_with(markers)
+}
+
+/// Replacements, and the old source from the first new delimiter to the last.
+type Wrapped = (Vec<(B, String)>, Option<B>);
+
+/// Selected text that takes one new pair of delimiters per line, with the
+/// source it can change.
+struct Group {
+    /// Indexes of the selections it covers.
+    sels: Vec<usize>,
+    runs: Vec<B>,
+    extent: B,
+}
+
+/// Toggle a format over sorted selections: remove it if each already has it,
+/// otherwise add it where it is missing. Return the replacements and the
+/// selections in the new text.
+fn inline(source: &str, sels: &[B], kind: u8, marker: &str) -> (Vec<(B, String)>, Vec<B>) {
+    let (Some(first), Some(end)) = (sels.first(), sels.iter().map(|s| s.end).max()) else {
+        return Default::default();
+    };
+    let analysis = analyze_selection(source, &(first.start..end));
     let formats = || analysis.constructs.iter().filter(|c| c.kind == kind);
-    // A caret toggles the innermost format. A range can include its delimiters.
-    let inside = formats()
-        .filter(|c| {
-            let r = if sel.is_empty() { &c.inner } else { &c.outer };
-            r.start <= sel.start && sel.end <= r.end
-        })
-        .min_by_key(|c| c.outer.len());
-    let mut remove: Vec<_> = inside.into_iter().collect();
-    if remove.is_empty() && !sel.is_empty() && formats().next().is_some() {
-        let samples = crate::selection::samples(source, &sel, &analysis);
-        if samples.iter().all(|s| s.0 & kind != 0) {
-            remove.extend(formats().filter(|c| c.inner.start < sel.end && sel.start < c.inner.end));
+    let mut remove: Vec<&Construct> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
+    let mut kept = sels.to_vec();
+    for (n, sel) in sels.iter().enumerate() {
+        if sels.len() > 1 && source[sel.clone()].trim().is_empty() {
+            continue;
         }
+        // A caret toggles the innermost format. A range can include its delimiters.
+        let inside = formats()
+            .filter(|c| {
+                let r = if sel.is_empty() { &c.inner } else { &c.outer };
+                r.start <= sel.start && sel.end <= r.end
+            })
+            .min_by_key(|c| c.outer.len());
+        let mut formatted: Vec<_> = inside.into_iter().collect();
+        if formatted.is_empty() && !sel.is_empty() && formats().next().is_some() {
+            let samples = crate::selection::samples(source, sel, &analysis, true);
+            if samples.iter().all(|s| s.0 & kind != 0) {
+                formatted.extend(
+                    formats().filter(|c| c.inner.start < sel.end && sel.start < c.inner.end),
+                );
+            }
+        }
+        if !formatted.is_empty() {
+            // Two selections can share a format.
+            formatted.retain(|c| !remove.iter().any(|r| std::ptr::eq(*r, *c)));
+            remove.extend(formatted);
+            continue;
+        }
+        if sel.is_empty() {
+            let m = marker.len();
+            // A pair just made and left empty is taken back.
+            if source[..sel.start].ends_with(marker) && source[sel.start..].starts_with(marker) {
+                let at = sel.start - m;
+                return (vec![(at..sel.start + m, String::new())], vec![at..at]);
+            }
+            let at = sel.start + m;
+            return (
+                vec![(sel.clone(), format!("{marker}{marker}"))],
+                vec![at..at],
+            );
+        }
+        // Trim each selected line before joining so block prefixes stay outside.
+        let mut runs = (Lines { source }).touched(sel);
+        runs.retain_mut(|line| {
+            let at = sel
+                .start
+                .max(prefix_in(source, line, &analysis.blocks).content);
+            let end = sel.end.min(line.end);
+            if at >= end {
+                return false;
+            }
+            let piece = source[at..end].trim_start();
+            line.start = end - piece.len();
+            line.end = line.start + piece.trim_end().len();
+            line.start < line.end
+        });
+        let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
+            continue;
+        };
+        kept[n] = first.start..last.end;
+        let mut extent = kept[n].clone();
+        // Join overlapping formats and lone delimiters that would collide with
+        // the new pair. In code, the original backticks are part of the text.
+        if kind != CODE {
+            let touches = |at, outer, inner| {
+                at == outer && !between_markers(source, at) && !between_markers(source, inner)
+            };
+            for c in formats() {
+                if (c.outer.start < last.end && first.start < c.outer.end)
+                    || touches(last.end, c.outer.start, c.inner.start)
+                    || touches(first.start, c.outer.end, c.inner.end)
+                {
+                    extent.start = extent.start.min(c.outer.start);
+                    extent.end = extent.end.max(c.outer.end);
+                }
+            }
+        }
+        let mut group = Group {
+            sels: vec![n],
+            runs,
+            extent,
+        };
+        // Selections that would change the same source share its delimiters.
+        while let Some(mut before) = groups.pop_if(|g| g.extent.end >= group.extent.start) {
+            before.sels.append(&mut group.sels);
+            before.runs.append(&mut group.runs);
+            before.extent.start = before.extent.start.min(group.extent.start);
+            before.extent.end = before.extent.end.max(group.extent.end);
+            group = before;
+        }
+        groups.push(group);
     }
-    if !remove.is_empty() {
-        let mut reps = Vec::new();
+    let mut reps = Vec::new();
+    if groups.is_empty() {
         for c in remove {
             reps.push((c.outer.start..c.inner.start, String::new()));
             reps.push((c.inner.end..c.outer.end, String::new()));
         }
-        return Draft {
-            reps,
-            selection: None,
-        };
     }
-    let m = marker.len();
-    if sel.is_empty() {
-        // A pair just made and left empty is taken back.
-        if source[..sel.start].ends_with(marker) && source[sel.start..].starts_with(marker) {
-            return Draft {
-                reps: vec![(sel.start - m..sel.start + m, String::new())],
-                selection: Some(sel.start - m..sel.start - m),
-            };
-        }
-        return Draft {
-            reps: vec![(sel.clone(), format!("{marker}{marker}"))],
-            selection: Some(sel.start + m..sel.start + m),
-        };
-    }
-    // Trim each selected line before joining so block prefixes stay outside.
-    let mut runs = (Lines { source }).touched(&sel);
-    runs.retain_mut(|line| {
-        let at = sel
-            .start
-            .max(prefix_in(source, line, &analysis.blocks).content);
-        let end = sel.end.min(line.end);
-        if at >= end {
-            return false;
-        }
-        let piece = source[at..end].trim_start();
-        line.start = end - piece.len();
-        line.end = line.start + piece.trim_end().len();
-        line.start < line.end
-    });
-    let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
-        return Draft::default();
-    };
-    // Join overlapping formats and lone delimiters that would collide with
-    // the new pair. A run such as `***` can also belong to another format.
-    let markers = ['*', '_', '~'];
-    let between_markers = |at| source[..at].ends_with(markers) && source[at..].starts_with(markers);
-    let mut extent = first.start..last.end;
-    let mut joined = Vec::new();
-    // In code, the original backticks are part of the selected text.
-    if kind != CODE {
-        let touches =
-            |at, outer, inner| at == outer && !between_markers(at) && !between_markers(inner);
-        for c in formats() {
-            if (c.outer.start < last.end && first.start < c.outer.end)
-                || touches(last.end, c.outer.start, c.inner.start)
-                || touches(first.start, c.outer.end, c.inner.end)
-            {
-                extent.start = extent.start.min(c.outer.start);
-                extent.end = extent.end.max(c.outer.end);
+    for Group { sels, runs, extent } in groups {
+        let joined: Vec<_> = formats()
+            .filter(|c| kind != CODE && extent.start <= c.outer.start && c.outer.end <= extent.end)
+            .collect();
+        let (mut wrapped, ends) =
+            wrap_group(source, runs, marker, kind, &joined, extent, &analysis);
+        reps.append(&mut wrapped);
+        // Text joined to a lone selection becomes part of it, unless another one is there.
+        if let ([n], Some(ends)) = (sels.as_slice(), ends) {
+            let near = |s: &&B| s.start < ends.end && ends.start < s.end;
+            if kept.iter().filter(near).count() == 1 {
+                kept[*n] = ends;
             }
         }
-        joined.extend(
-            formats().filter(|c| extent.start <= c.outer.start && c.outer.end <= extent.end),
-        );
     }
+    reps.sort_by_key(|(r, _)| (r.start, r.end));
+    for sel in &mut kept {
+        let start = shift(&reps, sel.start, true);
+        *sel = start..shift(&reps, sel.end, false).max(start);
+    }
+    (reps, kept)
+}
+
+/// Wrap one group, joining its formats unless that would change the text shown.
+fn wrap_group(
+    source: &str,
+    runs: Vec<B>,
+    marker: &str,
+    kind: u8,
+    joined: &[&Construct],
+    extent: B,
+    analysis: &Analysis,
+) -> Wrapped {
     let wrap = |runs, joined| wrap_inline(source, runs, marker, kind, joined);
     if joined.is_empty() {
         return wrap(runs, &[]);
@@ -335,15 +412,15 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
     // underscores. Keep the original pairs if only they preserve the text.
     let adjacent = joined
         .iter()
-        .any(|c| between_markers(c.outer.start) || between_markers(c.outer.end));
+        .any(|c| between_markers(source, c.outer.start) || between_markers(source, c.outer.end));
     let mixed = analysis
         .constructs
         .iter()
         .any(|c| c.kind != kind && c.outer.start < extent.end && extent.start < c.outer.end);
     if !adjacent && !mixed {
-        return wrap(runs, &joined);
+        return wrap(runs, joined);
     }
-    let joined = wrap(runs.clone(), &joined);
+    let joined = wrap(runs.clone(), joined);
     let scope = analysis
         .blocks
         .iter()
@@ -351,8 +428,9 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
         .fold(extent.clone(), |r, b| {
             r.start.min(b.range.start)..r.end.max(b.range.end)
         });
-    let preserves =
-        |draft: &Draft| preserves_inline_text(source, scope.clone(), &analysis.hidden, draft);
+    let preserves = |wrapped: &Wrapped| {
+        preserves_inline_text(source, scope.clone(), &analysis.hidden, &wrapped.0)
+    };
     if !preserves(&joined) {
         let separate = wrap(runs, &[]);
         if preserves(&separate) {
@@ -364,7 +442,7 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
 
 // Reparse only the affected blocks. Compare the bytes outside syntax with
 // the original analysis, including any delimiters that were literal text.
-fn preserves_inline_text(source: &str, scope: B, hidden: &[B], draft: &Draft) -> bool {
+fn preserves_inline_text(source: &str, scope: B, hidden: &[B], reps: &[(B, String)]) -> bool {
     fn visible<'a>(source: &'a str, range: B, hidden: &'a [B]) -> impl Iterator<Item = u8> + 'a {
         let mut hidden = hidden.iter().peekable();
         range
@@ -374,7 +452,7 @@ fn preserves_inline_text(source: &str, scope: B, hidden: &[B], draft: &Draft) ->
             })
             .map(|at| source.as_bytes()[at])
     }
-    let reps = draft.reps.iter().map(|(r, t)| (r.clone(), t.as_str()));
+    let reps = reps.iter().map(|(r, t)| (r.clone(), t.as_str()));
     let edited = replace(source, scope.clone(), reps);
     let all = 0..edited.len();
     let after = analyze_selection(&edited, &all);
@@ -387,7 +465,7 @@ fn wrap_inline(
     marker: &str,
     kind: u8,
     joined: &[&Construct],
-) -> Draft {
+) -> Wrapped {
     let mut reps = Vec::with_capacity(2 * (runs.len() + joined.len()));
     for c in joined {
         runs.push(c.outer.clone());
@@ -417,8 +495,7 @@ fn wrap_inline(
     if !joined.is_empty() {
         reps.sort_unstable_by_key(|(r, _)| (r.start, r.end));
     }
-    let selection = ends.map(|(open, close)| shift(&reps, open, true)..shift(&reps, close, false));
-    Draft { reps, selection }
+    (reps, ends.map(|(open, close)| open..close))
 }
 
 fn encode_target(target: &str, escape_syntax: bool) -> String {
@@ -989,54 +1066,101 @@ fn to16_after(offsets: &Offsets, reps: &[(B, String)], mut remaining: usize) -> 
 pub fn edit(source: &str, selection: Range, command: Command) -> Edit {
     let offsets = Offsets::new(source);
     let sel = offsets.range8(selection);
-    let draft = match &command {
-        Command::Bold => inline(source, sel.clone(), BOLD, "**"),
-        Command::Italic => inline(source, sel.clone(), ITALIC, "*"),
+    let (reps, after) = match inline_command(source, std::slice::from_ref(&sel), &command) {
+        Some(edit) => edit,
+        None => {
+            let mut draft = match &command {
+                Command::Link(target) => link(source, sel.clone(), target),
+                Command::Quote => quote(source, sel.clone()),
+                Command::CodeBlock => code_block(source, sel.clone()),
+                Command::Footnote => footnote(source, sel.clone()),
+                Command::Figure(src) => figure(source, sel.clone(), src),
+                Command::Indent => indent(source, sel.clone(), false),
+                Command::Outdent => indent(source, sel.clone(), true),
+                Command::ToggleTask => toggle_task(source, sel.clone()),
+                Command::Newline | Command::Paragraph => {
+                    newline(source, sel.clone(), command == Command::Paragraph)
+                }
+                _ => blocks(source, sel.clone(), &command),
+            };
+            draft
+                .reps
+                .sort_by_key(|(range, _)| (range.start, range.end));
+            let after = draft.selection.unwrap_or_else(|| {
+                let start = shift(&draft.reps, sel.start, true);
+                start..shift(&draft.reps, sel.end, true).max(start)
+            });
+            (draft.reps, vec![after])
+        }
+    };
+    let (replacements, selections) = to16(source, &offsets, reps, after);
+    Edit {
+        replacements,
+        selection: selections[0],
+    }
+}
+
+/// Toggles an inline format over several selections as one edit, and returns
+/// them after it in source order. Text between them keeps its formats unless a
+/// format it shares with a selection is removed or joined. Other commands need
+/// a single selection and return `None`.
+pub fn edit_ranges(
+    source: &str,
+    selections: &[Range],
+    command: &Command,
+) -> Option<(Vec<(Range, String)>, Vec<Range>)> {
+    let offsets = Offsets::new(source);
+    let mut sels: Vec<B> = selections.iter().map(|s| offsets.range8(*s)).collect();
+    sels.sort_by_key(|s| (s.start, s.end));
+    let (reps, after) = inline_command(source, &sels, command)?;
+    Some(to16(source, &offsets, reps, after))
+}
+
+fn inline_command(
+    source: &str,
+    sels: &[B],
+    command: &Command,
+) -> Option<(Vec<(B, String)>, Vec<B>)> {
+    let (kind, marker) = match command {
+        Command::Bold => (BOLD, "**"),
+        Command::Italic => (ITALIC, "*"),
+        Command::Strike => (STRIKE, "~~"),
         Command::Code => {
-            let n = 1 + source[sel.clone()]
-                .split(|c| c != '`')
+            let ticks = sels
+                .iter()
+                .flat_map(|s| source[s.clone()].split(|c| c != '`'))
                 .map(str::len)
                 .max()
                 .unwrap_or(0);
-            inline(source, sel.clone(), CODE, &"`".repeat(n))
+            return Some(inline(source, sels, CODE, &"`".repeat(ticks + 1)));
         }
-        Command::Strike => inline(source, sel.clone(), STRIKE, "~~"),
-        Command::Link(target) => link(source, sel.clone(), target),
-        Command::Heading(_) | Command::Bullet | Command::Ordered | Command::Task => {
-            blocks(source, sel.clone(), &command)
-        }
-        Command::Quote => quote(source, sel.clone()),
-        Command::CodeBlock => code_block(source, sel.clone()),
-        Command::Footnote => footnote(source, sel.clone()),
-        Command::Figure(src) => figure(source, sel.clone(), src),
-        Command::Indent => indent(source, sel.clone(), false),
-        Command::Outdent => indent(source, sel.clone(), true),
-        Command::ToggleTask => toggle_task(source, sel.clone()),
-        Command::Newline | Command::Paragraph => {
-            newline(source, sel.clone(), command == Command::Paragraph)
-        }
+        _ => return None,
     };
-    let mut reps = draft.reps;
+    Some(inline(source, sels, kind, marker))
+}
+
+fn to16(
+    source: &str,
+    offsets: &Offsets,
+    mut reps: Vec<(B, String)>,
+    after: Vec<B>,
+) -> (Vec<(Range, String)>, Vec<Range>) {
     reps.retain(|(range, text)| !range.is_empty() || !text.is_empty());
-    reps.sort_by_key(|(range, _)| (range.start, range.end));
-    let after = draft.selection.unwrap_or_else(|| {
-        let start = shift(&reps, sel.start, true);
-        start..shift(&reps, sel.end, true).max(start)
-    });
-    let selection = if !source.is_ascii() || reps.iter().any(|(_, t)| !t.is_ascii()) {
-        Range::new(
-            to16_after(&offsets, &reps, after.start),
-            to16_after(&offsets, &reps, after.end),
-        )
-    } else {
-        Range::new(after.start as u32, after.end as u32)
+    let ascii = source.is_ascii() && reps.iter().all(|(_, t)| t.is_ascii());
+    let unit = |at| {
+        if ascii {
+            at as u32
+        } else {
+            to16_after(offsets, &reps, at)
+        }
     };
+    let selections = after
+        .iter()
+        .map(|s| Range::new(unit(s.start), unit(s.end)))
+        .collect();
     let replacements = reps
         .into_iter()
         .map(|(r, t)| (offsets.range16(&r), t))
         .collect();
-    Edit {
-        replacements,
-        selection,
-    }
+    (replacements, selections)
 }

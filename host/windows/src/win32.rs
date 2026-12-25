@@ -33,7 +33,7 @@ mod screen;
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
 pub(crate) mod lift;
-#[cfg(any(feature = "shortcut-menu", feature = "controls"))]
+#[cfg(any(feature = "shortcut-menu", feature = "controls", feature = "tray"))]
 mod menu;
 #[cfg(feature = "text-drag")]
 mod ole;
@@ -54,12 +54,16 @@ pub(crate) mod forms;
 pub(crate) mod options;
 #[cfg(feature = "place")]
 pub use clock::place;
+#[cfg(feature = "tray")]
+pub(crate) mod bar;
 #[cfg(feature = "resident")]
 pub mod resident;
 #[cfg(feature = "shell")]
 pub mod shell;
 #[cfg(feature = "system-theme")]
 mod theme;
+#[cfg(feature = "tray")]
+pub(crate) mod tray;
 #[cfg(feature = "system-theme")]
 pub use theme::app_dark_mode;
 
@@ -348,6 +352,10 @@ struct Port {
     minimum: Option<(f64, f64)>,
     #[cfg(feature = "resident")]
     keep: bool,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Tray>,
+    #[cfg(feature = "tray")]
+    bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
     moved: shell::Moved,
     #[cfg(feature = "global-shortcuts")]
@@ -423,6 +431,11 @@ unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(
 }
 
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
+    // The window's size leaves room for the bar.
+    #[cfg(feature = "tray")]
+    let bar = app.program.bar.clone();
+    #[cfg(feature = "tray")]
+    let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "shell")]
     if let Some(shell) = &app.shell {
         shell.open(hwnd)?;
@@ -488,6 +501,14 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         minimum: app.shell.as_ref().map(|s| s.minimum),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
+        #[cfg(feature = "tray")]
+        tray: app
+            .program
+            .tray
+            .map(|exit| tray::Tray::open(&targets.tray, exit))
+            .transpose()?,
+        #[cfg(feature = "tray")]
+        bar,
         #[cfg(feature = "shell")]
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
@@ -526,6 +547,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
+    }
+    #[cfg(feature = "tray")]
+    if let Some(tray) = &port.tray {
+        tray.listen(&port);
     }
     #[cfg(feature = "folder-drop")]
     if port.folders.is_some() {
@@ -735,6 +760,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             0
         });
     }
+    #[cfg(feature = "tray")]
+    if let Some(bar) = (*sender).bar.as_ref().filter(|_| hwnd == (*sender).hwnd) {
+        if let Some(result) = bar.handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
+    }
     let tx = (*sender).tx.clone();
     let targets = (*sender).targets.clone();
     #[cfg(feature = "player")]
@@ -794,8 +825,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return 0;
         }
         WRITE => {
-            let output = targets.copies.lock().unwrap().take();
-            match output.filter(|_| foreground()) {
+            let mut pending = targets.copies.lock().unwrap();
+            #[cfg(feature = "tray")]
+            let outside = pending.outside();
+            #[cfg(not(feature = "tray"))]
+            let outside = false;
+            let output = pending.take();
+            drop(pending);
+            match output.filter(|_| outside || foreground()) {
                 Some(copies::Output::Copy(text)) => {
                     let owner = windows::Win32::Foundation::HWND(hwnd);
                     let text = std::iter::once(text.as_str());
@@ -850,7 +887,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "storage")]
             finish(hwnd);
         }
-        STOPPED => PostQuitMessage(0),
+        STOPPED => {
+            // The loop of an open menu does not end with the thread's own.
+            EndMenu();
+            PostQuitMessage(0);
+        }
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1157,6 +1198,8 @@ fn engine<C: crate::Sources>(
         let mut minimized = false;
         #[cfg(feature = "post-attention")]
         let mut minimized_at = 0;
+        #[cfg(feature = "tray")]
+        let (mut icons, mut commands) = (tray::Painter::default(), None);
         let mut caption = String::new();
         #[cfg(not(feature = "shell"))]
         let untitled = "Exact".to_owned();
@@ -1202,6 +1245,10 @@ fn engine<C: crate::Sources>(
             let down = outgoing::receive(handle, &mut display, &mut input);
             #[cfg(feature = "copy-text")]
             press.set(input.press);
+            #[cfg(feature = "tray")]
+            if let Some((node, generation)) = input.status.take() {
+                display.host.press_placed(node, generation)?;
+            }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
             #[cfg(feature = "before-unload")]
@@ -1249,6 +1296,12 @@ fn engine<C: crate::Sources>(
                     }
                 }
                 break;
+            }
+            // The window hides only once an icon can bring it back.
+            #[cfg(feature = "tray")]
+            {
+                icons.publish(&display.host, &targets.tray);
+                bar::publish(&display.host, &targets.bar, &mut commands, handle);
             }
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {

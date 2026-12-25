@@ -266,8 +266,16 @@ pub(super) fn lock(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Removes a directory with its contents, or a file or link without following it.
 pub(super) fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
+    let removed = path.symlink_metadata().and_then(|meta| {
+        if meta.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    });
+    match removed {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }

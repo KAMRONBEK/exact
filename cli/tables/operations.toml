@@ -1657,10 +1657,11 @@ edit may still have been saved."""
 handler = "exact_session::cli::close"
 hosts = ["web", "ios"]
 engine = true
+target = { name = "device", required = false, help = "One device, such as ios#2." }
 side_effects = ["writes-files", "device"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.refused"]
+refusals = ["session.conflicting-arguments", "session.no-app", "session.not-running", "session.refused"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stood at, the hosts that closed when another did not, and the edits it did not save.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" }, "closed": { "type": "array", "items": { "type": "string" } }, "session": { "enum": ["closed", "running"] }, "unsaved": { "type": "integer", "minimum": 0 } } }'
 output = '''
 {
@@ -2382,7 +2383,7 @@ flags = [
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
-refusals = ["fmt.unformatted"]
+refusals = ["fmt.unformatted", "fix.io-failed"]
 output = '''
 {
   "type": "object",

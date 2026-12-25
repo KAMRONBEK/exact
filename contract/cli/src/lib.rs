@@ -51,6 +51,8 @@ pub mod functions;
 pub mod gallery;
 mod grants;
 pub use grants::kept_names as kept_secret_names;
+mod test_secrets;
+pub use test_secrets::{check_test_secrets, SecretNames};
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
 /// `semantics/README.md`).
 pub mod lean;
@@ -80,6 +82,7 @@ mod modules;
 pub mod native;
 mod orientationlock;
 mod package_views;
+mod page_growth;
 pub mod percentages;
 pub mod picker;
 mod resolve;

@@ -238,7 +238,26 @@ component App:
 fn local_presentation_activation_belongs_to_one_accepted_input() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native-calls-demo/app.contract");
-    let plan = contract::compile_path(&source).unwrap();
+    presents(&source, &std::fs::read_to_string(&source).unwrap());
+}
+
+/// A switch that asks for a permission needs the tap as much as a button.
+#[cfg(exact_android_toggles)]
+#[test]
+fn a_toggle_may_present_as_a_button_may() {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let button = r#"button "Open" testId="open" press=open"#;
+    let toggle =
+        r#"input type="checkbox" aria-label="Open" testId="open" checked=running change=open"#;
+    let text = std::fs::read_to_string(&source).unwrap();
+    assert!(text.contains(button));
+    let text = text.replace("action open:", "action open(on: bool):");
+    presents(&source, &text.replace(button, toggle));
+}
+
+fn presents(source: &std::path::Path, text: &str) {
+    let plan = contract::compile_path_source(source, text).unwrap();
     let mut session = Session::boot(
         &plan.encode(),
         75,

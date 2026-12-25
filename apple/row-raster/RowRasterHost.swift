@@ -65,7 +65,7 @@ final class RowRasterHost {
 
   private static let disqualifiedFlags: UInt32 =
     SceneFlag.editable | SceneFlag.focusable | SceneFlag.scrolls
-    | SceneFlag.nativeHover | SceneFlag.authoredInert
+    | SceneFlag.nativeHover | SceneFlag.nativeContextMenu | SceneFlag.authoredInert
 
   private init(owner: SessionView) {
     self.owner = owner

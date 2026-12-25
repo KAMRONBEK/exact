@@ -1,5 +1,8 @@
 import UIKit
 
+/// `ContextClick` replaces this for an app whose action takes the event.
+@MainActor private func linkContext(_: SessionView, _: some UIInteraction) -> String { "" }
+
 @MainActor
 final class LinkMenu: UIContextMenuInteraction {
   // Two different links can produce identical visible actions. The menu
@@ -48,7 +51,7 @@ final class LinkMenu: UIContextMenuInteraction {
     let provider: Provider = { [weak host, weak self] complete in
       guard let host, let self, let current = host.snapshot, host.acknowledgement == nil,
         valid(current), let target = current.nativeTarget(self.id),
-        host.postNativeInput(target, .contextmenu)
+        host.postNativeInput(target, .contextmenu, value: linkContext(host, self))
       else { return complete([]) }
       // A repeated aim may succeed without changing any row.
       host.runPosted(shown: true, immediately: host.canResolveMenuNow) { [weak host] delivered in

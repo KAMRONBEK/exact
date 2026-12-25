@@ -86,6 +86,7 @@ macro_rules! leaves {
 leaves!(
     crate::StreamEvent,
     FetchCheck,
+    crate::SecretValue,
     String,
     Box<str>,
     bool,
@@ -323,6 +324,7 @@ record_variants! {
         Tap { target, form, modifiers, span }, TapRefusal { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Stored { name, value, span },
+        StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
         AnswerCall { source, body, span },
@@ -616,6 +618,8 @@ impl Step {
             | Step::Size { span, .. }
             | Step::At { span, .. }
             | Step::Stored { span, .. }
+            | Step::StoredSecret { span, .. }
+            | Step::ExpectStoredSecret { span, .. }
             | Step::Epoch { span, .. }
             | Step::TimeZone { span, .. }
             | Step::Locale { span, .. }

@@ -253,7 +253,7 @@ space.row = 12px
 
 ## Edit a running app
 
-`exact set-style` and `exact set-token` change a running app's source and print the changed lines. Run these commands in the directory of the [first example](#write-a-design). In the engine session, edit the card's padding first. Editing the dial first can cause the style edit to fail with `session.refused` during replay.
+`exact set-style` and `exact set-token` change a running app's source and print the changed lines. Run these commands in the directory of the [first example](#write-a-design).
 
 ```sh
 exact open /

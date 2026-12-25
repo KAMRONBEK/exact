@@ -89,7 +89,7 @@ import UIKit
       }
       return false
     }
-    private func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
+    func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
       var at = Int64(id)
       while let node = UInt32(exactly: at) {
         guard covered?.contains(node) != true, accessExposed(node, in: scene),

@@ -962,6 +962,12 @@
       "name": "selectionMode",
       "uikit": "",
       "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4)."
+    },
+    {
+      "name": "defaultFocus",
+      "prop": "accessibilityDefaultFocus",
+      "uikit": "",
+      "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
     }
   ],
   "relations": [

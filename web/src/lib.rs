@@ -1165,6 +1165,10 @@ fn prepare_inner(
         mask_retries.extend(split.scripted.iter().cloned());
     }
     let mut tab_scripted = std::collections::BTreeSet::new();
+    let reloads = match options.fragment.is_none() && census.embed.is_none() {
+        true => native_route::reloads(&plan, &route_records, &split),
+        false => Default::default(),
+    };
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
         if mask_retries.contains(file) && !split.stripped.contains(file) {
@@ -1174,6 +1178,9 @@ fn prepare_inner(
             tab_scripted.insert(file.clone());
             let range = import_map.get_mut(file).map(|(range, _)| range);
             tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
+        }
+        if reloads.contains(file) {
+            bytes.extend_from_slice(native_route::RELOAD.as_bytes());
         }
         if options.fragment.is_none() {
             bytes.reserve_exact(output::DOCUMENT_END.len());
@@ -1235,7 +1242,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
-    if standalone && !census.unmapped_images.is_empty() {
+    if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {

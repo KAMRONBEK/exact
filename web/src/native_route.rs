@@ -120,6 +120,8 @@ pub(crate) struct RouteRecord {
     activation_script: bool,
     shape_script: bool,
     fixed_script: bool,
+    /// The routes that this page cannot open in place.
+    pub(crate) undrawn: BTreeSet<String>,
 }
 
 impl RouteRecord {
@@ -149,6 +151,7 @@ impl RouteRecord {
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
+            undrawn: BTreeSet::new(),
         }
     }
 }
@@ -745,6 +748,33 @@ pub(crate) fn prove(
         });
     }
     Proof::Static
+}
+
+/// For a page without a script of its own. A link can have opened it in the document of the page before.
+/// After a reload the two still share one, so Back changes the address and draws nothing. The event also
+/// tells of a link to a part of the page, which loads nothing.
+pub(crate) const RELOAD: &str = concat!("<script>", include_str!("back-reload.js"), "</script>");
+
+/// The documents that need [`RELOAD`]: those without a script that a query shell or another page with
+/// a script can open in place, because an action writes the address or the app follows its links itself.
+pub(crate) fn reloads(
+    plan: &Plan,
+    records: &[RouteRecord],
+    split: &SplitOutcome,
+) -> BTreeSet<String> {
+    let written = (plan.router).is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
+    let moves = written || crate::routes::input(plan) && crate::routes::stateful(plan);
+    let (live, bare): (Vec<_>, Vec<_>) =
+        (records.iter()).partition(|r| r.activation_script && !split.stripped.contains(&r.file));
+    let opened = |page: &RouteRecord| {
+        let route = plan
+            .route_pattern(&page.url)
+            .or_else(|| plan.route_index().fallback());
+        let name = route.map_or("", |route| plan.str(plan.routes[route].name));
+        !split.shells.is_empty() || live.iter().any(|page| !page.undrawn.contains(name))
+    };
+    let bare = bare.into_iter().filter(|page| moves && opened(page));
+    bare.map(|page| page.file.clone()).collect()
 }
 
 pub(crate) fn settle_reasons(

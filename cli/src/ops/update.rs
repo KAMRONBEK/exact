@@ -10,6 +10,14 @@ const OLD_HEAD: Id = Id {
     title: "The signed head is older than three days",
 };
 
+/// No origin is set, or the one that is set cannot be read (LLP 1172.025.001).
+const OFFLINE: Id = Id {
+    name: "toolchain.offline",
+    class: Class::Environment,
+    severity: Severity::Error,
+    title: "The toolchain origin is unavailable",
+};
+
 pub fn run(request: &Request) -> Outcome {
     let unset = "set EXACT_TOOLCHAIN_ORIGIN to an HTTPS URL, or run \
                  exact-bootstrap APP DIRECTORY CACHE --airgapped-origin -- update [--check]";
@@ -89,12 +97,20 @@ pub fn run(request: &Request) -> Outcome {
 }
 
 fn finding(error: Refusal) -> Diagnostic {
-    let diagnostic = if let Some(entry) = catalog::find(error.code) {
+    let offline = error.code == OFFLINE.name;
+    let known = catalog::find(error.code).map(|entry| entry.id);
+    let mut diagnostic = if let Some(id) = offline.then_some(OFFLINE).or(known) {
         let own = error.remedy.iter().map(|remedy| format!("; {remedy}"));
         let said = own.fold(error.reason.clone(), |said, own| said + &own);
-        Diagnostic::new(entry.id, said)
+        Diagnostic::new(id, said)
     } else {
         Diagnostic::new(ids::CLI_INTERNAL, error.to_string()).actual(error.code)
+    };
+    let step = if offline {
+        diagnostic.doc = "LLP 1172.025.001".into();
+        "Set EXACT_TOOLCHAIN_ORIGIN to an origin this computer can reach, then check it"
+    } else {
+        "Check the origin after repairing the reported input"
     };
     diagnostic
         .lost(match error.code {
@@ -110,7 +126,7 @@ fn finding(error: Refusal) -> Diagnostic {
             _ => "The toolchain pin is unchanged.",
         })
         .fix(Fix::command(
-            "Check the origin after repairing the reported input",
+            step,
             Applicability::None,
             ["exact", "update", "--check"],
         ))

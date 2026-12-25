@@ -903,13 +903,14 @@ printf '%s' "$rustflags""#
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let built = ["--has-sizing-titles", "--has-select", ""].map(build);
+    let built = ["--has-sizing-titles", "--has-select", "--has-toggles", ""].map(build);
     std::fs::remove_dir_all(&stage).unwrap();
     assert_eq!(
         built,
         [
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
+            "--cfg exact_android_toggles --cfg exact_control_label ",
             ""
         ]
     );

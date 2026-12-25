@@ -3,25 +3,29 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub(super) struct Popup(pub(super) HMENU);
 
 impl Popup {
-    pub(super) fn build(actions: &[(String, bool)]) -> Option<Self> {
+    pub(super) fn new() -> Option<Self> {
         let raw = unsafe { CreatePopupMenu() };
-        if raw.is_null() {
-            return None;
-        }
-        let menu = Self(raw);
+        (!raw.is_null()).then_some(Self(raw))
+    }
+
+    pub(super) fn add(&self, id: usize, name: &str, flags: MENU_ITEM_FLAGS) -> Option<()> {
+        append(self.0, id, &name.replace('&', "&&"), flags)
+    }
+
+    #[cfg(any(feature = "shortcut-menu", feature = "controls"))]
+    pub(super) fn build(actions: &[(String, bool)]) -> Option<Self> {
+        let menu = Self::new()?;
         for (index, (name, enabled)) in actions.iter().enumerate() {
-            let flags = if *enabled {
-                MF_STRING
-            } else {
-                MF_STRING | MF_GRAYED
-            };
-            let text: Vec<_> = name.replace('&', "&&").encode_utf16().chain([0]).collect();
-            if unsafe { AppendMenuW(raw, flags, index + 1, text.as_ptr()) } == 0 {
-                return None;
-            }
+            menu.add(index + 1, name, if *enabled { 0 } else { MF_GRAYED })?;
         }
         Some(menu)
     }
+}
+
+/// Add a row whose text can mark an access key with `&`.
+pub(super) fn append(menu: HMENU, id: usize, text: &str, flags: MENU_ITEM_FLAGS) -> Option<()> {
+    let text: Vec<_> = text.encode_utf16().chain([0]).collect();
+    (unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) } != 0).then_some(())
 }
 
 impl Drop for Popup {

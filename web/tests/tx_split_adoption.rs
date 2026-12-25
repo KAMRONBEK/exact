@@ -23,7 +23,15 @@ fn build_tx_split_storefront_fixture() {
     );
 
     let about = std::fs::read_to_string(out.join("about/index.html")).unwrap();
-    assert!(!about.contains("<script"), "/about must remain zero-script");
+    let listener = concat!(
+        "<script>",
+        include_str!("../src/back-reload.js"),
+        "</script>"
+    );
+    assert!(
+        !about.replace(listener, "").contains("<script"),
+        "/about has a script beside the listener for Back after a reload"
+    );
 
     let home = std::fs::read_to_string(out.join("index.html")).unwrap();
     let order = std::fs::read_to_string(out.join("order/index.html")).unwrap();

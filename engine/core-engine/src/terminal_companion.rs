@@ -977,8 +977,10 @@ where
     /// Percentages count as none.
     pub fn terminal_padding(&self, node: u32) -> Option<[f32; 4]> {
         let (session, slot) = self.mounted_node(node)?;
-        let style = session.style_reader().computed_style(slot)?.padding;
-        Some(style.map(|edge| crate::carried::spacing(edge).unwrap_or(0.)))
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let layout = session.core().layout_driver();
+        Some(crate::carried::padding(&style, layout, slot).map(Option::unwrap_or_default))
     }
 
     /// Resolve one current scene node through its compiled declaration.

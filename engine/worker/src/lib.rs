@@ -53,6 +53,7 @@ impl<C> Default for Published<C> {
 pub enum WindowEvent {
     Page {
         focused: bool,
+        hidden: bool,
         kept: bool,
         restores: u16,
     },
@@ -920,9 +921,16 @@ where
         }
         Ok(())
     }
-    pub fn set_window_page(&self, focused: bool, kept: bool, restores: u16) -> Enqueued {
+    pub fn set_window_page(
+        &self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Enqueued {
         let page = WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         };

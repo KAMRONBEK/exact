@@ -170,6 +170,19 @@ impl Port {
             .map_err(|_| Error::new(E_FAIL, "field input queue is full or closed"))
     }
 
+    /// The commands of a menu bar for the focused field.
+    #[cfg(feature = "tray")]
+    pub(super) unsafe fn edits(&self) -> Vec<(usize, String, bool)> {
+        let editor = self.children.forms.as_ref();
+        editor.map_or_else(Vec::new, |editor| editor.edits(self))
+    }
+
+    #[cfg(feature = "tray")]
+    pub(super) unsafe fn edit(&self, id: u32) -> Result<()> {
+        let editor = self.children.forms.as_ref();
+        editor.map_or(Ok(()), |editor| editor.edit(self, id))
+    }
+
     pub(super) fn controls(&self) -> impl Iterator<Item = Rc<Control>> + '_ {
         (0..LIMIT).filter_map(|index| self.control(index).map(|(_, control)| control))
     }

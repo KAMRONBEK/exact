@@ -214,6 +214,14 @@ impl CoreLeaf {
             }
             k if k.is_form_control() => {
                 let [w, h] = form_control_size(k).unwrap_or([0, 0]);
+                // Material 3 gives the switch track 52 by 32 dp and the checkbox 18 dp
+                // (m3.material.io/components/switch/specs, m3.material.io/components/checkbox/specs).
+                #[cfg(exact_android_toggles)]
+                let [w, h] = match k {
+                    LayoutKind::Switch => [52 * 64, 32 * 64],
+                    LayoutKind::Checkbox => [18 * 64; 2],
+                    _ => [w, h],
+                };
                 #[cfg(exact_switch_control)]
                 let [w, h] = if k == LayoutKind::Switch {
                     self.measurer.borrow().switch_size.unwrap_or([w, h])

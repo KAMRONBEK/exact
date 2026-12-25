@@ -6680,6 +6680,7 @@ as well as [local light overrides and transparent labels](../host/windows/form/t
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
 
+The menu bar of a packaged app is LLP 1271.005 D8.
 With `apps`, the private [Windows form runner](../host/windows/form/src/desktop/menu.rs)
 uses a [native menu bar](https://learn.microsoft.com/en-us/windows/win32/menurc/using-menus)
 for fixed plans with declared menu buttons, including plans without fields.

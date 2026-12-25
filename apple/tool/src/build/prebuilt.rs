@@ -202,6 +202,7 @@ impl Recipe {
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
+            (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),

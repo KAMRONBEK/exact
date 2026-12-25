@@ -152,6 +152,20 @@ public class Canvas {
         throw new UnsupportedOperationException("Record arcs in the test canvas");
     }
 
+    public void drawLine(float x0, float y0, float x1, float y1, Paint paint) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                float along = ((x + 0.5f - x0) * dx + (y + 0.5f - y0) * dy) / (dx * dx + dy * dy);
+                float t = Math.max(0f, Math.min(1f, along));
+                double away = Math.hypot(x + 0.5f - x0 - t * dx, y + 0.5f - y0 - t * dy);
+                if (away > paint.getStrokeWidth() / 2f) continue;
+                activePixels[y * width + x] = blendSrcOver(activePixels[y * width + x], paint.getColor());
+            }
+        }
+    }
+
     public void drawRect(float left, float top, float right, float bottom, Paint paint) {
         drawQuad(left, top, right, bottom, null, paint);
     }
@@ -208,6 +222,25 @@ public class Canvas {
     private void drawQuad(float left, float top, float right, float bottom, float[] radii, Paint paint) {
         Matrix inv = new Matrix();
         if (!matrix.invert(inv)) return;
+        // A stroke covers half its width on each side of the outline.
+        float half = paint != null && paint.getStyle() == Paint.Style.STROKE ? paint.getStrokeWidth() / 2f : 0f;
+        if (half > 0f) {
+            float[] outer = radii == null ? null : radii.clone();
+            float[] inner = radii == null ? null : radii.clone();
+            for (int i = 0; radii != null && i < radii.length; i++) {
+                outer[i] += half;
+                inner[i] = Math.max(0f, inner[i] - half);
+            }
+            fillQuad(left - half, top - half, right + half, bottom + half, outer, paint, inv, half * 2f, inner);
+        } else {
+            fillQuad(left, top, right, bottom, radii, paint, inv, 0f, null);
+        }
+    }
+
+    /** Fill a box, except for the hole that lies {@code hole} inside of it. */
+    private void fillQuad(
+        float left, float top, float right, float bottom, float[] radii, Paint paint, Matrix inv, float hole, float[] holeRadii
+    ) {
         RectF mapped = new RectF(left, top, right, bottom);
         matrix.mapRect(mapped);
         int x0 = Math.max(0, (int) Math.floor(Math.max(mapped.left, clipL)));
@@ -226,6 +259,8 @@ public class Canvas {
                 inv.mapPoints(pt);
                 if (pt[0] < left || pt[0] > right || pt[1] < top || pt[1] > bottom) continue;
                 if (!insideRoundRect(pt[0], pt[1], left, top, right, bottom, radii)) continue;
+                if (hole > 0f && pt[0] > left + hole && pt[0] < right - hole && pt[1] > top + hole && pt[1] < bottom - hole
+                    && insideRoundRect(pt[0], pt[1], left + hole, top + hole, right - hole, bottom - hole, holeRadii)) continue;
                 int idx = y * width + x;
                 if (isClear) {
                     activePixels[idx] = 0;

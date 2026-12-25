@@ -79,7 +79,9 @@ impl Canvas {
                     mutated = mutated.replacen(check, &check.replace("node.inert", "false"), 1);
                 }
             }
-            let package = format!("package exact.android.{name}\nimport exact.android.*\nimport kotlin.math.*");
+            let package = format!(
+                "package exact.android.{name}\nimport exact.android.*\nimport kotlin.math.*"
+            );
             fs::write(&staged, format!("{package}\n{mutated}")).unwrap();
             compile.arg(staged);
         }

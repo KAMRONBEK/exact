@@ -67,6 +67,8 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
+    /// The keys that press it, as `aria-keyshortcuts` spells them.
+    pub keys: Option<String>,
     /// A slider's value, least, most, small step and large step.
     pub range: Option<[f64; 5]>,
     /// The visible part in client pixels. It is empty when scrolled away.
@@ -311,6 +313,7 @@ fn build<C: Sources>(
             let flags = item.node.flags;
             let usable = !scene.authored_inert(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
+            let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {
                 id,
                 kind,
@@ -320,10 +323,8 @@ fn build<C: Sources>(
                 bounds: grid.rect(rect.intersect(*clip)),
                 state: states,
                 enabled: flags & flag::DISABLED == 0 && usable,
-                read_only: host
-                    .companion()
-                    .nodes
-                    .get(&node)
+                keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
+                read_only: facts
                     .and_then(|m| m.preferences.as_ref())
                     .is_some_and(|p| p.read_only),
                 focusable: flags & reach != 0 && flags & flag::DISABLED == 0 && usable,

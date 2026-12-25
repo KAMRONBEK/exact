@@ -290,12 +290,17 @@ pub(crate) struct Table {
     call_shapes: HashMap<String, Option<exact_js_value::Shape>>,
     granted: Option<bool>,
     accounts: HashMap<String, Reply>,
+    signed_in: Option<Reply>,
+    pub secrets: crate::test_driver::secrets::Secrets,
+    pub secret_headers: BTreeMap<Ticket, String>,
+    /// Requests this launch refused because the case's store lacks their secret.
+    pub unsigned: BTreeSet<Ticket>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
     /// Requests TypeScript made since the session last took them, in order.
     pub sent: Vec<Work<CapabilityInfo>>,
-    /// Why the last app call that failed did.
-    pub failed_call: Option<String>,
+    /// The target and error of the last failed app call, until that target succeeds.
+    pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
@@ -397,9 +402,17 @@ impl Table {
         why
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn called(&mut self, target: String, result: &Result<Vec<u8>, CallFailure>) {
+        match result {
+            Err(failure) => self.failed_call = Some((target, failure.message.clone())),
+            Ok(_) => drop(self.failed_call.take_if(|(failed, _)| *failed == target)),
+        }
+    }
+
     /// Why an expected request may not have left: what stopped the last failed app call.
     pub fn unsent(&self) -> String {
-        let Some(message) = &self.failed_call else {
+        let Some((_, message)) = &self.failed_call else {
             return String::new();
         };
         let first = message.lines().next().unwrap_or_default();
@@ -451,6 +464,17 @@ impl Table {
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
         self.accounts = offline_account(plan)?;
+        self.secret_headers.clear();
+        self.unsigned.clear();
+        let mut sources = plan.sources.iter();
+        if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
+            if self.secrets.signed_in()? {
+                let shape = Shape::from_plan(plan, row.ty)?;
+                let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
+                let answer = exact_js_value::from_json_text(json, &shape)?;
+                self.signed_in = Some(Reply::Called(Ok(answer.to_bytes())));
+            }
+        }
         for (name, shape) in &mut self.call_shapes {
             let row = plan
                 .sources
@@ -610,6 +634,18 @@ impl Table {
                     }
                 }
                 if let Some(reply) = self.accounts.get(source) {
+                    let reply = match source {
+                        "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
+                        "exactSignOut" => {
+                            if let Err(why) = self.secrets.sign_out() {
+                                self.error(why);
+                                return true;
+                            }
+                            self.signed_in = None;
+                            reply
+                        }
+                        _ => reply,
+                    };
                     if let Err(why) = door(reply.clone(), false) {
                         self.error(why);
                     }

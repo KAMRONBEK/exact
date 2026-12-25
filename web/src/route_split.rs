@@ -608,7 +608,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     });
     // A covered page takes no room beside the page on top (LLP 1172.007.000 D6).
     let flow = crate::output::page_in_flow(plan);
-    let cover = |selector: &str| pick(flow, crate::output::out_of_flow(selector, true));
+    let cover = |selector: &str| pick(flow, crate::output::out_of_flow(plan, selector, true));
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {

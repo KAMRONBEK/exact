@@ -162,9 +162,10 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
         Some(|probe: &mut Probe, event| match event {
             WindowEvent::Page {
                 focused,
+                hidden,
                 kept,
                 restores,
-            } => probe.record(format!("page {focused} {kept} {restores}")),
+            } => probe.record(format!("page {focused} {hidden} {kept} {restores}")),
             #[cfg(exact_host_appkit)]
             WindowEvent::TextScale(scale) => probe.record(format!("scale {scale}")),
             WindowEvent::Inspector(visit, id, attached) => probe.record(format!(
@@ -474,7 +475,7 @@ fn bounded(seed: Seed) -> bool {
     let second = h.worker.post(Event::Press { node: 2 }).unwrap();
     let start = Instant::now();
     let full = h.worker.post(Event::Press { node: 3 });
-    let page = h.worker.set_window_page(false, true, 1);
+    let page = h.worker.set_window_page(false, true, true, 1);
     let dialogs = h.worker.set_presented_dialogs(vec![1]);
     let insets = h
         .worker
@@ -563,8 +564,10 @@ fn ordered(seed: Seed) -> bool {
                 }
                 3 => {
                     let key = i % 2 == 0;
-                    h.worker.set_window_page(key, !key, i as u16).unwrap();
-                    expected.push(format!("page {key} {} {i}", !key));
+                    h.worker
+                        .set_window_page(key, !key, false, i as u16)
+                        .unwrap();
+                    expected.push(format!("page {key} {} false {i}", !key));
                     h.worker.set_presented_dialogs(vec![i, i + 1]).unwrap();
                     expected.push(format!("dialogs [{i}, {}]", i + 1));
                 }

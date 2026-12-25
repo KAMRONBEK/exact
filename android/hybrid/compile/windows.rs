@@ -36,6 +36,7 @@ pub(crate) struct Features {
     material_backdrop: bool,
     child_order: bool,
     select: bool,
+    toggles: bool,
     hit_slop: bool,
     press: bool,
     tier2: bool,
@@ -110,6 +111,7 @@ impl Features {
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
+            toggles: exact_core_plan::needs_toggle(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -181,6 +183,7 @@ impl Features {
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
+            (self.toggles, "controls", "Toggles"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
@@ -411,6 +414,8 @@ pub(crate) fn compile_rust(
         (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.select, "--cfg=exact_select_control"),
+        (features.toggles, "--cfg=exact_android_toggles"),
+        (features.toggles, "--cfg=exact_control_label"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
@@ -436,6 +441,7 @@ pub(crate) fn compile_rust(
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
             .args(features.select.then_some("--features=select"))
+            .args(features.toggles.then_some("--features=toggles"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
             .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])

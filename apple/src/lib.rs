@@ -1073,12 +1073,16 @@ pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i
 pub unsafe extern "C" fn exact_mac_window_page(
     raw: *mut c_void,
     focused: bool,
+    hidden: bool,
     kept: bool,
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let result = session.engine().and_then(|loaded| {
-        match loaded.engine.set_window_page(focused, kept, restores) {
+        match loaded
+            .engine
+            .set_window_page(focused, hidden, kept, restores)
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!("window page refused ({v:?})")),
         }

@@ -2,6 +2,7 @@
 //! The kernel owns range reconciliation; this module only reads and writes
 //! the named JSON fields the hosts receive, and the declaration table.
 
+pub use exact_kernel_style::decorations::ATOM_FACE_FIELDS;
 use exact_kernel_style::decorations::{offset as finite_offset, Decorations, Range, Span};
 pub use exact_kernel_style::StyleTable;
 use exact_plan::Value;
@@ -99,23 +100,6 @@ pub fn from_value(value: &Value) -> Result<String, String> {
     };
     Ok(encode(&decorations))
 }
-
-/// `AtomFace`'s fields in the compiler's order (LLP 1045.000 D2): the
-/// record [`atom_faces`] reads, each a text, by its JSON name. A plan that
-/// binds `atomFaces` puts this list in its compatibility id (`exact_bake`),
-/// so a binary that reads other fields is never given it; a test ties it,
-/// with each field's type (text, or `direction`'s three words), to the
-/// compiler's shape.
-pub const ATOM_FACE_FIELDS: [&str; 8] = [
-    "source",
-    "label",
-    "icon",
-    "title",
-    "color",
-    "backgroundColor",
-    "direction",
-    "ariaLabel",
-];
 
 /// Convert the compiler's positional `AtomFace` list to the named JSON of
 /// the `atomFaces` prop (LLP 1045.000 D2), the colours as written; the plan

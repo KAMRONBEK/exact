@@ -23,5 +23,9 @@ func markdownText(
     content?.addAttributes(line, range: range)
     content?.addAttributes(textDecoration(span.decoration), range: range)
   }
+  placeAtoms(host, id, content, label)
   return valid ? content : nil
 }
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func placeAtoms<T>(_: some UIView, _: UInt32, _: T, _: UIView) {}

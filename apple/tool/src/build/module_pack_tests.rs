@@ -368,6 +368,7 @@ fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
                 !shared || hooks.field_keys && hooks.keyboard_geometry,
             ),
             ("hover", !shared || hooks.hover),
+            ("context clicks", !shared || hooks.context_events),
             ("acceptance", hooks.has_acceptance() == live),
             (
                 "turn retention",

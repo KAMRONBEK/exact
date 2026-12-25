@@ -1,0 +1,27 @@
+routes nav:
+  home "/"
+
+component App:
+  state card = 0
+  state answer = ""
+  state cards = range(80)
+  action next:
+    card = card + 1
+  action review:
+    openWindow("/", reuse=false)
+  view:
+    main width="100%" height="100%":
+      row:
+        button "Next" press=next testId="next"
+        button "Review" press=review testId="review"
+      column display="none" -exact-accessibility-default-focus=true:
+        text "Not shown"
+      for shown in [card] key=shown:
+        column -exact-accessibility-default-focus=true:
+          text `Question ${shown}` testId="question"
+      text "Hint" -exact-accessibility-default-focus=true
+      input bind=answer autofocus=true aria-label="Answer" testId="answer"
+      list virtualized=true aria-label="Cards" width=320 height=120 estimated-item-height=24:
+        for item in cards key=`c${item}`:
+          row height=24:
+            text `Card ${item}`

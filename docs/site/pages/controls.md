@@ -9,12 +9,13 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Button (`button`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Text field (`input`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Refused |
-| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes | Yes |
-| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes | Yes |
+| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
-| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
+| Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
+| Time (`input type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
 | Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet | Refused |
 | File (`input type="file"`) | Refused | Yes | Refused | Refused | Yes | Refused |
@@ -26,7 +27,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -119,6 +120,8 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.
 
+On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
+
 ```contract
 component App:
   state wifi = false
@@ -154,7 +157,7 @@ component App:
       button "Show business plan" press=add
 ```
 
-On macOS, Linux and Windows, use fixed options and bind a value that matches one of them. Android accepts fixed options but does not draw a picker yet. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+On Android, macOS, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
 ### State-bound attributes on the web
 
@@ -246,7 +249,7 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-On Android, use a wrapping `label` for text fields only. For a checkbox, switch or `select`, put `aria-label` directly on the control.
+On Android, a `label` can wrap a text field, a checkbox or a switch. Put `aria-label` directly on any other control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 

@@ -44,6 +44,21 @@ const widgets = `component App:
       text log testId="log"
 `;
 
+const locked = `      fieldset testId="group":
+        button press=add:
+          text "Add"
+      text count.toString() testId="count"
+`;
+// Presses the button while its group is inert and then disabled, and unlocks the group again.
+const pressLocked = page => page.getByText('Add', {exact:true}).evaluate(n => {
+  const group = n.closest('fieldset');
+  for (const lock of ['inert', 'disabled']) {
+    group[lock] = true;
+    n.click();
+    group[lock] = false;
+  }
+});
+
 export function registerPressRoles(publish, visit, build) {
   for (const dev of [false, true]) {
     test(`widget presses follow focused keys and respect authored handlers (dev=${dev})`, async () => {
@@ -189,12 +204,15 @@ ${pad}`, false);
     const routes = 'routes nav:\n  home "/" render=build\n' + [...'abcd'].map(n => `  ${n} "/${n}" render=build\n`).join('');
     const {result, out} = build('press-lazy-' + shared, `${shared ? routes : ''}component App:
   state on = true
+  state count = 0
   action toggle:
     on = !on
+  action add:
+    count = count + 1
 ${shared ? '  action visit:\n    nav = go(nav, "/a")\n' : ''}  view:
     column:
       text "▸" aria-hidden=true press=toggle
-      if on:
+${locked}      if on:
         text "Active"
 ${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pad}`, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -202,10 +220,34 @@ ${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pa
     let held = 0;
     await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
       await page.goto(url.href, {waitUntil:'commit'});
+      await pressLocked(page);
       await page.getByText('▸').click();
       loaded.resolve();
-      await page.getByText('Hidden 0', {exact:true}).waitFor();
+      await page.waitForLoadState();
+      expect(await page.getByText('Hidden 0', {exact:true}).count()).toBe(1);
+      expect(await page.getByTestId('count').textContent()).toBe('0');
+      await page.getByText('Add').click();
+      expect(await page.getByTestId('count').textContent()).toBe('1');
       expect(held).toBe(shared ? 1 : 0);
     }, path => path.endsWith('.js') ? (held++, loaded.promise.then(() => new Response(Bun.file(join(out,path)), {headers:{'content-type':'text/javascript'}}))) : undefined);
+  });
+
+  test('a sleeping page wakes for no press on a locked button', async () => {
+    const storefront = await Bun.file(new URL('../fixtures/storefront/app.contract', import.meta.url)).text();
+    // Tabs would start the page at once.
+    const {result, out} = build('press-wake', storefront.replaceAll(/ role="tab(list)?"/g, '')
+      .replace('  state faqOpen', '  state count = 0\n  action add:\n    count = count + 1\n  state faqOpen')
+      .replace('      if current.name == "home":', `${locked}      if current.name == "home":`), false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const loaded = Promise.withResolvers();
+    await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
+      await page.goto(url.href);
+      await pressLocked(page);
+      await page.getByText('Add', {exact:true}).click();
+      loaded.resolve();
+      const count = page.getByTestId('count');
+      await count.filter({hasText:/[1-9]/}).waitFor();
+      expect(await count.textContent()).toBe('1');
+    }, path => path.endsWith('.js') ? loaded.promise.then(() => new Response(Bun.file(join(out,path)), {headers:{'content-type':'text/javascript'}})) : undefined);
   });
 }

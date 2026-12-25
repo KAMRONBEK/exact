@@ -57,7 +57,7 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
 }
 
 #[test]
-fn atom_help_names_the_web_field_and_its_native_boundary() {
+fn atom_help_names_the_fields_and_texts_that_draw_atoms() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
 
     let text = stdout(&vocab(&["atoms", "atomFaces"]));
@@ -84,12 +84,31 @@ component App:
         // A carried string alone cannot draw a pill. Host admission must
         // reject the field even when the underlying engine can store it.
         assert!(missing(&atoms).is_empty(), "{name}");
-        assert!(missing(&faces).contains_key("prop.atomFaces"), "{name}");
+        let refused = missing(&faces).contains_key("prop.atomFaces");
+        assert_eq!(refused, name != "iOS", "{name}");
+    }
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
+    let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
+    for (target, source, admitted) in [
+        ("ios", source, false),
+        ("ios", &format!("{source} atomFaces=faces"), true),
+        ("ios", &field, false),
+        ("macos", &format!("{source} atomFaces=faces"), false),
+        ("web", &field, true),
+    ] {
+        session.set_contract_overlay(path, source);
+        let result = session.check_target(path, Some(target), &mut Default::default());
+        let message = result.err().map(|errors| errors[0].message.clone());
+        assert_eq!(message.is_none(), admitted, "{target}: {source}");
+        assert!(message.is_none_or(|m| m.contains(target) && m.contains("`atomFaces`")));
     }
     for word in [
         "web `textarea`",
+        "iOS `text`",
         "role=\"none\"",
-        "Native targets refuse",
+        "Other native targets refuse",
         "trailing whitespace",
     ] {
         assert!(help.contains(word), "{help}");

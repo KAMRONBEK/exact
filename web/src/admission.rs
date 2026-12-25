@@ -349,6 +349,7 @@ pub(crate) fn admit(
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     authored_nodes(plan, manifest, map, app, census);
+    crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =

@@ -33,6 +33,18 @@ fn percent_plus_points_is_printed_as_the_same_css_calculation() {
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
     assert!(html.contains("left:calc(50% + 6px)") && !html.contains("<script"));
 }
+/// The browser resolves `lh` from the line height of the element itself.
+#[test]
+fn a_length_in_lines_is_printed_in_lines() {
+    let (temp, result) = publication(
+        "component App\n  view\n    text \"Bone\" min-height=\"2lh\" padding-top=\"calc(1lh + 4px)\"\n",
+    );
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    for row in ["min-height:calc(2lh)", "padding-top:calc(1lh + 4px)"] {
+        assert!(html.contains(row), "{row}: {html}");
+    }
+}
 #[test]
 fn constant_value_projections_publish() {
     let (temp, result) = publication(include_str!(

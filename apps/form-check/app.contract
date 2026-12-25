@@ -1,0 +1,27 @@
+use Browser as reference-page from "@exact/webview"
+use check-page from "local/webview-automation"
+
+component App:
+  state result = "Ready"
+  state notice = ""
+  action typeName:
+    check-page.type(target="form", selector="#name", text="Maple")
+  action submitForm:
+    check-page.click(target="form", selector="#preview")
+  action readPage:
+    check-page.read(target="form", selector="#result")
+  action reply(value: string):
+    result = value
+  action receive(value: string):
+    notice = value
+  view:
+    column:
+      row:
+        button "Type Maple" press=typeName
+        button "Preview" press=submitForm
+        button "Read result" press=readPage
+      text result
+      text notice
+      row:
+        reference-page id="reference" src="http://127.0.0.1:8080/" width="48%" height=360
+        check-page id="form" src="http://127.0.0.1:8080/" onreply=reply onnotice=receive width="48%" height=360

@@ -277,8 +277,9 @@ than the beta still needs that reason answered.
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may count HTTP requests by URL
   prefix and optional method from its first launch and check for a header
-  name on the last match. The waiver covers only these assertions in the
-  test syntax and driver. Header values remain inaccessible.
+  name on the last match. The owner waiver of 2026-12-23 also covers
+  seeding declared secrets before launch and checking for their removal.
+  Request diagnostics identify the secret by name and omit header values.
 
 - **Fixed card insets in inset-grouped lists** (LLP 1245.000 S3 and LLP 1263.004 D6),
   granted 2026-12-18 under the owner's delegation, pending ratification.

@@ -425,12 +425,16 @@ pub fn check_ios_plan(
     if canvas || has_world {
         check(exact_apple_stamp::classify::unlinked_list_selection(plan));
     }
+    if standalone && tier2 {
+        check(exact_apple_stamp::classify::tier2_atom_faces(plan));
+    }
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(
             plan,
         ));
+        check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
@@ -573,9 +577,12 @@ pub fn check_ios_plan(
         if let Err(message) = link::check_uikit_decorations(plan) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
+        if let Err(message) = link::check_uikit_atoms(plan) {
+            refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
+        }
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
-    let images = selection::native(plan, "Image") || selection::native(plan, "Svg");
+    let images = build::images::uses_images(plan) || selection::native(plan, "Svg");
     let scene_admission = selection::native(plan, "Head")
         || selection::landmarks(plan)
         || selection::colour_scopes(plan)

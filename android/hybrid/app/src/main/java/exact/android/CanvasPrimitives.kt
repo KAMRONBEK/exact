@@ -119,6 +119,7 @@ internal class CanvasPrimitives(
                 if ((ink ushr 24) != 0) return ink
             }
         }
+        if (TOGGLES && depth == 0 && node.isToggle) return node.textColor
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
             if (!node.hasTextColor) return fallbackInk
             if ((node.textColor ushr 24) != 0) return node.textColor

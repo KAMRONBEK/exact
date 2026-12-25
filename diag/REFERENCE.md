@@ -266,6 +266,8 @@ A named argument's value is not of its type. usage, error; emitted by cli.
 A row declares each named argument's type: a string, a path (a file that
 exists, read from the current directory) or an integer. A value of another
 type is refused before anything runs. `exact help <verb>` lists the types.
+A target that is a missing file, a folder or not UTF-8 text is refused the
+same way.
 
 Failing input:
   $ exact wait list --shows Ideas --within soon

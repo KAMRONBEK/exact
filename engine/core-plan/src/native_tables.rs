@@ -536,6 +536,7 @@ macro_rules! native_readers {
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
             pub(crate) preview: bool,
+            record_commands: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -564,6 +565,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     preview: false,
+                    record_commands: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -660,7 +662,21 @@ impl NativeTables {
         self
     }
 
+    /// The semantics comparison reads committed commands without an output device.
+    pub const COMMAND_OBSERVER: Self = Self {
+        record_commands: true,
+        ..Self::DYNAMIC
+    };
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        if self.record_commands
+            && (matches!(key, "table.sounds" | "command.sendMIDI")
+                || key
+                    .strip_prefix("command.")
+                    .is_some_and(|s| exact_plan::SOUND_COMMANDS.contains(&s)))
+        {
+            return true;
+        }
         match key {
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,

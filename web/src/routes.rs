@@ -310,7 +310,7 @@ fn navigation_helpers(
             ("/*external*/", &external),
             ("/*raw-hash*/", hash(fragments || stack_hash)),
             ("/*stack-hash*/", hash(stack_hash)),
-            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             (
                 "/*fragment*/\n",
                 pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
@@ -754,12 +754,11 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
     }
     let ordinary = crate::control::admission::outside(plan);
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| n.handlers.len == 1)
-        .filter(|n| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
-        .filter(|n| !cold || crate::regions::included(plan, n.parent, n.arm))
-        .map(|n| n.handlers.start as usize)
+    plan.view_nodes()
+        .filter(|(site, n)| n.handlers.len == 1 && !crate::modules::is_file_input(plan, *site, n))
+        .filter(|(_, n)| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
+        .filter(|(_, n)| !cold || crate::regions::included(plan, n.parent, n.arm))
+        .map(|(_, n)| n.handlers.start as usize)
         .filter(|&i| plan.handlers[i].event == exact_plan::EventKind::Input)
         .collect()
 }
@@ -1341,6 +1340,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[1]),
         ],
     )
 }

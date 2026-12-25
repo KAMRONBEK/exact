@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run, Files, Verdict};
+use super::{android::run_app, finding, finding_sites, run, Files, Verdict};
 
 #[test]
 fn text_export_grant_locates_only_callable_text_saves() {
@@ -329,12 +329,12 @@ fn a_character_range_requires_a_host_that_measures_text() {
   view
     text "Some text" contextmenu=inspect
 "#;
-    for host in ["web", "macos"] {
+    for host in ["web", "macos", "ios"] {
         let out = check_focus(host, source);
         assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
     }
     let plain = source.replace("e.characterRange?.start ?? -1", "e.offsetX");
-    for host in ["ios", "android", "linux", "windows"] {
+    for host in ["android", "linux", "windows"] {
         let out = check_focus(host, source);
         let error = finding(&out, "[character-range-target]").unwrap();
         let range = error.range.as_ref().unwrap();
@@ -879,4 +879,67 @@ fn selectable_paragraph_context_menu_is_a_secondary_click_on_macos() {
     for word in ["user-select", "contextmenu", "long press", "macOS", "web"] {
         assert!(error.message.contains(word), "{error:?}");
     }
+}
+
+#[test]
+fn native_check_warns_when_nothing_scrolls_a_page_of_repeated_rows() {
+    let page = |body: &str| {
+        format!(
+            r#"component App:
+  state dishes = ["Soup"]
+  action add:
+    dishes = dishes.concat(["Pie"])
+  view:
+    main width="100%" height="100%":
+      button "Add" press=add
+{body}
+"#
+        )
+    };
+    let rows = |open: &str| {
+        page(&format!(
+            "      {open}:\n        for dish in dishes key=dish:\n          text dish"
+        ))
+    };
+    let warned = |host: &str, source: &str| {
+        let out = run_app(&format!("exact check {host}"), source);
+        assert_eq!(out.exit_code, 0, "{source}\n{:?}", out.findings);
+        let found = out.findings.iter().find(|f| {
+            f.id == "check.warning"
+                && f.message
+                    .contains(r#"`scroll width="100%" height="100%":`"#)
+        });
+        found.map(|f| f.range.as_ref().unwrap().line)
+    };
+    for host in ["android", "ios", "macos"] {
+        assert_eq!(warned(host, &rows("column gap=8")), Some(8), "{host}");
+    }
+    assert_eq!(warned("web", &rows("column gap=8")), None);
+    let grid = r#"column display="grid" grid-template-columns="1fr 1fr""#;
+    assert_eq!(warned("macos", &rows(grid)), Some(8));
+    for reached in [
+        r#"scroll width="100%" height="100%""#,
+        r#"column height=200 overflow="auto""#,
+        r#"dialog id="all" aria-label="All dishes""#,
+        "row gap=8",
+    ] {
+        assert_eq!(warned("macos", &rows(reached)), None, "{reached}");
+    }
+    let constant =
+        "      column:\n        for dish in [\"Soup\", \"Pie\"] key=dish:\n          text dish";
+    assert_eq!(warned("macos", &page(constant)), None);
+    let named = page("      column:\n        for dish in NAMES key=dish:\n          text dish");
+    let named = format!("data NAMES: string[] = [\"Soup\", \"Pie\"]\n{named}");
+    assert_eq!(warned("macos", &named), None);
+    let layers = "      column:\n        for dish in dishes key=dish:\n          column position=\"absolute\" inset=0:\n            text dish";
+    assert_eq!(warned("macos", &page(layers)), None);
+    // A row that a component draws is in the page of its caller.
+    let through = |open: &str| {
+        let calls = format!("      {open}:\n        Dishes(dishes=dishes)");
+        let part = "\ncomponent Dishes(dishes: string[]):\n  view:\n    column:\n      for dish in dishes key=dish:\n        text dish\n";
+        page(&calls) + part
+    };
+    assert_eq!(warned("macos", &through("column")), Some(13));
+    let scroller = r#"scroll width="100%" height="100%""#;
+    assert_eq!(warned("macos", &through(scroller)), None);
 }

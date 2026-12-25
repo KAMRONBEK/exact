@@ -238,8 +238,20 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             ("modules/probe/ios/Probe.swift", b""),
         ]),
     ]);
+    // A fixture's files hold no link.
+    #[cfg(unix)]
+    let linked = (name == "fix.io-failed").then(|| {
+        let source = b"component App:\n  view:\n      text \"Hi\"\n";
+        let scratch = Scratch::new(&[("app.contract", source)]);
+        let name = |name| scratch.0.join(name);
+        std::fs::hard_link(name("app.contract"), name("other.contract")).unwrap();
+        exact_cli::run(&["fmt".into()], &scratch.0)
+    });
+    #[cfg(not(unix))]
+    let linked = None;
     for envelope in envelope
         .into_iter()
+        .chain(linked)
         .chain(extra.into_iter().flatten())
         .chain(lines.map(|line| run(line, &files(entry.input))))
     {
@@ -305,6 +317,8 @@ fn every_cli_id_is_produced_by_its_fixture() {
     for op in exact_cli::table::OPERATIONS {
         for id in op.refusals.iter().filter(|id| {
             supported(id.name)
+                // Windows gives no link count, so `fmt` has no case to run there.
+                && !(cfg!(windows) && op.verb == "fmt" && id.name == "fix.io-failed")
                 && !["session.", "studio.", "verify."]
                     .iter()
                     .any(|p| id.name.starts_with(p))

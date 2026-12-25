@@ -1,3 +1,5 @@
+#[path = "support/scoped_properties.rs"]
+mod scoped_properties;
 use exact_plan::{TypeKind, Value};
 use exact_static_web::{build, Build};
 use std::path::Path;
@@ -621,6 +623,7 @@ fn publish_browser_fixtures() {
 mod surface_styles;
 
 fn publish_fixtures(root: &Path, origin: &str) {
+    scoped_properties::publish(root);
     surface_styles::publish(root);
     let routes = r##"routes nav:
   home "/" render=build

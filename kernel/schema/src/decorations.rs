@@ -4,6 +4,21 @@
 
 use alloc::{string::String, vec::Vec};
 
+/// `AtomFace`'s fields in the compiler's order (LLP 1045.000 D2), each a text, by its JSON
+/// name. A plan that binds `atomFaces` puts this list in its compatibility id (`exact_bake`),
+/// so a binary that reads other fields is never given it; a test ties it, with each field's
+/// type (text, or `direction`'s three words), to the compiler's shape.
+pub const ATOM_FACE_FIELDS: [&str; 8] = [
+    "source",
+    "label",
+    "icon",
+    "title",
+    "color",
+    "backgroundColor",
+    "direction",
+    "ariaLabel",
+];
+
 /// The saturating cast truncates fractions and clips finite offsets to the UTF-16 index range.
 pub fn offset(value: f64) -> Option<u32> {
     value.is_finite().then_some(value as u32)

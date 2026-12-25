@@ -464,8 +464,9 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | Form | Rule | Example |
 | --- | --- | --- |
 | `size WIDTHxHEIGHT` | The opening viewport, in positive whole points. | `size 390x844` |
-| `at "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
+| `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
 | `before data` | The first step runs before the app's first replies land. | `before data` |
+| `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
@@ -542,6 +543,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
 | `expect request METHOD "<url>" [JSON]` | The app released exactly this request since the last launch, input or check of this kind. | `expect request GET "https://api.example.com/meals"` |
+| `expect stored secret "<name>" none` | Check that the case's secret store lacks this declared name. | `expect stored secret "auth.token" none` |
 | `expect no requests` | The app released none since then. | `expect no requests` |
 | `expect fetch "<prefix>" [method METHOD] times == N` | Counts the app's matching requests. | `expect fetch "https://api.example.com/" method GET times == 1` |
 | `expect fetch "<prefix>" [method METHOD] has header "<name>"` | At least one request matched and the last match carried this header. | `expect fetch "https://api.example.com/" has header "Authorization"` |

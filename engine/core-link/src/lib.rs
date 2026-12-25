@@ -19,6 +19,8 @@ mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
+mod atoms;
+pub use atoms::check_uikit_atoms;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -509,12 +511,23 @@ fn link_product<const EMIT: bool>(
         }
         format!("Some(const {{ &{tables} }})")
     };
-    let decorated;
-    let columns = match (columns, panels) {
-        _ if host == AdmissionHost::UIKit && plan::field_decorations(p) => {
-            decorated = decorations::columns(p, panels)?;
-            decorated.as_str()
+    // The text and field paint that only this plan's own link can hold.
+    let mut own = String::new();
+    if host == AdmissionHost::UIKit {
+        if plan::field_decorations(p) {
+            own += &decorations::field(p)?;
         }
+        if plan::atom_faces(p) {
+            own += &atoms::field(p)?;
+        }
+        if !own.is_empty() {
+            let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
+            own =
+                format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
+        }
+    }
+    let columns = match (columns, panels) {
+        _ if !own.is_empty() => own.as_str(),
         (_, true) => "Some(&exact_core_plan::TAB_COLUMNS)",
         (true, false) => "Some(&exact_core_plan::COLUMNS)",
         _ => "None",
@@ -1326,6 +1339,7 @@ fn style_entries<const EMIT: bool>(
         )
         .unwrap();
     }
+    let lines = !terminal_surface && style::math::reads_lines(&math_ops);
     if !math_roots.is_empty() {
         let ops = math_ops
             .into_iter()
@@ -1336,7 +1350,11 @@ fn style_entries<const EMIT: bool>(
     }
     let math = selected(
         box_math,
-        "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)))",
+        if lines {
+            "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)).and_then(exact_core_layout::with_lines))"
+        } else {
+            "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)))"
+        },
     );
     let font_math = selected(
         font_math,

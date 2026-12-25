@@ -27,7 +27,10 @@ impl Unarranged {
             return Err("the session did not return its failures".into());
         };
         for failure in failed? {
-            if !arranged(&faults.lock().hits[self.first_hit..], &failure) {
+            // The case arranged this refusal: its store holds no secret to sign with.
+            let table = faults.lock();
+            let unsigned = table.unsigned.contains(&failure.ticket);
+            if !unsigned && !arranged(&table.hits[self.first_hit..], &failure) {
                 let kind = if failure.send { "send" } else { "resource" };
                 let (target, message) = (&failure.target, &failure.message);
                 let remedy = import_fetch(message);
@@ -65,13 +68,22 @@ impl Unarranged {
 }
 
 /// A successful response that the app could not decode still counts as an app failure.
-/// A TypeScript call can make several requests under its one ticket.
+/// A TypeScript call can make several requests under its one ticket. Its last reply explains
+/// the failure, or an earlier one whose error the function threw again.
 fn arranged(hits: &[Hit], failure: &TestFailure) -> bool {
-    hits.iter()
+    let mut replies = hits
+        .iter()
         .filter(|hit| hit.work.capability.ticket == failure.ticket)
-        .any(|hit| match &hit.reply {
+        .map(|hit| &hit.reply);
+    let last = replies
+        .clone()
+        .next_back()
+        .is_some_and(|reply| match reply {
             Reply::Failed { .. } | Reply::Called(Err(_)) => true,
             Reply::Response { status, .. } => !(200..300).contains(status),
             _ => false,
-        })
+        });
+    last || replies.any(
+        |reply| matches!(reply, Reply::Failed { message, .. } if failure.message.contains(message)),
+    )
 }

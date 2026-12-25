@@ -160,6 +160,12 @@ where
             self.stale = true;
             return Ok(());
         }
+        self.run(node, event)
+    }
+
+    /// What a press on `node` does, apart from opening a menu.
+    pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
+        let meta = self.companion.nodes.get(&node);
         if let Some(path) = meta
             .filter(|m| !m.has_press)
             .and_then(|m| m.href.as_deref())

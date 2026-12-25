@@ -503,17 +503,19 @@ fn check_report(
         });
         lookup(span)
     };
-    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
-        for span in unsupported_bursts(text, target, host) {
-            let why = exact_session_api::burst_refusal(host);
+    if let Some(text) = report.files.get(&report.file) {
+        let root = path.parent().unwrap_or(&request.cwd);
+        let (test_file, errors) = test_steps(text, root, target, request.host);
+        for (span, why) in errors {
             let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
             diag.range = locate(&path, text, span);
             findings.push(diag);
         }
-        if !findings.is_empty() {
+        if test_file || !findings.is_empty() {
             report
                 .diagnostics
                 .retain(|d| d.error.id != "analyze-no-component");
+            report.ok = report.error_count() == 0;
         }
     }
     let mut source_range = |file, span| {
@@ -929,7 +931,7 @@ fn check_report(
         if warn && !findings.iter().any(is_error) {
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
-                warned = ios::development_styles(&plan, false);
+                warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = warned.into_iter().map(|(site, why)| (Some(site), why));
@@ -973,31 +975,46 @@ pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
 
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.
-fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
-    if !text.contains("burst") {
-        return Vec::new();
+fn test_steps(
+    text: &str,
+    root: &Path,
+    target: &str,
+    host: Option<&str>,
+) -> (bool, Vec<(contract_syntax::Span, String)>) {
+    if !text.contains("stored") && !(host.is_some() && text.contains("burst")) {
+        return (false, vec![]);
     }
     let Some(file) = contract_syntax::parse_source_partial(text, 0)
         .map_or_else(|partial| partial.file.map(|file| *file), Some)
     else {
-        return Vec::new();
+        return (false, vec![]);
     };
     let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
-    file.tests
-        .iter()
-        .filter(|t| {
-            if t.hosts.is_empty() {
-                tests_only
-            } else {
-                t.hosts.iter().any(|h| h == host)
-            }
-        })
-        .flat_map(|t| &t.steps)
-        .filter_map(|s| match s {
-            contract_syntax::Step::Burst { span, .. } => Some(*span),
-            _ => None,
-        })
-        .collect()
+    let selected = file.tests.iter().filter(|t| match host {
+        None => true,
+        Some(_) if t.hosts.is_empty() => tests_only,
+        Some(host) => t.hosts.iter().any(|h| h == host),
+    });
+    if selected.clone().next().is_none() {
+        return (false, vec![]);
+    }
+    let steps = file.launch.iter().chain(selected.flat_map(|t| &t.steps));
+    if host.is_none() && !steps.clone().any(|s| s.secret_step().is_some()) {
+        return (false, vec![]);
+    }
+    let errors = match host {
+        None => contract::check_test_secrets(root, steps),
+        Some(host) => steps
+            .filter_map(|s| {
+                let why = match s {
+                    contract_syntax::Step::Burst { .. } => exact_session_api::burst_refusal(host),
+                    _ => s.secret_refusal(host)?,
+                };
+                Some((s.span(), why))
+            })
+            .collect(),
+    };
+    (tests_only, errors)
 }
 
 fn check_stdin() -> Result<String, Outcome> {

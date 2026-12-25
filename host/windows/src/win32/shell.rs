@@ -94,14 +94,16 @@ pub(super) fn browse(address: String) {
         .spawn(open);
 }
 
-fn outer((w, h): (f64, f64), dpi: u32) -> Option<(i32, i32)> {
+unsafe fn outer(hwnd: HWND, (w, h): (f64, f64)) -> Option<(i32, i32)> {
+    let dpi = GetDpiForWindow(hwnd);
+    let bar = i32::from(!GetMenu(hwnd).is_null());
     let physical = |n: f64| (n * f64::from(dpi) / f64::from(USER_DEFAULT_SCREEN_DPI)).round();
     let mut rect = RECT {
         right: physical(w) as i32,
         bottom: physical(h) as i32,
         ..Default::default()
     };
-    (unsafe { AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) } != 0)
+    (AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, bar, 0, dpi) != 0)
         .then_some((rect.right - rect.left, rect.bottom - rect.top))
 }
 
@@ -185,8 +187,7 @@ impl Shell {
         if self.restore(hwnd).is_some() {
             return Ok(());
         }
-        let size =
-            outer(self.size, GetDpiForWindow(hwnd)).ok_or_else(|| error("window frame size"))?;
+        let size = outer(hwnd, self.size).ok_or_else(|| error("window frame size"))?;
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -267,7 +268,7 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
     }
     match message {
         WM_GETMINMAXINFO => {
-            let (w, h) = outer(minimum, GetDpiForWindow(hwnd))?;
+            let (w, h) = outer(hwnd, minimum)?;
             // SAFETY: Windows lends this structure for the duration of the message.
             let info = &mut *(l as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT { x: w, y: h };

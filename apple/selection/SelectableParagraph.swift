@@ -64,7 +64,7 @@ import UIKit
   let links = ParagraphLinks(snapshot, id)
   func display(_ attributes: [NSAttributedString.Key: Any]) {
     let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
-    paragraph.display(paragraph.formatted(source, host, id, white))
+    paragraph.display(paragraph.formatted(atomText(host, id, source, paragraph), host, id, white))
   }
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   #if TYPOGRAPHY
@@ -90,4 +90,9 @@ import UIKit
 @MainActor func resetRecycledParagraph(_ host: SessionView, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph else { return }
   paragraph.resetForReuse()
+}
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func atomText<T>(_: some UIView, _: UInt32, _ source: T, _: UIView) -> T {
+  source
 }

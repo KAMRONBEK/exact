@@ -17,7 +17,7 @@ use exact_core::{
 };
 
 const COL_PX: f32 = 8.0;
-const ROW_PX: f32 = 16.0;
+pub(crate) const ROW_PX: f32 = 16.0;
 const COL_RAW: i32 = 8 * 64;
 const ROW_RAW: i32 = 16 * 64;
 

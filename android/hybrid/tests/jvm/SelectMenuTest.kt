@@ -43,6 +43,7 @@ internal fun testSelectMenus(emptyScene: () -> ByteArray) {
     requireHybridEquals("Small", scene.buttonCaption(node).title.toString(), "the button names the option")
     requireHybridEquals("Size, Small", node.label, "accessible name and value")
     requireHybridEquals(Choices(sizes, 0), scene.selects[7], "ordered options")
+    requireHybridEquals(false, scene.recordsPress(7), "a press opens the menu")
     var dismissed = 0
     fun tap() = scene.beginMenu(7, scene.nodes.getValue(7).generation, 0)?.apply { dismiss = { dismissed++ } }
     for (flag in listOf(FLAG_DISABLED, FLAG_COVERED)) {

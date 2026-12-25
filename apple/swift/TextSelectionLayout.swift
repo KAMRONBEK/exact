@@ -1,5 +1,16 @@
 import UIKit
 
+/// What a label shows, with the attributes that it lays out.
+@MainActor func shownText(_ label: UILabel) -> NSAttributedString? {
+  if let rich = label.attributedText, rich.length > 0 { return rich }
+  guard let plain = label.text, !plain.isEmpty else { return nil }
+  let style = NSMutableParagraphStyle()
+  style.alignment = label.textAlignment
+  style.lineBreakMode = label.lineBreakMode
+  return NSAttributedString(
+    string: plain, attributes: [.font: label.font as Any, .paragraphStyle: style])
+}
+
 // Use the attributed string the label shows, including the authored fixed
 // line height, tab stops and run fonts. Coordinates are local to the label.
 @MainActor
@@ -52,7 +63,7 @@ final class SelectionLayout {
     position + insertions.prefix { $0 <= position }.count
   }
 
-  private func source(_ position: Int) -> Int {
+  func source(_ position: Int) -> Int {
     var cursor = position
     for at in insertions {
       if at >= cursor { break }

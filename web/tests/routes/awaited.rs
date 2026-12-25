@@ -33,6 +33,13 @@ pub fn observations() -> Vec<Value> {
         }
     }).collect()
 }
+pub fn module_name(file: &str) -> Option<&str> {
+    file.strip_prefix("regions/")?.strip_suffix(".js")
+}
+pub fn with_fixed_names(text: String, modules: &[&str]) -> String {
+    let fixed = |text: String, name: &&str| text.replace(name, &"module".repeat(8)[..name.len()]);
+    modules.iter().fold(text, fixed)
+}
 /// Writes the same letters for the name of each module, and zeros for the plan digest in the key of
 /// saved replies. Both are digests, whose letters alone move the Brotli size of a page. Every change
 /// of the shared runtime renames the modules, so each is listed by the route it draws, and the one
@@ -44,17 +51,12 @@ fn without_digests(site: &std::path::Path, publication: &Value) -> Vec<Value> {
     let mut roles: Vec<_> = regions["templates"].as_object().unwrap().iter().collect();
     let shared = "continuation".to_owned();
     roles.push((&shared, &regions[&shared]));
-    let modules = files.clone().filter(|file| file.starts_with("regions/"));
-    let modules: Vec<_> = modules
-        .map(|file| &file["regions/".len()..file.len() - ".js".len()])
-        .collect();
+    let modules: Vec<_> = files.clone().filter_map(module_name).collect();
     let key = "KEPT_PRE='exact:kept:v1:";
     files
         .map(|file| {
             let mut text = std::fs::read_to_string(site.join(file)).unwrap();
-            for module in &modules {
-                text = text.replace(*module, &"module".repeat(8)[..module.len()]);
-            }
+            text = with_fixed_names(text, &modules);
             if let Some(at) = text.find(key).map(|at| at + key.len()) {
                 text.replace_range(at..at + 12, "000000000000");
             }

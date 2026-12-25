@@ -1001,7 +1001,8 @@ component App:
         );
         let catalog = read(regions["templates"]["catalog"].as_str().unwrap());
         if helpers.is_empty() {
-            assert!(!read("catalog/index.html").contains("<script"));
+            let catalog = read("catalog/index.html").replace(crate::native_route::RELOAD, "");
+            assert!(!catalog.contains("<script"));
         }
         assert!(!home.contains("Refresh"));
         assert!(home.contains(r"/*\u003ctx.art>*/"));

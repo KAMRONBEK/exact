@@ -142,14 +142,18 @@ pub struct Sites {
     pub share_paths: std::collections::BTreeSet<Span>,
     /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
-    /// First field with inline atoms, for host admission.
+    /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
+    /// First node with inline atoms that is not a `text` with `atomFaces`.
+    pub unfaced_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// First explicit default button in a header or alert.
@@ -568,9 +572,11 @@ impl Sites {
             share_paths: Default::default(),
             share_files: Default::default(),
             atoms: None,
+            unfaced_atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
+            default_focus: None,
             svg_filters: Default::default(),
             return_default: None,
             scale_pair: None,

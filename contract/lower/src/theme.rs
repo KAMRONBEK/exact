@@ -269,6 +269,7 @@ impl Lowerer<'_> {
         targets: Vec<crate::icons::Target>,
     ) -> exact_kernel_style::style::theme::ThemeScope {
         crate::var_tokens::note(&mut self.cx, file);
+        self.sharing.properties = crate::var_tokens::Properties::new(file);
         crate::icons::clear(&mut self.cx, targets);
         self.cx.roles.clear();
         crate::control_roles::note_accent(&mut self.cx, None);
@@ -372,6 +373,14 @@ impl Lowerer<'_> {
             &self.declaration_arms,
             self.carried_rows,
         );
+        // A scoped read can fall through to a token at run time.
+        for t in &design.tokens {
+            let name = &t.name.value;
+            if self.sharing.properties.references.contains(name) {
+                self.sharing.properties.design.insert(name.clone());
+                said.words.insert(name.clone());
+            }
+        }
         // D7's retention, left for the design server before the design is
         // folded, as it does not depend on the fold.
         // A component that isn't Contract reads its params outside the views:

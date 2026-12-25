@@ -244,10 +244,10 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
-    drive_pages(&[&bin, &mounts])
+    drive_pages(&[&bin, &mounts], None)
 }
 
-fn drive_pages(bins: &[&Path]) -> exact_apple_tool::Result<()> {
+fn drive_pages(bins: &[&Path], form: Option<String>) -> exact_apple_tool::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
@@ -313,6 +313,11 @@ fn drive_pages(bins: &[&Path]) -> exact_apple_tool::Result<()> {
             let mut page = format!(
                 r#"<!doctype html><title>{path}</title><link rel="icon" href="{icon}"><p>Find this</p><a href="/new" target="_blank">Open</a>"#
             );
+            if path == "/" {
+                if let Some(form) = &form {
+                    page.clone_from(form);
+                }
+            }
             if path == "/stall" {
                 page.push_str(r#"<img src="/pending">"#);
             }
@@ -341,38 +346,65 @@ fn drive_pages(bins: &[&Path]) -> exact_apple_tool::Result<()> {
 #[test]
 #[ignore = "links a desktop reading app to the AppKit browser provider"]
 fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
-    let root = super::repo_root();
-    let app = root.join("apps/reading-room");
+    run_app_probe(
+        "reading-room",
+        "ReadingDesk",
+        &[
+            "modules/reading-desk/macos/ArticleFiles.swift",
+            "tests/ReadingDesk.swift",
+        ],
+        None,
+    )
+}
+
+#[test]
+#[ignore = "runs the granted automation provider against a private loopback form"]
+fn form_check_acts_only_on_its_own_page() -> exact_apple_tool::Result<()> {
+    let form = fs::read_to_string(super::repo_root().join("apps/form-check/pages/index.html"))?;
+    run_app_probe(
+        "form-check",
+        "WebviewAutomation",
+        &["tests/FormCheck.swift"],
+        Some(form),
+    )
+}
+
+fn run_app_probe(
+    app: &str,
+    module: &str,
+    sources: &[&str],
+    form: Option<String>,
+) -> exact_apple_tool::Result<()> {
+    let app = super::repo_root().join("apps").join(app);
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     build_pages(&app, out)?;
-    let bin = out.join("desk");
-    exact_apple_tool::run_swift(
-        &strings(&[
-            "--sdk",
-            "macosx",
-            "swiftc",
-            "-parse-as-library",
-            "-swift-version",
-            "6",
-            "-I",
-            out.to_str().unwrap(),
-            "-L",
-            out.to_str().unwrap(),
-            "-lLocalReadingDesk",
-            "-lExactWebview",
-            "-lExactAppModules",
-            "-lExactModules",
-            app.join("modules/reading-desk/macos/ArticleFiles.swift")
-                .to_str()
-                .unwrap(),
-            app.join("tests/ReadingDesk.swift").to_str().unwrap(),
-            "-o",
-            bin.to_str().unwrap(),
-        ]),
-        out,
-    )?;
-    drive_pages(&[&bin])
+    let bin = out.join("probe");
+    let mut args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        &format!("-lLocal{module}"),
+        "-lExactWebview",
+        "-lExactAppModules",
+        "-lExactModules",
+        "-o",
+        bin.to_str().unwrap(),
+    ]);
+    args.extend(
+        sources
+            .iter()
+            .map(|source| app.join(source).display().to_string()),
+    );
+    exact_apple_tool::run_swift(&args, out)?;
+    drive_pages(&[&bin], form)
 }
 
 fn macos_plan(app: &Path) -> exact_plan::Plan {

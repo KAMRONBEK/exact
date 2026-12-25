@@ -213,7 +213,7 @@ component Labels(items: string[]):
             let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
             let home = page("index.html");
             assert!(home.contains("fetch('/exact-texts/'"), "{mode} {shown}");
-            let about = page("about/index.html");
+            let about = page("about/index.html").replace(crate::native_route::RELOAD, "");
             assert!(!about.contains("<script"), "{mode} {shown}");
         }
     }

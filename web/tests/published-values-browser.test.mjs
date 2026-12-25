@@ -557,3 +557,53 @@ ${routes}component App:
     }
   });
 }
+
+// The link opens the help page in the document of the first page.
+const home = 'home "/" render', help = 'help "/help" render';
+for (const [what, name, routes, parts, path = '/'] of [
+  ['request-rendered', 'reload-request', `${home}=request\n  ${help}=request`, ['state', 'follow']],
+  ['build-rendered', 'reload-build', `${home}=build\n  ${help}=build`, ['state', 'follow']],
+  ['nested, in an app without an action for links', 'reload-nested',
+    `${home}=request:\n    ${help}=request`, ['state']],
+  ['beside a page that only a query gives a script', 'reload-query',
+    `${home}=request\n  ${help}=request`, ['follow', 'query'], '/?q=x'],
+]) {
+  const has = (part, source) => parts.includes(part) ? source : '';
+  published(`Back after a reload leaves a page without a script: ${what}`, name, `routes nav:
+  ${routes}
+component App:
+${has('state', `  state count = 0
+  action add:
+    count = count + 1
+`)}${has('follow', `  action follow(url: string):
+    nav = go(nav, url)
+`)}  view:
+    column navigationKey=\`\${top(nav).id}\`${has('follow', ' navigate=follow')}:
+      h1 top(nav).name
+      if top(nav).name == "home":
+${has('state', `        button "Add" press=add
+        text \`Count \${count}\`
+`)}${has('query', `        text searchParam(top(nav), "q")
+`)}        link "Help" href="/help"
+      if top(nav).name == "help":
+        text "No script"
+`, path, async page => {
+    await page.evaluate(() => { window.same = true; });
+    await page.getByRole('link', {name: 'Help'}).click();
+    await heading(page, 'help');
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.reload();
+    // A part of the page that is open is no other page.
+    await page.evaluate(() => {
+      window.same = true;
+      location.hash = 'part';
+    });
+    await page.goBack();
+    expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe('/help');
+    await page.goForward();
+    await page.goBack();
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.goBack();
+    await heading(page, 'home');
+  });
+}

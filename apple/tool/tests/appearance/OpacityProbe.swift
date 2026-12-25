@@ -82,8 +82,15 @@ struct OpacityProbe {
     box.layer.opacity += hold.fromValue as! Float
     let held = red(10, 20)
     check(held == 0 && red(80, 20) < 255, "default link hold faded the fill to \(held)")
+    update(0.5)
+    preview.updateRows(host, 1, [:])
+    update(1)
+    preview.updateRows(host, nil, [:])
     box.cancelTracking(with: nil)
     box.dimsLink = false
+    check(
+      fill.superlayer === host.layer && fill.animationKeys() == nil,
+      "a released link or a dropped row left the fill with \(fill.animationKeys() ?? [])")
     paint.top_left_x = 20
     paint.top_left_y = 20
     paint.bottom_right_x = 4

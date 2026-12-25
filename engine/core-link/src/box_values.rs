@@ -17,6 +17,47 @@ fn units(n: f32, scale: f64) -> Option<i32> {
     ((f64::from(result) / scale) as f32 == n).then_some(result)
 }
 
+/// A row's length as the core holds it. `original` is the value written for it.
+pub(super) fn dimension(p: P, d: Dimension, original: &exact_plan::Value) -> Option<V> {
+    Some(match d {
+        Dimension::Auto => V::Auto,
+        Dimension::Intrinsic(size) => literal::value(p, literal::Literal::Str(size.name()))?,
+        Dimension::Points(n) => units(n, 64.)
+            .map(V::Length)
+            .or_else(|| literal::fractional_points(p, n))?,
+        Dimension::Percent(n) => {
+            if let Some(s) = original.as_str().and_then(|s| s.trim().strip_suffix('%')) {
+                let bits = literal::basis_points(s.strip_prefix('-').unwrap_or(s))?;
+                V::Percent(if s.starts_with('-') {
+                    bits.checked_neg()?
+                } else {
+                    bits
+                })
+            } else {
+                V::Percent(units(n, 100.)?)
+            }
+        }
+        Dimension::Env(edge, points) => match units(points, 64.) {
+            Some(adjustment) => V::Inset(exact_core::style_ir::InsetLength {
+                adjustment,
+                edge: edge as u8,
+            }),
+            None => V::Math(super::math::intern(d)),
+        },
+        Dimension::Region(..)
+        | Dimension::Segment(..)
+        | Dimension::Compare(_)
+        | Dimension::Viewport(..) => V::Math(super::math::intern(d)),
+        Dimension::Calc(percent, points) => match (units(points, 64.), units(percent, 100.)) {
+            (Some(length), Some(basis_points)) => V::Calc(CalcExpr {
+                length,
+                basis_points,
+            }),
+            _ => V::Math(super::math::intern(d)),
+        },
+    })
+}
+
 pub(super) fn lower(
     p: P,
     k: StyleId,
@@ -35,43 +76,7 @@ pub(super) fn lower(
         };
     }
     Some(match patch.get(k) {
-        RowValue::Dimension(d) => match d {
-            Dimension::Auto => V::Auto,
-            Dimension::Intrinsic(size) => literal::value(p, literal::Literal::Str(size.name()))?,
-            Dimension::Points(n) => units(n, 64.)
-                .map(V::Length)
-                .or_else(|| literal::fractional_points(p, n))?,
-            Dimension::Percent(n) => {
-                if let Some(s) = original.as_str().and_then(|s| s.trim().strip_suffix('%')) {
-                    let bits = literal::basis_points(s.strip_prefix('-').unwrap_or(s))?;
-                    V::Percent(if s.starts_with('-') {
-                        bits.checked_neg()?
-                    } else {
-                        bits
-                    })
-                } else {
-                    V::Percent(units(n, 100.)?)
-                }
-            }
-            Dimension::Env(edge, points) => match units(points, 64.) {
-                Some(adjustment) => V::Inset(exact_core::style_ir::InsetLength {
-                    adjustment,
-                    edge: edge as u8,
-                }),
-                None => V::Math(super::math::intern(d)),
-            },
-            Dimension::Region(..)
-            | Dimension::Segment(..)
-            | Dimension::Compare(_)
-            | Dimension::Viewport(..) => V::Math(super::math::intern(d)),
-            Dimension::Calc(percent, points) => match (units(points, 64.), units(percent, 100.)) {
-                (Some(length), Some(basis_points)) => V::Calc(CalcExpr {
-                    length,
-                    basis_points,
-                }),
-                _ => V::Math(super::math::intern(d)),
-            },
-        },
+        RowValue::Dimension(d) => dimension(p, d, original)?,
         RowValue::Number(n)
             if p == P::SHRINK
                 || p == P::FLEX_GROW

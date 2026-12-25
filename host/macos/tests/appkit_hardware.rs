@@ -401,6 +401,11 @@ fn build_window_fixture(
             .replace("app.run()", exercise)
             .replace("RunLoop.main.run()", exercise)
     };
+    let fixture = if name == "ListWindows" {
+        fixture.replace("NSApplication.shared", "PageApplication.shared")
+    } else {
+        fixture
+    };
     let entry = root.join("App.swift");
     fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
     let mut compile = Command::new("xcrun");
@@ -438,6 +443,7 @@ fn build_window_fixture(
         let path = match source {
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
+            "Input.swift" if name == "ListWindows" => mail::window_input(&root, "PageWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             "Input.swift" if name == "ListEditorEvents" => {

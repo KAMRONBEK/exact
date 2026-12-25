@@ -185,18 +185,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     var paragraphs = [SelectionPart]()
     let result = NSMutableString(capacity: 0)
     _ = visit { label in
-      let text: NSAttributedString
-      if let rich = label.attributedText, rich.length > 0 {
-        text = rich
-      } else if let plain = label.text, !plain.isEmpty {
-        let style = NSMutableParagraphStyle()
-        style.alignment = label.textAlignment
-        style.lineBreakMode = label.lineBreakMode
-        text = NSAttributedString(
-          string: plain, attributes: [.font: label.font as Any, .paragraphStyle: style])
-      } else {
-        return false
-      }
+      guard let text = shownText(label) else { return false }
       if !paragraphs.isEmpty { result.append("\n\n") }
       paragraphs.append(SelectionPart(label, text, result.length, in: self))
       result.append(text.string)
@@ -274,7 +263,9 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
 
   override func copy(_ sender: Any?) {
     guard let selection, selection.length > 0 else { return }
-    UIPasteboard.general.string = document.substring(with: selection)
+    UIPasteboard.general.string = copiedText(document.substring(with: selection), selection) {
+      parts.map { ($0.source, $0.start) }
+    }
     clear()
   }
 
@@ -444,4 +435,9 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     guard let pos = closestPosition(to: point) else { return nil }
     return characterRange(byExtending: pos, in: index(pos) == document.length ? .left : .right)
   }
+}
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
+  text
 }

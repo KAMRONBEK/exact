@@ -305,6 +305,14 @@ pub(crate) fn project_plan<'p>(
         host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
         ..Page::default()
     };
+    if let Some(source) = page
+        .head
+        .image
+        .as_deref()
+        .filter(|_| crate::head::owns(plan, census))
+    {
+        page.head.image = Some(crate::head::image(plan, census, source));
+    }
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
@@ -652,6 +660,15 @@ fn open(
     if node.node_type == NodeType::Head {
         for (id, value) in node.props.iter() {
             crate::head::validate(id, value.as_str()).map_err(|why| at(unsupported(why)))?;
+            if id == PropId::HeadImage {
+                let source = value.as_str().unwrap_or_default();
+                if let Some(refusal) = crate::head::unaddressed(plan, census, source) {
+                    census.record_refusal(format!("node:{}", site.0), at(refusal));
+                }
+                if let Some(path) = crate::assets::image_paths::request(plan, value.as_str()) {
+                    census.image_requests.insert((path, site.0 as usize));
+                }
+            }
         }
         if !*live {
             for id in authored.bindings.iter() {
@@ -1122,10 +1139,12 @@ fn open(
                     }
                     if tag == "img" && id == PropId::ImageSource {
                         img_src_at = Some(attrs.len());
+                    }
+                    if matches!(id, PropId::ImageSource | PropId::Poster) {
                         if let Some(path) =
-                            crate::assets::image_paths::unmapped(plan, value.as_str())
+                            crate::assets::image_paths::request(plan, value.as_str())
                         {
-                            census.unmapped_images.insert((path, site.0 as usize));
+                            census.image_requests.insert((path, site.0 as usize));
                         }
                     }
                     if id == PropId::TestId && label.is_some_and(|l| l.fixed) {

@@ -37,6 +37,21 @@ let macLaunchAppearance: NSAppearance? = {
   }
 }()
 
+/// A misspelled flag would otherwise run the app without the report or picture it asked for.
+private func refuseUnknownMacFlag() {
+  let known = [
+    "probe", "probe-wait-ms", "snapshot-png", "script", "background", "exit-after-probe",
+    "settings-dir", "appearance", "control-socket", "fixtures", "origin-dir",
+  ].map { "--exact-" + $0 }
+  let unknown = CommandLine.arguments.first { $0.hasPrefix("--exact-") && !known.contains($0) }
+  guard let unknown else { return }
+  let nearest = known.max {
+    unknown.commonPrefix(with: $0).count < unknown.commonPrefix(with: $1).count
+  }
+  fputs("exact-macos: unknown flag \(unknown). The nearest is \(nearest!).\n", stderr)
+  exit(EXIT_FAILURE)
+}
+
 extension ExactWindow {
   static let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
   private static let options =
@@ -141,6 +156,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
     started = true
+    refuseUnknownMacFlag()
     installSigtermHandler()
     guard launchParts.start() else {
       macDeliveryRefused()

@@ -332,11 +332,17 @@ component App:
         assert_eq!(result.exit_code, 0, "{label}: {:?}", result.findings);
     }
     let documents = ["detail/index.html", "404.html"];
+    // Only the drawing page has a script that can open them in place.
+    let listener = concat!(
+        "<script>",
+        include_str!("../../src/back-reload.js"),
+        "</script>"
+    );
     let different: Vec<_> = documents
         .into_iter()
         .filter(|document| {
-            fs::read(temp.path().join("drawing").join(document)).unwrap()
-                != fs::read(temp.path().join("control").join(document)).unwrap()
+            let page = |app| fs::read_to_string(temp.path().join(app).join(document)).unwrap();
+            page("drawing").replace(listener, "") != page("control")
         })
         .collect();
     assert!(

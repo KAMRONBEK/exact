@@ -44,7 +44,7 @@ up_kbps = 750
 
 [measures.script]
 unit = "brotli bytes"
-static_max = 0
+static_max = 82 # web/src/back-reload.js, on a page that another page opens in place
 counter_target = 3072
 counter_target_status = "full publication meets the target through its scalar region; isolated counter remains a control"
 

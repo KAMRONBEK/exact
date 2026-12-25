@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 /// Type-check every route guard expression in the root-only environment and
 /// enforce `route-guard-resource-shape` (`LLP 1212.001` D1/D2).
 pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
-    check_link_attrs(file, scope, types, sink);
     let Some(routes) = &file.routes else {
         return;
     };
@@ -96,7 +95,7 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
 }
 
 /// Validate `link window=` and internal `link href=` expressions (`LLP 1212.002` D3).
-fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
+pub(crate) fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
     use contract_syntax::Node;
     let empty = contract_syntax::ExternalPaths::default();
     let paths = file.vnext().map_or(&empty, |v| &v.external_paths);

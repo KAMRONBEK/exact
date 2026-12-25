@@ -160,3 +160,22 @@ fn decoration_json_rejects_a_non_finite_offset_before_encoding() {
     assert_eq!(encode(f64::NAN, 2.), None);
     assert_eq!(encode(0., f64::INFINITY), None);
 }
+
+#[test]
+fn faces_keep_their_written_fields_and_refuse_another_shape() {
+    use exact_plan::Value;
+    let face = |label: &str, name: &str| {
+        let fields = ["[1](rank:key)", label, "", "", "", "", "", name];
+        Value::record(fields.map(Value::from).to_vec())
+    };
+    let json = |faces| crate::atoms::faces_json(&Value::list(faces));
+    assert_eq!(json(vec![]).as_deref(), Some("[]"));
+    assert_eq!(
+        json(vec![face("a\"b", "Rank one"), face("", "")]).as_deref(),
+        Some(
+            r#"[{"source":"[1](rank:key)","label":"a\"b","ariaLabel":"Rank one"},{"source":"[1](rank:key)"}]"#
+        )
+    );
+    assert_eq!(json(vec![Value::record(vec!["one".into()])]), None);
+    assert_eq!(crate::atoms::faces_json(&"text".into()), None);
+}

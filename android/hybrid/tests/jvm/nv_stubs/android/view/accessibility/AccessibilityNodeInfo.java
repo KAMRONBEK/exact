@@ -89,6 +89,7 @@ public class AccessibilityNodeInfo {
     private boolean contentInvalid = false;
     private int liveRegion = 0;
     private int expandedState = 0;
+    private CharSequence stateDescription;
     private RangeInfo rangeInfo;
     private final Rect boundsInScreen = new Rect();
     public View traversalAfterView;
@@ -150,6 +151,8 @@ public class AccessibilityNodeInfo {
     public void setContentInvalid(boolean b) { contentInvalid = b; }
     public int getLiveRegion() { return liveRegion; }
     public void setLiveRegion(int m) { liveRegion = m; }
+    public CharSequence getStateDescription() { return stateDescription; }
+    public void setStateDescription(CharSequence words) { stateDescription = words; }
     public int getExpandedState() { return expandedState; }
     public void setExpandedState(int s) { expandedState = s; }
     public RangeInfo getRangeInfo() { return rangeInfo; }

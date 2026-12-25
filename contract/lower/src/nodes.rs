@@ -254,6 +254,8 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
+        let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
@@ -270,7 +272,14 @@ impl Lowerer<'_> {
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
-        atoms::check_field(tag, expanded)?;
+        if let Some(atoms) = atoms::check_field(tag, expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.atoms.get_or_insert(atoms);
+                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
+                    sites.unfaced_atoms.get_or_insert(atoms);
+                }
+            }
+        }
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;

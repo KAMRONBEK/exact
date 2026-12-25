@@ -18,7 +18,31 @@ struct Reads {
     users: BTreeMap<Name, Vec<Name>>,
     plain: BTreeSet<Name>,
     style: BTreeMap<Name, Attr>,
-    variables: BTreeSet<Name>,
+    // Each name that holds `var()` text, with a property that the text reads.
+    variables: BTreeMap<Name, String>,
+    scoped: Option<Scoped>,
+}
+
+/// What a search for element property reads follows, besides one component's bindings.
+struct Scoped {
+    components: BTreeMap<String, usize>,
+    declared: BTreeSet<String>,
+    // A property that a style row reads passes its value on to that row.
+    read: BTreeSet<String>,
+}
+
+impl Scoped {
+    /// The property that text in `e` reads, where the text can be part of its result.
+    fn literal(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Str(..) | Expr::Template(..) => {
+                super::scoped::reference(e, |name| self.declared.contains(name))
+            }
+            _ => (e.operands().enumerate())
+                .filter(|(i, _)| carries(e, *i))
+                .find_map(|(_, operand)| self.literal(operand)),
+        }
+    }
 }
 
 impl Reads {
@@ -62,23 +86,87 @@ impl Reads {
                     .push(name.clone());
             }
         }
-        let mut pending: Vec<_> = self.variables.iter().cloned().collect();
+        let mut pending: Vec<_> = self.variables.keys().cloned().collect();
         while let Some(key) = pending.pop() {
             for user in self.users.get(&key).into_iter().flatten() {
-                if self.variables.insert(user.clone()) {
+                if !self.variables.contains_key(user) {
+                    self.variables
+                        .insert(user.clone(), self.variables[&key].clone());
                     pending.push(user.clone());
                 }
             }
         }
-        self.style.retain(|k, _| self.variables.contains(k));
+        self.style.retain(|k, _| self.variables.contains_key(k));
+    }
+
+    fn passes(&self) -> fn(&Expr, usize) -> bool {
+        self.scoped.as_ref().map_or(result_operand, |_| carries)
+    }
+
+    fn feeds_row(&self, attr: &str) -> bool {
+        let read = self.scoped.as_ref().map(|s| &s.read);
+        attr.strip_prefix("--")
+            .is_some_and(|name| read.is_some_and(|r| r.contains(name)))
+    }
+
+    /// Record what `value` gives `target` in a search for element property reads.
+    fn pass(&mut self, target: Name, value: &Expr, component: usize, bound: &mut Vec<String>) {
+        if let Some(name) = self.scoped.as_ref().and_then(|s| s.literal(value)) {
+            self.variables.entry(target.clone()).or_insert(name);
+        }
+        references(
+            value,
+            component,
+            bound,
+            Some(carries),
+            &mut |key, result| {
+                if result {
+                    self.record(key, Some(&target), None);
+                }
+            },
+        );
+    }
+
+    /// Follow a component's arguments, and the names that a `let`, `for` or `match` binds.
+    fn pass_on(&mut self, node: &Node, component: usize, bound: &mut Vec<String>) {
+        let Some(scoped) = &self.scoped else {
+            return;
+        };
+        if let Node::Use { name, args, .. } = node {
+            if let Some(&target) = scoped.components.get(name) {
+                for a in args {
+                    let prop = Name::Local(target, a.name.clone());
+                    self.pass(prop, &a.value, component, bound);
+                }
+            }
+            return;
+        }
+        for (_, names) in node.scoped_child_lists() {
+            for name in names.iter() {
+                for e in node.exprs() {
+                    self.pass(Name::Local(component, name.to_owned()), e, component, bound);
+                }
+            }
+        }
     }
 }
 
 fn result_operand(parent: &Expr, index: usize) -> bool {
     match parent {
         Expr::Typed(..) | Expr::Template(..) | Expr::Binary(BinOp::Add, ..) => true,
-        Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. } => index > 0,
+        Expr::Ternary(..) | Expr::Match { .. } | Expr::EnumMatch { .. } | Expr::Let { .. } => {
+            index > 0
+        }
         _ => false,
+    }
+}
+
+/// Whether an operand's text can be part of the result, also through a call or a list.
+fn carries(parent: &Expr, index: usize) -> bool {
+    match parent {
+        Expr::Ternary(..) => index > 0,
+        Expr::Binary(op, ..) => *op == BinOp::Add,
+        _ => true,
     }
 }
 
@@ -86,12 +174,14 @@ fn references(
     expr: &Expr,
     component: usize,
     bound: &mut Vec<String>,
-    result: bool,
+    result: Option<fn(&Expr, usize) -> bool>,
     f: &mut impl FnMut(Name, bool),
 ) {
     match expr {
-        Expr::Ident(n, _) if !bound.contains(n) => f(Name::Local(component, n.clone()), result),
-        Expr::Call(n, ..) => f(Name::Function(n.clone()), result),
+        Expr::Ident(n, _) if !bound.contains(n) => {
+            f(Name::Local(component, n.clone()), result.is_some())
+        }
+        Expr::Call(n, ..) => f(Name::Function(n.clone()), result.is_some()),
         _ => {}
     }
     for (i, (operand, names)) in expr.scoped_operands().enumerate() {
@@ -101,7 +191,7 @@ fn references(
             operand,
             component,
             bound,
-            result && result_operand(expr, i),
+            result.filter(|passes| passes(expr, i)),
             f,
         );
         bound.truncate(depth);
@@ -154,7 +244,7 @@ pub(super) fn published_inputs(file: &File) -> BTreeSet<contract_syntax::Span> {
     }
     while let Some((id, e)) = pending.pop() {
         published.insert(e.span());
-        references(e, id, &mut Vec::new(), true, &mut |key, _| {
+        references(e, id, &mut Vec::new(), None, &mut |key, _| {
             if let Some(values) = sources.remove(&key) {
                 pending.extend(values);
             }
@@ -164,13 +254,15 @@ pub(super) fn published_inputs(file: &File) -> BTreeSet<contract_syntax::Span> {
 }
 
 fn view(nodes: &[Node], component: usize, bound: &mut Vec<String>, reads: &mut Reads) {
+    let passes = reads.passes();
     for node in nodes {
-        let mut note = |expr: &Expr, style: Option<&Attr>| {
+        reads.pass_on(node, component, bound);
+        let mut note = |reads: &mut Reads, expr: &Expr, style: Option<&Attr>| {
             references(
                 expr,
                 component,
                 bound,
-                style.is_some(),
+                style.map(|_| passes),
                 &mut |key, result| {
                     reads.record(key, None, style.filter(|_| result));
                 },
@@ -180,22 +272,25 @@ fn view(nodes: &[Node], component: usize, bound: &mut Vec<String>, reads: &mut R
             Node::Element { attrs, .. } | Node::WithStyle { attrs, .. } => {
                 if let Node::Element { positional, .. } = node {
                     for e in positional {
-                        note(e, None);
+                        note(reads, e, None);
                     }
                 }
                 for a in attrs {
-                    note(&a.value, tags::style(&a.name).then_some(a));
+                    let style = tags::style(&a.name) || reads.feeds_row(&a.name);
+                    note(reads, &a.value, style.then_some(a));
                 }
             }
             _ => {
                 for e in node.exprs() {
-                    note(e, None);
+                    note(reads, e, None);
                 }
             }
         }
         for (children, names) in node.scoped_child_lists() {
             let depth = bound.len();
-            bound.extend(names.iter().map(str::to_owned));
+            if reads.scoped.is_none() || matches!(node, Node::Use { .. }) {
+                bound.extend(names.iter().map(str::to_owned));
+            }
             view(children, component, bound, reads);
             bound.truncate(depth);
         }
@@ -276,7 +371,7 @@ fn extra_reads(c: &Component, id: usize, reads: &mut Reads) {
             .iter()
             .flat_map(|r| r.args.iter().chain(&r.gate)),
     ) {
-        references(e, id, &mut Vec::new(), false, &mut |n, _| {
+        references(e, id, &mut Vec::new(), None, &mut |n, _| {
             reads.record(n, None, None)
         });
     }
@@ -356,20 +451,128 @@ fn specialize_view(nodes: &mut [Node], id: usize, bound: &mut Vec<String>, chang
     }
 }
 
+/// Follow each element property reference through props, bindings and binders.
+fn scoped_reads(file: &mut File, declared: BTreeSet<String>, read: BTreeSet<String>) -> Reads {
+    let all = || file.components.iter().chain(&file.members).enumerate();
+    let components = all().map(|(id, c)| (c.name.clone(), id)).collect();
+    let mut reads = Reads {
+        scoped: Some(Scoped {
+            components,
+            declared,
+            read,
+        }),
+        ..Reads::default()
+    };
+    for (id, c) in all() {
+        for p in &c.props {
+            if let Some(value) = file.prop_default(&c.name, &p.name) {
+                reads.pass(Name::Local(id, p.name.clone()), value, id, &mut Vec::new());
+            }
+        }
+        view(&c.view, id, &mut Vec::new(), &mut reads);
+    }
+    bindings(file, |id, key, e| {
+        if let Some(key) = key {
+            reads.pass(key, e, id, &mut Vec::new());
+        }
+    });
+    reads.propagate();
+    reads
+}
+
+/// The components whose props can hold a reference to one of `properties`.
+pub(super) fn holders(file: &File, properties: &BTreeSet<String>) -> BTreeSet<usize> {
+    let reads = scoped_reads(&mut file.clone(), properties.clone(), properties.clone());
+    let held = reads.variables.into_keys().filter_map(|name| match name {
+        Name::Local(id, _) => Some(id),
+        Name::Function(_) => None,
+    });
+    held.collect()
+}
+
+/// A component's argument or default resolves where a row reads it. Refuse text that a
+/// row can only receive as a run-time value.
+pub(super) fn check_scoped_inputs(file: &mut File, tokens: &Tokens, out: &mut Rewritten) {
+    if tokens.properties.is_empty() {
+        return;
+    }
+    let read = super::scoped::Properties::new(file).used;
+    let reads = scoped_reads(file, tokens.properties.keys().cloned().collect(), read);
+    if reads.style.is_empty() {
+        return;
+    }
+    let names: Vec<_> = (file.components.iter().chain(&file.members))
+        .map(|c| c.declared_name().to_owned())
+        .collect();
+    let mut check = |target: &Name, e: &Expr, id: usize, stored: bool| {
+        let Some(row) = reads.style.get(target) else {
+            return;
+        };
+        let mut held = reads.scoped.as_ref().and_then(|s| s.literal(e));
+        if stored {
+            references(e, id, &mut Vec::new(), Some(carries), &mut |key, result| {
+                if held.is_none() && result {
+                    held = reads.variables.get(&key).cloned();
+                }
+            });
+        }
+        if let Some(name) = held {
+            let place = names
+                .get(id)
+                .map_or(String::new(), |c| format!(" in `{c}`"));
+            out.refused.push(crate::LowerError {
+                id: "lower-attr-value",
+                message: format!("`{}` receives `var(--{name})` from a stored value{place}, which has no element to read `--{name}` from. Write `var(--{name})` in the style row or pass it as a component argument.", row.name),
+                span: e.span(),
+            });
+        }
+    };
+    for (id, c) in file.components.iter().chain(&file.members).enumerate() {
+        for node in Node::walk(&c.view).filter(|n| !matches!(n, Node::Use { .. })) {
+            for name in node
+                .scoped_child_lists()
+                .flat_map(|(_, names)| names.iter())
+            {
+                for e in node.exprs() {
+                    check(&Name::Local(id, name.to_owned()), e, id, true);
+                }
+            }
+        }
+    }
+    let states: BTreeSet<_> = (file.components.iter().chain(&file.members).enumerate())
+        .flat_map(|(id, c)| {
+            c.states
+                .iter()
+                .map(move |s| Name::Local(id, s.name.clone()))
+        })
+        .collect();
+    bindings(file, |id, key, e| {
+        if let Some(key) = key {
+            check(&key, e, id, states.contains(&key));
+        }
+    });
+}
+
 pub(super) fn rewrite(file: &mut File, tokens: &Tokens, out: &mut Rewritten) {
     let mut reads = Reads::default();
     bindings(file, |_, k, e| {
         if let Some(k) = k.filter(|_| mentions(e, &|_| true)) {
-            reads.variables.insert(k);
+            reads.variables.insert(k, String::new());
         }
     });
     if reads.variables.is_empty() {
         return;
     }
     bindings(file, |id, key, e| {
-        references(e, id, &mut Vec::new(), true, &mut |source, result| {
-            reads.record(source, key.as_ref().filter(|_| result), None);
-        });
+        references(
+            e,
+            id,
+            &mut Vec::new(),
+            Some(result_operand),
+            &mut |source, result| {
+                reads.record(source, key.as_ref().filter(|_| result), None);
+            },
+        );
     });
     for (id, c) in file
         .components

@@ -1494,5 +1494,7 @@ fn popover_commands_use_the_panel_opener_rules() {
     }
 }
 
+#[path = "atom_tests.rs"]
+mod atom_tests;
 #[path = "decoration_tests.rs"]
 mod decoration_tests;

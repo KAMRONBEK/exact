@@ -4,6 +4,8 @@ use exact_plan::Plan;
 #[path = "date_time.rs"]
 mod date_time;
 
+#[path = "line_height.rs"]
+mod line_height;
 #[cfg(all(
     target_vendor = "apple",
     not(any(exact_host_appkit, exact_no_system_spacing))
@@ -168,6 +170,8 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
 
 #[path = "field_decorations.rs"]
 mod field_decorations;
+#[path = "inline_atoms.rs"]
+mod inline_atoms;
 
 const SHORT_SCROLL: &str = "scroll height=32";
 

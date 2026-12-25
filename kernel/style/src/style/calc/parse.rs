@@ -449,7 +449,6 @@ impl Calc {
                     "pt" => Some(96.0 / 72.0),
                     "pc" => Some(16.0),
                     "ch" => Some(f64::from(super::super::cells::COLUMN)),
-                    "lh" => Some(f64::from(super::super::cells::ROW)),
                     _ => None,
                 };
                 if let Some(scale) = px_per {
@@ -461,6 +460,8 @@ impl Calc {
                     Ok((Node::Value(n, Unit::Container(unit)), Ty::Length))
                 } else if lower == "rem" {
                     Ok((Node::Value(n, Unit::Rem), Ty::Length))
+                } else if lower == "lh" {
+                    Ok((Node::Value(n, Unit::Lh), Ty::Length))
                 } else if lower == "em" {
                     why(p, refusal::RELATIVE)
                 } else {

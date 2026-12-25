@@ -120,6 +120,10 @@ component App:
     take_and_ack(&mut first);
     assert_eq!(text(&mut first), "Key");
 
+    let report = |window: &mut CoreEngine, focused, hidden, kept, count| {
+        let verdict = window.set_window_page(focused, hidden, kept, count);
+        assert_eq!(verdict, Verdict::Accepted);
+    };
     // A page without the field never subscribes, even with a live exactPage row.
     let unread = app(&SOURCE
         .replace("hasFocus: bool, ", "")
@@ -128,7 +132,7 @@ component App:
     idle.open("/").unwrap();
     take_and_ack(&mut idle);
     assert_eq!(idle.set_window_focus(false), Verdict::Accepted);
-    assert_eq!(idle.set_window_page(false, true, 2), Verdict::Accepted);
+    report(&mut idle, false, true, true, 2);
     assert!(idle.take_revision().unwrap().is_none());
     assert_eq!(text(&mut idle), "Key");
 
@@ -142,26 +146,26 @@ component App:
     text(`${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}`, testId="state")
 "#);
     let mut window = CoreEngine::new(observed.plan(), 4, host(600.0)).unwrap();
-    assert_eq!(window.set_window_page(true, true, 0), Verdict::Accepted);
+    report(&mut window, true, false, true, 0);
     window.open("/").unwrap();
     take_and_ack(&mut window);
     assert_eq!(text(&mut window), "hidden kept 0 idle");
-    for (kept, count, expected) in [
-        (false, 1, "visible live 1 key"),
-        (false, 4, "visible live 4 key"),
-        (true, u16::MAX, "hidden kept 65535 idle"),
-        (false, 0, "visible live 0 key"),
+    for (hidden, kept, count, expected) in [
+        (false, false, 1, "visible live 1 key"),
+        (true, false, 4, "hidden live 4 idle"),
+        (false, false, 4, "visible live 4 key"),
+        (true, true, u16::MAX, "hidden kept 65535 idle"),
+        (false, false, 0, "visible live 0 key"),
+        (false, false, 3, "visible live 3 key"),
     ] {
-        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        report(&mut window, true, hidden, kept, count);
         take_and_ack(&mut window);
         assert_eq!(text(&mut window), expected);
-        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        report(&mut window, true, hidden, kept, count);
         assert!(window.take_revision().unwrap().is_none());
     }
 
     // Backgrounding preserves the restore count. A late focus sample must leave it hidden.
-    assert_eq!(window.set_window_page(true, false, 3), Verdict::Accepted);
-    take_and_ack(&mut window);
     for (focused, hidden, expected) in [
         (false, false, "visible live 3 idle"),
         (true, true, "hidden live 3 idle"),
