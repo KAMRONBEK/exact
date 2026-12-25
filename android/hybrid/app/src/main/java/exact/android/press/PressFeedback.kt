@@ -140,7 +140,10 @@ internal class PressFeedback(
     /** Start [node]'s press. False leaves the touch to the ripple. */
     fun press(node: SceneNode, hits: CanvasHitResult): Boolean {
         // A paragraph draws its inline controls as text, so they have no box of their own to change.
-        if (scene.pressStyle(node) == null || scene.nodes[node.parentId]?.kind == KIND_TEXT) return false
+        val style = scene.pressStyle(node)
+        if (style == null || scene.nodes[node.parentId]?.kind == KIND_TEXT) return false
+        // Glass paints a recorded tint in place of the fill, so a pressed fill alone would show nothing.
+        if (MATERIAL_BACKDROPS && node.backdrop != null && !style.fades && style.scale == 1f) return false
         val track = tracks.find { it.node === node } ?: Track(node).also(tracks::add)
         track.press(nowMs() + if (hits.canScrollAny(scene)) ViewConfiguration.getTapTimeout() else 0)
         held = track

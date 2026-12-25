@@ -12,6 +12,10 @@ internal fun GestureController.TransformState?.opacityOr(authored: Float): Float
     return if (sampled.isNaN()) authored else sampled
 }
 
+/** The opacity that a box with the [authored] one is drawn with. */
+internal fun GestureController.TransformState?.drawnOpacity(authored: Float): Float =
+    opacityOr(authored) * (this?.opacity ?: 1f)
+
 open class GestureTransform {
     var tx: Float = 0f
     var ty: Float = 0f

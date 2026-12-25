@@ -613,6 +613,16 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(vp3.scale, np3.scale, "scale parity")
     assertClose(vp3.rotationDeg, np3.rotationDeg, "rotationDeg parity")
 
+    // A transition or a press replaces the authored opacity while it runs.
+    transforms.getValue(2).opacityOverride = 0.4f
+    val fading = 0.4f * 0.95f * 0.9f
+    val fadingVideo = ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf)
+    val fadingView = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)
+    assertClose(fading, fadingVideo!!.alpha, "a video in a fading box")
+    assertClose(fading, fadingView!!.alpha, "a native view in a fading box")
+    val plan = resolveNativeBackdropPlan(nvScene, 3, transformFor = tf)
+    assertClose(fading, plan.containerAlpha, "the backdrop of a native view in a fading box")
+
     for (culledId in intArrayOf(4, 5, 6)) {
         requireHybridEquals(
             null,

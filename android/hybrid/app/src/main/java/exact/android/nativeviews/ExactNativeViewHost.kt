@@ -224,8 +224,7 @@ internal class ExactNativeViewHost private constructor(
         if (b.isHidden || b.instance == null) return ExactCanvasView.PUNCH_SKIP_HIDDEN
         b.viewport.inRow = canvasView.edges.recording
         if (b.viewport.inRow) {
-            val gesture = canvasView.gestureTransform(nodeId)?.opacity ?: 1f
-            b.drawInRow(canvas, (scene.nodes[nodeId]?.opacity ?: 1f) * gesture)
+            b.drawInRow(canvas, canvasView.gestureTransform(nodeId).drawnOpacity(scene.nodes[nodeId]?.opacity ?: 1f))
             return ExactCanvasView.PUNCH_SKIP_HIDDEN
         }
         return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)

@@ -51,7 +51,7 @@ internal class FieldPlacement {
         var node = field
         for (depth in 0 until scene.nodes.size) {
             val sample = if (NODE_TRANSFORMS) transformFor(node.id) else null
-            alpha *= sample.opacityOr(node.opacity) * (sample?.opacity ?: 1f)
+            alpha *= sample.drawnOpacity(node.opacity)
             if (node.id == root) return true
             if (node.isDialogRoot) return false
             if (sample != null) {

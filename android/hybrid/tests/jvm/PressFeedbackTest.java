@@ -1,5 +1,6 @@
 package exact.android;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Canvas;
@@ -152,6 +153,30 @@ final class PressFeedbackTest {
         t.touch(ACTION_UP, 50);
         t.expect("0.900 153 ffffffff", t.after(100, 0), "a quick tap reaches the pressed look");
         t.expect(RESTING, t.after(120, 0), "and returns");
+    }
+
+    private static void withoutAnimations() {
+        ValueAnimator.enabled = false;
+        var t = all();
+        t.touch(ACTION_DOWN, 50);
+        t.expect("0.900 153 ffffffff", t.paint(0), "the pressed look comes at once");
+        t.after(120, 0);
+        t.touch(ACTION_UP, 50);
+        t.expect(RESTING, t.paint(0), "and goes at once");
+        ValueAnimator.enabled = true;
+    }
+
+    /** Glass covers the pressed fill, so a style with nothing else leaves the ripple. */
+    private static void glass() throws ReflectiveOperationException {
+        for (int flags : new int[]{BACKGROUND, BACKGROUND | SCALE}) {
+            var t = new PressFeedbackTest(flags, 1f, flags == BACKGROUND ? 1f : 0.9f, WHITE);
+            t.button.setBackdrop$main(new MaterialBackdrop(10, GREY));
+            t.touch(ACTION_DOWN, 50);
+            var ripple = ExactCanvasView.class.getDeclaredField("ripple");
+            ripple.setAccessible(true);
+            boolean plays = ((PressRipple) ripple.get(t.canvas)).getTargetId() == 2;
+            check(plays == (flags == BACKGROUND), "the ripple of glass with press style " + flags);
+        }
     }
 
     private static void slideOff() {
@@ -309,10 +334,12 @@ final class PressFeedbackTest {
         }
     }
 
-    static void run() {
+    static void run() throws ReflectiveOperationException {
         heldThenLifted();
         lateFrame();
         quickTap();
+        withoutAnimations();
+        glass();
         slideOff();
         insideScroller();
         sceneChanges();
