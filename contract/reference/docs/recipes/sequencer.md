@@ -13,7 +13,8 @@ A syntax rewrite can succeed and `exact check app.contract` can pass even
 when the app cannot run. Check a copy with `exact check web`, `exact check ios`
 or `exact check android` for each platform you ship.
 
-The `device.midi` grant only clears a warning. For voice notes,
+To score notes against the take, [read a MIDI keyboard](../../../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard)
+on the same clock. For voice notes,
 [`@exact/media`](../../../../modules/PACKAGES.md#exactmedia) can return a
 finished recording on the web and standalone iOS, Android and macOS. Contract cannot import
 its live `pcmTap` stream. The beta has no `@exact/media-capture` package.

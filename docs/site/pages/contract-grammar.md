@@ -608,7 +608,7 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
-`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, or an option or list of those (`type-persist-type`).
+`persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
 
 ### Resources and mutations
 

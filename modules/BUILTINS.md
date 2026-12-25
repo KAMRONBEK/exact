@@ -661,5 +661,7 @@ game](../web/AUTHORING.md#mount-a-built-game).
 ## Not available
 
 `exact check` refuses `exactMIDI()` and `exactTransport()` on every
-target. For short timed sequences on standalone iOS, Android and web, install
-[the audio module](AUTHORING.md#schedule-short-sounds).
+target. On standalone iOS, Android and web, install
+[the audio module](AUTHORING.md#schedule-short-sounds) for short timed
+sequences and [the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard)
+for the notes of a keyboard.

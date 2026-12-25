@@ -484,8 +484,9 @@ component App
         text "Set 2,500"
 ```
 
-- Only a number, string or bool, or an option or list of one, up to 16 KB; records are app
-  data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
+- A number, string, bool or record of these, or an option or list of one. Changing a kept
+  record's fields starts the state from its declared value; keep data that must survive in
+  a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
 

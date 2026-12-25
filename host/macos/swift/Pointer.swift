@@ -38,9 +38,14 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     touch: transform?.touch_action ?? 0)
 }
 
+@MainActor func macMounts(_ host: SessionView, _ id: UInt32, _ view: NSView) -> Bool {
+  let mounted = host.views[id]
+  return mounted === view || (mounted as? SceneIdentifiedView)?.pad === view
+}
+
 @MainActor func macPointerBox(_ hit: NSView?, _ accepts: (SceneBoxView) -> Bool) -> SceneBoxView? {
   guard let box = hit as? SceneBoxView else { return nil }
-  let path = sequence(first: box) { $0.isPressable ? nil : $0.superview as? SceneBoxView }
+  let path = sequence(first: box) { $0.isPressable ? nil : $0.enclosingBox }
   return path.first { !$0.isDisabled && !$0.pointerEventsNone && accepts($0) }
 }
 
@@ -128,7 +133,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
   private func live(_ contact: Contact, _ host: SessionView) -> SceneBoxView? {
     let (id, generation) = contact.target
-    guard let box = contact.owner, host.views[id] === box, box.nodeId == id,
+    guard let box = contact.owner, macMounts(host, id, box), box.nodeId == id,
       let snapshot = host.snapshot, snapshot.node(id)?.generation == generation,
       !snapshot.inert(id), !box.isDisabled, !box.pointerEventsNone,
       !box.isHiddenOrHasHiddenAncestor, box.window === host.pointerRoot.window

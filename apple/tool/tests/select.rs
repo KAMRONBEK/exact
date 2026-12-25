@@ -5,6 +5,23 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn select_uses_the_native_popup_and_resets_on_reuse() {
+    probe(
+        "swift/Select.swift",
+        "select/Probe.swift",
+        &["--fixed", "--live"],
+    );
+}
+
+#[test]
+fn list_selection_reuses_cells_and_posts_once_per_row_crossing() {
+    probe(
+        "list-selection/ListSelection.swift",
+        "list/Cells.swift",
+        &["--list"],
+    );
+}
+
+fn probe(source: &str, test: &str, modes: &[&str]) {
     let apple = exact_apple_tool::root().join("apple");
     let dir = tempfile::tempdir().unwrap();
     let probe = dir.path().join("SelectProbe");
@@ -23,7 +40,11 @@ fn select_uses_the_native_popup_and_resets_on_reuse() {
     let header = dir.path().join("Scene.h");
     let scene = dir.path().join("Scene.swift");
     fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
-    fs::write(&scene, exact_scene::NATIVE_SWIFT).unwrap();
+    fs::write(
+        &scene,
+        [exact_scene::NATIVE_SWIFT, exact_scene::ACCESSIBILITY_SWIFT].concat(),
+    )
+    .unwrap();
     let build = Command::new("xcrun")
         .args([
             "--sdk",
@@ -40,8 +61,8 @@ fn select_uses_the_native_popup_and_resets_on_reuse() {
         .arg("-import-objc-header")
         .arg(header)
         .arg(scene)
-        .arg(apple.join("swift/Select.swift"))
-        .arg(apple.join("tool/tests/select/Probe.swift"))
+        .arg(apple.join(source))
+        .arg(apple.join("tool/tests").join(test))
         .arg("-o")
         .arg(&probe)
         .output()
@@ -51,7 +72,7 @@ fn select_uses_the_native_popup_and_resets_on_reuse() {
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    for mode in ["--fixed", "--live"] {
+    for mode in modes {
         let run = Command::new(&probe).arg(mode).output().unwrap();
         assert!(
             run.status.success(),

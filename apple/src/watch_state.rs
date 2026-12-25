@@ -21,12 +21,8 @@ fn decode(plan: &Plan, message: &str) -> Vec<(SlotsId, Value)> {
         if plan.writes.iter().any(|write| write.slot == id) {
             continue;
         }
-        let value = exact_plan_observe::decode(plan, ty, text.as_bytes());
-        states.extend(
-            value
-                .filter(|value| value.conforms(plan, ty))
-                .map(|value| (id, value)),
-        );
+        let value = exact_plan_observe::restore(plan, ty, text.as_bytes());
+        states.extend(value.map(|value| (id, value)));
     }
     states
 }

@@ -27,6 +27,11 @@ class AudioFormat {
     }
 }
 
+class AudioTimestamp {
+    @JvmField var framePosition = 0L
+    @JvmField var nanoTime = 0L
+}
+
 class AudioTrack {
     companion object {
         const val MODE_STATIC = 0
@@ -56,6 +61,15 @@ class AudioTrack {
     var playbackHeadPosition = 0
     var playing = false
     var released = false
+    /** The device clock in nanoseconds, and the frame at the output then. */
+    var output: Pair<Long, Long>? = null
+    fun getTimestamp(stamp: AudioTimestamp): Boolean {
+        check(!released)
+        val (time, frame) = output ?: return false
+        stamp.nanoTime = time
+        stamp.framePosition = frame
+        return true
+    }
     fun setPlaybackPositionUpdateListener(value: OnPlaybackPositionUpdateListener, handler: Handler) {
         listener = value
     }

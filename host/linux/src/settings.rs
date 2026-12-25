@@ -1,7 +1,7 @@
 //! Keep each persisted root state in a file of its own (LLP 1231.000 D4, LLP 1172.009 E3).
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
+use exact_plan_observe::{decode, encode, restore, save, PERSIST_LIMIT};
 use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use std::{
     collections::BTreeMap,
@@ -123,7 +123,7 @@ impl RootSettings for Files {
         }
         let name = plan.str(slot.name);
         match self.folder()?.read(name) {
-            Ok(text) if text.len() <= PERSIST_LIMIT => decode(plan, slot.ty, &text),
+            Ok(text) => restore(plan, slot.ty, &text),
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 eprintln!("Could not read the saved {name}: {error}");
                 None
@@ -133,26 +133,27 @@ impl RootSettings for Files {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let name = plan.str(plan.slot(id).name);
-        let mut text = String::new();
-        encode(value, &mut text);
-        let kept = match self.folder().filter(|f| f.writable) {
-            None => false,
-            Some(_) if text.len() > PERSIST_LIMIT => {
+        let slot = plan.slot(id);
+        let name = plan.str(slot.name);
+        let folder = self.folder().filter(|f| f.writable);
+        let kept = folder.is_some_and(|folder| match save(plan, slot.ty, value) {
+            None => {
                 eprintln!(
                     "Could not save {name}: the encoded setting exceeds {PERSIST_LIMIT} bytes."
                 );
                 false
             }
-            Some(folder) => folder
+            Some(text) => folder
                 .write(name, &text)
                 .inspect_err(|e| eprintln!("Could not save {name}: {e}"))
                 .is_ok(),
-        };
+        });
         let mut unsaved = self.unsaved.lock().unwrap();
         if kept {
             unsaved.remove(&id.0);
         } else {
+            let mut text = String::new();
+            encode(value, &mut text);
             unsaved.insert(id.0, text);
         }
     }

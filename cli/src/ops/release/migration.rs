@@ -87,7 +87,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                 continue;
             }
         };
-        let music = "the sampler, transport, MIDI and sequence playback are unavailable in the beta. For timed samples on standalone iOS, Android and web, run `exact module install audio` and use `scheduleSounds`.";
+        let music = "the built-in sampler, transport, MIDI and sequence playback are unavailable in the beta. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.";
         let start = steps.len();
         session.set_contract_overlay(&path, after.as_str());
         match session.compile_path_all(&path, false) {

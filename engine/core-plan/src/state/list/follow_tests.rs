@@ -462,7 +462,12 @@ fn selection_normalizes_initial_keys_and_leaves_unbound_presses_alone() {
         button "Open" press=pick(i) testId=`row-${i}` height=40
 "#;
     let app = plan(source);
-    for host in [Host::UIKit, Host::AndroidCanvas, Host::Gtk] {
+    assert!(!crate::tests::DYNAMIC
+        .admit_on(Host::UIKit, &app, |_, _| {})
+        .unwrap()
+        .missing
+        .contains_key("list.bind"));
+    for host in [Host::AndroidCanvas, Host::Gtk] {
         let gaps = crate::tests::DYNAMIC
             .admit_on(host, &app, |_, _| {})
             .unwrap()
@@ -730,4 +735,39 @@ fn selection_refuses_a_cycle_without_publishing_it() {
     );
     assert!(s.action(ActionsId(0), &[]).is_err());
     assert_eq!(s.slot(SlotsId(0)), Some(&Value::list(vec![])));
+}
+
+#[test]
+fn selection_drag_sets_membership_without_opening_the_row() {
+    let mut s = selection_session(
+        r#"component Cards:
+  state selected: number[2]? = none
+  state opened = -1
+  action open(id: number):
+    opened = id
+  view:
+    list virtualized=true bind=selected height=150:
+      for i in range(3) key=i:
+        button `Card ${i}` press=open(i) height=40 testId=`row-${i}`
+"#,
+    );
+    for (id, on, expected) in [
+        (2, true, &[2.][..]),
+        (0, true, &[0., 2.]),
+        (0, true, &[0., 2.]),
+        (1, true, &[0., 2.]),
+        (0, false, &[2.]),
+        (0, false, &[2.]),
+        (2, false, &[]),
+    ] {
+        let row = s.target(&format!("row-{id}")).unwrap();
+        s.set_row_selected(row, on, None).unwrap().unwrap();
+        assert_eq!(
+            s.slot(SlotsId(0)),
+            Some(&Value::some(Value::list(
+                expected.iter().copied().map(Value::Number).collect()
+            )))
+        );
+        assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(-1.)));
+    }
 }

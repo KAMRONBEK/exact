@@ -93,16 +93,8 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
             }
         }
         coverage_lines.push(format!("{owner}: {}", counts.join(", ")));
-        for diagnostic in report.warnings {
-            let file = diagnostic.file.as_deref().unwrap_or(Path::new(&entry.source));
-            let file = file.strip_prefix(&app).unwrap_or(file).display();
-            let span = diagnostic.span;
-            let mut at = format!("{file}");
-            if span.line != 0 {
-                at.push_str(&format!(":{span}"));
-            }
-            warnings.push(format!("{at}: {owner}: {}", diagnostic.message));
-        }
+        let causes = report.causes(&entry.source, &app);
+        warnings.extend(causes.into_iter().map(|cause| format!("{owner}: {cause}")));
     }
     let coverage =
         by_kind.into_iter().map(|(kind, n)| format!("{n} {kind}")).collect::<Vec<_>>().join(", ");

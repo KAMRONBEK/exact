@@ -821,6 +821,8 @@ fn termination_names_each_input_even_when_the_runtime_meter_trips() {
         assert!(detail.contains(phrase), "{detail}");
     }
     termination_warnings(fact(&over_receipt, "termination")).unwrap();
+    let actual = over_receipt["findings"].as_array().unwrap().last().unwrap()["actual"].as_str();
+    assert!(actual.unwrap().contains("(1 more)"), "{actual:?}");
 }
 
 #[test]
@@ -847,13 +849,11 @@ fn termination_points_to_timer_and_sequence_declarations() {
     assert_eq!(claim["verdict"], "unknown", "{claim}");
     let obligation = claim["obligation"].as_str().unwrap();
     for (at, body) in
-        [("app.contract:6:3:", "timer `poll`"), ("app.contract:8:3:", "sequence `tune`")]
+        [("app.contract:6:3", "timer `poll`"), ("app.contract:8:3", "sequence `tune`")]
     {
         assert!(
             obligation.lines().any(|line| {
-                line.starts_with(at)
-                    && line.contains(body)
-                    && line.contains("Carried state `items`")
+                line.contains(&format!("{at} {body}")) && line.contains("Carried state `items`")
             }),
             "{obligation}"
         );

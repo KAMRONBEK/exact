@@ -16,24 +16,7 @@ fn sim_target() -> String {
     format!("{swift_arch}-apple-ios16.0-simulator")
 }
 
-const KEYBOARD_LINKS_SWIFT: &str = r#"
-import UIKit
-
-@MainActor func reorderCredit(_ owner: SessionView, _ id: UInt32) -> UIEdgeInsets {
-  owner.scrollInsets.applied[id]?.credit ?? .zero
-}
-@MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) {
-  KeyboardHost.ensure(on: screen) { view in
-    view.rested.append(FoldHost.sampleKeyboardHeight(of: view))
-  }
-}
-@MainActor @inline(__always) func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?) {
-  KeyboardHost.recordLayout(on: screen, base: base, minY: minY)
-}
-@MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? {
-  KeyboardHost.overlapRect(in: host)
-}
-"#;
+const KEYBOARD_LINKS_SWIFT: &str = include_str!("navigation/KeyboardLinks.swift");
 
 const KEYBOARD_RESIZE_HARNESS_SWIFT: &str = concat!(
     r#"
@@ -860,6 +843,7 @@ struct KeyboardResizeMain {
     }
 
     #if SCROLL
+      checkWhatFollows(root.bounds, openRect)
       checkCarets(root, openRect: openRect)
     #endif
 
@@ -1315,6 +1299,18 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "scroll.scrollRectToVisible(target, animated: false)",
             "_ = target",
             "docked keyboard left the insertion point covered",
+        ),
+        (
+            "keyboard_covers_button",
+            "travel > 0 {",
+            "travel < 0 {",
+            "the keyboard left the end of a form covered",
+        ),
+        (
+            "keyboard_next_field",
+            "self.showWhatFollows(in: window) }\n      }",
+            "_ = window }\n      }",
+            "the next field stayed at the keyboard",
         ),
         (
             "keyboard_duplicate_layout",

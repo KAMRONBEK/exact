@@ -514,8 +514,9 @@ impl Lowerer<'_> {
             message: e.message,
             span: e.span,
         };
-        let parts = contract_types::routes::expand_path(args, span, scope, &self.types.shapes)
-            .map_err(lower)?;
+        let parts =
+            contract_types::routes::expand_absolute_path(args, span, scope, &self.types.shapes)
+                .map_err(lower)?;
         let reservations = if self.cx.reserve_literals {
             contract_types::routes::reservations(
                 self.types.shapes.routes.as_ref().unwrap(),

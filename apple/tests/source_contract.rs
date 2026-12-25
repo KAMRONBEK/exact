@@ -197,6 +197,7 @@ fn swift_files_are_formatted() {
         "system-bars",
         "motion",
         "list-placement",
+        "list-selection",
         "tabs",
         "fonts",
         "frame-health",

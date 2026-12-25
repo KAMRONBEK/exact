@@ -263,7 +263,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
         (None, None),
         sites,
         false,
-        |_, warning| warnings.push(warning),
+        |_, finding| warnings.push(finding.error),
         &mut visits,
         seed,
     );
@@ -418,7 +418,7 @@ fn seeded_omission_of_render_instances_is_refused() {
             (None, None),
             estimates,
             true,
-            |_, warning| warnings.push(warning),
+            |_, finding| warnings.push(finding.error),
             &mut visits,
             seed,
         );
@@ -453,9 +453,9 @@ fn incomplete_analysis_identifies_the_fault_and_affected_body() {
     assert_eq!(action.steps, Bound::AtMost(132_612));
     action.steps = Bound::FromInput(Input::AnalysisIncomplete);
     let mut observed = Vec::new();
-    check.warnings(&mapped.unwrap(), |site, warning| {
+    check.warnings(&mapped.unwrap(), |site, finding| {
         if matches!(site, Site::Action(_)) {
-            observed.push(warning);
+            observed.push(finding.error);
         }
     });
     let [warning] = observed.as_slice() else {

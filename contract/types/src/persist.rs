@@ -1,53 +1,51 @@
 //! `state … persist` (LLP 1116 D5): which states a launch may keep.
 //!
-//! A persisted state is a small setting the host keeps across launches —
-//! a number, string (an enum's included) or bool, or an option or list of
-//! those — and only the root's: a child's state lives as long as its
-//! instance. Everything else is refused here, each refusal naming its
+//! A persisted state is a small value the host keeps across launches: a number,
+//! string (an enum's included) or bool, a record of values it may keep, or an
+//! option or list of those. Only the root's may: a child's state lives as long
+//! as its instance. Everything else is refused here, each refusal naming its
 //! repair.
 
-use crate::{Sink, Ty, TypeError, Types};
+use crate::{Shapes, Sink, Ty, TypeError, Types};
 use contract_syntax::{Expanded, File, Owner};
 
-fn scalar(t: &Ty) -> bool {
-    matches!(
-        t,
-        Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
-    )
+/// The first type inside `t` that a launch cannot keep, with the field that holds it.
+fn unkept<'a>(
+    shapes: &'a Shapes,
+    t: &'a Ty,
+    field: Option<String>,
+) -> Option<(&'a Ty, Option<String>)> {
+    match t {
+        Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool => None,
+        // `type-cannot-infer` already refuses a type nothing completes.
+        Ty::Unknown => None,
+        Ty::Option(e) | Ty::List(e) | Ty::BoundedList(e, _) => unkept(shapes, e, field),
+        Ty::Record(shape) => shapes
+            .map
+            .get(shape)?
+            .iter()
+            .find_map(|(name, t)| unkept(shapes, t, Some(format!("{shape}.{name}")))),
+        Ty::Unit | Ty::Action(_) | Ty::TaggedEnum(_) => Some((t, field)),
+    }
 }
 
-const KEEPS: &str =
-    "`persist` keeps a small setting: a number, string or bool, or an option or list of those";
-
-const SOURCE: &str = "keep app data in a source (a resource your data module answers and a \
-                      mutation that saves it)";
-
 /// Why a state of type `t` cannot be persisted, or `None` when it can.
-fn refusal(state: &str, t: &Ty) -> Option<String> {
-    let holds_action = |t: &Ty| match t {
-        Ty::Action(_) => true,
-        Ty::Option(e) | Ty::List(e) | Ty::BoundedList(e, _) => matches!(**e, Ty::Action(_)),
-        _ => false,
+fn refusal(state: &str, t: &Ty, shapes: &Shapes) -> Option<String> {
+    let (t, field) = unkept(shapes, t, None)?;
+    let at = match field {
+        Some(field) => format!("`{state}` holds `{field}`, which is"),
+        None => format!("`{state}` holds"),
     };
     Some(match t {
-        t if scalar(t) => return None,
-        Ty::Option(e) | Ty::List(e) | Ty::BoundedList(e, _) if scalar(e) => return None,
-        // `type-cannot-infer` already refuses a type nothing completes.
-        t if !t.is_complete() => return None,
-        t if holds_action(t) => format!(
-            "`{state}` holds an action, which is code, not a value a launch can keep: persist \
+        Ty::Action(_) => format!(
+            "{at} an action, which is code, not a value a launch can keep: persist \
              the setting that chooses it (a string or a number) and pick the action from that"
         ),
-        Ty::Record(shape) => format!(
-            "`{state}` holds a record (`{shape}`): {SOURCE}, or persist each setting the record \
-             holds as a state of its own. {KEEPS}"
-        ),
-        Ty::List(e) | Ty::BoundedList(e, _) if matches!(**e, Ty::Record(_)) => {
-            format!("`{state}` is a list of records (`{e}`), which is app data: {SOURCE}. {KEEPS}")
-        }
-        Ty::Unit => format!("`{state}` is `unit`: there is nothing to keep"),
+        Ty::Unit => format!("{at} `unit`: there is nothing to keep"),
         t => format!(
-            "`{state}` is `{t}`: persist its parts as states of their own, or {SOURCE}. {KEEPS}"
+            "{at} the enum `{t}`, and a launch could not tell a kept case that the app no \
+             longer declares: hold the case as a string with a fixed set of values, such as \
+             `enum<\"low\", \"high\">`"
         ),
     })
 }
@@ -85,7 +83,7 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
         let Some(t) = slot.and_then(|i| ct.slots.get(i)) else {
             continue;
         };
-        if let Some(message) = refusal(&p.name, t) {
+        if let Some(message) = refusal(&p.name, t, &types.shapes) {
             sink.push(TypeError::new("type-persist-type", message, p.span));
         }
     }
@@ -96,31 +94,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn small_settings_are_kept_and_the_rest_name_a_repair() {
+    fn plain_values_and_records_of_them_are_kept_and_the_rest_name_a_repair() {
         let b = |t: Ty| Box::new(t);
+        let record = |name: &str| Ty::Record(name.into());
+        let mut shapes = Shapes::default();
+        for (name, field) in [
+            ("Cell", Ty::Option(b(Ty::Number))),
+            ("Game", Ty::BoundedList(b(record("Cell")), 9)),
+            ("Row", Ty::Action(None)),
+            ("Table", Ty::List(b(record("Row")))),
+            ("Mood", Ty::Option(b(Ty::TaggedEnum("Level".into())))),
+        ] {
+            shapes.map.insert(name.into(), vec![("held".into(), field)]);
+        }
         for t in [
             Ty::Number,
-            Ty::String,
-            Ty::Bool,
             Ty::Option(b(Ty::Number)),
-            Ty::List(b(Ty::String)),
+            Ty::List(b(Ty::List(b(Ty::String)))),
+            record("Game"),
+            Ty::List(b(record("Game"))),
+            Ty::Option(b(Ty::Unknown)),
         ] {
-            assert_eq!(refusal("s", &t), None, "{t}");
+            assert_eq!(refusal("s", &t, &shapes), None, "{t}");
         }
-        assert_eq!(
-            refusal("s", &Ty::Option(b(Ty::Unknown))),
-            None,
-            "type-cannot-infer's"
-        );
-        let record = Ty::Record("Item".into());
         for (t, says) in [
-            (record.clone(), "keep app data in a source"),
-            (Ty::List(b(record)), "which is app data"),
-            (Ty::Action(None), "holds an action"),
-            (Ty::List(b(Ty::List(b(Ty::Number)))), "parts as states"),
-            (Ty::Unit, "nothing to keep"),
+            (Ty::Action(None), "`s` holds an action"),
+            (Ty::List(b(Ty::Unit)), "nothing to keep"),
+            (Ty::TaggedEnum("Level".into()), "`s` holds the enum `Level`"),
+            (record("Table"), "`s` holds `Row.held`, which is an action"),
+            (record("Mood"), "`Mood.held`, which is the enum `Level`"),
         ] {
-            let why = refusal("s", &t).expect("refused");
+            let why = refusal("s", &t, &shapes).expect("refused");
             assert!(why.contains(says), "{t}: {why}");
         }
     }

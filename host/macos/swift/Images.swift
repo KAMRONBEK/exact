@@ -755,7 +755,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if Thread.isMainThread { cancel() } else { DispatchQueue.main.async(execute: cancel) }
   }
   // Non-interactive images pass clicks through to enclosing buttons (`apps/shop`, `apps/apple-images`).
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { padHit(point) }
   private func remountEdges() {
     // Offset anchors can outlive the old backdrop during a navigation transition.
     NSLayoutConstraint.deactivate(edgeBindings)

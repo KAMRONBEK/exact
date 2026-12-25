@@ -788,7 +788,7 @@ impl<'a> Routes<'a> {
         let widened =
             table.index.reserve_literals && overlapping_captures(rows.iter().map(|r| r.pattern));
         for (i, row) in rows.iter().enumerate() {
-            if !contract_identifier(row.name)
+            if !row.name.split('.').all(contract_identifier)
                 || table.index.names.get(row.name) != Some(&i)
                 || !row.pattern.starts_with('/')
             {

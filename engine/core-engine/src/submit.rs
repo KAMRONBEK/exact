@@ -870,7 +870,7 @@ where
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
-            // An account origin posts its counted activation with the displayed target.
+            // Account origins post counted activations and list edits with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
@@ -879,6 +879,10 @@ where
                 request: _request,
                 ..
             } if captured
+                || cfg!(exact_list_selection)
+                    && *kind == NativeEvent::ControlChange
+                    && _request == 0
+                    && matches!(value.as_str(), "true" | "false")
                 || cfg!(exact_press_detail)
                     && *kind == NativeEvent::Activate
                     && !value.is_empty() =>
@@ -894,7 +898,17 @@ where
                 if *kind == NativeEvent::IntrinsicSize {
                     return Ok(*input);
                 }
-                if self.navigable(target, *kind).is_some() {
+                if let Some(_id) = self.navigable(target, *kind) {
+                    #[cfg(exact_list_selection)]
+                    if !captured
+                        && *kind == NativeEvent::ControlChange
+                        && !self
+                            .view
+                            .sites
+                            .selection_row(self.session.as_ref().unwrap().core(), _id)
+                    {
+                        return Err(Verdict::Dropped);
+                    }
                     return Ok(*input);
                 }
                 #[cfg(exact_canvas_pans)]

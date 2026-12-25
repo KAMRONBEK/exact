@@ -10,22 +10,35 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "selects variable-height rows with real touches on an owned iOS simulator"]
+fn list_selection_tracks_keys_across_recycling() -> Result<()> {
+    drag_test("list/cards", "x-select-ios", "testListSelection")
+}
+
+#[test]
 #[ignore = "reverses and completes keyboard dismissal with real touches on the iOS simulator"]
 fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
-    let source = root().join("apple/tool/tests/s2_textarea/app.contract");
+    drag_test("s2_textarea", "textarea-dismissal", "testTextAreaDismissal")
+}
+
+fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
+    let source = root()
+        .join("apple/tool/tests")
+        .join(dir)
+        .join("app.contract");
     let options = Options {
         simulator: true,
         development: false,
         reference: false,
     };
-    let product = build::build_app_core_from(options, "textarea-dismissal", &source)?;
+    let product = build::build_app_core_from(options, app, &source)?;
     let observer =
         include_str!("gestures/Drags.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
-    let name = format!("textarea-dismissal-{}", std::process::id());
+    let name = format!("{app}-{}", std::process::id());
     let mut device = Simulator::named_for_automation(&name)?;
     let result = device
         .install(&product)
-        .and_then(|_| ui::run_xctest(&device, "testTextAreaDismissal", &observer));
+        .and_then(|_| ui::run_xctest(&device, test, &observer));
     let deleted = device.delete();
     result?;
     deleted

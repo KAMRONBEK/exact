@@ -59,7 +59,7 @@ extension ExactMacAppDelegate {
       clickCount: 1, pressure: 0.5)!
     _ = host.routePointer(down, from: window)
     let row = find("rowb")
-    guard host.views[row] == nil, host.hoveredNode == row else {
+    guard host.views[find("groupb")] == nil, host.hoveredNode == row else {
       fatalError("button missed its layout group or the group acquired a view")
     }
     precondition(host.interest.timer == nil && host.currentCursor == .arrow)

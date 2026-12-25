@@ -1,8 +1,9 @@
 //! Opt-in Web Storage persistence for root `state ... persist` slots (`LLP 1116` D5).
 //!
 //! Emits zero bytes on plans with no `slot.persist` (`P9`), decodes stored values fail-closed
-//! against each slot's declared scalar/option/list type (falling back to the slot initializer on
+//! against each slot's declared type (falling back to the slot initializer on
 //! malformed or type-mismatched storage), and writes only after a turn commits (`P13`).
+use crate::resource::quote;
 use crate::{census::Census, plan::Plan};
 use exact_kernel_style::PropId;
 use exact_plan::{TypeKind, TypesId};
@@ -46,52 +47,52 @@ pub(crate) fn has_persisted_slots(plan: &Plan) -> bool {
     plan.slots.iter().any(|s| s.persist && s.owner.is_none())
 }
 
-fn scalar_decoder(plan: &Plan, ty: TypesId) -> Option<String> {
+/// The JavaScript condition that the parsed value `v` is one of type `ty`.
+fn holds(plan: &Plan, ty: TypesId, v: &str) -> Option<String> {
     let row = plan.type_(ty);
-    match row.kind {
-        TypeKind::Bool => Some("(v=>typeof v==='boolean'?v:undefined)".into()),
-        TypeKind::Number => Some("(v=>typeof v==='number'&&Number.isFinite(v)?v:undefined)".into()),
+    Some(match row.kind {
+        TypeKind::Bool => format!("typeof {v}==='boolean'"),
+        TypeKind::Number => format!("Number.isFinite({v})"),
+        TypeKind::String if row.fields.is_empty() => format!("typeof {v}==='string'"),
         TypeKind::String => {
-            if !row.fields.is_empty() {
-                let variants: Vec<String> = row
-                    .fields
-                    .iter()
-                    .map(|fid| serde_json::to_string(plan.str(plan.field(fid).name)).unwrap())
-                    .collect();
-                Some(format!(
-                    "(v=>typeof v==='string'&&[{}].includes(v)?v:undefined)",
-                    variants.join(",")
-                ))
-            } else {
-                Some("(v=>typeof v==='string'?v:undefined)".into())
-            }
+            let variants: Vec<_> = row
+                .fields
+                .iter()
+                .map(|id| quote(plan.str(plan.field(id).name)))
+                .collect();
+            format!("[{}].includes({v})", variants.join(","))
         }
-        _ => None,
-    }
-}
-
-fn slot_decoder(plan: &Plan, ty: TypesId) -> Option<String> {
-    if let Some(d) = scalar_decoder(plan, ty) {
-        return Some(d);
-    }
-    let row = plan.type_(ty);
-    match row.kind {
-        TypeKind::Option => {
-            let inner = scalar_decoder(plan, row.elem?)?;
-            Some(format!("(v=>v===null?null:{inner}(v))"))
-        }
+        TypeKind::Option => format!("({v}===null||{})", holds(plan, row.elem?, v)?),
         TypeKind::List => {
-            let inner = scalar_decoder(plan, row.elem?)?;
             let bound = plan
                 .list_maximum(ty)
-                .map(|n| format!("v.length<={n}&&"))
+                .map(|n| format!("{v}.length<={n}&&"))
                 .unwrap_or_default();
-            Some(format!(
-                "(v=>Array.isArray(v)&&{bound}v.every(x=>{inner}(x)!==undefined)?v:undefined)"
-            ))
+            let item = holds(plan, row.elem?, "v")?;
+            format!("Array.isArray({v})&&{bound}{v}.every(v=>{item})")
         }
-        _ => None,
-    }
+        TypeKind::Record => {
+            let mut all = format!("Array.isArray({v})&&{v}.length==={}", row.fields.len);
+            for (i, id) in row.fields.iter().enumerate() {
+                all.push_str("&&");
+                all.push_str(&holds(plan, plan.field(id).ty, &format!("{v}[{i}]"))?);
+            }
+            all
+        }
+        TypeKind::Unit => return None,
+    })
+}
+
+/// Read a parsed value of type `ty`, or `undefined` when it does not fit. One that holds a
+/// record is kept beside its shape (`exact_plan_observe::record_shape`).
+fn slot_decoder(plan: &Plan, ty: TypesId, shape: Option<&str>) -> Option<String> {
+    Some(match shape {
+        None => format!("(v=>{}?v:undefined)", holds(plan, ty, "v")?),
+        Some(shape) => {
+            let holds = holds(plan, ty, "v[1]")?;
+            format!("(v=>v?.[0]==={}&&{holds}?v[1]:undefined)", quote(shape))
+        }
+    })
 }
 
 /// Wrap a slot initializer expression with `persistHydrate(...)` when `reached_i` is persisted.

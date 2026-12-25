@@ -469,6 +469,9 @@ pub fn check_ios_plan(
     if canvas || is_origin {
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
+    if canvas || has_world {
+        check(exact_apple_stamp::classify::unlinked_list_selection(plan));
+    }
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));

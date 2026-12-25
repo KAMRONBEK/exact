@@ -1242,7 +1242,18 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(session.contains("closeMacWorldViews(self)"));
     assert!(world.contains("func closeHandle()"));
     assert!(world.contains(".appendingPathComponent(String(bundleId), isDirectory: true)"));
-    assert!(world.contains("private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String"));
+    let flags = "override func flagsChanged(with event: NSEvent) {";
+    assert!(!input.contains(flags));
+    assert!(world.contains(&format!(
+        "{flags}\n    if !sendKeyEvent(event, down: false)"
+    )));
+    assert!(world.contains(&format!(
+        "extension SessionView {{\n  {flags}\n    if !forwardMacWorldKey(self, event: event, down: false)"
+    )));
+    assert!(world.contains("case (var w3cCode, let down)? = Self.worldKey(event, down: down)"));
+    assert!(
+        world.contains("exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)")
+    );
     assert!(links_all.contains("func closeMacWorldViews(_ host: SessionView)"));
     assert!(links_all.contains(
         "func forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool"

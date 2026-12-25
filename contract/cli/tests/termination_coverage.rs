@@ -227,7 +227,7 @@ fn row_cardinality_is_a_separate_verification_finding() {
         "{ordinary:?}"
     );
     assert_eq!(checked.warnings.len(), 1);
-    let warning = &checked.warnings[0];
+    let warning = &checked.warnings[0].error;
     assert_eq!(warning.id, "unbounded-render-rows");
     assert_eq!(warning.span.line, 5);
     assert!(warning.message.contains("`items`"), "{warning:?}");
@@ -260,7 +260,7 @@ component Rows
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(checked.render_loops, 1);
     assert_eq!(checked.warnings.len(), 1);
-    assert_eq!(checked.warnings[0].span.line, 12);
+    assert_eq!(checked.warnings[0].error.span.line, 12);
     let capped = source.replace("in values", "in values.slice(0, 1)");
     assert!(render_findings("expanded-fixed", &capped).is_empty());
 }
@@ -341,7 +341,7 @@ fn render_findings(label: &str, source: &str) -> Vec<contract::CompileError> {
     let plan = contract::compile_path(&path).unwrap();
     let checked = contract::check_termination(&plan, &path).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
-    checked.warnings
+    checked.warnings.into_iter().map(|f| f.error).collect()
 }
 
 #[test]
@@ -609,5 +609,65 @@ fn hoisting_a_snapshot_limited_conditional_names_the_hidden_list_input() {
     assert!(
         before.contains("then rebuild: what the limit hid is reported next"),
         "{before}"
+    );
+}
+
+#[test]
+fn verification_lists_each_cause_once_with_the_ones_an_edit_can_bound_first() {
+    let source = r#"routes nav:
+  home "/" Home
+source words() as shape string[]
+  url "https://words.example/list"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  resource list = words() as shape string[] else empty()
+  state notes: string[] = []
+  resource counted = words() as shape string[] else empty()
+  derive long = list.filter(word => word.length > 4)
+  action add:
+    notes = notes.concat(["x"])
+  view:
+    column:
+      for word, i in list key=i:
+        text word
+      for word, i in long key=i:
+        text word
+      for note, i in notes key=i:
+        text note
+      text `${counted.map(word => word.length).length}`
+      button "Add" press=add
+"#;
+    let dir = std::env::temp_dir().join(format!("exact-causes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let checked = contract::check_termination(&plan, &path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(checked.warnings.len() > 10, "{}", checked.warnings.len());
+    let causes = checked.causes("app.contract", &dir);
+    let [reply, state, counted, visits] = causes.as_slice() else {
+        panic!("{causes:#?}")
+    };
+    assert!(reply.starts_with("The reply to `list`: "), "{reply}");
+    for place in [
+        "app.contract:13:3 derive `long`",
+        "app.contract:18:7 render loop",
+        "app.contract:20:7 render loop",
+    ] {
+        assert!(reply.contains(place), "{place}: {reply}");
+    }
+    // The compiler wrote the `flat()` that holds the outlet's visits.
+    assert!(!reply.contains("flat()"), "{reply}");
+    assert!(state.starts_with("State `notes`: "), "{state}");
+    assert!(state.contains("Item[256]"), "{state}");
+    assert!(counted.starts_with("The reply to `counted`: "), "{counted}");
+    assert!(visits.contains("retained navigation visits: "), "{visits}");
+    assert!(
+        visits.contains(" more. An `outlet` keeps every visit"),
+        "{visits}"
     );
 }

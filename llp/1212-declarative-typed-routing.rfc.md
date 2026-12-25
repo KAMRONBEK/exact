@@ -74,7 +74,7 @@ Keep **two strictly layered crates**, inverting today's `location -> route` depe
 
 ### D2. Declarative `routes` lowering (co-sequenced with `LLP 1191` S4b per `LLP 1210.002` D2)
 
-Follow `LLP 1172.013` step 6's `routes` spelling — extending it only with explicit `redirect` rows, conditional `when` clauses on redirects/routes, and route-scoped typed query parameter declarations (each admitted through Contract's table per P17, with **no** `nav.query` verb sugar):
+A `routes` block declares destinations, redirects, guards and typed query parameters (LLP 1172.013 step 6).
 
 ```text
 routes nav
@@ -86,6 +86,10 @@ routes nav
   redirect "/n/:id: uint" -> note
   notfound NotFound
 ```
+
+A `fragment EditorSteps():` inside `routes` groups relative child rows. Each call to `EditorSteps()` under a named route inserts those children in order. A row `sentence "sentence" Sentence` under `cardsEdit "/cards/:id/edit"` becomes `cardsEdit.sentence` at `/cards/:id/edit/sentence`. It inherits the parent's path captures and types and keeps its own query, guard and presentation. A redirect can name a mounted child, subject to the same parameter rules as any other target. The compiler rejects recursive calls, duplicate names and parameters that hide a capture. Even unused fragments must declare relative children. Only expanded rows enter the plan.
+
+Mounted children follow the same URL overlap rules as absolute rows. Compare decoded literals and report the declaration and mount when paths overlap. On the web, `web_routes.reserved_literals` permits ordered overlaps (LLP 1172.011 §1). Check relative paths at each outlet after substituting its captures (LLP 1212.002 D3).
 
 For tabbed apps (`apps/shop`), an optional `shell` component wraps `<outlet />` for custom tab bars without owning stacks:
 
@@ -113,6 +117,7 @@ Lowering and sequencing rules:
    - **Co-sequenced with `LLP 1191` S4b (`LLP 1210.002` D2):** Screen-local `state` and screen-local `resource` declarations land together on `component_defs` + `resources[].owner` + `InstanceKey` (and fixed `web/src/route_requests.rs` launch sets for typed route params and cold split regions) before public beta opens, avoiding a half-way beta model where state is screen-local while resources stay root-hoisted.
 2. **Typed constructors and closed verbs:**
    - `path("note", id)` validates argument types (`SafeUint`, `SafeInt`, `Bool`, `Text`, `Id<T>`) and optional named query arguments against the route's declared schema at compile time (`LLP 1172.007` step 13). An unannotated path parameter has type `Text`. It accepts strings, numbers and identifiers. A boolean argument requires a `bool` parameter or explicit conversion to text. Suggested `path()` calls follow the same rule.
+   - In the component bound to the parent route, `path("./sentence")` names its mounted `sentence` child. Resolve each outlet arm separately. Supply the enclosing visit's path captures first, even if the screen declares no matching props. Check additional captures and named queries against the child. If the screen runs in a manual stack loop, lacks that child or has no unique outlet parent, require an absolute named route such as `path("cardsEdit.sentence", id)`. App Back and modal dismissal follow the expanded parent chain. A cold browser entry creates no extra history entries.
    - A direct visit can evaluate a link before any action supplies its path parameter. In the root component's own view, warn when a positional argument of `href=path(...)` names a state initialized to `""`, with or without a type annotation. Appending a query or fragment with `+` still evaluates the path. Follow elements, `with style`, view `let` bindings and equality tests on `top(nav).name`. Other conditions and loops can delay the link. Named query arguments may be empty. The warning points to the argument and shows how to guard the link. Check it with `cargo test -p contract --test all empty_path_segment`.
    - Verbs remain the closed roster (`open`, `push`, `replace`, `back`, `select`, `go`, `reset`), keeping `LLP 1172.013` E1's Lean semantics minimal.
 3. **Plan IR extension (`plan/tables/format.json`):**

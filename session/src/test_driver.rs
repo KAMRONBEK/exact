@@ -9,7 +9,7 @@ use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
+use exact_plan_observe::{decode, restore, save, PERSIST_LIMIT};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -331,14 +331,13 @@ impl exact_core_plan::RootSettings for Settings {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let row = plan.slot(id);
         let values = self.0.lock().unwrap();
-        decode(plan, row.ty, values.get(plan.str(row.name))?.as_bytes())
+        restore(plan, row.ty, values.get(plan.str(row.name))?.as_bytes())
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let mut text = String::new();
-        encode(value, &mut text);
-        if text.len() <= PERSIST_LIMIT {
-            let name = plan.str(plan.slot(id).name).to_owned();
+        let row = plan.slot(id);
+        if let Some(text) = save(plan, row.ty, value) {
+            let name = plan.str(row.name).to_owned();
             self.0.lock().unwrap().insert(name, text);
         }
     }
@@ -374,9 +373,6 @@ impl Case {
                 .iter()
                 .find(|s| s.persist && s.owner.is_none() && plan.str(s.name) == name)
                 .ok_or_else(|| format!("{at} needs a root state declared with `persist`"))?;
-            if value.len() > PERSIST_LIMIT {
-                return Err(format!("{at} exceeds {PERSIST_LIMIT} bytes"));
-            }
             let Some(decoded) = decode(plan, row.ty, value.as_bytes()) else {
                 let ty = plan.str(plan.type_(row.ty).name);
                 return Err(format!("{at} needs a value of type {ty}"));
@@ -385,8 +381,10 @@ impl Case {
                 let why = exact_plan::mismatch(plan, &decoded, row.ty);
                 return Err(format!("{at}: {why}"));
             }
+            let text = save(plan, row.ty, &decoded)
+                .ok_or_else(|| format!("{at} exceeds {PERSIST_LIMIT} bytes"))?;
             let store = self.settings.get_or_insert_default();
-            store.0.lock().unwrap().insert(name.clone(), value.clone());
+            store.0.lock().unwrap().insert(name.clone(), text);
         }
         table.active_step = opening;
         drop(table);

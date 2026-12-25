@@ -735,6 +735,71 @@ fn decode_typed_route_value(
     }
 }
 
+/// The child name as written in a relative `path()` call.
+pub fn relative_path(args: &[Expr]) -> Option<&str> {
+    match args.first()? {
+        Expr::Str(key, _) if key.starts_with("./") => Some(key),
+        _ => None,
+    }
+}
+
+/// Bind a child path like a partially applied action. The view reads the
+/// visit directly. A lifted action captures only the parameters it uses.
+pub(super) fn bind_child_paths(
+    routes: &RoutesDecl,
+    index: usize,
+    entry: &str,
+    instance: u32,
+    view: &mut std::collections::BTreeMap<String, Expr>,
+    actions: &mut Vec<(String, Expr)>,
+    captures: &mut Vec<(crate::Param, Expr, String)>,
+) {
+    use crate::RouteParamKindAst::*;
+    let row = &routes.rows[index];
+    let children = routes
+        .rows
+        .iter()
+        .filter(|r| r.mount.is_some() && r.parent == Some(index));
+    if children.clone().next().is_none() {
+        return;
+    }
+    let span = row.span;
+    let entry = Expr::Ident(entry.into(), span);
+    let params = Expr::Member(Box::new(entry), "params".into(), span);
+    let mut values = Vec::new();
+    let mut held = Vec::new();
+    for name in row.pattern.split('/').filter_map(|s| s.strip_prefix(':')) {
+        let param = row.param(name).expect("path capture");
+        let carrier = match param.kind {
+            SafeInt | SafeUint => "number",
+            Bool => "bool",
+            Text | Enum(_) => "string",
+        };
+        let ty = TypeExpr::Named(carrier.into(), span);
+        let raw = Expr::Member(Box::new(params.clone()), name.into(), span);
+        let value = decode_typed_route_value(raw, param, Some(&ty), span);
+        let hidden = format!("@capture:{instance}:path:{name}");
+        let binding = crate::Param {
+            name: hidden.clone(),
+            ty: Some(ty),
+            span,
+        };
+        captures.push((binding, value.clone(), String::new()));
+        values.push(value);
+        held.push(Expr::Ident(hidden, span));
+    }
+    for child in children {
+        let key = format!("./{}", child.name.rsplit('.').next().unwrap());
+        let path = |args: &[Expr]| {
+            let mut prefix = vec![Expr::Str(child.name.clone(), span)];
+            prefix.extend_from_slice(args);
+            Expr::Call("path".into(), prefix, span)
+        };
+        view.insert(key.clone(), path(&values));
+        actions.push((key, path(&held)));
+    }
+}
+
 fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<Attr> {
     let span = row.span;
     let Some(comp) = file.components.iter().find(|c| c.name == comp_name) else {

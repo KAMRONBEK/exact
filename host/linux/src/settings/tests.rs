@@ -182,6 +182,30 @@ fn seeded_an_unusable_saved_value_opens_the_declared_one() {
 }
 
 #[test]
+fn seeded_a_kept_record_returns_only_under_the_same_fields() {
+    let source = "type Game = { title: string, by: string }
+component App:
+  state games: Game[4] = [] persist
+  action add:
+    games = games.concat([Game(title=\"t\", by=\"b\")]).slice(0, 4)
+  view:
+    column:
+      text `held ${games.map(g => g.title).join(\"\")}` testId=\"shown\"
+      button \"Add\" press=add testId=\"add\"
+";
+    let plan = contract::compile(source).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let mut first = launch(&plan, data.path());
+    press(&mut first, "add");
+    drop(first);
+    assert_eq!(shown(&mut launch(&plan, data.path())), "held t");
+    // The fields change places, so each would take the other's value.
+    let moved = source.replace("title: string, by: string", "by: string, title: string");
+    let moved = contract::compile(&moved).unwrap();
+    assert_eq!(shown(&mut launch(&moved, data.path())), "held ");
+}
+
+#[test]
 fn seeded_a_value_over_the_limit_keeps_the_last_saved_one() {
     let plan = contract::compile(APP).unwrap();
     let data = tempfile::tempdir().unwrap();

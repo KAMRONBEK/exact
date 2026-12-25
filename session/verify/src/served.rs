@@ -155,7 +155,11 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
             .map(|claim| {
                 let fact = claim["fact"].as_str().unwrap_or_default();
                 let ob = claim["obligation"].as_str().unwrap_or("open obligation");
-                format!("{fact}: {ob}")
+                // The receipt above the finding lists the rest.
+                match (ob.lines().next(), ob.lines().count()) {
+                    (Some(first), n) if n > 1 => format!("{fact}: {first} ({} more)", n - 1),
+                    _ => format!("{fact}: {ob}"),
+                }
             })
             .collect();
         findings.push(

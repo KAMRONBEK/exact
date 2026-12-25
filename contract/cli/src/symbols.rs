@@ -638,6 +638,14 @@ impl<'a> Resolver<'a> {
                 let span = names.name(routes.span);
                 (self.graph).define("state", &routes.slot, span, Some(&first.name), None);
             }
+            for (name, (span, calls)) in &routes.fragments {
+                let to = self
+                    .graph
+                    .define("fragment", name, names.name(*span), None, None);
+                for call in calls {
+                    self.graph.refer(*call, to);
+                }
+            }
             for route in &routes.rows {
                 self.graph
                     .define("route", &route.name, names.name(route.span), None, None);
@@ -682,6 +690,24 @@ impl<'a> Resolver<'a> {
     ) {
         if let Some(to) = self.graph.find(kind, name, component, owner) {
             self.graph.refer(span, to);
+        }
+    }
+    fn route_path(&mut self, name: &str, span: Span) {
+        let (Some(step), Some(c), Some(routes)) =
+            (name.strip_prefix("./"), self.component, &self.file.routes)
+        else {
+            return self.refer("route", name, span, None, None);
+        };
+        for child in &routes.rows {
+            let Some(parent) = child.parent else { continue };
+            if routes.rows[parent].component.as_ref() == Some(&c.name)
+                && child
+                    .name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, key)| key == step)
+            {
+                self.refer("route", &child.name, span, None, None);
+            }
         }
     }
     fn name(&mut self, name: &str, span: Span) {
@@ -1313,7 +1339,7 @@ impl<'a> Resolver<'a> {
                     self.callee("fn", name, *span);
                 } else if name == "path" {
                     if let Some(Expr::Str(route, span)) = args.first() {
-                        self.refer("route", route, *span, None, None);
+                        self.route_path(route, *span);
                     }
                 } else if matches!(self.infer(expr), Ty::Action(_)) {
                     self.name(name, *span);

@@ -92,6 +92,10 @@ pub struct RoutesDecl {
     pub fields: Vec<Attr>,
     /// The table, flattened from indentation.
     pub rows: Vec<RouteDecl>,
+    /// Fragment declaration and call sites, before expansion.
+    pub fragments: std::collections::BTreeMap<String, (Span, Vec<Span>)>,
+    /// Rows the formatter needs even when no mount emitted them.
+    pub unused_rows: Vec<RouteDecl>,
     /// Static acyclic single-hop redirects declared inside `routes`.
     pub redirects: Vec<RouteRedirectDecl>,
     /// Where.
@@ -135,6 +139,8 @@ pub struct RouteDecl {
     pub pattern: String,
     /// Enclosing route, if any.
     pub parent: Option<usize>,
+    /// Outermost fragment call that placed this declaration in the table.
+    pub mount: Option<Span>,
     /// A tab root.
     pub tab: bool,
     /// The bare fallback line.

@@ -54,6 +54,8 @@ pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
     following_top: Option<f64>,
+    #[cfg(all(target_os = "ios", exact_list_selection))]
+    editing: bool,
     #[cfg(not(exact_core_product))]
     keep_initial_page: bool,
     items: Rc<Vec<Keyed>>,
@@ -501,6 +503,8 @@ impl List {
             following_top: crate::lists::cells::section_top(program.program, parent),
             site,
             options,
+            #[cfg(all(target_os = "ios", exact_list_selection))]
+            editing: false,
             #[cfg(not(exact_core_product))]
             keep_initial_page: false,
             items: Default::default(),
@@ -544,6 +548,8 @@ impl List {
             #[cfg(test)]
             whole_invalidations: 0,
         };
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        list.read_editing(p, scope)?;
         list.read_follow(p, scope)?;
         list.replace(program, p, scope, false)?;
         list.fold();
@@ -639,6 +645,8 @@ impl List {
         }) {
             next.read_follow(p, scope)?;
         }
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        next.read_editing(p, scope)?;
         let refresh_all = enclosing_changed
             || !writes.is_empty() && next.enclosing_reads(self.body_cells(), writes);
         let body_changed = refresh_all || self.body_reads_any(changed);
@@ -1002,30 +1010,6 @@ impl List {
         (self.staged_prefix, self.staged_suffix) = (Vec::new(), Vec::new());
         (self.staged_pop_front, self.staged_pop_back) = (0, 0);
         Ok((keys, visits))
-    }
-    fn revive(&self, index: &mut SizeIndex, key: &str) -> Result<(), IndexError> {
-        if let Some(i) = index.position(key) {
-            let token = index
-                .measurement_token_at(i)
-                .expect("position has an epoch");
-            index.set_measured_height_at(i, token, self.options.estimate)?;
-        }
-        Ok(())
-    }
-    fn invalidate(&mut self, index: &mut SizeIndex) -> Result<(), IndexError> {
-        self.measured_reads = MeasuredReads {
-            reset: true,
-            ..MeasuredReads::default()
-        };
-        #[cfg(test)]
-        {
-            self.whole_invalidations += 1;
-        }
-        let keys = self.zeroes.borrow_mut().take();
-        for key in &keys {
-            self.revive(index, key)?;
-        }
-        index.invalidate_all()
     }
     fn children(&self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)

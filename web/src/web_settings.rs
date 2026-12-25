@@ -51,28 +51,39 @@ pub(crate) fn runtime(
     let mut plain = 0;
     let mut windows = 0;
     let mut has_imports = false;
+    let mut records = false;
     let mut rows = Vec::with_capacity(persisted.len());
     for &(index, id) in persisted {
         let slot = &plan.slots[id as usize];
         let name = plan.str(slot.name);
-        let decode = slot_decoder(plan, slot.ty)
+        let shape = exact_plan_observe::record_shape(plan, slot.ty);
+        records |= shape.is_some();
+        let decode = slot_decoder(plan, slot.ty, shape.as_deref())
             .ok_or_else(|| format!("persisted slot {name} has unsupported static-web type"))?;
+        let shaped = shape.as_deref().map(quote).unwrap_or_default();
         let Some((key, choice)) = settings.and_then(|s| s.named(name)) else {
             plain += 1;
-            rows.push(format!("[{index},PERSIST_PRE+{},{decode}]", quote(name)));
+            let end = optional(shape.is_some(), || format!(",,,{shaped}"));
+            rows.push(format!(
+                "[{index},PERSIST_PRE+{},{decode}{end}]",
+                quote(name)
+            ));
             continue;
         };
         let window = if matches!(choice.scope, Scope::Window) {
             windows += 1;
-            ",1"
+            "1"
         } else {
             ""
         };
+        let end = optional(shape.is_some() || !window.is_empty(), || {
+            format!(",{window},{shaped}")
+        });
         let imports: Vec<_> = choice.from.iter().map(|s| (&s.key, &s.path)).collect();
         has_imports |= !imports.is_empty();
         let imports =
             crate::sanitize::escape_inline_script(&serde_json::to_string(&imports).unwrap());
-        rows.push(format!("[{index},{key},{decode},{imports}{window}]"));
+        rows.push(format!("[{index},{key},{decode},{imports}{end}]"));
     }
     let prefix = optional(plain > 0, || {
         // A publication reads what the one before it kept.
@@ -81,6 +92,7 @@ pub(crate) fn runtime(
     });
     // A legacy value has no confirmed owner.
     let script = select_template(include_str!("web-settings.js"), "account", account);
+    let script = select_template(&script, "record", records);
     let script = select_template(&script, "legacy", has_imports && !account);
     let script = select_template(&script, "window", windows > 0);
     let script = select_template(&script, "origin", windows < rows.len());

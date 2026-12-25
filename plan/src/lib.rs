@@ -631,8 +631,7 @@ impl Plan {
             }
         }
         // A late slot is a root slot: an owned one is its instance's. A
-        // persisted one is an authored root slot of a small setting (LLP
-        // 1116 D5).
+        // persisted one is an authored root slot (LLP 1116 D5).
         for (i, slot) in self.slots.iter().enumerate() {
             let here = Some(SlotsId(i as u32));
             if slot.late && (slot.owner.is_some() || self.locale == here) {
@@ -948,18 +947,23 @@ impl Plan {
         Ok(())
     }
 
-    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): a number,
-    /// string or bool, or an option or list of one.
+    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): no part of it is `unit`.
+    /// The type table may still hold a cycle here, so each type is read once.
     pub fn persistable(&self, ty: TypesId) -> bool {
-        let scalar = |t: TypesId| {
-            matches!(
-                self.type_(t).kind,
-                TypeKind::Number | TypeKind::String | TypeKind::Bool
-            )
-        };
-        let t = self.type_(ty);
-        scalar(ty)
-            || (matches!(t.kind, TypeKind::Option | TypeKind::List) && t.elem.is_some_and(scalar))
+        let mut seen = vec![false; self.types.len()];
+        let mut next = vec![ty];
+        while let Some(t) = next.pop() {
+            if core::mem::replace(&mut seen[t.0 as usize], true) {
+                continue;
+            }
+            let row = self.type_(t);
+            if row.kind == TypeKind::Unit {
+                return false;
+            }
+            next.extend(row.elem);
+            next.extend(row.fields.iter().map(|f| self.field(f).ty));
+        }
+        true
     }
 
     /// The region whose instance frame holds an owned slot's value: its

@@ -365,7 +365,8 @@ fn list_selection_host_support() {
     let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
     for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
         contract::check_plan_target(plan, "macos", map, path).unwrap();
-        for target in ["ios", "android", "linux", "windows", "web"] {
+        contract::check_plan_target(plan, "ios", map, path).unwrap();
+        for target in ["android", "linux", "windows", "web"] {
             let Err(errors) = contract::check_plan_target(plan, target, map, path) else {
                 panic!("{target}, mapped = {}", map.is_some())
             };

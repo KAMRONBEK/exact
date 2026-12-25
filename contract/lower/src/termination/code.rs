@@ -652,6 +652,10 @@ impl Pass<'_> {
                 self.list(size, item, input)
             }
             Split => {
+                let first = Value {
+                    size: self.graph.split_text(first.size),
+                    ..first
+                };
                 let count = match (first.literal, second.literal) {
                     (_, Literal::Text(sep)) if self.plan.str(sep).is_empty() => first.size,
                     (Literal::Text(s), Literal::Text(sep)) => {

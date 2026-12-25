@@ -294,21 +294,11 @@ class ExactCanvasView(
         listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
     }
 
-    private fun nodeHasRenderOverlay(id: Int): Boolean {
-        val k = scene.nodes[id]?.kind
-        val vidCheck = if (EXACT_NATIVE_VIEWS_ENABLED) (videoSpecAncestorCheck ?: videoAncestorCheck) else videoAncestorCheck
-        return k == KIND_VIDEO ||
-            (WEB_FRAMES && scene.frames?.hasFrameIn(id) == true) ||
-            (nativeViewsEnabled && k == KIND_NATIVE_VIEW) ||
-            vidCheck?.invoke(id) == true ||
-            (nativeViewsEnabled && (nativeViewSpecAncestorCheck ?: nativeViewAncestorCheck)?.invoke(id) == true)
-    }
-
     private fun outgoingHasRenderConflict(pb: PredictiveBackController): Boolean {
         val outId = pb.outgoingNodeId
         if (outId == 0 || scene.nodes[outId] == null) return false
         if (nodeHasRenderOverlay(outId) ||
-            ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && pb.anyIncomingMatches(::nodeHasRenderOverlay))
+            ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && pb.anyIncomingMatches(this::nodeHasRenderOverlay))
         ) {
             return true
         }
@@ -419,13 +409,6 @@ class ExactCanvasView(
             ExactPredictiveBack.UNSET_VISIT
         }
 
-    internal fun previewConflictCheck(): ((Int) -> Boolean)? {
-        if (WEB_FRAMES) return ::nodeHasRenderOverlay
-        if (!EXACT_NATIVE_VIEWS_ENABLED) return videoAncestorCheck
-        val vidCheck = videoSpecAncestorCheck ?: videoAncestorCheck
-        val nvCheck = nativeViewSpecAncestorCheck ?: nativeViewAncestorCheck ?: return vidCheck
-        return { id -> vidCheck?.invoke(id) == true || nvCheck(id) }
-    }
     fun onPredictiveBackSceneUpdated(hasOpenDialog: Boolean) {
         if (!ExactPredictiveBack.ENABLED) return
         val pb = predictiveBack ?: return
@@ -766,14 +749,6 @@ class ExactCanvasView(
             scene, node, parentHasRadius, pbOutId, nativeViewsEnabled,
         ) { id -> gestures.transformFor(id) }
     }
-
-    private fun isRotatedOverlayChild(child: SceneNode, cgt: GestureController.TransformState?): Boolean =
-        (EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) &&
-            cgt != null &&
-            (cgt.rotateDeg != 0f || cgt.scale != 1f) &&
-            (child.kind == KIND_VIDEO ||
-                videoAncestorCheck?.invoke(child.id) == true ||
-                (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW))
 
     private fun drawNode(
         canvas: Canvas,

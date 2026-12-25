@@ -922,35 +922,94 @@ component App:";
 }
 
 #[test]
-fn installed_audio_checks_one_take_on_each_playback_host() {
+fn installed_audio_and_midi_check_on_each_playback_host() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
+    let manifest = app.join("app.json");
     fs::write(
-        app.join("app.json"),
+        &manifest,
         r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
     )
     .unwrap();
-    let out = exact_cli::run(&["module".into(), "install".into(), "audio".into()], app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
     fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
-    fs::write(
-        app.join("app.contract"),
+    let install = |module: &str, source: &str| {
+        let out = exact_cli::run(&["module".into(), "install".into(), module.into()], app);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        fs::write(app.join("app.contract"), source).unwrap();
+    };
+    let check = |module: &str| {
+        for host in ["ios", "android", "web", "macos", "windows", "linux"] {
+            let out = exact_cli::run(&["check".into(), host.into()], app);
+            if matches!(host, "ios" | "android" | "web") {
+                assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+            } else {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|d| d.message.contains("contract-module-target-unsupported")
+                            && d.message.contains(&format!("modules/{module}/{host}/"))),
+                    "{host}: {:?}",
+                    out.findings
+                );
+            }
+        }
+    };
+    install(
+        "audio",
         include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
+    );
+    check("audio");
+    install(
+        "midi",
+        include_str!("../../modules/schema/src/local/install/midi/play-along.contract"),
+    );
+    for host in ["ios", "android", "web"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}: no grant");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("device.midi")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["grants"] = serde_json::json!(["device.midi"]);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    check("midi");
+
+    // The example keeps a note that comes before the first reading of the clock.
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "an early note gets its place in the take":
+  answer call "openMidi" with "granted"
+  answer call "scheduleSounds" with 1
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "missed": 0}
+  tap "Play"
+  tap "Open MIDI"
+  clock +50
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "missed": 0}
+  expect tree missing "note-0"
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  clock +50
+  expect text "note-0" == "Note 60 at 512 ms"
+  expect tree missing "note-1"
+  answer call "connectInput" with false
+  tap "Connect Piano"
+  clock settle
+  expect state status == "Could not connect"
+  expect no failures
+"#,
     )
     .unwrap();
-    for host in ["ios", "android", "web", "macos", "windows", "linux"] {
-        let out = exact_cli::run(&["check".into(), host.into()], app);
-        if matches!(host, "ios" | "android" | "web") {
-            assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
-        } else {
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|d| d.message.contains("contract-module-target-unsupported")
-                        && d.message.contains(&format!("modules/audio/{host}/"))),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
-    }
+    let out = exact_cli::run(&["test".into()], app);
+    assert_eq!(
+        out.verdict,
+        Verdict::Pass,
+        "{:?} {}",
+        out.findings,
+        out.result
+    );
 }

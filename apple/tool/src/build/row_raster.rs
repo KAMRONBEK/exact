@@ -257,6 +257,7 @@ impl SwiftHooks {
         // Raster rows dispatch a node id without the touch that ended on the button.
         self.row_raster = self.row_recycle
             && !self.press_detail
+            && !exact_core_plan::lists::uses_selection(plan)
             && enabled(
                 app_dir,
                 "EXACT_APPLE_ROW_RASTER",

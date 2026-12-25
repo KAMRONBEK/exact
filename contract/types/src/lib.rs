@@ -194,6 +194,8 @@ pub struct Shapes {
     pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
     pub route_components: std::collections::BTreeSet<String>,
+    /// All route occurrences of a screen, when the table includes fragments.
+    pub route_mounts: BTreeMap<String, Vec<usize>>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
     pub route_param_kinds: BTreeMap<(String, String), contract_syntax::RouteParamKindAst>,
     /// Declared typed query parameters `(route_name, query_name) -> kind` (`LLP 1212` D2).

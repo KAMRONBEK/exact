@@ -94,6 +94,7 @@ protocol MacAccessibilityLeaf: NSView {}
 class SceneIdentifiedView: NSView {
   var axIdentifier = ""
   var acceptsWheel = false
+  func padHit(_ point: NSPoint) -> NSView? { nil }
 }
 class SceneControlView: NSView {
   init(nodeId: UInt32, frame: NSRect = .zero) { super.init(frame: frame) }

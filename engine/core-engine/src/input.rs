@@ -963,6 +963,14 @@ where
                     }
                 }
                 if session.handler(id, event_kind).is_none() {
+                    #[cfg(exact_list_selection)]
+                    if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
+                        let sample = self.prepare_input();
+                        let session = self.session.as_mut().expect("mounted target");
+                        if let Some(result) = session.set_row_selected(id, selected, sample) {
+                            return self.finish_input(id, event_kind, result, writes);
+                        }
+                    }
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {

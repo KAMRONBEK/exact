@@ -258,12 +258,14 @@ component Row
     text "r"
 ---
 == type-persist-type
-# A list of records is app data: it belongs in a source (LLP 1116 D5).
+# A kept case could name one that the app no longer declares (LLP 1116 D5).
+enum Level = Low | High
 type Item = {
   id: string,
+  level: Level,
 }
 component A
-  state items = [Item(id="a")] persist
+  state items: Item[] = [] persist
   view
     text "a"
 ---

@@ -23,8 +23,14 @@ function mix({durationMs, samples, cues}) {
 }
 
 export function implementation(context, host = globalThis) {
-  let audio, active, start, issued = 0, take = 0, duration = 0;
+  let audio, active, start, issued = 0, take = 0, duration = 0, startClockMs = null;
   const pending = new Set();
+  // When the first frame reached the output, on the clock of performance.now().
+  function measureStart() {
+    const {contextTime, performanceTime} = audio.getOutputTimestamp?.() ?? {};
+    if (contextTime >= start && performanceTime > 0 && performanceTime < Infinity)
+      startClockMs = performanceTime - (contextTime - start) * 1000;
+  }
   function closeIfIdle() {
     if (active || pending.size) return;
     audio?.close();
@@ -36,6 +42,7 @@ export function implementation(context, host = globalThis) {
     active = null;
     closeIfIdle();
     take = duration = 0;
+    startClockMs = null;
   }
   return {
     async scheduleSounds(args, {signal} = {}) {
@@ -59,6 +66,7 @@ export function implementation(context, host = globalThis) {
         source.connect(ctx.destination);
         source.onended = () => {
           if (source !== active) return;
+          measureStart();
           active = null;
           closeIfIdle();
         };
@@ -68,6 +76,7 @@ export function implementation(context, host = globalThis) {
         active?.stop();
         active = source;
         start = when;
+        startClockMs = null;
         take = ticket;
         duration = args.durationMs;
         return take;
@@ -77,8 +86,9 @@ export function implementation(context, host = globalThis) {
       }
     },
     transportTime() {
+      if (active) measureStart();
       const ms = active ? Math.max(0, (audio.currentTime - start) * 1000) : duration;
-      return {take, timeMs: Math.min(ms, duration)};
+      return {take, timeMs: Math.min(ms, duration), startClockMs};
     },
     stopTransport,
     destroy: stopTransport,

@@ -48,6 +48,33 @@ test "fresh install":
 }
 
 #[test]
+fn a_record_survives_reload_and_can_be_stored_before_a_test() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Game = { title: string, by: option<string> }
+component App:
+  state games: Game[4] = [] persist
+  derive told = games.map(g => `${g.title} ${g.by ?? "nobody"}`).join(",")
+  action add:
+    games = games.concat([Game(title="new", by=none)]).slice(0, 4)
+  view:
+    button "Add" press=add testId="add"
+
+test "records":
+  stored games [["old", "me"]]
+  expect state told == "old me"
+  tap "add"
+  reload
+  expect state told == "old me,new nobody"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn seeded_invalid_settings_fail_before_open_instead_of_taking_the_default() {
     let dir = Dir::fresh().unwrap();
     let limit = 256 * 1024;

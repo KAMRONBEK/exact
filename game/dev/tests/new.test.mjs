@@ -300,9 +300,15 @@ describe('new refuses before it writes, and a refusal leaves nothing behind', ()
     assert.deepEqual(deliveries(member, allowance).map(args => args.slice(0, 2)), [['--game', 'game/starter/2d'], ['--game', 'game/starter/2d']]);
     assert.deepEqual(JSON.stringify(await selectGame(deliveries(member)[0])), JSON.stringify(await selectGame(['--game', 'starter-2d'])), 'which the build reads as the page it reads by name');
     assert.deepEqual(deliveries(own, allowance).map(args => args.toSpliced(2, 2)), [['--game', own.dir, ...allowance, '--check', '--record'], ['--game', own.dir, '--check', '--record']]);
+    for (const name of ['unknown', 'constructor', '']) {
+      assert.throws(() => deliveries(own, allowance, [], name), error => error instanceof Refusal && /--toolchain stable.*nightly/.test(error.message));
+    }
     for (const game of [member, own]) for (const adapter of ['hardware', 'software']) {
       const check = ['--webgpu', adapter];
-      assert.deepEqual(deliveries(game, allowance, check), deliveries(game, allowance).map(args => [...args, ...check]));
+      const [stable, nightly] = deliveries(game, allowance).map(args => [...args, ...check]);
+      assert.deepEqual(deliveries(game, allowance, check), [stable, nightly]);
+      assert.deepEqual(deliveries(game, allowance, check, 'nightly'), [nightly]);
+      assert.deepEqual(deliveries(game, allowance, check, 'stable'), [stable]);
     }
   });
 

@@ -9,6 +9,14 @@ struct Binding {
 }
 
 impl List {
+    #[cfg(all(target_os = "ios", exact_list_selection))]
+    pub(super) fn read_editing(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
+        if let Some(binding) = Binding::at(p, self.site.region) {
+            self.editing = keys(&scope.slot(binding.keys, 0)?).is_some();
+        }
+        Ok(())
+    }
+
     fn selected_positions(&self, values: &[Value]) -> BTreeSet<usize> {
         let index = self.index.borrow();
         values
@@ -42,7 +50,8 @@ impl List {
         };
         let value = scope.slot(binding.keys, 0)?;
         reads.insert(binding.keys.0 as usize);
-        let selected = keys(&value).is_some_and(|values| {
+        let bound = keys(&value);
+        let selected = bound.is_some_and(|values| {
             // Restored keys can arrive out of order. Index them once for the first window.
             if let Some(initial) = initial {
                 return initial
@@ -61,7 +70,7 @@ impl List {
             .iter_mut()
             .find(|(field, _)| matches!(field, Field::Column(key, _) if *key == id))
             .ok_or(Trap::Malformed { pc: 0 })?;
-        *value = Some(Value::Bool(selected));
+        *value = (!cfg!(target_os = "ios") || bound.is_some()).then_some(Value::Bool(selected));
         Ok(())
     }
 }
@@ -141,12 +150,27 @@ impl State {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// A native multi-select gesture sets membership even when it crosses a row twice.
+    /// The first selected row can open an optional binding.
+    pub fn set_row_selected(
+        &mut self,
+        target: SlotId,
+        selected: bool,
+        now: Option<f64>,
+    ) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        let row = self.row_selection(target)?;
+        let (action, args) = row.change(false, true, Some(selected));
+        let missing = ActionError::Event(EventError::UnknownTarget(target));
+        Some(self.sampled(now, missing, |s| {
+            s.invoke(action, &args, Context::default(), |_, _| Ok(()))
+        }))
+    }
+
     pub(in crate::state) fn row_selection(&self, target: SlotId) -> Option<RowSelection<'_>> {
         let wrapper = self.core.layout_output(target)?.parent?;
         let list = self.list(self.core.layout_output(wrapper)?.parent?)?;
         let binding = Binding::at(&self.plan, list.site.region)?;
         let value = self.slot(binding.keys)?;
-        keys(value)?;
         let Child::Row(row) = list.mounted.iter().find(|m| m.slot == Some(wrapper))?.child else {
             return None;
         };
@@ -170,19 +194,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 }
 
 impl RowSelection<'_> {
+    pub(in crate::state) fn editing(&self) -> bool {
+        keys(self.value).is_some()
+    }
+
     pub(in crate::state) fn press(&self, mouse: Option<Value>) -> (ActionsId, Vec<Value>) {
         let flag = |i: usize| match &mouse {
             Some(Value::Record(fields)) => fields.get(i) == Some(&Value::Bool(true)),
             _ => false,
         };
+        self.change(flag(0), cfg!(target_os = "ios") || flag(3), None)
+    }
+
+    fn change(&self, shift: bool, extend: bool, set: Option<bool>) -> (ActionsId, Vec<Value>) {
         let index = self.list.index.borrow();
-        let shift = flag(0);
-        let command = flag(3);
         let mut selected = BTreeSet::new();
-        if command {
+        if extend {
             selected.extend(
                 keys(self.value)
-                    .unwrap()
+                    .unwrap_or_default()
                     .iter()
                     .filter_map(|v| index.position(&key_identity(v)?)),
             );
@@ -192,6 +222,12 @@ impl RowSelection<'_> {
         } else {
             self.row
         };
+        if set == Some(selected.contains(&self.row)) {
+            return (
+                self.action,
+                vec![self.value.clone(), Value::str(self.anchor)],
+            );
+        }
         if shift || !selected.remove(&self.row) {
             for i in anchor.min(self.row)..=anchor.max(self.row) {
                 selected.insert(i);

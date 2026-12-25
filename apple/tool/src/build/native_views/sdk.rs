@@ -241,18 +241,18 @@ impl Graph {
             dependencies.push(format!(".package(path: {path:?})"));
             products.push(format!(".product(name: {name:?}, package: {name:?})"));
         }
-        let os = ctx
+        let (arch, os) = ctx
             .triple
-            .split("-apple-")
-            .nth(1)
+            .split_once("-apple-")
             .ok_or("invalid Apple triple")?;
-        let (platform, version) = if let Some(ios) = os.strip_prefix("ios") {
-            ("iOS", ios.strip_suffix("-simulator").unwrap_or(ios))
+        let (platform, version, destination) = if let Some(mac) = os.strip_prefix("macos") {
+            ("macOS", mac, "macos")
         } else {
-            (
-                "macOS",
-                os.strip_prefix("macos").ok_or("unsupported Apple target")?,
-            )
+            let ios = os.strip_prefix("ios").ok_or("unsupported Apple target")?;
+            match ios.strip_suffix("-simulator") {
+                Some(version) => ("iOS", version, "ios-simulator"),
+                None => ("iOS", ios, "ios"),
+            }
         };
         let manifest = format!(
             r#"// swift-tools-version: 6.0
@@ -292,8 +292,10 @@ let package = Package(
             "--disable-automatic-resolution",
             "--product",
             "ExactAppSDK",
+            // A version here overrides every dependency's deployment target.
+            // Only the anchor package needs the app minimum.
             "--triple",
-            ctx.triple,
+            &format!("{arch}-apple-{destination}"),
             "--sdk",
             ctx.sdk,
         ]);

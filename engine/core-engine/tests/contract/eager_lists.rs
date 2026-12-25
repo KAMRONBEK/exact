@@ -284,6 +284,61 @@ fn a_full_width_list_keeps_its_scroll_range_in_a_root_row() {
     }
 }
 
+#[cfg(all(exact_native, exact_list_selection, not(exact_host_appkit)))]
+#[test]
+fn account_list_selection_uses_the_displayed_row() {
+    use exact_scene::{state, Authored, NativeEvent, Target};
+    let plan = contract::compile(
+        r#"component Cards:
+  state selected: string[]? = none
+  view:
+    column:
+      button "Inbox" role="tab" aria-selected=false testId="tab"
+      list virtualized=true bind=selected height=100:
+        for card in ["A", "B"] key=card:
+          button card height=44 testId=card
+"#,
+    )
+    .unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new_origin(&plan, 1, inputs, true).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let a = super::find(&mut engine, "A").unwrap();
+    let tab = super::find(&mut engine, "tab").unwrap();
+    let flags = |s: &Snapshot, id| s.row::<Authored>(id).map_or(0, |(r, _)| r.state);
+    assert_eq!(flags(&scene, tab) & state::SELECTIONMODE, 0);
+    for (id, stale, expected) in [
+        (a, true, Verdict::Dropped),
+        (tab, false, Verdict::Dropped),
+        (a, false, Verdict::Accepted),
+    ] {
+        let revision = scene.header.revision;
+        let generation = scene.item(id).unwrap().node.generation;
+        let target = Target::new(revision, id, generation);
+        let input = Event::Native {
+            target,
+            kind: NativeEvent::ControlChange,
+            request: 0,
+            value: "true".into(),
+        };
+        assert_eq!(
+            engine.post(Event::Shown {
+                revision,
+                generation: generation + u32::from(stale),
+                input: Box::new(input),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), expected);
+    }
+    super::present(&mut engine, &mut scene);
+    assert_ne!(flags(&scene, a) & state::SELECTED, 0);
+    assert_ne!(flags(&scene, a) & state::SELECTIONMODE, 0);
+}
+
 #[test]
 fn inline_cell_padding_reserves_only_the_authored_edges_even_when_absent() {
     let plan = contract::compile(

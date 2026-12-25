@@ -117,7 +117,9 @@ extension SessionView {
       return
     } else if hit is NSTextField || hit is NSTextView {
       currentCursor = .iBeam
-    } else if let box = hit as? SceneBoxView, box.isPressable && !box.isDisabled {
+    } else if let box = hit as? SceneBoxView,
+      sequence(first: box, next: \.enclosingBox).first(where: \.isPressable)?.isDisabled == false
+    {
       currentCursor = .pointingHand
     } else {
       currentCursor = .arrow
@@ -364,8 +366,20 @@ private let macKeyCodeTable: [(String?, String)] = {
     (116, "PageUp", "PageUp"), (117, "Delete", "Delete"), (118, "F4", "F4"), (119, "End", "End"),
     (120, "F2", "F2"), (121, "PageDown", "PageDown"), (122, "F1", "F1"),
     (123, "ArrowLeft", "ArrowLeft"), (124, "ArrowRight", "ArrowRight"),
-    (125, "ArrowDown", "ArrowDown"), (126, "ArrowUp", "ArrowUp"),
+    (125, "ArrowDown", "ArrowDown"), (126, "ArrowUp", "ArrowUp"), (10, nil, "IntlBackslash"),
+    (93, nil, "IntlYen"), (94, nil, "IntlRo"), (65, nil, "NumpadDecimal"), (95, nil, "NumpadComma"),
+    (67, nil, "NumpadMultiply"), (69, nil, "NumpadAdd"), (71, "Clear", "NumLock"),
+    (75, nil, "NumpadDivide"), (78, nil, "NumpadSubtract"), (81, nil, "NumpadEqual"),
+    (54, "Meta", "MetaRight"), (55, "Meta", "MetaLeft"), (56, "Shift", "ShiftLeft"),
+    (57, "CapsLock", "CapsLock"), (58, "Alt", "AltLeft"), (59, "Control", "ControlLeft"),
+    (60, "Shift", "ShiftRight"), (61, "Alt", "AltRight"), (62, "Control", "ControlRight"),
   ] as [(Int, String?, String)] { table[c] = (n, w) }
+  for (i, c) in [82, 83, 84, 85, 86, 87, 88, 89, 91, 92].enumerated() {
+    table[c] = (nil, "Numpad\(i)")
+  }
+  for (i, c) in [107, 113, 106, 64, 79, 80, 90].enumerated() {
+    table[c] = ("F\(i + 14)", "F\(i + 14)")
+  }
   return table
 }()
 

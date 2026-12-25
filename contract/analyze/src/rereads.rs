@@ -28,7 +28,10 @@ struct Walk<'a> {
     derives: &'a BTreeMap<&'a str, &'a contract_syntax::Binding>,
     dependencies: &'a BTreeMap<&'a str, BTreeSet<&'a str>>,
     slots: &'a BTreeSet<&'a str>,
+    action: &'a str,
     calls: Vec<(&'a str, Span)>,
+    /// The blocks around the statement. A `let` in one of them is in scope.
+    blocks: Vec<&'a [Stmt]>,
     binders: Vec<(&'a str, Span)>,
     statement: Span,
     updating: Option<&'a str>,
@@ -62,6 +65,7 @@ impl<'a> Walk<'a> {
     ) {
         let depth = bound.len();
         let bind_depth = self.binders.len();
+        self.blocks.push(block);
         for stmt in stmts {
             self.statement = stmt.span();
             self.updating = None;
@@ -248,6 +252,7 @@ impl<'a> Walk<'a> {
                 }
             }
         }
+        self.blocks.pop();
         bound.truncate(depth);
         self.binders.truncate(bind_depth);
     }
@@ -389,27 +394,65 @@ impl<'a> Walk<'a> {
                 });
             }
         }
-        let writer = w
-            .calls
-            .iter()
-            .map(|(n, _)| format!(" through action `{}`", shown(n)))
-            .collect::<String>();
-        let message = if w.fields.is_some() {
-            let hint = if combining {
-                " To combine field edits, list them in a single `with`."
-            } else {
-                ""
-            };
-            format!(
-                "`{slot}` is read{via} after its assignment at line {}{writer}. \
-                 Reads see the starting record. For the new value, bind `let next = {slot} with {{ … }}` \
-                 before assigning `{slot} = next` and read `next`. For the original, bind `let was = {slot}` \
-                 before the first edit.{hint}",
-                w.span.line
-            )
-        } else {
-            format!("`{slot}` is read{via} after its assignment at line {}{writer}. Reads see the state before the action; writes publish together. Bind the intended value before assigning and read the binding: for the new value, ``let next = count + 1; count = next; label = `n=${{next}}` ``; for the old value, ``let was = count; count = count + 1; label = `n=${{was}}` ``.", w.span.line)
+        // The innermost action that reaches both the write and the read holds the binding.
+        let common = w.calls.iter().zip(&self.calls);
+        let common = common.take_while(|(a, b)| a == b).count();
+        let chain = |calls: &[(&str, Span)]| {
+            let names = calls.iter().map(|(n, _)| format!("`{}`", shown(n)));
+            names.collect::<Vec<_>>().join(" → ")
         };
+        let (writer, reader) = (&w.calls[common..], chain(&self.calls[common..]));
+        let holder = shown(self.calls[..common].last().map_or(self.action, |c| c.0));
+        let assigner = shown(w.calls.last().map_or(self.action, |c| c.0));
+        // A child derive is shown under its component, which its own actions leave out.
+        let derive = path.first().map(|n| n.rsplit('.').next().unwrap_or(n));
+        let value = match w.fields {
+            Some(_) => format!("{slot} with {{ … }}"),
+            None => "…".to_owned(),
+        };
+        // A `let` beside a write in a branch is out of scope after the branch.
+        let branched = !self.blocks.iter().any(|b| std::ptr::eq(*b, w.block));
+        let (value, above) = if branched {
+            (format!("COND ? {value} : {slot}"), " above the branch")
+        } else {
+            (value, "")
+        };
+        let bind = match writer.first() {
+            Some((first, _)) => format!(
+                "write `let next = {value}` in `{holder}` before it calls `{}`, pass `next` to {} for `{slot} = next`",
+                shown(first),
+                chain(writer)
+            ),
+            None => format!("write `let next = {value}` and `{slot} = next` in `{holder}`{above}"),
+        };
+        let (pass, next) = if reader.is_empty() {
+            (", and".to_owned(), "`next`")
+        } else {
+            let pass = format!(", pass `next` to {reader} as an argument and");
+            (pass, "the argument")
+        };
+        let read = match derive {
+            Some(d) => format!("compute `{d}` from {next}"),
+            None => format!("read {next}"),
+        };
+        let old = if reader.is_empty() {
+            " and read `was`"
+        } else {
+            ", pass `was` the same way and read the argument"
+        };
+        let hint = if w.fields.is_some() && combining {
+            " To combine field edits, list them in a single `with`."
+        } else {
+            ""
+        };
+        let message = format!(
+            "`{slot}` is read here{via} after action `{assigner}` assigns it at line {}. \
+             Every read sees the value from before the action. \
+             For the new value, {bind}{pass} {read} here. \
+             For the old value, write `let was = {}` at the start of `{holder}`{old} here.{hint}",
+            w.span.line,
+            derive.unwrap_or(slot),
+        );
         self.out.push(AnalyzeError {
             id: "analyze-read-after-assign",
             span: at,
@@ -664,7 +707,9 @@ fn check_component_rereads(
             derives: &derives,
             dependencies: &dependencies,
             slots: &slots,
+            action: &a.name,
             calls: Vec::new(),
+            blocks: Vec::new(),
             binders: Vec::new(),
             statement: a.span,
             updating: None,

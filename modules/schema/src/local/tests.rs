@@ -1245,6 +1245,7 @@ fn installed_web_players_follow_the_active_take_or_utterance() {
             "test",
             "./src/local/install/speech-synthesis/range.test.mjs",
             "./src/local/install/audio/transport.test.mjs",
+            "./src/local/install/midi/input.test.mjs",
         ])
         .output()
         .unwrap();

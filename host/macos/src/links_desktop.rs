@@ -1151,6 +1151,8 @@ extension SessionView {
   @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
 }
 "#);
+    swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
+        else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!reorder, "final"))
     ]

@@ -1,0 +1,11 @@
+type MidiInput = { id: string, name: string, connected: bool }
+type MidiNote = { input: string, channel: int, note: int, velocity: int, down: bool, clockMs: number }
+type MidiRead = { inputs: MidiInput[], notes: MidiNote[512], missed: int }
+
+module:
+  requires device.midi
+  async openMidi() -> string
+  async connectInput(id: string) -> bool
+  async disconnectInput(id: string) -> unit
+  async readMidi() -> MidiRead
+  async closeMidi() -> unit

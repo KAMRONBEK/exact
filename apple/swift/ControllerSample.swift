@@ -65,9 +65,7 @@ func controllerMargins(_ controller: UIViewController, _ left: Float, _ right: F
       return margins
     }
     if !nav.isNavigationBarHidden {
-      if #available(iOS 27.1, *), controller.traitCollection.verticalBarEdge != .unspecified {
-        return margins
-      }
+      if hasVerticalBar(controller) { return margins }
       if nav.navigationBar.prefersLargeTitles,
         nav.navigationBar.traitCollection.verticalSizeClass != .compact
       {
@@ -88,6 +86,9 @@ func controllerMargins(_ controller: UIViewController, _ left: Float, _ right: F
   margins.first_section_top = 35
   return margins
 }
+
+// Builds with an SDK before iOS 27.1 omit ControllerBar.swift and use this fallback.
+@inline(__always) private func hasVerticalBar(_: some UIViewController) -> Bool { false }
 
 @MainActor
 private func reportController<T: UIView>(

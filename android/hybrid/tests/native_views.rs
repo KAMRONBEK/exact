@@ -994,6 +994,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactFrameHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
             .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))

@@ -308,11 +308,17 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                     }
                 }
             }
-            let args: Vec<Expr> = if args.is_empty() {
+            let mut args: Vec<Expr> = if args.is_empty() {
                 Vec::new()
             } else {
                 args.iter().map(|a| subst_expr(a, s)).collect()
             };
+            if n == "path" {
+                let binding = super::routes::relative_path(&args).and_then(|key| s.get(key));
+                if let Some(Replacement::Expr(Expr::Call(_, prefix, _))) = binding {
+                    args.splice(..1, prefix.iter().cloned());
+                }
+            }
             // Named fields belong to a constructor even when an action prop shares its name.
             if !s.calls
                 || matches!(args.first(), Some(Expr::NamedArg(..)))

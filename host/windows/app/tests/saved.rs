@@ -78,6 +78,39 @@ fn seeded_a_persisted_value_outlives_the_process_and_a_changed_type_does_not() {
 }
 
 #[test]
+fn seeded_a_kept_record_returns_only_under_the_same_fields() {
+    let source = r#"type Game = { title: string, by: string }
+component App:
+  state games: Game[4] = [] persist
+  action add:
+    games = games.concat([Game(title="t", by="b")]).slice(0, 4)
+  view:
+    column align-items="start":
+      text `held ${games.map(g => g.title).join("")}` testId="told"
+      button press=add testId="add":
+        text "Add"
+      Edit(bind=games)
+component Edit(shown: Game[4], setShown: action(Game[4])):
+  bind shown = setShown
+  view:
+    button press=setShown(shown.map(g => g with { title: `${g.title}!` })) testId="mark":
+      text "Mark"
+"#;
+    let folder = tempfile::tempdir().unwrap();
+    let (mut display, _) = start(source, folder.path());
+    click(&mut display, "add");
+    click(&mut display, "mark");
+    drop(display);
+    let (display, _) = start(source, folder.path());
+    assert_eq!(display.host.text("told").as_deref(), Some("held t!"));
+    drop(display);
+    // The fields change places, so each would take the other's value.
+    let moved = source.replace("title: string, by: string", "by: string, title: string");
+    let (display, _) = start(&moved, folder.path());
+    assert_eq!(display.host.text("told").as_deref(), Some("held "));
+}
+
+#[test]
 fn seeded_a_stopped_or_damaged_write_never_reads_as_a_value() {
     let folder = tempfile::tempdir().unwrap();
     let held = Folder::open(folder.path().into()).unwrap().unwrap();

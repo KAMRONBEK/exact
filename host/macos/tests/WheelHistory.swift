@@ -69,6 +69,9 @@ enum SceneFlag { static let disabled = 1 }
 }
 
 func macFieldNodeId(_ view: NSView) -> UInt32? { nil }
+@MainActor func macMounts(_ host: SessionView, _ id: UInt32, _ view: NSView) -> Bool {
+  host.views[id] === view
+}
 func macFormControlNodeId(_ view: NSView) -> UInt32? { nil }
 func macMouseModifiers(_ event: WheelEventDouble) -> Int { 5 }
 

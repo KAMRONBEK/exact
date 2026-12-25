@@ -239,6 +239,65 @@
       check(KeyboardHost.keyboardGuide(in: body)?.0 == 1, "departing guide appeared to float")
     }
 
+    static func checkWhatFollows(_ size: CGRect, _ openRect: CGRect) {
+      let screen = ScreenController()
+      let panel = FakeRootView(frame: size)
+      screen.view = panel
+      KeyboardHost.ensure(on: screen)
+      let phone = KeyboardWindow(frame: size)
+      phone.rootViewController = screen
+      phone.isHidden = false
+      let body = SessionView(frame: size, identity: 5)
+      panel.addSubview(body)
+      screen.sessions = [body]
+      let form = UIScrollView(frame: size)
+      form.contentInsetAdjustmentBehavior = .never
+      form.autoresizingMask = .flexibleHeight
+      form.tag = 3
+      body.views[3] = form
+      body.addSubview(form)
+      func field(_ tag: Int, y: CGFloat) -> KeyboardField {
+        let field = KeyboardField(frame: CGRect(x: 16, y: y, width: 358, height: 40))
+        field.tag = tag
+        body.views[UInt32(tag)] = field
+        form.addSubview(field)
+        return field
+      }
+      let (name, code) = (field(4, y: 440), field(5, y: 600))
+      func open() {
+        panel.fakeKeyboard.overrideFrame = .zero
+        postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+        form.contentOffset = .zero
+        panel.fakeKeyboard.overrideFrame = openRect
+        postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+      }
+      name.mockEditing = true
+      form.contentSize = CGSize(width: 390, height: 580)
+      open()
+      let end = form.contentSize.height - openRect.minY
+      check(form.contentOffset.y == end, "the keyboard left the end of a form covered")
+      form.contentSize.height = 1200
+      open()
+      let middle =
+        form.convert(name.center, to: panel).y - panel.convert(form.bounds, from: form).minY
+      check(
+        abs(middle - form.bounds.height / 2) < 1, "a field in a long form must clear half the space"
+      )
+      form.contentOffset.y = 0
+      postKeyboard(
+        UIResponder.keyboardWillChangeFrameNotification,
+        screenRect: openRect.offsetBy(dx: 0, dy: 40))
+      check(form.contentOffset.y == 0, "a shorter keyboard took back a manual scroll")
+      (name.mockEditing, code.mockEditing) = (false, true)
+      NotificationCenter.default.post(
+        name: UITextField.textDidBeginEditingNotification, object: code)
+      finishQueuedWork()
+      check(form.contentOffset.y > code.frame.maxY - 508, "the next field stayed at the keyboard")
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+      phone.isHidden = true
+      phone.rootViewController = nil
+    }
+
     static func checkCarets(_ root: FakeRootView, openRect: CGRect) {
       // A tall editor can straddle both edges. UIKit owns the insertion point.
       let noteController = ScreenController()

@@ -768,6 +768,13 @@ pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static st
     ))
 }
 
+pub fn unlinked_list_selection(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::lists::uses_selection(plan).then_some((
+        "list.bind",
+        "List `bind` requires a standalone UIKit app. On this host remove `bind` and use row buttons to toggle selected IDs.",
+    ))
+}
+
 pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.reads_split().then_some((
         "splitCollapsed",
@@ -894,6 +901,7 @@ fn classify_plan(
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),

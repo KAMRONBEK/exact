@@ -31,7 +31,8 @@ async function exerciseSource(source, builds, run, manifest = edits) {
         page.setDefaultTimeout(5000);
         const serve = route => {
           const path = new URL(route.request().url()).pathname;
-          return route.fulfill({path:join(out, path === '/' ? 'index.html' : path)});
+          const shell = manifest.web_routes?.client_shell && route.request().isNavigationRequest();
+          return route.fulfill({path:join(out, shell || path === '/' ? 'index.html' : path)});
         };
         await page.route('https://app.test/**', serve);
         const errors = [];
@@ -1364,3 +1365,33 @@ component Editor:
       ['/list', '/first', '/list', '/list', '/second', '/list', '/first', '/list', '/second']]);
   });
 }, 30000);
+
+test('editor steps use their own list on cold entry, app Back and dismissal', () =>
+  exerciseSource(readFileSync(new URL('../../contract/tests/fixtures/editor-steps.contract', import.meta.url)), [[], ['--dev']], async (page, {click, show}) => {
+    await page.route('https://outside.test/', route => route.fulfill({contentType:'text/html', body:'Outside'}));
+    for (const list of ['cards', 'archive']) {
+      const base = 'https://app.test/' + list, editor = base + '/7/edit', sentence = editor + '/sentence';
+      await page.goto('https://outside.test/');
+      await page.goto(sentence);
+      await show('Sentence 7');
+      await page.goBack();
+      await page.waitForURL('https://outside.test/');
+      await page.goto(sentence);
+      await show('Sentence 7');
+      await click('Back');
+      await page.waitForURL(editor);
+      const link = page.getByRole('link', {name:'Sentence'});
+      expect(await link.evaluate(a => a.href)).toBe(sentence);
+      await link.click();
+      await page.waitForURL(sentence);
+      await click('Back');
+      await page.waitForURL(editor);
+      await click('Pick');
+      await page.waitForURL(editor + '/picker');
+      await click('Done');
+      await page.waitForURL(editor);
+      await click('Close');
+      await page.waitForURL(base);
+      await show(list === 'cards' ? 'Cards' : 'Archive');
+    }
+  }, {...edits, web_routes:{client_shell:true}}), 30000);

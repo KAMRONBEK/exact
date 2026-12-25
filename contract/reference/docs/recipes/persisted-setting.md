@@ -132,11 +132,15 @@ What to know:
   of an app saves. Linux apps with a `collection`, a `canvas` drawer,
   a game trial or signed updates start with the declared value on each
   launch.
-- **Only small settings.** A number, string, bool, string enum (`enum<"low", "high">`),
-  or an option or list of one. Keep each encoded value within 256 KiB on iOS, Android,
-  macOS and Linux, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON
-  when declared in `web_settings.slots`. `persist` on a declared `enum` type, a record
-  or a list of records is refused (`type-persist-type`). Keep app data in a source.
+- **Only small values.** A number, string, bool, string enum (`enum<"low", "high">`),
+  a record of these, or an option or list of one. Give a list a maximum, because a
+  larger value is not saved: each encoded value can take 256 KiB on iOS, Android, macOS
+  and Linux, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON when
+  declared in `web_settings.slots`. `persist` on a declared `enum` type is refused, also
+  inside a record (`type-persist-type`). Keep the case as a string.
+- **A changed record type.** A record is kept with its field names and types. After an
+  update that adds, removes, renames, moves or retypes a field, the state starts from its
+  declared value. Keep data that people cannot lose in a source.
 - **A derive is never persisted.** Persist what it reads (`syntax-persist-derive`).
 - **A choice of one value** is a `radiogroup` of radios, each `aria-checked` when it is
   the value: the platform's segmented control, the arrows moving it on the web. A

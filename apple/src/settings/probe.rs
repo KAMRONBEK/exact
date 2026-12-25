@@ -71,7 +71,7 @@ impl RootSettings for Probe {
             file.take(PERSIST_LIMIT as u64 + 1).read_to_end(&mut bytes)
         });
         match read {
-            Ok(n) if n <= PERSIST_LIMIT => decode(plan, plan.slot(id).ty, &bytes),
+            Ok(n) if n <= PERSIST_LIMIT => restore(plan, plan.slot(id).ty, &bytes),
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 refuse(&format!(
                     "could not read {FLAG}, check the settings files ({e})"
@@ -86,13 +86,12 @@ impl RootSettings for Probe {
         let Some(path) = self.path(plan, id) else {
             return;
         };
-        let mut text = String::new();
-        encode(value, &mut text);
-        if text.len() > PERSIST_LIMIT {
-            refuse(&format!(
+        let Some(text) = save(plan, plan.slot(id).ty, value) else {
+            return refuse(&format!(
                 "could not save {FLAG}, keep the value within {PERSIST_LIMIT} bytes"
             ));
-        } else if let Err(e) = replace(&path, text.as_bytes()) {
+        };
+        if let Err(e) = replace(&path, text.as_bytes()) {
             refuse(&format!(
                 "could not save {FLAG}, choose a writable directory ({e})"
             ));

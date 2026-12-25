@@ -356,6 +356,9 @@ def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/maps/metro.contract",
+        "modules/schema/src/local/install/midi/play-along.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",

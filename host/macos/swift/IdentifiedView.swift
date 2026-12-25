@@ -8,6 +8,7 @@ import Darwin
 /// Track direct assignments too so row updates need no native identifier lookup.
 class SceneIdentifiedView: NSView {
   private(set) var axIdentifier = ""
+  weak var pad: NSView?
 
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
@@ -25,6 +26,10 @@ class SceneIdentifiedView: NSView {
   override func setAccessibilityIdentifier(_ value: String?) {
     axIdentifier = value ?? ""
     super.setAccessibilityIdentifier(value)
+  }
+
+  func padHit(_ point: NSPoint) -> NSView? {
+    isHidden ? nil : pad?.hitTest(convert(point, from: superview))
   }
 
   func syncMacIdentifier(_ identifier: String) {

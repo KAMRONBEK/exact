@@ -402,3 +402,298 @@ component LoadCard:
         );
     }
 }
+
+const EDITORS: &str = r#"
+routes nav:
+  fragment EditorSteps():
+    sentence "sentence" Sentence
+    picker "picker" modal Picker
+  cards "/cards" Cards:
+    cardsEdit "/cards/:id/edit" modal Editor:
+      EditorSteps()
+  archive "/archive" Archive:
+    archiveEdit "/archive/:id/edit" modal Editor:
+      EditorSteps()
+  notfound Cards
+
+component App:
+  state signedIn = true
+  view:
+    main:
+      outlet
+
+component Cards:
+  view:
+    text "Cards"
+
+component Archive:
+  view:
+    text "Archive"
+
+component Editor:
+  props:
+    id: string
+  view:
+    text id
+
+component Sentence:
+  props:
+    id: string
+  view:
+    text id
+
+component Picker:
+  view:
+    text "Picker"
+"#;
+
+#[test]
+fn route_fragments_expand_in_mount_order() {
+    let plan = contract::compile(EDITORS).unwrap();
+    let names: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
+    assert_eq!(
+        names,
+        [
+            "cards",
+            "cardsEdit",
+            "cardsEdit.sentence",
+            "cardsEdit.picker",
+            "archive",
+            "archiveEdit",
+            "archiveEdit.sentence",
+            "archiveEdit.picker",
+            "notfound",
+        ]
+    );
+    for (editor, list) in [(1, "cards"), (5, "archive")] {
+        for (offset, step, presentation) in [
+            (1, "sentence", RoutePresentation::Push),
+            (2, "picker", RoutePresentation::Sheet),
+        ] {
+            let row = &plan.routes[editor + offset];
+            assert_eq!(row.parent.unwrap().0 as usize, editor);
+            assert_eq!(plan.str(row.pattern), format!("/{list}/:id/edit/{step}"));
+            assert_eq!(row.presentation, presentation);
+            let url = format!("/{list}/7/edit/{step}");
+            assert_eq!(
+                exact_core_route::canonical_url(&plan, Some(&url)).unwrap(),
+                url
+            );
+        }
+    }
+
+    let typed = EDITORS
+        .replace(":id/edit", ":id: uint/edit")
+        .replace("id: string", "id: number")
+        .replace("text id", "text `${id}`")
+        .replace(
+            "\"sentence\" Sentence",
+            "\"sentence\" ?draft: bool = false Sentence:\n      when signedIn else redirect cards",
+        );
+    let plan = contract::compile(&typed).unwrap();
+    let rows = |kind| {
+        plan.route_params
+            .iter()
+            .filter(|p| p.kind == kind)
+            .map(|p| p.route.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(RouteParamKind::SafeUint), [1, 2, 3, 5, 6, 7]);
+    assert_eq!(rows(RouteParamKind::Bool), [2, 6]);
+    assert_eq!(plan.route_guards.len(), 2);
+}
+
+#[test]
+fn route_fragments_locate_declarations_and_mounts() {
+    for (bad, expected) in [
+        ("EditorSteps()", "syntax-fragment-cycle"),
+        ("sentence \"picker\" Picker", "route-duplicate"),
+        ("picker \"sentence\" Picker", "route-shadowed"),
+        ("picker \":step\" Picker", "route-pattern"),
+        ("picker \":id\" Picker", "route-pattern"),
+        ("picker \"picker\" ?id: string Picker", "route-pattern"),
+    ] {
+        let src = EDITORS.replace("picker \"picker\" modal Picker", bad);
+        let err = contract::compile(&src).unwrap_err();
+        assert_eq!(err.id, expected, "{bad}: {err}");
+        assert_eq!(err.span.line, 5, "{bad}: {err}");
+        assert!(err.message.contains("8:7"), "{bad}: {err}");
+    }
+    let overlap = EDITORS.replace(
+        "  notfound Cards",
+        "  clash \"/cards/7/edit/sentence\" Cards\n  notfound Cards",
+    );
+    let err = contract::compile(&overlap).unwrap_err();
+    assert_eq!(err.id, "route-shadowed");
+    assert!(
+        err.message.contains("4:5") && err.message.contains("8:7"),
+        "{err}"
+    );
+}
+
+#[test]
+fn relative_paths_require_a_child_at_every_use_of_the_caller() {
+    let source = EDITORS.replacen("text id", r#"link "Next" href=path("./sentence")"#, 1);
+    let absolute = r#"path("cardsEdit.sentence", id)"#;
+    for invalid in [
+        source.replace(
+            "      EditorSteps()\n  notfound",
+            "      picker \"/archive/:id/edit/picker\" Picker\n  notfound",
+        ),
+        source.replace("      outlet", "      Editor(id=\"7\")\n      outlet"),
+    ] {
+        let e = contract::compile(&invalid).unwrap_err();
+        assert_eq!(e.id, "route-unknown", "{e}");
+        assert!(e.message.contains("absolute named route"), "{e}");
+        contract::compile(&invalid.replace(r#"path("./sentence")"#, absolute)).unwrap();
+    }
+    for unused in [
+        source
+            .replace("      outlet", "      text \"None\"")
+            .replace("./sentence", "./absent"),
+        source.replace(
+            "component Editor:",
+            "component Editor:\n  derive ignored = path(\"./absent\")",
+        ),
+    ] {
+        let e = contract::compile(&unused).unwrap_err();
+        assert_eq!(e.id, "route-unknown", "{e}");
+        assert!(e.message.contains("absolute named route"), "{e}");
+    }
+    let typed = source
+        .replace(
+            "\"sentence\" Sentence",
+            "\"sentence/:part: uint\" ?draft: bool = false Sentence",
+        )
+        .replace(
+            r#"path("./sentence")"#,
+            r#"path("./sentence", 3, draft=true)"#,
+        );
+    contract::compile(&typed).unwrap();
+    for invalid in [
+        typed.replace(", 3,", ", false,"),
+        typed.replace("draft=true", "draft=3"),
+    ] {
+        assert_eq!(contract::compile(&invalid).unwrap_err().id, "type-argument");
+    }
+}
+
+#[test]
+fn route_fragments_compare_decoded_literals_before_reporting_an_overlap() {
+    let source = r#"routes nav:
+  fragment Steps():
+    step "café/:id"
+  special "/caf%C3%A9/new"
+  home "/":
+    Steps()
+component App:
+  view:
+    text top(nav).name
+"#;
+    let e = contract::compile(source).unwrap_err();
+    assert_eq!(e.id, "route-pattern");
+    assert_eq!(e.span.line, 3);
+    assert!(
+        e.message.contains("6:5") && e.message.contains("/caf%C3%A9/new"),
+        "{e}"
+    );
+}
+
+#[test]
+fn route_fragments_can_be_redirect_and_guard_targets() {
+    let source = EDITORS.replace(
+        "  notfound Cards",
+        "  redirect \"/old/:id\" -> cardsEdit.sentence\n  notfound Cards",
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert_eq!(
+        exact_core_route::canonical_url(&plan, Some("/old/7")).unwrap(),
+        "/cards/7/edit/sentence"
+    );
+    let guarded = r#"routes nav:
+  fragment Steps():
+    start "start"
+  home "/":
+    Steps()
+  detail "/detail":
+    when allowed else redirect home.start
+component App:
+  state allowed = false
+  view:
+    text top(nav).name
+"#;
+    let plan = contract::compile(guarded).unwrap();
+    assert_eq!(plan.route_guards[0].redirect_to.0, 1);
+    let bad = guarded.replace("\"start\"", "\"start/:id\"");
+    assert_eq!(
+        contract::compile(&bad).unwrap_err().id,
+        "route-guard-target-params"
+    );
+}
+
+#[test]
+fn route_fragments_require_an_outlet_for_relative_links() {
+    let manual = r#"      for e in stack(nav) key=e.id:
+        if e.name == "cardsEdit":
+          Editor(id=e.params.id)"#;
+    let source = EDITORS.replace("      outlet", manual).replacen(
+        "text id",
+        r#"link "Next" href=path("./sentence")"#,
+        1,
+    );
+    let e = contract::compile(&source).unwrap_err();
+    assert_eq!(e.id, "route-unknown");
+    assert!(
+        e.message.contains("outlet") && e.message.contains("absolute named route"),
+        "{e}"
+    );
+    contract::compile(
+        &source.replace(r#"path("./sentence")"#, r#"path("cardsEdit.sentence", id)"#),
+    )
+    .unwrap();
+}
+
+#[test]
+fn route_fragments_are_checked_and_formatted_even_without_a_mount() {
+    let source =
+        "routes nav:\n  fragment Steps():\n    step \"step\" ?q: bool = false\n  home \"/\"\n";
+    assert_eq!(contract_syntax::fmt::format(source).unwrap(), source);
+    for row in [r#"step "/abs""#, r#"tab step "tab""#, "notfound", "Steps()"] {
+        let invalid = source.replace("step \"step\" ?q: bool = false", row);
+        let e = contract_syntax::parse(&invalid).unwrap_err();
+        assert_eq!(e.span.line, 3);
+        assert!(!e.message.contains("mounted"), "{e:?}");
+        if row == "Steps()" {
+            assert_eq!(e.id, "syntax-fragment-cycle");
+        } else {
+            assert!(e.message.contains("relative child"), "{e:?}");
+        }
+    }
+}
+
+#[test]
+fn route_fragments_link_authored_names_to_calls_and_relative_paths() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/editor-steps.contract");
+    let json = contract::editor_symbols_json(&path, None).unwrap();
+    let graph: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let defs = graph["definitions"].as_array().unwrap();
+    let refs = graph["references"].as_array().unwrap();
+    for (name, line, col, count) in [
+        ("EditorSteps", 2, 12, 2),
+        ("cardsEdit.sentence", 3, 5, 1),
+        ("archiveEdit.sentence", 3, 5, 1),
+    ] {
+        let index = defs
+            .iter()
+            .position(|d| d["name"] == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(defs[index]["line"], line);
+        assert_eq!(defs[index]["col"], col);
+        assert_eq!(
+            refs.iter().filter(|r| r["to"] == index).count(),
+            count,
+            "{name}"
+        );
+    }
+}

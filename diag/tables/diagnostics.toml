@@ -574,7 +574,7 @@ id = "analyze-read-after-assign"
 layer = "analyze"
 class = "finding"
 severity = "error"
-title = "A read follows an assignment to its snapshot dependency"
+title = "An action reads a state after it assigns that state"
 rule = """
 An action reads the state before it. A read after an effective assignment to
 that name is refused, directly or through transitive derives and called
@@ -584,6 +584,7 @@ exclusive by an unchanged discriminator are exempt.
 Bind the intended value before assigning and read the binding: for the new
 value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old
 value, ``let was = count; count = count + 1; label = `n=${was}` ``.
+When a called action reads the state, pass the binding to it as an argument.
 Intent is ambiguous, so no edit is machine-applicable. Related locations name
 the write and each call; the message names the derive dependency path.
 Snapshot execution, the Lean semantics and proofs retain their meaning.

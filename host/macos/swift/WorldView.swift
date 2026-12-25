@@ -263,6 +263,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   private func removeLifecycleObservers() {
+    heldModifiers = 0
     for (center, token) in observers { center.removeObserver(token) }
     observers.removeAll(keepingCapacity: true)
   }
@@ -287,6 +288,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
     on(NSWindow.didDeminiaturizeNotification, window) { $0.setSuspended(false) }
     on(NSWindow.didChangeOcclusionStateNotification, window) { $0.setVisible($0.windowVisible) }
     on(NSWindow.didResignKeyNotification, window) {
+      $0.heldModifiers = 0
       if let h = $0.handle { _ = exact_world_set_focus(h, false) }
       $0.gamepads.input?.setActive(false, running: $0.visible && !$0.suspended)
     }
@@ -343,6 +345,13 @@ final class MacWorldView: NSView, WorldGamepadHost {
     if !sendKeyEvent(event, down: false) { super.keyUp(with: event) }
   }
 
+  // A release belongs to the world that saw the press, even after a field takes focus.
+  private var heldModifiers: UInt64 = 0
+
+  override func flagsChanged(with event: NSEvent) {
+    if !sendKeyEvent(event, down: false) { super.flagsChanged(with: event) }
+  }
+
   private func postPointer(phase: UInt8, event: NSEvent) {
     guard let handle else { return }
     let pt = convert(event.locationInWindow, from: nil)
@@ -350,31 +359,40 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard let handle else { return false }
-    var w3cCode = Self.w3cCodeForKeyEvent(event)
-    guard !w3cCode.isEmpty else { return false }
+    guard let handle, case (var w3cCode, let down)? = Self.worldKey(event, down: down) else {
+      return false
+    }
+    if event.type == .flagsChanged {
+      let key = UInt64(1) << event.keyCode
+      if down {
+        guard let window = window as? ExactWindow, let host = window.sessionView,
+          !(window.firstResponder is NSTextView), window.attachedSheet == nil,
+          host.routeSheets.front == nil, appOpenDialogsCount(host) == 0
+        else { return false }
+        heldModifiers |= key
+      } else {
+        guard heldModifiers & key != 0 else { return false }
+        heldModifiers &= ~key
+      }
+    }
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }
     return true
   }
 
-  private static let specialW3CCodes: [String: String] = [
-    " ": "Space", "\r": "Enter", "\n": "Enter", "\t": "Tab", "\u{1B}": "Escape",
-    "\u{7F}": "Backspace", "\u{F700}": "ArrowUp", "\u{F701}": "ArrowDown", "\u{F702}": "ArrowLeft",
-    "\u{F703}": "ArrowRight",
-  ]
-
-  private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String {
-    let (_, mapped) = macKeyCodeToW3C(event.keyCode)
-    if !mapped.isEmpty { return mapped }
-    guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return "" }
-    if let special = specialW3CCodes[chars] { return special }
-    if chars.count == 1, let ch = chars.first, ch.isASCII {
-      if ch.isLetter { return "Key\(ch.uppercased())" }
-      if ch.isNumber { return "Digit\(ch)" }
-    }
-    return chars
+  /// Name a key by its physical code. AppKit reports a modifier key only through
+  /// `flagsChanged(with:)`, whose device-dependent bits (IOKit `NX_DEVICE*KEYMASK`, by key
+  /// code from 54) say whether that side is now down. Caps Lock is down while it is on.
+  static func worldKey(_ event: NSEvent, down: Bool) -> (String, Bool)? {
+    let code = macKeyCodeToW3C(event.keyCode).1
+    guard !code.isEmpty else { return nil }
+    guard event.type == .flagsChanged else { return (code, down) }
+    guard (54...62).contains(event.keyCode) else { return nil }
+    let side: [UInt] = [0x10, 0x8, 0x2, 0, 0x20, 0x1, 0x4, 0x40, 0x2000]
+    let bit = side[Int(event.keyCode) - 54]
+    let flags = event.modifierFlags
+    return (code, bit == 0 ? flags.contains(.capsLock) : flags.rawValue & bit != 0)
   }
 
   func drainOutputs() {
@@ -419,5 +437,11 @@ final class MacWorldView: NSView, WorldGamepadHost {
     failure = message
     if reasons.isEmpty { onRefusal?(message) }
     for reason in reasons { onRefusal?(reason) }
+  }
+}
+
+extension SessionView {
+  override func flagsChanged(with event: NSEvent) {
+    if !forwardMacWorldKey(self, event: event, down: false) { super.flagsChanged(with: event) }
   }
 }

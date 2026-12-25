@@ -148,7 +148,7 @@ pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }
 
-pub(super) fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::ActionsId> {
+pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::ActionsId> {
     if node.node_type != NodeType::List as u8 {
         return None;
     }
@@ -1201,8 +1201,10 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     if virtualized
         && selection(p, &n).is_some()
-        && (!matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable)
-            || cfg!(all(exact_core_product, not(exact_list_selection))))
+        && (!matches!(
+            host,
+            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+        ) || cfg!(all(exact_core_product, not(exact_list_selection))))
     {
         count(
             crate::support::LIST_SELECTION.into(),
@@ -1312,7 +1314,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
-        (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for macOS"),
+        (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),

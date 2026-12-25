@@ -1612,8 +1612,8 @@
         "href-lost"
       ],
       "infrastructure": false,
-      "find": "    guard let s = snapshot, let r: ExactSceneHref = s.row(id, .href) else { return false }\n    let destination = s.hrefValue(id)\n",
-      "replace": "    guard let s = snapshot, let r: ExactSceneHref = s.row(id, .href) else { return false }\n    if seeded(\"href-lost\") { return true }\n    let destination = s.hrefValue(id)\n"
+      "find": "    let destination = s.hrefValue(id)\n",
+      "replace": "    if seeded(\"href-lost\") { return true }\n    let destination = s.hrefValue(id)\n"
     },
     {
       "file": "ImageHost.swift",

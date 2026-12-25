@@ -24,7 +24,7 @@ mod tests;
 mod values;
 mod warnings;
 pub(crate) use warnings::append as append_warnings;
-pub use warnings::{plan_warnings, plan_warnings_mapped};
+pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding};
 
 /// The runner's per-evaluation list-step limit, held to its VM in the compiler tests.
 pub const LIST_STEP_LIMIT: u64 = 65_536;
@@ -205,7 +205,7 @@ impl<'a> Check<'a> {
     }
 
     /// Emit the existing diagnostics at their mapped source sites.
-    pub fn warnings(mut self, mapped: &crate::Sites, emit: impl FnMut(Site, crate::LowerError)) {
+    pub fn warnings(mut self, mapped: &crate::Sites, emit: impl FnMut(Site, Finding)) {
         warnings::format_for(
             self.plan,
             (None, Some(mapped)),
@@ -386,13 +386,19 @@ impl<'a> Pass<'a> {
         let sites = self
             .sites
             .into_iter()
-            .map(|(site, steps, instances)| SiteBound {
-                site,
-                steps: self.graph.bound(steps, &sources),
-                instances: self.graph.bound(instances, &sources),
-                assumptions: Assumptions::AdmittedValues,
-                remedies: self.graph.remedies(steps),
-                row_remedies: self.graph.remedies(instances),
+            .map(|(site, steps, instances)| {
+                let mut bound = SiteBound {
+                    site,
+                    steps: self.graph.bound(steps, &sources),
+                    instances: self.graph.bound(instances, &sources),
+                    assumptions: Assumptions::AdmittedValues,
+                    remedies: Remedies::default(),
+                    row_remedies: self.graph.remedies(instances),
+                };
+                if !bound.holds_for_all_admitted_values() {
+                    bound.remedies = self.graph.step_remedies(steps);
+                }
+                bound
             })
             .collect();
         let iteration_sites = self.iterations.map_or(0, |sites| sites.len());

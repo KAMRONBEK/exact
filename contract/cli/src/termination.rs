@@ -1,10 +1,10 @@
 use crate::{sources::Sources, CompileError, Manifest, SourceMap};
 use contract_lower::{
-    termination::{Check, Coverage},
+    termination::{Check, Coverage, Finding},
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
 };
 use exact_plan::{Plan, RegionKind};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// The compiler's termination evidence for an admitted app plan.
 #[derive(Default)]
@@ -24,7 +24,95 @@ pub struct Termination {
     /// Distinct list types declaring a maximum in the plan.
     pub declared_maxima: usize,
     /// Advisory warnings that keep the fact open.
-    pub warnings: Vec<CompileError>,
+    pub warnings: Vec<Finding<CompileError>>,
+}
+
+/// The places one cause leaves open, and what an edit can do about it.
+struct Open {
+    editable: bool,
+    /// File, line, column and site.
+    places: BTreeSet<(String, u32, u32, String)>,
+    advice: Vec<&'static str>,
+}
+
+fn place(file: &str, line: u32, col: u32) -> String {
+    match line {
+        0 => file.into(),
+        _ => format!("{file}:{line}:{col}"),
+    }
+}
+
+impl Termination {
+    /// One line for each cause of the warnings, with its places. Those that an edit can
+    /// bound come first.
+    pub fn causes(&self, source: &str, app: &Path) -> Vec<String> {
+        let mut said = Vec::new();
+        let mut open: Vec<(&str, Open)> = Vec::new();
+        // Next to an input that no edit bounds, the advice also covers code that the
+        // compiler writes for it. Prefer the advice from other findings.
+        let shared = |f: &&Finding<_>| f.causes.iter().any(|cause| !cause.editable);
+        let (shared, own): (Vec<_>, Vec<_>) = self.warnings.iter().partition(shared);
+        for (finding, own) in own
+            .iter()
+            .map(|f| (f, true))
+            .chain(shared.iter().map(|f| (f, false)))
+        {
+            let error = &finding.error;
+            let (line, col) = (error.span.line, error.span.col);
+            let file = error.file.as_deref().unwrap_or(Path::new(source));
+            let file = file.strip_prefix(app).unwrap_or(file).display().to_string();
+            if finding.causes.is_empty() {
+                said.push(format!("{}: {}", place(&file, line, col), error.message));
+            }
+            for cause in &finding.causes {
+                let index = open.iter().position(|(input, _)| *input == cause.input);
+                let index = index.unwrap_or_else(|| {
+                    let editable = cause.editable;
+                    let (places, advice) = Default::default();
+                    open.push((
+                        &cause.input,
+                        Open {
+                            editable,
+                            places,
+                            advice,
+                        },
+                    ));
+                    open.len() - 1
+                });
+                let entry = &mut open[index].1;
+                entry
+                    .places
+                    .insert((file.clone(), line, col, finding.site.clone()));
+                if own || entry.advice.is_empty() {
+                    for advice in &cause.advice {
+                        if !entry.advice.contains(advice) {
+                            entry.advice.push(advice);
+                        }
+                    }
+                }
+            }
+        }
+        open.sort_by_key(|(_, open)| !open.editable);
+        said.extend(open.into_iter().map(|(input, open)| {
+            // Nothing is to be done at each place of a cause that no edit bounds.
+            let shown = if open.editable { usize::MAX } else { 3 };
+            let mut places: Vec<_> = open
+                .places
+                .iter()
+                .take(shown)
+                .map(|(file, line, col, site)| format!("{} {site}", place(file, *line, *col)))
+                .collect();
+            if let Some(more) = open.places.len().checked_sub(shown).filter(|n| *n > 0) {
+                places.push(format!("{more} more"));
+            }
+            format!(
+                "{input}: nothing limits the resulting rows or list steps at {}.{}",
+                places.join(", "),
+                open.advice.concat()
+            )
+        }));
+        said
+    }
 }
 
 /// Termination evidence for the live app and its manifest entries.
@@ -176,10 +264,14 @@ fn summarize(plan: &Plan, check: &Check<'_>) -> Termination {
     report
 }
 
-fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<CompileError> {
+fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<Finding<CompileError>> {
     let mut warnings = Vec::new();
-    check.warnings(sites, |_, warning| {
-        warnings.push(sources.resolve(CompileError::warning(warning)));
+    check.warnings(sites, |_, finding| {
+        warnings.push(Finding {
+            error: sources.resolve(CompileError::warning(finding.error)),
+            site: finding.site,
+            causes: finding.causes,
+        });
     });
     warnings
 }

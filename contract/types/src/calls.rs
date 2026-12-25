@@ -103,7 +103,7 @@ pub(super) fn infer_call(
         );
     }
     if name == "path" && !shapes.fns.contains_key(name) {
-        routes::expand_path(args, span, scope, shapes)?;
+        routes::check_path(args, span, scope, shapes)?;
         return Ok(Ty::String);
     }
     if strings::is_text_call(name, span, scope, shapes) {

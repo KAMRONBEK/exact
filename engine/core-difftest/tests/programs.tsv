@@ -16,7 +16,7 @@ corpus/logic	11	0	0	0	0
 corpus/mutations	17	0	0	0	0
 corpus/numbers	29	0	0	0	0
 corpus/options	11	0	0	0	0
-corpus/persist	0	0	4	0	0
+corpus/persist	0	0	6	0	0
 corpus/properties	21	0	0	0	0
 corpus/records	12	0	0	0	0
 corpus/resources	14	0	2	0	0
@@ -302,6 +302,8 @@ case	corpus/options	"corpus/options/match-stmt.contract: counter option"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: nested none"	equal
 case	corpus/options	"corpus/options/match-view.contract: none arm"	equal
 case	corpus/options	"corpus/options/match-view.contract: some arm"	equal
+case	corpus/persist	"corpus/persist/records.contract: the store follows a record"	differs	line 6: core Some("derive shown \"0 none  nobody\""), reference Some("store games []")
+case	corpus/persist	"corpus/persist/records.contract: the store follows a record (stored)"	differs	line 4: core Some("slot last none"), reference Some("slot last some({\"a\",[{\"日本\",none}]})")
 case	corpus/persist	"corpus/persist/settings.contract: the store follows the state"	differs	line 8: core Some("derive shown \"18% C\""), reference Some("store tip n4032000000000000")
 case	corpus/persist	"corpus/persist/settings.contract: the store follows the state (stored)"	differs	line 8: core Some("derive shown \"18% C\""), reference Some("store tip n4032000000000000")
 case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing"	differs	line 8: core Some("derive shown \"18% C\""), reference Some("store tip n4032000000000000")

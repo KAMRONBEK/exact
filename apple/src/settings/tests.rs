@@ -16,6 +16,36 @@ impl Drop for Cleanup {
 }
 
 #[test]
+fn a_kept_record_returns_only_under_the_same_fields() {
+    let open = |fields: &str| {
+        let mut plan = contract::compile(&format!(
+            "type Game = {{ {fields} }}\ncomponent App\n  state last: option<Game> = none persist\n  view\n    text \"a\"\n"
+        ))
+        .unwrap();
+        plan.app_id = format!("test.settings.record.{}", std::process::id());
+        plan
+    };
+    let (plan, id) = (open("title: string, by: string"), SlotsId(0));
+    let store = Preferences {
+        bundle: plan.app_id.clone(),
+    };
+    let _key = Cleanup(store.key(&plan, id).unwrap());
+    let game = Value::Record(vec![Value::str("t"), Value::str("b")].into());
+    let value = Value::Option(Some(game.into()));
+    store.save(&plan, id, &value);
+    assert_eq!(store.load(&plan, id), Some(value));
+    assert_eq!(store.load(&open("by: string, title: string"), id), None);
+    // A component that edits the state through a binding reads the same record.
+    let mut bound = contract::compile(
+        "type Game = { title: string, by: string }\ncomponent App\n  state last: option<Game> = none persist\n  view\n    Edit(bind=last)\ncomponent Edit(shown: option<Game>, setShown: action(option<Game>)):\n  bind shown = setShown\n  view:\n    button \"Clear\" press=setShown(none)\n",
+    )
+    .unwrap();
+    bound.app_id = plan.app_id.clone();
+    assert_eq!(store.load(&bound, id), store.load(&plan, id));
+    assert!(store.load(&bound, id).is_some());
+}
+
+#[test]
 fn a_sheet_edits_the_preference_saved_by_the_original_root_control() {
     let store = Preferences {
         bundle: "app.example".into(),

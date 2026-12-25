@@ -277,7 +277,7 @@ describe('law 2: the engine line holds', () => {
     });
   });
 
-  test('test and prove give Cargo the game\'s target directory and the flags they state, whatever the environment held, and prove runs three histories a leg', async () => {
+  test('test and prove pin Cargo targets and flags, and ship proves three histories before recording the selected release', async () => {
     const { at, engine, game } = fresh(), stubs = join(at, 'stubs'), trace = join(at, 'trace'), module = join(at, 'module.wasm');
     const stub = (name, text) => { mkdirSync(stubs, { recursive: true }); writeFileSync(join(stubs, name), `#!/bin/sh\n${text}`, { mode: 0o755 }); };
     const said = 'printf \'%s|%s|%s|%s|%s\\n\' "$1" "${CARGO_TARGET_DIR-unset}" "$(printf %s "${CARGO_ENCODED_RUSTFLAGS-unset}" | tr \'\\037\' +)" "${RUSTFLAGS-unset}" "${RUSTUP_TOOLCHAIN-unset}" >> "$TRACE"\n';
@@ -298,7 +298,23 @@ esac
       appendFileSync(process.env.TRACE, 'wasm ' + (process.argv[4] ?? 'run') + '\\n');
       console.log('0 0x1234 0x5678');
     `);
-    git(engine, 'add', 'game/scripts');
+    // Keep the scratch checkout clean when the nightly case makes the allowance unreadable.
+    const allowance = join(at, 'allowance.json');
+    symlinkSync(allowance, join(engine, 'game/web/bytes-recorded.json'));
+    writeFileSync(allowance, '{"starter-2d-stable":{"tierAllowance":{"bytes":1024,"for":"prebuilt std"}}}');
+    writeFileSync(join(engine, 'game/web/build.mjs'), `
+      import { appendFileSync, writeFileSync } from 'node:fs';
+      import { placeOf } from ${JSON.stringify(join(ENGINE, 'game/dev/place.mjs'))};
+      import { recordKindFor, selectGame, selectToolchain } from ${JSON.stringify(join(ENGINE, 'game/web/build.mjs'))};
+      const flags = process.argv.slice(2);
+      appendFileSync(process.env.TRACE, flags.join(' ') + '\\n');
+      if (flags.includes('stable') && process.env.FAIL_STABLE) process.exit(1);
+      const page = await selectGame(flags), place = placeOf(page);
+      const key = recordKindFor(page, selectToolchain(flags, process.env).kind);
+      if (flags.includes('--record')) writeFileSync(place.record, place.appended(key, { total: 123, grow: [] }));
+export const NIGHTLY = 'nightly-2026-01-14';
+`);
+    git(engine, 'add', 'game/scripts', 'game/web');
     git(engine, 'commit', '-q', '-m', 'stand in for the optimizer and Wasm drive');
     edit(join(game, 'Cargo.toml'), readGame(game).line, git(engine, 'rev-parse', 'HEAD').trim());
     stub('arch', 'exit 1\n');
@@ -310,6 +326,28 @@ esac
     // The proof: the native legs with no flag and the wasm32 build with the proof's alone, and each leg as three histories.
     const proof = await traced(() => main(['--dir', game, 'prove'], { commands: BODIES, env, held }));
     assert.deepEqual(proof, [...['write', 'run', 'loaded', 'restarted'].map(mode => `cargo run ${mode}|${own}`), `cargo build |${target}|--cfg+exact_architecture|unset|unset`, ...['run', 'loaded', 'restarted', 'run', 'loaded', 'restarted'].map(history => `wasm ${history}`)]);
+    const { ship } = await import('../ship.mjs');
+    const dir = join(at, 'game link');
+    symlinkSync(game, dir, 'dir');
+    const deliver = (...args) => main(['--dir', dir, 'ship', ...args, '--webgpu', 'hardware'], { commands: { ship }, env, held });
+    env.FAIL_STABLE = 'yes';
+    const retry = `bun ${Bun.$.escape(join(engine, 'game/dev/game.mjs'))} --dir ${Bun.$.escape(dir)} ship --toolchain nightly --webgpu hardware`;
+    const refusedStable = await traced(() => assert.rejects(deliver(), error => error instanceof Refusal && error.message.endsWith(retry)));
+    const beforePage = [`cargo test |${own}`, `cargo test |${own}`, ...proof];
+    const page = pin => `--game ${game} --toolchain ${pin} --check --record --webgpu hardware`;
+    const stable = page('stable --record-allowance 1024 prebuilt std');
+    assert.deepEqual(refusedStable, [...beforePage, stable]);
+    delete env.FAIL_STABLE;
+    const records = join(game, 'page-records.json');
+    for (const [selected, other, expected] of [['stable', 'nightly', stable], ['nightly', 'stable', page('nightly-2026-01-14')]]) {
+      if (selected === 'nightly') writeFileSync(allowance, 'nightly must not read the stable allowance');
+      const kept = `"skiff-${other}" : { "total" : 456, "grow":[] }`;
+      writeFileSync(records, `{${kept}}\n`);
+      assert.deepEqual(await traced(() => deliver('--toolchain', selected)), [...beforePage, expected]);
+      const after = read(records);
+      assert(after.includes(kept), `the ${other} row must keep its bytes`);
+      assert.equal(JSON.parse(after)[`skiff-${selected}`].total, 123);
+    }
     // By the script alone, given the game's directory, the environment is the same.
     const alone = await traced(async () => {
       const child = Bun.spawn([process.execPath, join(engine, 'game/scripts/architectures'), '--game', game, 'skiff', 'drive'], { stdout: 'pipe', stderr: 'pipe', env });
@@ -368,16 +406,36 @@ describe('the launcher and the engine command', () => {
     return { code: child.exitCode, out: child.stdout.toString(), err: child.stderr.toString() };
   };
 
+  test('ship selects one web compiler without losing the adapter or the engine check', async () => {
+    const { game, engine } = fresh();
+    const calls = [], commands = { ship: (_, flags, { toolchain }) => calls.push([toolchain, flags]) };
+    const runShip = (...options) => main(['ship', ...options], { cwd: game, commands });
+    await runShip('--toolchain', 'nightly');
+    await runShip('--toolchain', 'stable', '--webgpu', 'software');
+    await runShip('--webgpu', 'hardware', '--toolchain', 'nightly');
+    for (const flags of [
+      ['--toolchain'], ['--toolchain', 'nightly-2026-01-01'], ['--toolchain', 'nightly', '--mac'],
+      ['--toolchain', 'stable', '--toolchain', 'nightly'], ['--webgpu', '--toolchain', 'nightly', 'software'],
+      ['--mac', '--toolchain', 'stable'], ['--webgpu', 'hardware', '--webgpu', 'software'],
+      ['--toolchain', 'nightly', '--webgpu', 'auto'], ['--toolchain', 'stable', '--record'],
+    ]) await assert.rejects(runShip(...flags), /invalid ship options/);
+    appendFileSync(join(engine, 'game/GUIDE.md'), 'dirty input');
+    await assert.rejects(runShip('--toolchain', 'nightly'), Refusal);
+    assert.deepEqual(calls, [
+      ['nightly', []], ['stable', ['--webgpu', 'software']], ['nightly', ['--webgpu', 'hardware']],
+    ]);
+  });
+
   test('ship --mac selects the Mac delivery alone and still checks the engine pin', async () => {
     const { game, engine } = fresh();
     const calls = [], commands = { ship: (_, flags) => calls.push(flags) };
-    const ship = (...options) => main(['ship', ...options], { cwd: game, commands });
-    await ship('--mac');
+    const runShip = (...options) => main(['ship', ...options], { cwd: game, commands });
+    await runShip('--mac');
     for (const options of [['--mac', 'extra'], ['--mac', '--webgpu', 'hardware'], ['--webgpu', '--mac']]) {
-      await assert.rejects(ship(...options), /invalid ship options/);
+      await assert.rejects(runShip(...options), /invalid ship options/);
     }
     appendFileSync(join(engine, 'game/GUIDE.md'), 'dirty input');
-    await assert.rejects(ship('--mac'), Refusal);
+    await assert.rejects(runShip('--mac'), Refusal);
     assert.deepEqual(calls, [['--mac']]);
   });
 
@@ -790,11 +848,11 @@ describe('the launcher and the engine command', () => {
     const expectedGuide = stripPublishedBanner(read(engine, 'game/GUIDE.md'));
     assert.deepEqual([guide.code, guide.err, guide.out], [0, '', expectedGuide]);
     assert.equal(guide.out.includes('Published on exact.expo.dev'), false);
-    assert.deepEqual(launch(game, 'play'), { code: 2, out: '', err: 'refused: game has no command "play"; fix: usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--mac | --webgpu hardware|software] | dev | guide | engine --at <path> | engine <commit>\n' });
+    assert.deepEqual(launch(game, 'play'), { code: 2, out: '', err: 'refused: game has no command "play"; fix: usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | inspect | ship [--mac | [--toolchain stable|nightly] [--webgpu hardware|software]] | dev | guide | engine --at <path> | engine <commit>\n' });
     for (const flags of [['--webgpu'], ['--webgpu', 'typo'], ['--gpu', 'hardware'], ['--webgpu', 'hardware', '--record']]) {
       const run = launch(game, 'ship', ...flags);
       assert.equal(run.code, 2);
-      assert.equal(run.err, 'refused: invalid ship options; fix: ./game ship [--mac | --webgpu hardware|software]\n');
+      assert.equal(run.err, 'refused: invalid ship options; fix: ./game ship [--mac | [--toolchain stable|nightly] [--webgpu hardware|software]]\n');
     }
     const manual = launch(game, 'dev', '--stdin', '--once');
     assert.equal(manual.code, 2);

@@ -8,7 +8,7 @@ use core_foundation_sys::{
 };
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
+use exact_plan_observe::{restore, save, PERSIST_LIMIT};
 use std::sync::Arc;
 
 #[cfg(all(exact_host_appkit, exact_root_settings))]
@@ -76,22 +76,16 @@ impl RootSettings for Preferences {
         if string.char_len() as usize > PERSIST_LIMIT {
             return None;
         }
-        let text = string.to_string();
-        if text.len() > PERSIST_LIMIT {
-            return None;
-        }
-        decode(plan, plan.slot(id).ty, text.as_bytes())
+        restore(plan, plan.slot(id).ty, string.to_string().as_bytes())
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let Some(key) = self.key(plan, id) else {
             return;
         };
-        let mut text = String::new();
-        encode(value, &mut text);
-        if text.len() > PERSIST_LIMIT {
+        let Some(text) = save(plan, plan.slot(id).ty, value) else {
             return;
-        }
+        };
         let value = CFString::new(&text);
         // SAFETY: Both immutable strings live through Set. Preferences schedules
         // the disk write so a UI turn never forces a synchronous flush.

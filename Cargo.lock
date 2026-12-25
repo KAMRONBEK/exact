@@ -4561,6 +4561,7 @@ dependencies = [
  "exact-linux",
  "exact-module-schema",
  "exact-plan",
+ "exact-plan-observe",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",

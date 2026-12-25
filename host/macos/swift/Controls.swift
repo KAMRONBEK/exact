@@ -44,6 +44,11 @@ class SceneBoxView: SceneLayerNode {
   var pointerTarget = MacPointerTarget()
   var hitSlop = NSEdgeInsets()
 
+  var enclosingBox: SceneBoxView? {
+    let parent = superview as? SceneIdentifiedView
+    return (parent?.pad === self ? parent?.superview : parent) as? SceneBoxView
+  }
+
   override var acceptsFirstResponder: Bool { isFocusableNode && !isDisabled }
 
   // A click on a button leaves the editor alone, even when Tab can reach it.

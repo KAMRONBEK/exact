@@ -728,6 +728,37 @@ component Options(shown: bool, setShown: action(bool)):
 }
 
 #[test]
+fn a_record_edited_through_a_binding_returns_only_under_the_same_fields() {
+    let source = r#"type Game = { title: string, by: string }
+component App:
+  state last = Game(title="none", by="nobody") persist
+  view:
+    Edit(bind=last)
+component Edit(shown: Game, setShown: action(Game)):
+  bind shown = setShown
+  view:
+    button press=setShown(Game(title="one", by="me")):
+      text `${shown.title} ${shown.by}`
+"#;
+    let store = Store::default();
+    let game = |title, by| Value::Record(vec![Value::str(title), Value::str(by)].into());
+    let open = |source: &str| open_with_kept(&store, &contract::compile(source).unwrap(), None);
+    let mut session = open(source);
+    press(&mut session, 1);
+    assert_eq!(
+        store.lock().unwrap()["last"],
+        r#"["{title:s,by:s,}",["one","me"]]"#
+    );
+    let kept = open(source);
+    assert_eq!(kept.engine().slot_by_name("last"), Some(&game("one", "me")));
+    let moved = open(&source.replace("title: string, by: string", "by: string, title: string"));
+    assert_eq!(
+        moved.engine().slot_by_name("last"),
+        Some(&game("nobody", "none"))
+    );
+}
+
+#[test]
 fn root_settings_and_kept_answers_both_appear_on_the_first_frame() {
     use exact_core_plan::kept::{request_key, KeptImage};
     let plan = contract::compile(

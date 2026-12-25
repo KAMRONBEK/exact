@@ -152,6 +152,12 @@ impl Settings {
         let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
         self.folder.join(format!("{name}.value"))
     }
+
+    /// A value keeps its record's fields in order, so their names go before it.
+    fn shape(plan: &Plan, id: SlotsId) -> Vec<u8> {
+        let shape = exact_plan_observe::record_shape(plan, plan.slot(id).ty);
+        shape.map(|s| s + "\n").unwrap_or_default().into_bytes()
+    }
 }
 
 impl RootSettings for Settings {
@@ -160,13 +166,15 @@ impl RootSettings for Settings {
         let waiting = self.queue.0.lock().unwrap().values.get(&path).cloned();
         let bytes = waiting.or_else(|| read(&path).ok()?)?;
         // The engine ignores a value of another type.
-        Value::from_bytes(&bytes).ok()
+        Value::from_bytes(bytes.strip_prefix(&Self::shape(plan, id)[..])?).ok()
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let path = self.path(plan, id);
+        let mut bytes = Self::shape(plan, id);
+        bytes.extend(value.to_bytes());
         let mut state = self.queue.0.lock().unwrap();
-        state.values.insert(path, value.to_bytes());
+        state.values.insert(path, bytes);
         self.queue.1.notify_one();
     }
 }

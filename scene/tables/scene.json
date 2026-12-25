@@ -514,7 +514,14 @@
     },
     {
       "name": "option",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "button"
+        ],
+        "source": "A list option exposes a button with the selected trait while its key belongs to the selection."
+      },
       "appkit": "button",
       "name_from": "content",
       "control": true
@@ -945,6 +952,16 @@
       "word": "descending",
       "uikit": "",
       "source": "The AppKit workspace header indicates descending order (LLP 1115.002)."
+    },
+    {
+      "name": "boundList",
+      "uikit": "",
+      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4)."
+    },
+    {
+      "name": "selectionMode",
+      "uikit": "",
+      "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4)."
     }
   ],
   "relations": [

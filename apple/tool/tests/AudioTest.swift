@@ -3,7 +3,7 @@ import AVFoundation
 @MainActor class ExactModule {
   func destroy() {}
 }
-struct TransportPosition { let take: Double, timeMs: Double }
+struct TransportPosition { let take: Double, timeMs: Double, startClockMs: Double? }
 struct CallContext {}
 struct LocalAudio_TransportTimeArgs {}
 struct LocalAudio_StopTransportArgs {}
@@ -27,6 +27,11 @@ struct LocalAudio_ScheduleSoundsArgs {
     }
     return ["AEAAwA==", "yTI="]
   }
+}
+
+@MainActor final class AVAudioSession {
+  static func sharedInstance() -> AVAudioSession { AVAudioSession() }
+  let outputLatency = 0.02
 }
 
 @MainActor final class AVAudioEngine {
@@ -53,8 +58,10 @@ struct LocalAudio_ScheduleSoundsArgs {
   var sampleRate = 48000.0
   var playing = false
   var completed: (() -> Void)?
-  var lastRenderTime: Int? { playing ? 1 : nil }
-  func playerTime(forNodeTime: Int) -> AVAudioPlayerNode? { self }
+  /// The device clock read 100 s when frame `sampleTime` was rendered.
+  var clock = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 100))
+  var lastRenderTime: AVAudioTime? { playing ? clock : nil }
+  func playerTime(forNodeTime: AVAudioTime) -> AVAudioPlayerNode? { self }
   func scheduleBuffer(
     _ buffer: AVAudioPCMBuffer, completionCallbackType: AVAudioPlayerNodeCompletionCallbackType,
     completionHandler: @escaping (AVAudioPlayerNodeCompletionCallbackType) -> Void
@@ -86,10 +93,13 @@ extension AudioModule {
       ]
       return try await module.scheduleSounds(context: context, args: .init(cues: cues, gate: gate))
     }
-    func expect(_ take: Double, _ ms: Double) async throws {
+    func expect(_ take: Double, _ ms: Double, start: Double? = nil) async throws {
       let value = try await module.transportTime(context: context, args: .init())
       precondition(
         value.take == take && value.timeMs == ms, "Expected \(take) at \(ms), got \(value)")
+      precondition(
+        start == nil ? value.startClockMs == nil : abs(value.startClockMs! - start!) < 0.001,
+        "Expected a start at \(String(describing: start)), got \(value)")
     }
 
     // Queue the second call on this actor, then hold the detached mix until that call returns.
@@ -106,9 +116,16 @@ extension AudioModule {
     let badTime = try? await start(.nan)
     let badGain = try? await start(gain: .nan)
     precondition(badIndex == nil && badTime == nil && badGain == nil)
+    // The first frame left 62.5 ms before the last, and takes 20 ms to the output.
+    engine.player.clock = AVAudioTime(sampleTime: 3000, atRate: 48000)
     try await expect(take, 62.5)
+    engine.player.clock = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 100))
+    try await expect(take, 62.5, start: 99957.5)
+    // Playback stalls for 200 ms.
+    engine.player.clock = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 100.2))
+    try await expect(take, 62.5, start: 100157.5)
     engine.player.sampleRate = 0
-    try await expect(take, 0)
+    try await expect(take, 0, start: 100157.5)
     engine.player.sampleRate = 48000
     engine.stop()
     try await expect(0, 0)
@@ -123,7 +140,8 @@ extension AudioModule {
       let deadline = ContinuousClock.now + .seconds(10)
       while !current.stopped && ContinuousClock.now < deadline { await Task.yield() }
       precondition(current.stopped)
-      try await expect(interrupted ? 0 : next, interrupted ? 0 : 100)
+      try await expect(
+        interrupted ? 0 : next, interrupted ? 0 : 100, start: interrupted ? nil : 99957.5)
     }
 
     for destroy in [false, true] {

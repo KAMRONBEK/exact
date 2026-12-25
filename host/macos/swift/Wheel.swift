@@ -93,6 +93,7 @@ struct MacWheelRoute {
     var canScroll = false
     var veto = false
     var navigation: (ExactSceneTarget, UInt64)?
+    var last: UInt32?
     guard let snapshot = host.snapshot else { return false }
     while let view = candidate, view !== root {
       candidate = view.superview
@@ -103,12 +104,13 @@ struct MacWheelRoute {
       guard box?.pointerEventsNone != true,
         let id = scene ?? macFieldNodeId(view) ?? macFormControlNodeId(view),
         let row: ExactScenePointerTarget = snapshot.row(id, .pointertarget),
-        row.wheel != 0 || row.history != 0,
-        host.views[id] === view, let node = snapshot.node(id),
+        id != last, row.wheel != 0 || row.history != 0,
+        macMounts(host, id, view), let node = snapshot.node(id),
         node.flags & SceneFlag.disabled == 0, !snapshot.inert(id)
       else { continue }
       let target = ExactSceneTarget(
         revision: snapshot.header.revision, node: id, generation: node.generation)
+      last = id
       if row.history & (dx > 0 ? 1 : 2) != 0 { navigation = (target, row.history_visit) }
       if row.wheel != 0 {
         veto = veto || row.wheel == 2

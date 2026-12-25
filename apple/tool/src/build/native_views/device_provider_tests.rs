@@ -405,7 +405,18 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn audio_mixes_before_replacement_and_retires_pending_starts() {
-    let source = local::install::files("audio")
+    run_installed("audio", include_str!("../../../tests/AudioTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn midi_notes_keep_the_time_of_their_virtual_source() {
+    run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+fn run_installed(module: &str, fixture: &str) {
+    let source = local::install::files(module)
         .unwrap()
         .into_iter()
         .find(|(name, _)| name == "ios/Provider.swift")
@@ -414,7 +425,7 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
     let provider = source
         .replace("import ExactAppModules", "")
         .replace("import ExactModules", "");
-    run_provider(include_str!("../../../tests/AudioTest.swift"), &provider);
+    run_provider(fixture, &provider);
 }
 
 #[cfg(target_os = "macos")]

@@ -1496,6 +1496,7 @@ expected a numeric default after `-`
 
 ```text
 `status=` on `redirect` takes an HTTP status number (301, 302, 307, 308)
+declare redirects outside route fragments
 expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
@@ -3397,17 +3398,19 @@ component Row:
 ### `type-persist-type`
 
 ```contract
+enum Level = Low | High
 type Item = {
   id: string,
+  level: Level,
 }
 component A:
-  state items = [Item(id="a")] persist
+  state items: Item[] = [] persist
   view:
     text "a"
 ```
 
 ```text
-5:32 [type-persist-type] `items` is a list of records (`Item`), which is app data: keep app data in a source (a resource your data module answers and a mutation that saves it). `persist` keeps a small setting: a number, string or bool, or an option or list of those
+7:28 [type-persist-type] `items` holds `Item.level`, which is the enum `Level`, and a launch could not tell a kept case that the app no longer declares: hold the case as a string with a fixed set of values, such as `enum<"low", "high">`
 ```
 
 ### `type-placeholder-duplicate`

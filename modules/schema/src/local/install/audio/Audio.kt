@@ -2,6 +2,7 @@ package exact.local.audio
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
@@ -70,12 +71,14 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
     private var active: AudioTrack? = null
     private var take = 0.0
     private var duration = 0.0
+    private var startClockMs: Double? = null
 
     @Synchronized fun reserve() = ++issued
 
     @Synchronized fun start(ticket: Long, track: AudioTrack, frames: Int): Double {
         check(!closed && ticket > retiredThrough)
-        track.setPlaybackPositionUpdateListener(this, Handler(Looper.getMainLooper()))
+        val main = Handler(Looper.getMainLooper())
+        track.setPlaybackPositionUpdateListener(this, main)
         check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
         track.play()
         retiredThrough = ticket
@@ -83,16 +86,34 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
         active = track
         take = ticket.toDouble()
         duration = frames / 48.0
+        startClockMs = null
+        // Look once during the take, for an app that first asks after its end.
+        main.postDelayed({ measureStart(track) }, frames / 96L)
         return take
     }
 
-    @Synchronized fun position() = TransportPosition(take = take,
-        timeMs = active?.let { (it.playbackHeadPosition / 48.0).coerceIn(0.0, duration) } ?: duration)
+    /** When the first frame reached the output, on the clock of System.nanoTime(). */
+    @Synchronized private fun measureStart(track: AudioTrack) {
+        if (active !== track) return
+        val stamp = AudioTimestamp()
+        // After the last frame the position stays where it is and the time runs on.
+        if (track.getTimestamp(stamp) && stamp.framePosition < duration * 48)
+            startClockMs = stamp.nanoTime / 1e6 - stamp.framePosition / 48.0
+    }
+
+    @Synchronized fun position(): TransportPosition {
+        val ms = active?.let {
+            measureStart(it)
+            (it.playbackHeadPosition / 48.0).coerceIn(0.0, duration)
+        }
+        return TransportPosition(take = take, timeMs = ms ?: duration, startClockMs = startClockMs)
+    }
 
     override fun onPeriodicNotification(track: AudioTrack) {}
 
     @Synchronized override fun onMarkerReached(track: AudioTrack) {
         if (active === track) {
+            measureStart(track)
             active = null
             track.release()
         }
@@ -104,6 +125,7 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
         active = null
         take = 0.0
         duration = 0.0
+        startClockMs = null
     }
 
     @Synchronized override fun close() {

@@ -490,7 +490,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 <a id="analyze-read-after-assign"></a>
 ### `analyze-read-after-assign`
 
-A read follows an assignment to its snapshot dependency. finding, error; emitted by analyze.
+An action reads a state after it assigns that state. finding, error; emitted by analyze.
 
 ```text
 An action reads the state before it. A read after an effective assignment to
@@ -501,6 +501,7 @@ exclusive by an unchanged discriminator are exempt.
 Bind the intended value before assigning and read the binding: for the new
 value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old
 value, ``let was = count; count = count + 1; label = `n=${was}` ``.
+When a called action reads the state, pass the binding to it as an argument.
 Intent is ambiguous, so no edit is machine-applicable. Related locations name
 the write and each call; the message names the derive dependency path.
 Snapshot execution, the Lean semantics and proofs retain their meaning.
@@ -517,8 +518,8 @@ Failing input:
       text label
 
 Its record:
-  error[analyze-read-after-assign] finding: A read follows an assignment to its snapshot dependency
-    `count` is read after its assignment at line 5. Reads see the state before the action; writes publish together. Bind the intended value before assigning and read the binding: for the new value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old value, ``let was = count; count = count + 1; label = `n=${was}` ``.
+  error[analyze-read-after-assign] finding: An action reads a state after it assigns that state
+    `count` is read here after action `go` assigns it at line 5. Every read sees the value from before the action. For the new value, write `let next = …` and `count = next` in `go`, and read `next` here. For the old value, write `let was = count` at the start of `go` and read `was` here.
     at        app.contract:6:18 (bytes 102..107)
     expected  An explicit binding for the intended old or new value.
     actual    The action reads count after assigning it.
@@ -1323,7 +1324,7 @@ Failing input:
 Its record:
   error[verify.incomplete] finding: Verification coverage is incomplete
     verification coverage is incomplete (1 unknown)
-    actual    termination: app.contract:10:3: main entry `app`: Carried state `items` can change the list-step work in timer `poll`. The compiler cannot establish that it stays within 65,536 steps. Cap each list before iterating, for example `items.slice(0, 1)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
+    actual    termination: main entry `app`: Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 1)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
     lost      The app is not verified until all open obligations are decided.
     fix       Read the rule for verify.incomplete: exact explain verify.incomplete [a step to complete]
     doc       diag/REFERENCE.md#verify.incomplete

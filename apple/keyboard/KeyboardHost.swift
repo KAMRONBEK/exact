@@ -150,6 +150,39 @@ final class KeyboardHost: NSObject {
       if let (port, offset) = choice { port.setContentOffset(offset, animated: false) }
     }
 
+    // A phone browser centres the focused field in the space above the keys, which leaves room for
+    // the button after it. Scroll that far unless the document ends sooner.
+    private func showWhatFollows(in window: UIWindow) {
+      guard let input = activeEditor(in: window), let root = controller?.viewIfLoaded,
+        let keys = openKeyboardMinY(in: root),
+        let owner = controller?.sessions.first(where: { Self.owns(input, in: $0) }),
+        let scroll = sequence(first: input, next: { $0.superview }).dropFirst().lazy
+          .compactMap({ $0 as? UIScrollView })
+          .first(where: {
+            $0.contentSize.height > $0.bounds.inset(by: $0.adjustedContentInset).height
+          }),
+        let id = UInt32(exactly: scroll.tag), owner.views[id] === scroll,
+        scroll.isScrollEnabled, !scroll.isTracking
+      else { return }
+      let clear = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        .inset(by: Self.credit(scroll, in: owner))
+      let bottom = min(clear.maxY, scroll.convert(CGPoint(x: 0, y: keys), from: root).y)
+      let field = input.convert(input.bounds, to: scroll)
+      let room = bottom - clear.minY
+      let travel = min(field.midY + room / 2, scroll.contentSize.height) - bottom
+      if field.height < room, travel > 0 { scroll.contentOffset.y += travel }
+    }
+
+    @objc private func focusMoved(_ note: NSNotification) {
+      // UIKit reveals the field itself first.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let input = note.object as? UIView, input.isFirstResponder,
+          let window = input.window, window === self.controller?.viewIfLoaded?.window
+        else { return }
+        UIView.animate(withDuration: 0.25) { self.showWhatFollows(in: window) }
+      }
+    }
+
     private static func credit(_ view: UIView, in owner: SessionView) -> UIEdgeInsets {
       guard let id = UInt32(exactly: view.tag), owner.views[id] === view else { return .zero }
       return reorderCredit(owner, id)
@@ -177,6 +210,11 @@ final class KeyboardHost: NSObject {
       controller.viewIfLoaded?.keyboardLayoutGuide.followsUndockedKeyboard = true
       observe(#selector(guideChanged(_:)), UIResponder.keyboardDidChangeFrameNotification)
     }
+    #if FIELD && SCROLL
+      observe(
+        #selector(focusMoved(_:)), UITextField.textDidBeginEditingNotification,
+        UITextView.textDidBeginEditingNotification)
+    #endif
     guard onRest != nil else { return }
     observe(
       #selector(editingBegan(_:)), UITextField.textDidBeginEditingNotification,
@@ -234,9 +272,10 @@ final class KeyboardHost: NSObject {
       pendingWindow = window
     }
     let resized = minY != laidOutMinY
+    let opened = laidOutMinY == nil && minY != nil
     if resized {
       root.setNeedsLayout()
-      guard root.window != nil else { return }
+      guard let window = root.window else { return }
       // A zero-duration dismissal would add the unfinished motion to the restored frame.
       if let resize, resize.state == .active { resize.stopAnimation(true) }
       if let duration = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval,
@@ -257,11 +296,17 @@ final class KeyboardHost: NSObject {
           #if VIEWPORT
             for view in controller.sessions { view.publishKeyboardResize() }
           #endif
+          #if FIELD && SCROLL
+            if opened { self.showWhatFollows(in: window) }
+          #endif
         }
         resize = animator
         animator.startAnimation()
       } else {
         root.layoutIfNeeded()
+        #if FIELD && SCROLL
+          if opened { showWhatFollows(in: window) }
+        #endif
       }
     }
     if moved || resized { keyboardGuideMoved(controller) }

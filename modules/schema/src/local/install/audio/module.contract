@@ -1,5 +1,5 @@
 type SoundCue = { sample: int, atMs: number, gain: number }
-type TransportPosition = { take: number, timeMs: number }
+type TransportPosition = { take: number, timeMs: number, startClockMs: number? }
 
 module:
   async scheduleSounds(durationMs: int, samples: string[], cues: SoundCue[]) -> number

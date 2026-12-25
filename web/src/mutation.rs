@@ -548,49 +548,16 @@ pub(crate) fn script(
     let shaped = plan
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
-    let mut adopt_site = page.cold.bind_action(plan, shaped);
-    adopt_site.push_if(
-        adoption_inputs.window,
-        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
-    );
-    if !controls.ordinary && controls.activates_early() {
-        crate::control::admission::writer();
-        adopt_site.push_str("if(row.control)controlRow(node,row,false,true);");
-    } else if !controls.ordinary && controls.adopt_discrete {
-        crate::control::admission::writer();
-        adopt_site.push_str("if(row.control===1)controlRow(node,row,false);");
-    }
     let offsets = crate::projection::props::offsets(plan);
-    if offsets {
-        js.push_str(&crate::projection::props::scroll_offsets(plan));
-        let page = crate::page_scroll::selected(plan);
-        adopt_site.push_str(choose(
-            page,
-            "scrollOffsets(node,row.attrs,true);",
-            "scrollOffsets(node,row.attrs);",
-        ));
-    }
-    adopt_site.push_if(focus, "rememberFocusRow(node,row);");
-    crate::media::push_adopt_hooks(plan, &mut adopt_site);
-    adopt_site.push_if(
-        controls.ordinary && restore_controls,
-        "if(controlRestored&&row.control)controlRestored.set(node,controlRead(node));",
+    let mut adopt_site = stages::adopted_row(
+        plan,
+        page,
+        census,
+        &mut js,
+        &controls,
+        adoption_inputs,
+        (shaped, offsets, focus, restore_controls, development),
     );
-    adopt_site.push_str(if census.session_selection {
-        concat!(
-            "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
-            "if(row.attrs['data-site']!==undefined){",
-            "if(hostAdoptionAgrees)node.dataset.site=row.attrs['data-site'];",
-            "if(node._hostStyleOwner===undefined)node._hostStyleOwner=hostStyleOwner;}"
-        )
-    } else if development {
-        concat!(
-            "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
-            "if(hostAdoptionAgrees){if(row.attrs['data-site']!==undefined)node.dataset.site=row.attrs['data-site'];}"
-        )
-    } else {
-        ""
-    });
     let viewport_lists = crate::viewport_list::enabled(plan);
     let mode_sheet = census.fragment.is_some()
         && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
@@ -1049,24 +1016,7 @@ pub(crate) fn script(
         dom.patch("node.onclick=row.press?node._door:null;", "if(row.press&&!node._modePress)node.addEventListener('click',node._modePress=node._door);")?;
     }
     if census.split_regions && kinds.contains(&E::Submit) {
-        // Keep the registration separate from the row writer's later transformations.
-        const START: &str = "r.addEventListener('submit',";
-        const END: &str = "function attachEvent(";
-        let (prefix, rest) = event_helpers
-            .split_once(START)
-            .ok_or("Submit registration")?;
-        if rest.contains(START) {
-            return Err("Submit registration occurs more than once".into());
-        }
-        let (listener, functions) = rest.split_once(END).ok_or("Submit registration end")?;
-        let registration = format!("{START}{listener}");
-        page.region_edits.push(Edit::at(
-            head.len(),
-            &registration,
-            format!("regionListen(r,'submit',{listener}"),
-        ));
-        head.push_str(&registration);
-        event_helpers = format!("{prefix}{END}{functions}");
+        stages::continued_submit(page, &mut head, &mut event_helpers)?;
     }
     dom = event_helpers + &dom;
     if plan.facts.binding_graph.get() || mode_sheet {
@@ -1227,38 +1177,13 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        let esc = |s: &str| crate::sanitize::escape_inline_script(s);
-        let res_names: Vec<_> = plan.resources.iter().map(|r| plan.str(r.name)).collect();
-        let mut_names: Vec<_> = plan.mutations.iter().map(|m| plan.str(m.name)).collect();
-        let held: Vec<_> = reached
-            .iter()
-            .map(|id| plan.str(plan.slots[*id as usize].name))
-            .collect();
-        let state_schema = exact_plan_observe::state_schema(plan)?;
-        let targets = esc(&serde_json::to_string(&(&res_names, &mut_names)).unwrap());
-        let state_schema = esc(&serde_json::to_string(&state_schema).unwrap());
-        let slots_js = esc(&serde_json::to_string(&held).unwrap());
-        let _ = write!(
-            js,
-            "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
-        );
-        if plan.facts.test_hooks {
-            js.push_str(&crate::test_hooks::runtime(plan, reached, root_only)?);
-        }
-        let inline = js.len();
-        host::push_host_style_schema(plan, &mut js);
-        js.push_str(if routed {
-            "const hostURL=()=>routeTop()[2];function hostOpen(raw){let url;try{url=routeURL(raw,true).url;}catch(error){return {Err:error};}const result=turn(()=>{nav=routeMove(hostApplied?'go':'open',nav,url);});if(result==='CommitRefused')throw turn.error;return {Ok:url};}"
-        } else {
-            "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}"
-        });
-        js.push_str(&crate::shapes::arguments(
+        edit_tables = stages::host_session(
             plan,
-            host_runtime(plan, census, reply_cause)?,
-            crate::shapes::HOST,
-        )?);
-        edit_tables = host::install_inspector(census, &mut js, inline);
-        js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
+            census,
+            &mut js,
+            &reached,
+            (routed, root_only, reply_cause),
+        )?;
     }
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");

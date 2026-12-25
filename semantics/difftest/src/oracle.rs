@@ -116,9 +116,8 @@ impl Oracle {
     pub fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
         self.stored
             .iter()
-            .map(|(name, _, v)| {
-                let mut text = String::new();
-                exact_plan_observe::encode(v, &mut text);
+            .map(|(name, ty, v)| {
+                let text = exact_plan_observe::save(&self.plan, *ty, v).unwrap_or_default();
                 (
                     format!("{}{name}", exact_data_seam::Store::STATE),
                     text.into_bytes(),

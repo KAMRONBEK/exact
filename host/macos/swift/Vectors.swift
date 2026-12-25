@@ -84,7 +84,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   private var site: UInt32 = 0, label = ""
   var axHidden: Bool = false
 
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { padHit(point) }
 
   private func display(_ image: CGImage?) {
     layer?.contents = image

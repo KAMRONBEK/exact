@@ -377,3 +377,44 @@ fn a_prop_named_for_the_visit_takes_what_the_visit_passes() {
         []
     );
 }
+
+#[test]
+fn route_fragments_respect_web_reservations_at_each_mount() {
+    let dir = super::diagnostics::App::new("fragment-reservations");
+    dir.write("app.json", r#"{"app":{"id":"dev.exact.edits","name":"Edits"},"web_routes":{"reserved_literals":true}}"#);
+    let source = r#"routes nav:
+  fragment Steps():
+    sentence "sentence/:part" Home
+  home "/" Home
+  special "/archive/new/edit/sentence/one" Home
+  cards "/cards/:id/edit" Editor:
+    Steps()
+  archive "/archive/:id/edit" Editor:
+    Steps()
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Editor:
+  view:
+    link "Sentence" href=path("./sentence", "two")
+"#;
+    let path = dir.write("app.contract", source);
+    let publish = || contract::compile_path_mapped_with_omissions(&path, false);
+    assert!(contract::check_path(&path).ok);
+    publish().unwrap();
+    let native = contract::compile_path_ported_for_target(&path, "ios")
+        .err()
+        .unwrap();
+    assert_eq!(native[0].id, "route-pattern");
+    assert!(native[0].message.contains("9:5"), "{:?}", native[0]);
+    dir.write("app.contract", &source.replace("\"two\"", "\"one\""));
+    let report = contract::check_path(&path);
+    let error = &report.diagnostics[0].error;
+    assert_eq!(error.id, "route-unknown");
+    assert!(error.message.contains("reserved for special"), "{error}");
+    assert_eq!(publish().err().unwrap()[0], *error);
+}

@@ -421,7 +421,7 @@ fn build_at(
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        hooks.accessibility = enabled(selection::accessibility);
+        hooks.accessibility = own.config.list_selection || enabled(selection::accessibility);
         hooks.test_identifiers = enabled(selection::test_identifiers);
         hooks.visual_effects = is_resident || selection::visual_effects(&plan);
         hooks.snap = is_resident || selection::snap(&plan);
@@ -540,8 +540,12 @@ fn build_at(
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
-        let direct_input =
-            hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
+        let direct_input = hooks.press_detail
+            || hooks.alerts
+            || hooks.hrefs
+            || hooks.hover
+            || hooks.refresh
+            || own.config.list_selection;
         let native_interactions =
             direct_input || keys || hooks.gesture_commits || search || own.config.composition;
         captured_inputs::add_event_sources(
@@ -775,6 +779,10 @@ fn build_at(
                 })
             });
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
+            sources.swift(
+                opening && paths::sdk_version(&sdk)? >= (27, 1),
+                "swift/ControllerBar",
+            );
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {

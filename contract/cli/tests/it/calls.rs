@@ -1005,7 +1005,7 @@ fn a_mutation_sent_twice_through_calls_names_the_calls() {
     says(
         "component App\n  mutation saved as shape string then after\n  action commit\n    send saved = save(\"a\")\n  action after\n    commit()\n  view\n    button press=commit testId=\"go\"\n      text \"go\"\n",
         "analyze-then-self-send",
-        "`after` cannot send `saved` (it calls `commit` at line 6, which sends it): it runs when that mutation answers. To repeat while a condition holds, declare a root task: `task NAME when COND`, with `every(ms, action)` on the next indented line",
+        "`after` cannot send `saved` (it calls `commit` at line 6, which sends it): `then after` at line 2 runs it when `saved` answers. To send several writes in order, declare `mutation saved … queue then after` and send each write from the action that makes it. The next one goes out when the one before it answers. To repeat while a condition holds, take `after` out of `then` and run it from a root task: `task NAME when COND:`, with `every(1000, after)` on the next indented line",
     );
 }
 

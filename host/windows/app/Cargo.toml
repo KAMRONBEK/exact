@@ -36,11 +36,12 @@ test = false
 # Link an app's native modules into a program of its own (LLP 1271.008).
 modules = ["standard", "exact-windows/modules", "exact-windows-api/modules", "dep:windows-sys"]
 script = ["standard", "exact-windows/script"]
-standard = ["exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/outside", "exact-windows/place", "exact-windows/storage", "dep:exact-core-plan", "dep:serde_json", "dep:sha2"]
+standard = ["exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/outside", "exact-windows/place", "exact-windows/storage", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
 exact-core-plan = { path = "../../../engine/core-plan", optional = true }
 exact-plan = { path = "../../../plan" }
+exact-plan-observe = { path = "../../../plan/observe", optional = true }
 exact-windows = { path = "..", features = ["appearance", "directwrite", "semantics", "shell"] }
 exact-windows-api = { path = "../api" }
 serde_json = { version = "1", optional = true }

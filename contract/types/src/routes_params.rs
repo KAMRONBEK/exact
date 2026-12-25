@@ -1,8 +1,8 @@
 //! Check the props and query defaults of a route (LLP 1212 D2).
 
-use super::validate_typed_param;
-use crate::{Sink, Ty, TypeError, Types};
-use contract_syntax::{File, IdCarrier, RouteDecl, RouteParam, RouteParamKindAst, Span};
+use super::{path_parts, validate_typed_param, PathPart};
+use crate::{err, Scope, Shapes, Sink, Ty, TypeError, Types};
+use contract_syntax::{Expr, File, IdCarrier, RouteDecl, RouteParam, RouteParamKindAst, Span};
 use std::collections::HashMap;
 
 pub(crate) const MISTYPED: &str = "route-param-type";
@@ -169,4 +169,69 @@ fn mismatch(row: &RouteDecl, param: RouteParam, prop: &str, ty: &Ty) -> String {
         row.component.as_deref().unwrap_or_default(),
         row.name
     )
+}
+
+// Check a screen even when no outlet instantiates it. The parent supplies
+// the leading captures. Each visit supplies their values during inlining.
+pub(crate) fn check_path(
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    if let (Some(key), Some(mounts), Some(table)) = (
+        contract_syntax::inline::routes::relative_path(args),
+        shapes.route_mounts.get(scope.component()),
+        &shapes.routes,
+    ) {
+        for &index in mounts {
+            let parent = &table.routes[index];
+            let name = format!("{}.{}", parent.name, &key[2..]);
+            if !table
+                .routes
+                .iter()
+                .any(|r| r.parent == Some(index) && r.name == name)
+            {
+                return Err(missing_child(key, span));
+            }
+            path_parts(
+                args,
+                span,
+                scope,
+                shapes,
+                table,
+                &name,
+                parent.captures().count(),
+            )?;
+        }
+        return Ok(());
+    }
+    expand_absolute_path(args, span, scope, shapes).map(drop)
+}
+
+fn missing_child(key: &str, span: Span) -> TypeError {
+    TypeError::new("route-unknown", format!("`{key}` requires an `outlet` and a matching child at every mount of this screen. Otherwise use an absolute named route with its path arguments."), span)
+}
+
+/// Lowering takes an absolute name and all captures after visit substitution.
+pub fn expand_absolute_path<'a>(
+    args: &'a [Expr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Vec<PathPart<'a>>, TypeError> {
+    if let Some(key) = contract_syntax::inline::routes::relative_path(args) {
+        return Err(missing_child(key, span));
+    }
+    let Some(table) = &shapes.routes else {
+        return err("route-unknown", "declare `routes` to use `path()`", span);
+    };
+    let Some(Expr::Str(name, _)) = args.first() else {
+        return err(
+            "route-unknown",
+            "`path()` needs a string-literal route name as its first argument",
+            span,
+        );
+    };
+    path_parts(args, span, scope, shapes, table, name, 0)
 }

@@ -9,11 +9,13 @@ mod product;
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
-    if product::inline_sides() {
-        println!("cargo:rustc-cfg=exact_inline_sides");
-    }
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    // The rows of a bound iOS list make room for their selection marks at the inline start.
+    let selection = os == "ios" && enabled("LIST_SELECTION");
+    if product::inline_sides() || selection {
+        println!("cargo:rustc-cfg=exact_inline_sides");
+    }
     let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
     if development || !matches!(os.as_str(), "android" | "ios") {
         println!("cargo:rustc-cfg=exact_layout_diagnostics");

@@ -21,6 +21,12 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
+        "midi" => vec![
+            ("module.contract".into(), include_str!("install/midi/module.contract").into()),
+            ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
+            ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
+        ],
         "storage" => {
             let mut files = apple!("storage");
             files.push((
@@ -79,7 +85,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         _ => {
             return Err(
-                "Choose audio, camera, contacts, maps, reminders, scanner, speech, speech-synthesis or storage."
+                "Choose audio, camera, contacts, maps, midi, reminders, scanner, speech, speech-synthesis or storage."
                     .into(),
             )
         }

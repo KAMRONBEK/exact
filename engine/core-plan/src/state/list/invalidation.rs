@@ -134,4 +134,30 @@ impl List {
         }
         index.invalidate_row(id).map(drop)
     }
+
+    pub(super) fn revive(&self, index: &mut SizeIndex, key: &str) -> Result<(), IndexError> {
+        if let Some(i) = index.position(key) {
+            let token = index
+                .measurement_token_at(i)
+                .expect("position has an epoch");
+            index.set_measured_height_at(i, token, self.options.estimate)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn invalidate(&mut self, index: &mut SizeIndex) -> Result<(), IndexError> {
+        self.measured_reads = MeasuredReads {
+            reset: true,
+            ..MeasuredReads::default()
+        };
+        #[cfg(test)]
+        {
+            self.whole_invalidations += 1;
+        }
+        let keys = self.zeroes.borrow_mut().take();
+        for key in &keys {
+            self.revive(index, key)?;
+        }
+        index.invalidate_all()
+    }
 }

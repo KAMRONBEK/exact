@@ -19,7 +19,7 @@ export async function stableAllowance(engine, tier) {
   return [];
 }
 
-/** Test and prove before delivering either the Mac player or the two web builds. */
+/** Test and prove before delivering the Mac player or the requested web builds. */
 export async function ship(game, checks = [], seams = {}) {
   if (checks[0] === '--mac') {
     if (process.platform !== 'darwin' || !game.own) {
@@ -30,11 +30,14 @@ export async function ship(game, checks = [], seams = {}) {
   await test(game, [], seams);
   await prove(game, [], seams);
   const engine = realpathSync(game.engine), page = (await import(join(game.dir, 'page.mjs'))).default;
-  const allowance = game.own ? await stableAllowance(engine, page.tier) : [];
-  for (const delivery of deliveries(game, allowance, checks)) {
-    await run([process.execPath, 'game/web/build.mjs', ...delivery], { cwd: engine, env: cargoEnv(game, [], seams.env) });
+  const allowance = game.own && seams.toolchain !== 'nightly' ? await stableAllowance(engine, page.tier) : [];
+  const launcher = seams.dir ? `bun ${Bun.$.escape(join(engine, 'game/dev/game.mjs'))} --dir ${Bun.$.escape(seams.dir)}` : './game';
+  for (const [index, delivery] of deliveries(game, allowance, checks, seams.toolchain).entries()) {
+    const fix = !seams.toolchain && index === 0
+      ? [`read the stable error above. To check only the pinned nightly, run ${launcher} ship --toolchain nightly`, ...checks].join(' ') : undefined;
+    await run([process.execPath, 'game/web/build.mjs', ...delivery], { cwd: engine, env: cargoEnv(game, [], seams.env), fix });
   }
-  if (!checks.length) console.log('ship: WebGPU unchecked. Run ./game ship --webgpu hardware or ./game ship --webgpu software to check both releases.');
+  if (!checks.length) console.log('ship: WebGPU unchecked. Add --webgpu hardware or --webgpu software to check each requested release.');
   console.log(`ship: publish ${join(game.dir, page.dist ?? 'web/dist')}`);
 }
 

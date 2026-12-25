@@ -282,7 +282,10 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
-        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+        if let Some(span) = sites
+            .list_selection
+            .filter(|_| !crate::module_targets::can_select_rows(target))
+        {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {

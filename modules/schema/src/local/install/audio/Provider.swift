@@ -8,6 +8,7 @@ final class AudioModule: ExactModule {
   private var retiredThrough = 0
   private var take = 0
   private var duration = 0.0
+  private var startClockMs: Double?
   private var playing: (AVAudioEngine, AVAudioPlayerNode)?
 
   func scheduleSounds(context: CallContext, args: LocalAudio_ScheduleSoundsArgs) async throws
@@ -36,6 +37,7 @@ final class AudioModule: ExactModule {
     playing = (engine, player)
     duration = Double(args.durationMs)
     take = ticket
+    startClockMs = nil
     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) {
       @Sendable [weak self, weak engine] _ in
       // An engine stop also triggers this callback. Sample its state before the actor hop.
@@ -52,16 +54,24 @@ final class AudioModule: ExactModule {
   func transportTime(context: CallContext, args: LocalAudio_TransportTimeArgs) async throws
     -> TransportPosition
   {
-    var ms = duration
-    if let (engine, player) = playing {
-      guard engine.isRunning else {
-        finish(reset: true)
-        return TransportPosition(take: 0, timeMs: 0)
-      }
-      let time = player.lastRenderTime.flatMap { player.playerTime(forNodeTime: $0) }
-      ms = time.map { $0.sampleRate > 0 ? Double($0.sampleTime) * 1000 / $0.sampleRate : 0 } ?? 0
+    if let (engine, _) = playing, !engine.isRunning { finish(reset: true) }
+    let ms = playing == nil ? duration : measure()
+    return TransportPosition(
+      take: Double(take), timeMs: min(duration, max(0, ms)), startClockMs: startClockMs)
+  }
+
+  /// Returns the player's position, and notes when its first frame reached the output on the
+  /// clock of `mach_absolute_time()`.
+  private func measure() -> Double {
+    guard let player = playing?.1, let render = player.lastRenderTime,
+      let time = player.playerTime(forNodeTime: render), time.sampleRate > 0
+    else { return 0 }
+    let ms = Double(time.sampleTime) * 1000 / time.sampleRate
+    if render.isHostTimeValid {
+      let latency = AVAudioSession.sharedInstance().outputLatency
+      startClockMs = (AVAudioTime.seconds(forHostTime: render.hostTime) + latency) * 1000 - ms
     }
-    return TransportPosition(take: Double(take), timeMs: min(duration, max(0, ms)))
+    return ms
   }
 
   func stopTransport(context: CallContext, args: LocalAudio_StopTransportArgs) async throws {
@@ -79,6 +89,9 @@ final class AudioModule: ExactModule {
     if reset {
       take = 0
       duration = 0
+      startClockMs = nil
+    } else {
+      _ = measure()
     }
     playing?.0.stop()
     playing = nil

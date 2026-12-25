@@ -638,9 +638,9 @@ extension SessionView {
     #endif
     #if SCROLL || NOTES
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
-        scroll, id, size in
-        resizeScroll(scroll, id, listSizeHook(self, scroll, id, size))
+        resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
+      syncListSelection(self, touched, ancestors)
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
     #if ACCESSIBILITY_HIDDEN

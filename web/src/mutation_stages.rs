@@ -1,6 +1,7 @@
 //! Stages of the mutation script that read few of the values gathered for it.
 use super::*;
 use crate::control_emission::RowHooks;
+use crate::regions::Edit;
 
 /// The names and origins of the sources a mutation can write to.
 pub(super) fn mutation_tables(plan: &Plan, js: &mut String) {
@@ -84,4 +85,130 @@ pub(super) fn development(
             js.push_str(&format!("const routeFrame=r.routeCheck.frame;r.routeCheck.frame=()=>({{...routeFrame(),detail:resources[{detail}].value}});"));
         }
     }
+}
+
+/// What adoption does for each row whose node the document already holds.
+pub(super) fn adopted_row(
+    plan: &Plan,
+    page: &Page,
+    census: &Census,
+    js: &mut String,
+    controls: &crate::control::Hooks,
+    adoption_inputs: &crate::viewport_list::Adoption,
+    (shaped, offsets, focus, restore_controls, development): (bool, bool, bool, bool, bool),
+) -> String {
+    let mut adopt_site = page.cold.bind_action(plan, shaped);
+    adopt_site.push_if(
+        adoption_inputs.window,
+        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
+    );
+    if !controls.ordinary && controls.activates_early() {
+        crate::control::admission::writer();
+        adopt_site.push_str("if(row.control)controlRow(node,row,false,true);");
+    } else if !controls.ordinary && controls.adopt_discrete {
+        crate::control::admission::writer();
+        adopt_site.push_str("if(row.control===1)controlRow(node,row,false);");
+    }
+    if offsets {
+        js.push_str(&crate::projection::props::scroll_offsets(plan));
+        let page = crate::page_scroll::selected(plan);
+        adopt_site.push_str(choose(
+            page,
+            "scrollOffsets(node,row.attrs,true);",
+            "scrollOffsets(node,row.attrs);",
+        ));
+    }
+    adopt_site.push_if(focus, "rememberFocusRow(node,row);");
+    crate::media::push_adopt_hooks(plan, &mut adopt_site);
+    adopt_site.push_if(
+        controls.ordinary && restore_controls,
+        "if(controlRestored&&row.control)controlRestored.set(node,controlRead(node));",
+    );
+    adopt_site.push_str(if census.session_selection {
+        concat!(
+            "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
+            "if(row.attrs['data-site']!==undefined){",
+            "if(hostAdoptionAgrees)node.dataset.site=row.attrs['data-site'];",
+            "if(node._hostStyleOwner===undefined)node._hostStyleOwner=hostStyleOwner;}"
+        )
+    } else if development {
+        concat!(
+            "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",
+            "if(hostAdoptionAgrees){if(row.attrs['data-site']!==undefined)node.dataset.site=row.attrs['data-site'];}"
+        )
+    } else {
+        ""
+    });
+    adopt_site
+}
+
+/// Lets the continuation of a split page listen for submits in place of its first script.
+pub(super) fn continued_submit(
+    page: &mut Page,
+    head: &mut String,
+    event_helpers: &mut String,
+) -> Checked<()> {
+    // Keep the registration separate from the row writer's later transformations.
+    const START: &str = "r.addEventListener('submit',";
+    const END: &str = "function attachEvent(";
+    let (prefix, rest) = event_helpers
+        .split_once(START)
+        .ok_or("Submit registration")?;
+    if rest.contains(START) {
+        return Err("Submit registration occurs more than once".into());
+    }
+    let (listener, functions) = rest.split_once(END).ok_or("Submit registration end")?;
+    let registration = format!("{START}{listener}");
+    page.region_edits.push(Edit::at(
+        head.len(),
+        &registration,
+        format!("regionListen(r,'submit',{listener}"),
+    ));
+    head.push_str(&registration);
+    *event_helpers = format!("{prefix}{END}{functions}");
+    Ok(())
+}
+
+/// The state and the doors that a development page offers to the host that drives it.
+pub(super) fn host_session(
+    plan: &Plan,
+    census: &mut Census,
+    js: &mut String,
+    reached: &[u32],
+    (routed, root_only, reply_cause): (bool, bool, bool),
+) -> Checked<Option<std::ops::Range<usize>>> {
+    use std::fmt::Write;
+    let esc = |s: &str| crate::sanitize::escape_inline_script(s);
+    let res_names: Vec<_> = plan.resources.iter().map(|r| plan.str(r.name)).collect();
+    let mut_names: Vec<_> = plan.mutations.iter().map(|m| plan.str(m.name)).collect();
+    let held: Vec<_> = reached
+        .iter()
+        .map(|id| plan.str(plan.slots[*id as usize].name))
+        .collect();
+    let state_schema = exact_plan_observe::state_schema(plan)?;
+    let targets = esc(&serde_json::to_string(&(&res_names, &mut_names)).unwrap());
+    let state_schema = esc(&serde_json::to_string(&state_schema).unwrap());
+    let slots_js = esc(&serde_json::to_string(&held).unwrap());
+    let _ = write!(
+        js,
+        "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
+    );
+    if plan.facts.test_hooks {
+        js.push_str(&crate::test_hooks::runtime(plan, reached, root_only)?);
+    }
+    let inline = js.len();
+    host::push_host_style_schema(plan, js);
+    js.push_str(if routed {
+        "const hostURL=()=>routeTop()[2];function hostOpen(raw){let url;try{url=routeURL(raw,true).url;}catch(error){return {Err:error};}const result=turn(()=>{nav=routeMove(hostApplied?'go':'open',nav,url);});if(result==='CommitRefused')throw turn.error;return {Ok:url};}"
+    } else {
+        "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}"
+    });
+    js.push_str(&crate::shapes::arguments(
+        plan,
+        host_runtime(plan, census, reply_cause)?,
+        crate::shapes::HOST,
+    )?);
+    let edit_tables = host::install_inspector(census, js, inline);
+    js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
+    Ok(edit_tables)
 }

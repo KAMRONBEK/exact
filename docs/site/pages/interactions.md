@@ -340,6 +340,30 @@ component Feed:
           text i.title
 ```
 
+On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
+
+```contract
+component Cards:
+  state cards: string[100] = ["A", "B", "C"]
+  state selected: string[100]? = none
+  state opened = ""
+  action choose:
+    selected = some([])
+  action finish:
+    selected = none
+  action open(id: string):
+    opened = id
+  view:
+    column:
+      button "Select" press=choose
+      button "Done" press=finish
+      list virtualized=true bind=selected height=200 estimated-item-height=48:
+        for card in cards key=card:
+          button card press=open(card) height=48
+```
+
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key.
+
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 
 ```contract

@@ -2,6 +2,148 @@
 //! route-scoped typed query params, static redirects, and synchronous `when ... else redirect` guards.
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+enum Line {
+    Fragment(String, Span, Vec<Line>),
+    Call(String, Span),
+    Route(Box<RouteDecl>, Vec<Line>),
+    Redirect(RouteRedirectDecl),
+}
+
+#[derive(Default)]
+struct Expansion<'a> {
+    fragments: BTreeMap<&'a str, (Span, &'a [Line], Vec<Span>)>,
+    unused_rows: Vec<RouteDecl>,
+    active: Vec<&'a str>,
+    checked: BTreeSet<&'a str>,
+    rows: Vec<RouteDecl>,
+    redirects: Vec<RouteRedirectDecl>,
+}
+
+impl<'a> Expansion<'a> {
+    // Check each body once, including unused fragments. A call may precede its declaration.
+    fn check(&mut self, lines: &'a [Line], mount: Option<Span>, depth: usize) -> R<()> {
+        for line in lines {
+            match line {
+                Line::Route(row, children) => {
+                    if !self.active.is_empty() {
+                        if row.tab
+                            || row.notfound
+                            || row.pattern.starts_with('/')
+                            || row.pattern.is_empty()
+                        {
+                            let at = mount
+                                .map(|s| format!(" mounted at {s}"))
+                                .unwrap_or_default();
+                            return Err(syntax_err(
+                                "syntax-expected",
+                                format!("use a relative child pattern in the fragment{at}"),
+                                row.span,
+                            ));
+                        }
+                        if mount.is_none() {
+                            self.unused_rows.push((**row).clone());
+                        }
+                    }
+                    self.check(children, mount, depth + 1)?;
+                }
+                Line::Call(name, span) => {
+                    let Some((decl, body, calls)) = self.fragments.get_mut(name.as_str()) else {
+                        return Err(syntax_err(
+                            "syntax-expected",
+                            format!("declare `fragment {name}():` in this routes block"),
+                            *span,
+                        ));
+                    };
+                    calls.push(*span);
+                    if self.checked.contains(name.as_str()) {
+                        continue;
+                    }
+                    let body = *body;
+                    if self.active.contains(&name.as_str()) {
+                        let at = mount
+                            .map(|s| format!(" and mounted at {s}"))
+                            .unwrap_or_default();
+                        return Err(syntax_err(
+                            "syntax-fragment-cycle",
+                            format!("remove the recursive call to `{name}` declared at {decl}{at}"),
+                            *span,
+                        ));
+                    }
+                    if depth >= MAX_TREE_DEPTH {
+                        return Err(syntax_err(
+                            "syntax-expected",
+                            "shorten the chain of route fragments",
+                            *span,
+                        ));
+                    }
+                    let mount = if self.active.is_empty() {
+                        Some(*span)
+                    } else {
+                        mount
+                    };
+                    self.active.push(name);
+                    self.check(body, mount, depth + 1)?;
+                    self.active.pop();
+                    self.checked.insert(name);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn append(
+        &mut self,
+        lines: &'a [Line],
+        parent: Option<usize>,
+        mount: Option<Span>,
+        depth: usize,
+    ) -> R<()> {
+        for line in lines {
+            match line {
+                Line::Fragment(..) => continue,
+                Line::Redirect(r) => self.redirects.push(r.clone()),
+                Line::Call(name, span) => {
+                    let (_, body, _) = self.fragments[name.as_str()];
+                    if depth >= MAX_TREE_DEPTH {
+                        return Err(syntax_err("syntax-expected", "reduce route nesting", *span));
+                    }
+                    self.append(body, parent, mount.or(Some(*span)), depth + 1)?;
+                }
+                Line::Route(row, children) => {
+                    let mut row = (**row).clone();
+                    row.parent = parent;
+                    row.mount = mount;
+                    if let (Some(at), Some(index)) = (mount, parent) {
+                        let base = &self.rows[index];
+                        if base.notfound {
+                            return Err(syntax_err(
+                                "syntax-expected",
+                                format!("mount the fragment at {at} under a named route"),
+                                row.span,
+                            ));
+                        }
+                        // A short, acyclic sequence of repeated calls can double the table at every level.
+                        if self.rows.len() >= 8192 {
+                            return Err(syntax_err("syntax-expected", format!("reduce the fragment at {at} to keep the route table within 8192 rows"), row.span));
+                        }
+                        row.name = format!("{}.{}", base.name, row.name);
+                        row.pattern =
+                            format!("{}/{}", base.pattern.trim_end_matches('/'), row.pattern);
+                        row.path_params
+                            .splice(..0, base.path_params.iter().cloned());
+                    }
+                    let index = self.rows.len();
+                    self.rows.push(row);
+                    self.append(children, Some(index), mount, depth + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 fn syntax_err(id: &'static str, message: impl Into<String>, span: Span) -> SyntaxError {
     SyntaxError {
@@ -75,14 +217,40 @@ impl Parser<'_> {
         let slot = self.named_ident(span)?;
         let mut fields = Vec::new();
         self.attr_line(&mut Vec::new(), &mut fields, true, None)?;
-        let mut rows = Vec::new();
-        let mut redirects = Vec::new();
-        self.block_or_brace(|p| p.route_or_redirect_line(None, &mut rows, &mut redirects))?;
+        let lines = self.block_or_brace(|p| p.route_line(0, false))?;
+        let mut expansion = Expansion::default();
+        for line in &lines {
+            if let Line::Fragment(name, span, body) = line {
+                if let Some((first, ..)) =
+                    expansion.fragments.insert(name, (*span, body, Vec::new()))
+                {
+                    return duplicate("route fragment", name, *span, first);
+                }
+            }
+        }
+        expansion.check(&lines, None, 0)?;
+        for line in &lines {
+            if let Line::Fragment(name, _, body) = line {
+                if !expansion.checked.contains(name.as_str()) {
+                    expansion.active.push(name);
+                    expansion.check(body, None, 0)?;
+                    expansion.active.pop();
+                    expansion.checked.insert(name);
+                }
+            }
+        }
+        expansion.append(&lines, None, None, 0)?;
         Ok(RoutesDecl {
             slot,
             fields,
-            rows,
-            redirects,
+            rows: expansion.rows,
+            fragments: expansion
+                .fragments
+                .into_iter()
+                .map(|(name, (span, _, calls))| (name.to_owned(), (span, calls)))
+                .collect(),
+            unused_rows: expansion.unused_rows,
+            redirects: expansion.redirects,
             span,
         })
     }
@@ -133,6 +301,18 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn route_target(&mut self, owner: Span) -> R<String> {
+        let (mut name, mut span) = self.ident()?;
+        while self.eat_punct(".") {
+            let (part, at) = self.ident()?;
+            name.push('.');
+            name.push_str(&part);
+            span.end_col = at.end_col;
+        }
+        self.names.names.insert(owner, span);
+        Ok(name)
+    }
+
     fn parse_route_guard_line(&mut self, row: &mut RouteDecl) -> R<()> {
         let span = self.peek().span;
         self.next();
@@ -153,7 +333,7 @@ impl Parser<'_> {
             ));
         }
         self.next();
-        let redirect_to = self.named_ident(span)?;
+        let redirect_to = self.route_target(span)?;
         self.item_end()?;
         if row.guard.is_some() {
             return Err(syntax_err(
@@ -170,13 +350,38 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn route_or_redirect_line(
-        &mut self,
-        parent: Option<usize>,
-        rows: &mut Vec<RouteDecl>,
-        redirects: &mut Vec<RouteRedirectDecl>,
-    ) -> R<()> {
+    fn route_line(&mut self, depth: usize, fragment: bool) -> R<Line> {
+        if depth >= MAX_TREE_DEPTH {
+            return self.err("syntax-expected", "reduce route nesting");
+        }
+        if depth == 0 && self.at_ident("fragment") && matches!(self.peek2(), TokenKind::Ident(_)) {
+            let span = self.next().span;
+            let name = self.named_ident(span)?;
+            self.expect_punct("(")?;
+            self.expect_punct(")")?;
+            let body = self.required_block_or_brace(span, "fragment", |p| p.route_line(1, true))?;
+            return Ok(Line::Fragment(name, span, body));
+        }
+        if self.peek2() == &TokenKind::Punct("(") {
+            if depth == 0 {
+                return self.err(
+                    "syntax-expected",
+                    "call a route fragment under a parent route",
+                );
+            }
+            let (name, span) = self.ident()?;
+            self.next();
+            self.expect_punct(")")?;
+            self.item_end()?;
+            return Ok(Line::Call(name, span));
+        }
         if self.at_ident("redirect") {
+            if fragment {
+                return self.err(
+                    "syntax-route-redirect",
+                    "declare redirects outside route fragments",
+                );
+            }
             let span = self.peek().span;
             self.next();
             let raw_from = self.str_lit("a redirect source pattern")?;
@@ -190,7 +395,7 @@ impl Parser<'_> {
                     self.peek().span,
                 ));
             }
-            let to_route = self.named_ident(span)?;
+            let to_route = self.route_target(span)?;
             let mut status = 302u32;
             let mut attrs = Vec::new();
             self.attr_line(&mut Vec::new(), &mut attrs, true, None)?;
@@ -214,14 +419,13 @@ impl Parser<'_> {
                 }
             }
             self.item_end()?;
-            redirects.push(RouteRedirectDecl {
+            return Ok(Line::Redirect(RouteRedirectDecl {
                 from_pattern,
                 typed_params,
                 to_route,
                 status,
                 span,
-            });
-            return Ok(());
+            }));
         }
 
         let span = self.peek().span;
@@ -291,7 +495,7 @@ impl Parser<'_> {
                 if w.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                     && k2 != &TokenKind::Punct("=") =>
             {
-                Some(self.named_ident(span)?)
+                Some(self.ident()?.0)
             }
             _ => None,
         };
@@ -317,11 +521,11 @@ impl Parser<'_> {
                 pos.span(),
             ));
         }
-        let index = rows.len();
-        rows.push(RouteDecl {
+        let mut row = Box::new(RouteDecl {
             name,
             pattern,
-            parent,
+            parent: None,
+            mount: None,
             tab,
             notfound,
             split,
@@ -335,23 +539,23 @@ impl Parser<'_> {
         });
         // Optional leading clauses (`?query`, `name=value`, `when ... else redirect`)
         // strictly before any child routes or `redirect` rows (`LLP 1212.002` D1, `1223.000` D2).
-        let mut saw_child = false;
+        let mut children = Vec::new();
         let parse_child = |p: &mut Self| -> R<()> {
             let line_span = p.peek().span;
             if p.peek_kind() == &TokenKind::Punct("?") {
-                if saw_child {
+                if !children.is_empty() {
                     return Err(syntax_err(
                         "syntax-route-clause-order",
                         "indented `?query` clauses must appear before child routes",
                         line_span,
                     ));
                 }
-                p.parse_route_query_params(&mut rows[index].query_params)?;
+                p.parse_route_query_params(&mut row.query_params)?;
                 p.item_end()?;
                 return Ok(());
             }
             if p.at_continuation() {
-                if saw_child {
+                if !children.is_empty() {
                     return Err(syntax_err(
                         "syntax-route-clause-order",
                         "indented `field=value` route clauses must appear before child routes",
@@ -362,32 +566,29 @@ impl Parser<'_> {
                 p.attr_line(&mut Vec::new(), &mut extra, true, None)?;
                 p.item_end()?;
                 for a in extra {
-                    if rows[index].fields.iter().any(|prev| prev.name == a.name) {
+                    if row.fields.iter().any(|prev| prev.name == a.name) {
                         return Err(syntax_err(
                             "syntax-duplicate-attr",
-                            format!(
-                                "duplicate `{}=` attribute on route `{}`",
-                                a.name, rows[index].name
-                            ),
+                            format!("duplicate `{}=` attribute on route `{}`", a.name, row.name),
                             a.span,
                         ));
                     }
-                    rows[index].fields.push(a);
+                    row.fields.push(a);
                 }
                 return Ok(());
             }
             if p.at_ident("when") {
-                if saw_child {
+                if !children.is_empty() {
                     return Err(syntax_err(
                         "syntax-route-clause-order",
                         "route `when` guards must appear before child routes",
                         line_span,
                     ));
                 }
-                return p.parse_route_guard_line(&mut rows[index]);
+                return p.parse_route_guard_line(&mut row);
             }
-            saw_child = true;
-            p.route_or_redirect_line(Some(index), rows, redirects)
+            children.push(p.route_line(depth + 1, fragment)?);
+            Ok(())
         };
         if self.at_punct("{") {
             self.block_or_brace(parse_child)?;
@@ -398,7 +599,7 @@ impl Parser<'_> {
                 self.block(parse_child)?;
             }
         }
-        Ok(())
+        Ok(Line::Route(row, children))
     }
 
     fn parse_query_default(&mut self, span: Span) -> R<String> {

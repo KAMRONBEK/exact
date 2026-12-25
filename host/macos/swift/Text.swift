@@ -713,7 +713,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
     if acceptsWheel { return super.hitTest(point) }
-    guard MacParagraph.reader(self)?.isSelectable == true else { return nil }
+    guard MacParagraph.reader(self)?.isSelectable == true else { return padHit(point) }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
   }

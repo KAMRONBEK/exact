@@ -181,7 +181,7 @@ impl CoreRunner {
             .iter()
             .find(|s| s.persist && self.plan.str(s.name) == name)?;
         let bytes = self.persisted.get(name)?;
-        exact_plan_observe::decode(&self.plan, row.ty, bytes)
+        exact_plan_observe::restore(&self.plan, row.ty, bytes)
     }
 
     pub fn target(&self, test_id: &str) -> Option<SlotId> {
@@ -236,11 +236,9 @@ impl CoreRunner {
             let Some(v) = self.session.slot(SlotsId(i as u32)) else {
                 continue;
             };
-            let mut text = String::new();
-            exact_plan_observe::encode(v, &mut text);
-            if text.len() > exact_plan_observe::PERSIST_LIMIT {
+            let Some(text) = exact_plan_observe::save(&self.plan, row.ty, v) else {
                 continue;
-            }
+            };
             let name = self.plan.str(row.name).to_string();
             self.persisted.insert(name, text.into_bytes());
         }
@@ -838,12 +836,8 @@ pub(crate) fn boot(plan: Plan, oracle: Oracle) -> Result<CoreRunner, ObserveErro
                 .enumerate()
                 .find(|(_, s)| s.persist && s.owner.is_none() && plan.str(s.name) == slot_name)
             {
-                if bytes.len() <= exact_plan_observe::PERSIST_LIMIT {
-                    if let Some(val) = exact_plan_observe::decode(&plan, row.ty, &bytes) {
-                        if val.conforms(&plan, row.ty) {
-                            overrides.push((SlotsId(i as u32), val));
-                        }
-                    }
+                if let Some(val) = exact_plan_observe::restore(&plan, row.ty, &bytes) {
+                    overrides.push((SlotsId(i as u32), val));
                 }
             }
         }

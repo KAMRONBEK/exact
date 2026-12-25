@@ -2,13 +2,14 @@ package exact.local.audio
 
 import android.content.Context
 import android.media.AudioTrack
+import android.os.Handler
 import exact.android.ExactModuleContext
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
 data class SoundCue(val sample: Long, val atMs: Double, val gain: Double)
-data class TransportPosition(val take: Double, val timeMs: Double)
+data class TransportPosition(val take: Double, val timeMs: Double, val startClockMs: Double?)
 
 private fun <T> call(body: suspend () -> T): Result<T> {
     var reply: Result<T>? = null
@@ -17,6 +18,11 @@ private fun <T> call(body: suspend () -> T): Result<T> {
 }
 
 fun main() {
+    val timers = ArrayList<Runnable>()
+    Handler.onTimer = { event, delay ->
+        check(delay == 50L)
+        timers.add(event)
+    }
     val session = ExactModuleContext()
     fun lease() = ExactModuleContext(androidContext = Context(), session = session)
     fun start(at: Double = 1.25, sample: Long = 0, gain: Double = 0.5) = call {
@@ -25,9 +31,9 @@ fun main() {
         scheduleSounds(lease(), 100, listOf("AEAAwA==", "yTI="),
             listOf(cue, cue.copy(gain = 1.0), half, half.copy(gain = 0.1)))
     }
-    fun expect(take: Double, ms: Double) {
+    fun expect(take: Double, ms: Double, start: Double? = null) {
         val position = call { transportTime(lease()) }.getOrThrow()
-        check(position == TransportPosition(take, ms)) { "Expected $take at $ms, got $position" }
+        check(position == TransportPosition(take, ms, start)) { "Expected $take at $ms, got $position" }
     }
 
     // Interleave a rejected replacement with a valid take still being prepared.
@@ -42,13 +48,23 @@ fun main() {
     check(start(Double.NaN).exceptionOrNull() is IllegalArgumentException)
     check(start(gain = Double.NaN).exceptionOrNull() is IllegalArgumentException)
     expect(take, 62.5)
+    // Frame 2,400 reached the output 50 ms after frame 0.
+    first.output = 7_050_000_000L to 2400L
+    expect(take, 62.5, 7000.0)
+    // Playback stalls for 200 ms.
+    first.output = 7_250_000_000L to 2400L
+    expect(take, 62.5, 7200.0)
     val next = start().getOrThrow()
     val second = AudioTrack.latest
     check(first.released && next > take)
     first.listener.onMarkerReached(first)
     expect(next, 0.0)
+    // The app does not ask during this take. The provider looks once, half-way.
+    second.output = 9_050_000_000L to 2400L
+    timers.forEach(Runnable::run)
+    second.output = 9_600_000_000L to 4800L
     second.listener.onMarkerReached(second)
-    expect(next, 100.0)
+    expect(next, 100.0, 9000.0)
     check(second.released)
 
     val current = start().getOrThrow()
