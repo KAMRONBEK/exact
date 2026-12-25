@@ -123,18 +123,88 @@ fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Ve
     }
 }
 
-pub(crate) fn reads_resource(c: &Component, expr: &Expr) -> bool {
-    if c.resources.is_empty() {
+/// Whether `c` gives `name`, the router's name, a meaning of its own.
+pub(crate) fn declares(c: &Component, name: &str) -> bool {
+    let bindings = c.states.iter().chain(&c.derives).map(|b| &b.name);
+    (component_inputs(c).map(|p| &p.name).chain(bindings))
+        .chain(c.resources.iter().map(|r| &r.name))
+        .chain(c.mutations.iter().map(|m| &m.name))
+        .chain(c.actions.iter().map(|a| &a.name))
+        .any(|declared| declared == name)
+}
+
+/// Whether the view or a derive of `c` reads `name` from outside `c`.
+pub(crate) fn reads_outer(c: &Component, name: &str) -> bool {
+    if declares(c, name) {
+        return false;
+    }
+    let mut names = BTreeSet::new();
+    view_reads(&c.view, true, &mut names, &mut Vec::new());
+    for derive in &c.derives {
+        expr_reads(&derive.expr, &mut names, &mut Vec::new());
+    }
+    names.contains(name)
+}
+
+/// Whether `expr` reads a name of `c` that its caller may lack: one of its resources, or the
+/// router `router` of a component that a route names.
+pub(crate) fn reads_own_name(c: &Component, router: Option<&str>, expr: &Expr) -> bool {
+    if c.resources.is_empty() && router.is_none() {
         return false;
     }
     let mut names = BTreeSet::new();
     expr_reads(expr, &mut names, &mut Vec::new());
-    c.resources.iter().any(|r| names.contains(r.name.as_str()))
+    router.is_some_and(|name| names.contains(name))
+        || c.resources.iter().any(|r| names.contains(r.name.as_str()))
 }
 
 /// Match the prop indices assigned by `component_scope`.
 pub(crate) fn component_inputs(c: &Component) -> impl Iterator<Item = &contract_syntax::Param> {
     c.props.iter().chain(&c.injects)
+}
+
+fn view_reads<'a>(
+    nodes: &'a [Node],
+    web_target: bool,
+    names: &mut BTreeSet<&'a str>,
+    bound: &mut Vec<&'a str>,
+) {
+    for node in nodes {
+        if let Node::Each { list, key, .. } = node {
+            expr_reads(list, names, bound);
+            let start = bound.len();
+            if let Some((_, binds)) = node.scoped_child_lists().next() {
+                bound.extend(binds.iter());
+            }
+            expr_reads(key, names, bound);
+            bound.truncate(start);
+        } else if let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } = node
+        {
+            for value in positional.iter().chain(
+                attrs
+                    .iter()
+                    .filter(|a| web_target || !crate::dataset::custom(tag, &a.name))
+                    .flat_map(contract_syntax::inline::attribute_values),
+            ) {
+                expr_reads(value, names, bound);
+            }
+        } else {
+            for value in node.exprs() {
+                expr_reads(value, names, bound);
+            }
+        }
+        for (children, binds) in node.scoped_child_lists() {
+            let start = bound.len();
+            bound.extend(binds.iter());
+            view_reads(children, web_target, names, bound);
+            bound.truncate(start);
+        }
+    }
 }
 
 pub(crate) fn component_reads(
@@ -144,51 +214,8 @@ pub(crate) fn component_reads(
     if component.props.is_empty() && component.injects.is_empty() && component.derives.is_empty() {
         return Default::default();
     }
-    fn view<'a>(
-        nodes: &'a [Node],
-        web_target: bool,
-        names: &mut BTreeSet<&'a str>,
-        bound: &mut Vec<&'a str>,
-    ) {
-        for node in nodes {
-            if let Node::Each { list, key, .. } = node {
-                expr_reads(list, names, bound);
-                let start = bound.len();
-                if let Some((_, binds)) = node.scoped_child_lists().next() {
-                    bound.extend(binds.iter());
-                }
-                expr_reads(key, names, bound);
-                bound.truncate(start);
-            } else if let Node::Element {
-                tag,
-                positional,
-                attrs,
-                ..
-            } = node
-            {
-                for value in positional.iter().chain(
-                    attrs
-                        .iter()
-                        .filter(|a| web_target || !crate::dataset::custom(tag, &a.name))
-                        .flat_map(contract_syntax::inline::attribute_values),
-                ) {
-                    expr_reads(value, names, bound);
-                }
-            } else {
-                for value in node.exprs() {
-                    expr_reads(value, names, bound);
-                }
-            }
-            for (children, binds) in node.scoped_child_lists() {
-                let start = bound.len();
-                bound.extend(binds.iter());
-                view(children, web_target, names, bound);
-                bound.truncate(start);
-            }
-        }
-    }
     let (mut names, mut bound) = (BTreeSet::new(), Vec::new());
-    view(&component.view, web_target, &mut names, &mut bound);
+    view_reads(&component.view, web_target, &mut names, &mut bound);
     crate::components_frames::extra_framed_reads(component, web_target, &mut names);
     let order = derive_order(component, &mut names);
     (names, order)
@@ -502,6 +529,17 @@ impl<'a> Lowerer<'a> {
                 )];
                 tables.resources.push(root_resources[i as usize]);
                 scope.push(frame);
+            }
+            // The router is the root's too. A component that a route names can read it, and so
+            // can a copy of one in this body.
+            if let (Some(name), Some(router)) =
+                (&self.types.shapes.route_slot, self.b.plan().router)
+            {
+                if !declares(c, name) {
+                    let bound = contract_types::Ref::Slot(tables.slots.len() as u32);
+                    tables.slots.push(router);
+                    scope.push(vec![(name.clone(), bound, Ty::Record("Router".into()))]);
+                }
             }
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];

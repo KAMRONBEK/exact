@@ -724,3 +724,49 @@ component Page
         );
     }
 }
+
+// A component that a route names can also stand under a key, where it keeps a frame.
+#[test]
+fn a_page_component_reads_the_router_in_a_keyed_frame() {
+    let app = r#"routes nav
+  home "/" Place
+    render=build
+  far "/far" Place
+    render=build
+  notfound render=build
+component App
+  state selected = 1
+  action other
+    selected = selected + 1
+  view
+    column
+      button "Other" press=other
+      Place() key=selected
+      outlet
+component Place
+  state count = 0
+  action more
+    count = count + 1
+  view
+    column
+      button "More" press=more
+      text `${top(nav).name} ${count}`
+"#;
+    // The script also adds a style, which the check does not read.
+    let head = "(()=>{document.head={insertAdjacentHTML(){}};";
+    for dev in [false, true] {
+        component_dom::run(
+            &page(app, "/", dev).replacen("(()=>{", head, 1),
+            r#"
+const assert = require('node:assert/strict');
+const press = name => buttons(root).find(b => walk(b).includes(name)).onclick(ev());
+const lines = () => walk(root).filter(t => /\d$/.test(t));
+assert.deepEqual(lines(), ['home 0', 'home 0']);
+press('More');
+assert.deepEqual(lines(), ['home 1', 'home 0']);
+press('Other');
+assert.deepEqual(lines(), ['home 0', 'home 0']);
+"#,
+        );
+    }
+}

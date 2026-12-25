@@ -324,6 +324,25 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
     out
 }
 
+/// The calls that supply the root element of a page in the expanded `view`, by name and place.
+/// A call with a key supplies none: it keeps its own frame.
+pub(crate) fn page_calls<'a>(view: &'a [Node], router: &str) -> Vec<(&'a str, Span)> {
+    let pages = Node::walk(view).filter_map(|n| match n {
+        Node::Each { list, body, .. } if crate::routes::is_stack_list(list, router) => Some(body),
+        _ => None,
+    });
+    let mut pending: Vec<_> = pages.flatten().collect();
+    let mut calls = Vec::new();
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Use { name, span, .. } => calls.push((name.as_str(), *span)),
+            Node::Element { .. } | Node::Each { .. } => {}
+            _ => pending.extend(node.child_lists().flatten()),
+        }
+    }
+    calls
+}
+
 /// A shared body passes the enclosing condition on to its own calls.
 pub(crate) fn grouped_calls<'a>(
     root: &'a Component,
@@ -397,7 +416,7 @@ pub(crate) fn grouped_calls<'a>(
 pub(crate) fn prune_nested_dag(
     file: &contract_syntax::File,
     keep: &mut BTreeSet<String>,
-    copied: &BTreeSet<&str>,
+    may_copy: &dyn Fn(&str, &str) -> bool,
 ) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
@@ -405,7 +424,7 @@ pub(crate) fn prune_nested_dag(
         .skip(1)
         .map(|c| (c.name.as_str(), c))
         .collect();
-    let inlineable_pure_child = |name: &str| -> bool {
+    let inlineable_pure_child = |holder: &str, name: &str| -> bool {
         let Some(&c) = by_name.get(name) else {
             return false;
         };
@@ -423,7 +442,7 @@ pub(crate) fn prune_nested_dag(
             && c.anatomy.is_empty()
             && direct_use_targets(c).is_empty()
             && !has_children_slot(c)
-            && copied.contains(name)
+            && may_copy(holder, name)
     };
     // 1. Fixpoint: drop any component whose body contains a `Node::Use` that is neither in `keep`
     //    nor a self-contained stateless helper safe to inline into the def body.
@@ -445,7 +464,7 @@ pub(crate) fn prune_nested_dag(
                             .is_some_and(|child| !child.injects.is_empty());
                     }
                     has_children_slot(c)
-                        || !inlineable_pure_child(target)
+                        || !inlineable_pure_child(name, target)
                         || by_name.get(target.as_str()).is_some_and(|child| {
                             crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
                         })
@@ -520,7 +539,7 @@ pub(crate) fn prune_nested_dag(
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        prune_nested_dag(file, keep, copied);
+        prune_nested_dag(file, keep, may_copy);
     }
 }
 
@@ -589,16 +608,6 @@ pub(crate) fn extra_framed_reads<'a>(
             _ => {}
         }
     }
-}
-
-/// Whether an expression of `c` has the identifier `name`.
-pub(crate) fn mentions(c: &Component, name: &str) -> bool {
-    let mut names = BTreeSet::new();
-    extra_framed_reads(c, true, &mut names);
-    let view = Node::walk(&c.view).flat_map(Node::exprs);
-    (view.chain(c.derives.iter().map(|d| &d.expr)))
-        .for_each(|e| collect_expr_idents(e, &mut names));
-    names.contains(name)
 }
 
 fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {

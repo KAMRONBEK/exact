@@ -2,7 +2,8 @@
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
 use crate::components::{
-    component_inputs, component_reads, reads_resource, ContextKey, SiteContexts,
+    component_inputs, component_reads, declares, reads_outer, reads_own_name, ContextKey,
+    SiteContexts,
 };
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span, VisitSpans};
@@ -1064,6 +1065,11 @@ pub(crate) fn prepare_with_expanded_tier(
     // A shared body can hold a copy of a child that is not shared. The copy lowers without
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
+    let router_of = |c: &Component| {
+        let routed = types.shapes.route_components.contains(&c.name);
+        types.shapes.route_slot.as_deref().filter(|_| routed)
+    };
+    let reads_router = |c: &Component| router_of(c).is_some_and(|name| reads_outer(c, name));
     if allow_frames && strict {
         let kept = file.components.iter().filter(|c| keep.contains(&c.name));
         let held: BTreeSet<&str> = kept
@@ -1072,11 +1078,7 @@ pub(crate) fn prepare_with_expanded_tier(
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
             // Only the root owns the router, which a component that a route names can read.
             if !held.contains(c.name.as_str())
-                || types.shapes.route_components.contains(&c.name)
-                    && file
-                        .routes
-                        .as_ref()
-                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
+                || reads_router(c)
                 || !crate::components_frames::copyable(c, classes)
             {
                 continue;
@@ -1118,15 +1120,28 @@ pub(crate) fn prepare_with_expanded_tier(
         // A wheel veto depends on the caller's action, even through a wrapper.
         let wheel = |a: &Attr| a.name == "wheel";
         let wheel = |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(wheel));
-        let bodies = file.components.iter().zip(&types.components);
-        let plain = bodies.filter(|(c, ct)| {
+        let plain = file.components.iter().zip(&types.components);
+        let plain = plain.filter(|(c, ct)| {
             !Node::walk(&c.view).any(wheel) && !text_menu_needs_caller(c, ct, &style_map)
         });
         copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
+    // A copy reads the router by name, so a body that declares the name itself cannot hold one.
+    let named = |test: &dyn Fn(&Component) -> bool| -> BTreeSet<&str> {
+        let found = file.components.iter().filter(|c| test(c));
+        found.map(|c| c.name.as_str()).collect()
+    };
+    let readers = named(&|c| copied.contains(c.name.as_str()) && reads_router(c));
+    let hiders = named(&|c| {
+        let router = types.shapes.route_slot.as_deref();
+        !readers.is_empty() && router.is_some_and(|name| declares(c, name))
+    });
+    let may_copy = |holder: &str, child: &str| {
+        copied.contains(child) && !(readers.contains(child) && hiders.contains(holder))
+    };
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
-        crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
+        crate::components_frames::prune_nested_dag(file, &mut keep, &may_copy);
         if let Some(before) = before {
             crate::components_census::record_pruned(
                 census.as_deref_mut(),
@@ -1151,8 +1166,9 @@ pub(crate) fn prepare_with_expanded_tier(
             continue;
         }
         if let Ok(tmpl) = crate::a11y_merge::component_template(file, c) {
-            // The caller that builds the merged label cannot see a child's resource names.
-            if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
+            // The caller that builds the merged label cannot see these names of a child.
+            let router = router_of(c).filter(|name| !declares(c, name));
+            if !tmpl.as_ref().is_some_and(|e| reads_own_name(c, router, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);
             }
         }
@@ -1186,6 +1202,18 @@ pub(crate) fn prepare_with_expanded_tier(
             &untyped_actions,
             strict,
         );
+        // A key on another call can keep the frame of a page's component. The page's own call still
+        // expands, so that its root element carries the visit's key.
+        if let Some(routes) = &file.routes {
+            for (name, at) in crate::components_frames::page_calls(&ex.root.view, &routes.slot) {
+                let sites = contexts.get_mut(name).filter(|_| page_roots.contains(name));
+                for (span, context, why) in sites.into_iter().flatten() {
+                    if *span == at {
+                        (*context, *why) = (None, Some("page-root"));
+                    }
+                }
+            }
+        }
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
@@ -1292,7 +1320,7 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         if allow_frames {
             let before = census.is_some().then(|| next_keep.clone());
-            crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+            crate::components_frames::prune_nested_dag(file, &mut next_keep, &may_copy);
             if let Some(before) = before {
                 crate::components_census::record_pruned(
                     census.as_deref_mut(),
@@ -1321,7 +1349,7 @@ pub(crate) fn prepare_with_expanded_tier(
             SiteStep::Inline { names, nested } => {
                 next_keep.retain(|name| !names.contains(name.as_str()));
                 if allow_frames {
-                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &may_copy);
                 }
                 let dropped = keep.difference(&next_keep);
                 if keep.len() == next_keep.len()

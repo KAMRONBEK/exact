@@ -165,6 +165,15 @@ component Page
     column testId="page"
       text "Page"
 "#;
+    // The page's own component can also stand under a key, where it keeps a frame.
+    let keyed = source.replace("      outlet\n", "      outlet\n      Other() key=1\n")
+        + "component Other\n  view\n    column\n      Page()\n";
+    for source in [source, &keyed] {
+        keeps_a_page_for_each_visit(source);
+    }
+}
+
+fn keeps_a_page_for_each_visit(source: &str) {
     let plan = contract::compile(source).unwrap();
     let vp = Viewport {
         width: 320.,
