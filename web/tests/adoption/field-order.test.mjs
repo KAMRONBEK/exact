@@ -179,8 +179,10 @@ afterAll(()=>docs.close());
 
 for (const kind of ['splitLogin', 'requestLogin']) {
   const splitDir = docs.dirs.get(kind + '/release');
-  test(`${kind} static siblings of login fields ship no script`, () => {
-    expect(readFileSync(join(splitDir, 'about/index.html'), 'utf8')).not.toContain('<script');
+  test(`${kind} static siblings of login fields only load the page before after a reload`, () => {
+    const listener = readFileSync(join(import.meta.dir, '../../src/back-reload.js'), 'utf8');
+    const html = readFileSync(join(splitDir, 'about/index.html'), 'utf8');
+    expect(html.match(/<script[^]*?<\/script>/g)).toEqual([`<script>${listener}</script>`]);
   });
 
   test(`${kind} fields submit only from the password after in-page navigation`, async () => {

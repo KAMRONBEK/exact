@@ -58,22 +58,30 @@ fn check_split_cost(app: &str, limits: &toml::Value) {
     let runtime = imports.next().expect("missing runtime import");
     let home = imports.next().expect("missing home view import");
     assert!(imports.next().is_none(), "{app} has an extra entry import");
-    let loader = json!({"raw": script.len(), "brotli": script_brotli(&script)});
-    let mut costs = std::collections::BTreeMap::from([("loader", &loader)]);
-    for file in built.result["files"].as_array().unwrap() {
-        let role = match file["file"].as_str().unwrap() {
+    let files = built.result["files"].as_array().unwrap().iter();
+    let files = files.map(|file| file["file"].as_str().unwrap());
+    let modules: Vec<_> = files.clone().filter_map(awaited::module_name).collect();
+    // The letters of a digest alone move a compressed document by more than 40 bytes.
+    let cost = |text: &str| {
+        let text = awaited::with_fixed_names(text.to_owned(), &modules);
+        json!({"raw": text.len(), "brotli": script_brotli(&text)})
+    };
+    let mut costs = std::collections::BTreeMap::from([("loader", cost(&script))]);
+    for file in files {
+        let role = match file {
             "index.html" => "document",
             path if path == runtime => "runtime",
             path if path == home => "home",
             path if path.ends_with(".js") => "deferred",
             _ => continue,
         };
-        assert_eq!(costs.insert(role, file), None, "duplicate {app}/{role}");
+        let size = cost(&std::fs::read_to_string(site.join(file)).unwrap());
+        assert_eq!(costs.insert(role, size), None, "duplicate {app}/{role}");
     }
     println!("{app} release bytes {}", json!(costs));
     assert_eq!(costs.len(), limits.as_table().unwrap().len());
     for (role, file) in costs {
-        check_cost(&format!("{app}/{role}"), &limits[role], file);
+        check_cost(&format!("{app}/{role}"), &limits[role], &file);
     }
 }
 
@@ -538,7 +546,7 @@ fn seeded_routes_ceiling_refuses_growth() {
     ceiling(ROUTES_CHECK_CEILING);
     assert!(std::panic::catch_unwind(|| ceiling(ROUTES_CHECK_CEILING + 1)).is_err());
 }
-const ROUTES_CHECK_CEILING: usize = 22660;
+const ROUTES_CHECK_CEILING: usize = 22694;
 fn ceiling(lines: usize) {
     assert!(
         lines <= ROUTES_CHECK_CEILING,

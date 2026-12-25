@@ -2,17 +2,18 @@
 use exact_markdown::{wire, Range};
 use std::ffi::{c_char, CStr, CString};
 
-/// An empty command requests styles. A missing selection hides syntax outside editing.
+/// `ranges` holds a start and an end for each of `count` selections.
+/// An empty command requests styles for at most one. Without a selection, all syntax is hidden.
 ///
 /// # Safety
-/// The source points to `len` readable bytes. Command and argument are terminated C strings.
+/// The source points to `len` readable bytes, and `ranges` to `2 * count` offsets. Command and argument are terminated C strings.
 /// Release a non-null result exactly once with `exact_mac_markdown_free`.
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_markdown(
     source: *const c_char,
     len: usize,
-    start: u32,
-    end: u32,
+    ranges: *const u32,
+    count: usize,
     command: *const c_char,
     argument: *const c_char,
 ) -> *mut c_char {
@@ -24,13 +25,15 @@ pub unsafe extern "C" fn exact_mac_markdown(
     ) else {
         return std::ptr::null_mut();
     };
-    let selection = Range::new(start, end);
+    let selections: Vec<Range> = (0..count)
+        .map(|n| unsafe { Range::new(*ranges.add(2 * n), *ranges.add(2 * n + 1)) })
+        .collect();
     let json = if command.is_empty() {
-        wire::style(source, (start != u32::MAX).then_some(selection))
+        wire::style(source, selections.first().copied())
     } else if command == "selection" {
-        wire::selection(source, selection)
+        wire::selection_ranges(source, &selections)
     } else {
-        wire::edit(source, selection, command, argument)
+        wire::edit_ranges(source, &selections, command, argument)
     };
     CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }

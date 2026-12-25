@@ -11,6 +11,7 @@ use exact_apple_tool::{
     simulator::Simulator,
     Result,
 };
+use serde_json::Value;
 use std::fs;
 use xctest::run_field_xctest;
 #[test]
@@ -411,39 +412,55 @@ fn markdown_editor_links_its_commands_in_a_core_product() -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "runs the generated field editor on the iOS simulator"]
-fn decorations_follow_live_edits_and_assignments() -> Result<()> {
+/// Run one of the fixtures that checks itself, and return its report.
+fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -> Result<Value> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("app.contract");
-    fs::write(&path, include_str!("fields/decorations.contract"))?;
+    fs::write(&path, source)?;
     fs::write(
         dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.decorations","name":"Mentions"}}"#,
+        format!(r#"{{"app":{{"id":"dev.exact.{suite}","name":"{suite}"}}}}"#),
     )?;
-    let app = build::build_app_from(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "field-decorations",
-        &path,
-    )?;
-    let mut device = Simulator::named("field-decorations")?;
+    for (name, bytes) in assets {
+        fs::create_dir_all(dir.path().join("assets"))?;
+        fs::write(dir.path().join("assets").join(name), bytes)?;
+    }
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_from(options, name, &path)?;
+    let mut device = Simulator::named(name)?;
     device.install(&app)?;
-    let file = "decorations.json";
-    let report = device.documents(&app)?.join(file);
+    let file = format!("{suite}.json");
+    let report = device.documents(&app)?.join(&file);
     if report.exists() {
         fs::remove_file(report)?;
     }
-    let pid = device.start(&app, &["--decorations-suite"])?;
-    let result = device.tree(&app, file, pid);
+    let pid = device.start(&app, &[&format!("--{suite}-suite")])?;
+    let result = device.tree(&app, &file, pid);
     device.stop(pid)?;
     device.delete()?;
     let result = result?;
     eprintln!("{result}");
     assert_eq!(result["failures"], serde_json::json!([]));
+    Ok(result)
+}
+
+#[test]
+#[ignore = "runs the generated field editor on the iOS simulator"]
+fn decorations_follow_live_edits_and_assignments() -> Result<()> {
+    let source = include_str!("fields/decorations.contract");
+    let result = run_checks("field-decorations", "decorations", source, &[])?;
     assert_eq!(result["steps"], 19);
     Ok(())
+}
+
+#[test]
+#[ignore = "draws inline atoms on the iOS simulator"]
+fn atoms_draw_speak_and_copy_as_one_item() -> Result<()> {
+    let source = include_str!("fields/atoms.contract");
+    let card = include_bytes!("list/row_recycle/assets/card.png");
+    run_checks("inline-atoms", "atoms", source, &[("card.png", card)]).map(drop)
 }

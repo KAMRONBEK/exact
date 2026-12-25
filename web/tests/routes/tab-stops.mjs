@@ -85,6 +85,7 @@ const recovery = {
   },
   async 'disable the last tab'(p) {
     await focus(p,'one');
+    assert.equal(await canceled(p,'End','one'),false);
     await key(p,'ArrowLeft','three');
     await key(p,'Enter','two');
     assert.equal(await p.evaluate(`${node('three')}.disabled`),true);
@@ -340,16 +341,27 @@ const recovery = {
     assert.equal(await p.evaluate(`${node('blue')}.ariaChecked`),'true');
     await stop(p,'radiogroup','blue');
     await key(p,'ArrowUp','red');
+    assert.equal(await canceled(p,'End','red'),false);
     assert.equal(await canceled(p,'ArrowRight','red',8),false);
     await p.evaluate("document.querySelector('[role=menu]').removeAttribute('popover')");
     await focus(p,'open');
     await p.evaluate(`${node('save')}.onclick=()=>self.saved=true`);
+    assert.equal(await canceled(p,'End','open',8),false);
+    assert.equal(await canceled(p,'End','save'),true);
+    const menu=`${node('save')}.closest('[role=menu]')`;
+    await p.evaluate(`${menu}.style.cssText='display:grid;grid-auto-rows:max-content;overflow:auto';
+        ${menu}.style.height=${node('save')}.offsetHeight+'px';
+        ${menu}.scrollTop=0`);
+    assert.equal(await canceled(p,'End','save'),true);
+    assert.ok(await p.evaluate(`${menu}.scrollTop>0`));
+    assert.equal(await canceled(p,'Home','open'),true);
     assert.equal(await canceled(p,'ArrowDown','save'),true);
     assert.equal(await canceled(p,'ArrowRight','save'),false);
     assert.equal(await p.evaluate('!!self.saved'),false);
     await key(p,'ArrowDown','open');
     await p.evaluate(`${node('open')}.disabled=true`);
     assert.equal(await active(p),'save');
+    assert.equal(await canceled(p,'Home','save'),true);
     assert.equal(await p.evaluate('!!self.saved'),false);
   }
 };
@@ -664,8 +676,10 @@ async function menuKeys(p) {
     await focus(p, 'menu-button');
     await key(p, 'Enter');
     await focus(p, 'cut');
-    await key(p, 'ArrowDown', 'cut');
-    assert.equal(await p.evaluate(`${node('seen')}.textContent`), 'ArrowDown', 'the app handles the key');
+    for (const name of ['End', 'ArrowDown']) {
+      await key(p, name, 'cut');
+      assert.equal(await p.evaluate(`${node('seen')}.textContent`), name, 'the app handles the key');
+    }
     await key(p, 'Tab', 'copy');
     await key(p, 'Tab', 'after');
     assert.equal(await p.evaluate("document.querySelector(':popover-open')"), null, 'Tab closes the menu');

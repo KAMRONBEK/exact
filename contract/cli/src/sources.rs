@@ -352,7 +352,7 @@ impl Loader<'_, '_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
+        let (motion, mut vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -360,16 +360,20 @@ impl Loader<'_, '_> {
             self.units.first().and_then(|u| u.file.theme.as_ref()),
         );
         self.motion = motion;
+        for unit in &self.units {
+            vars.declare_elements(&unit.file);
+        }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
                 if let Some(tokens) = &self.vars {
-                    self.sources
-                        .var_fallbacks
-                        .extend(contract_lower::var_tokens::rewrite_inputs(
-                            &mut file, tokens,
-                        ));
+                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
+                    if !inputs.refused.is_empty() {
+                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
+                        return Err(resolve(&self.sources, errors));
+                    }
+                    self.sources.var_fallbacks.extend(inputs.fallbacks);
                 }
                 contract_syntax::normalize_merged(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;

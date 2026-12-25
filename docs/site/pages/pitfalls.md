@@ -43,6 +43,17 @@ component App:
         text "The lake at dawn"
 ```
 
+The same happens downwards. In a `column` with a fixed height, a child with `flex=1` stays at least as tall as the photo in it, even if the photo has `height="100%"`. Set `min-height=0` on that child to keep the caption in view.
+
+```contract
+component App:
+  view:
+    column width=300 height=300:
+      column flex=1 min-height=0:
+        image "https://example.com/portrait.jpg" alt="The lake at dawn" width="100%" height="100%" object-fit="cover"
+      text "The lake at dawn"
+```
+
 `exact test` doesn't decode images, so `expect layout` can pass while the photo covers the row on a phone.
 
 ### A background hides the text in front of it

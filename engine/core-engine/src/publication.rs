@@ -27,6 +27,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
     repeated: Option<Box<RepeatedSites>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
+    #[cfg(exact_inline_atoms)]
+    pub(super) atoms: alloc::rc::Rc<crate::carried::atoms::Reader>,
     #[cfg(exact_native)]
     pub(super) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     #[cfg(exact_native)]
@@ -184,6 +186,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
             repeated: (snap || reorder).then(Box::default),
             columns: links.columns,
+            #[cfg(exact_inline_atoms)]
+            atoms: crate::carried::atoms::Reader::new(links.columns),
             #[cfg(exact_native)]
             native: links.native,
             #[cfg(exact_native)]
@@ -762,10 +766,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                     seen_text = true;
                 }
             }
+            let padding = computed_style
+                .as_deref()
+                .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
             if let Some(face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
+                padding.unwrap_or_default(),
                 first_text_style.as_deref(),
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),
@@ -792,8 +800,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // An authored direction sets the inline start of text and progress.
-        let rtl = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
+        // An authored direction sets the inline start of text and progress, and the side of a thumb.
+        let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
+            || cfg!(exact_android_toggles) && kind == Kind::Switch;
+        let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
@@ -1154,6 +1164,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if self.pointer {
             crate::carried::pointer_target(&self.plan, site, node, sides);
         }
+        #[cfg(exact_inline_atoms)]
+        let labelled = fields.label.is_some();
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
         }
@@ -1226,19 +1238,37 @@ impl<const SELECT: u32> Sites<SELECT> {
             let record = crate::submit::text_record(self, site, record);
             if kind == Kind::Text {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
-                if transform != 0 {
+                // The atoms' reader transforms what it reads.
+                if transform != 0 && !(cfg!(exact_inline_atoms) && is_markdown) {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
+                    #[cfg(not(exact_inline_atoms))]
                     let pieces = exact_markdown::pieces(&text);
+                    #[cfg(exact_inline_atoms)]
+                    let (pieces, pills) =
+                        self.atoms
+                            .read(&self.plan, &row.properties, &text, transform);
+                    #[cfg(exact_inline_atoms)]
+                    if let Some(name) = pills.spoken.clone().filter(|_| !labelled) {
+                        insert(sides, exact_scene::Label::new(node), name);
+                    }
                     #[cfg(exact_native)]
                     if record.selectable != 0 && transform == 0 {
                         carried::publish_markdown_links(sides, node, &row.properties, &pieces);
                     }
                     #[cfg(exact_markdown_labels)]
-                    let displayed = carried::markdown::publish(pieces, core, row.id, node, sides)?;
+                    let displayed = carried::markdown::publish(
+                        pieces,
+                        core,
+                        row.id,
+                        node,
+                        sides,
+                        #[cfg(exact_inline_atoms)]
+                        pills,
+                    )?;
                     #[cfg(not(exact_markdown_labels))]
                     let displayed = pieces.into_iter().map(|piece| piece.text).collect();
                     text = displayed;

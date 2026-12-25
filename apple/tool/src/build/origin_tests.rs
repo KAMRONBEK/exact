@@ -1150,6 +1150,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archive,
             origin: &selected,
             press_detail: false,
+            context_events: true,
             popover_side: false,
             button_hints: false,
             live_options: false,
@@ -1162,6 +1163,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
+        assert!(account.iter().any(|s| s.contains("exact_context_events")));
         for args in [origin, account] {
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.

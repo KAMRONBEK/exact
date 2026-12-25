@@ -333,7 +333,8 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
-    let children = if children.is_empty() {
+    // A body that draws no `children` needs no fill, as in the inlined form.
+    let children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();

@@ -8,6 +8,10 @@ use crate::ast::{
 use crate::Span;
 use std::collections::BTreeSet;
 
+mod refused;
+pub use refused::asks_guards;
+use refused::{guards_around, names_read, not_refused};
+
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.
 pub const ROUTE_ENTRY_VAR: &str = "@e";
 /// Internal tab loop variable synthesized by declarative `outlet` expansion.
@@ -166,30 +170,12 @@ pub fn guard_root_resources(file: &File, cond: &Expr) -> Vec<String> {
     if root.resources.is_empty() {
         return Vec::new();
     }
-    let resource_names: BTreeSet<&str> = root.resources.iter().map(|r| r.name.as_str()).collect();
-    let mut visited_derives: BTreeSet<String> = BTreeSet::new();
-    let mut found: BTreeSet<String> = BTreeSet::new();
-    let mut work: Vec<String> = {
-        let mut bound = BTreeSet::new();
-        let mut idents = BTreeSet::new();
-        collect_expr_idents(cond, &mut bound, &mut idents);
-        idents.into_iter().collect()
-    };
-    while let Some(ident) = work.pop() {
-        if resource_names.contains(ident.as_str()) {
-            found.insert(ident);
-            continue;
-        }
-        if visited_derives.insert(ident.clone()) {
-            if let Some(d) = root.derives.iter().find(|d| d.name == ident) {
-                let mut bound = BTreeSet::new();
-                let mut idents = BTreeSet::new();
-                collect_expr_idents(&d.expr, &mut bound, &mut idents);
-                work.extend(idents);
-            }
-        }
-    }
-    found.into_iter().collect()
+    let names = names_read(file, cond);
+    let mut found: Vec<_> = (root.resources.iter().map(|r| r.name.clone()))
+        .filter(|name| names.contains(name))
+        .collect();
+    found.sort();
+    found
 }
 
 /// Whether `file` declares any resource-backed route guard (`R(guard) != empty`, `LLP 1212.001` D2).
@@ -207,12 +193,7 @@ fn waits_for_resource(file: &File, row: &RouteDecl) -> bool {
 /// waits can be that of a page below, and the guards of the pages above it are not asked until then.
 fn open_page_waits(routes: &RoutesDecl) -> Expr {
     let span = routes.span;
-    let around = |row| {
-        std::iter::successors(Some(row), |r: &&RouteDecl| {
-            r.parent.map(|p| &routes.rows[p])
-        })
-    };
-    let guarded = (routes.rows.iter()).filter(|row| around(*row).any(|r| r.guard.is_some()));
+    let guarded = (routes.rows.iter()).filter(|row| guards_around(routes, row).next().is_some());
     let either = |a, b| Expr::Binary(BinOp::Or, Box::new(a), Box::new(b), span);
     let open = guarded
         .map(|row| top_is(routes, &row.name, span))
@@ -724,18 +705,25 @@ fn build_route_arms(file: &File, routes: &RoutesDecl, settled_guards: bool) -> V
         } else {
             base_cond
         };
-        arms.push(Node::When {
+        let when = |cond, page| Node::When {
             tag: 0,
             cond,
-            then: vec![Node::Use {
-                name: comp_name.clone(),
-                args,
-                children: Vec::new(),
-                span,
-            }],
+            then: vec![page],
             otherwise: Vec::new(),
             span,
-        });
+        };
+        let page = Node::Use {
+            name: comp_name.clone(),
+            args,
+            children: Vec::new(),
+            span,
+        };
+        // The branch that names the route stays plain, since later passes look for it.
+        let page = match not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
+            Some(drawn) => when(drawn, page),
+            None => page,
+        };
+        arms.push(when(cond, page));
     }
     arms
 }
@@ -1110,9 +1098,13 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
         }
         other => other,
     };
-    entry_route(inner).filter(|(_, var)| {
-        var == ROUTE_ENTRY_VAR || var.starts_with(&format!("{ROUTE_ENTRY_VAR}#"))
-    })
+    entry_route(inner).filter(|(_, var)| is_outlet_entry(var))
+}
+
+/// Whether `var` is the loop variable of an expanded `outlet`, renamed or not.
+fn is_outlet_entry(var: &str) -> bool {
+    let rest = var.strip_prefix(ROUTE_ENTRY_VAR);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
 }
 
 fn entry_route(inner: &Expr) -> Option<(String, String)> {
@@ -1285,6 +1277,11 @@ pub(super) fn route_visits_expr(
         )
     } else {
         name_eq
+    };
+    let row = routes.rows.iter().find(|row| row.name == route_name);
+    let pred = match row.and_then(|row| not_refused(file, routes, row, "@re")) {
+        Some(asked) => Expr::Binary(BinOp::And, Box::new(pred), Box::new(asked), span),
+        None => pred,
     };
     Expr::Call(
         "filter".into(),

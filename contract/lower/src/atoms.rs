@@ -14,21 +14,22 @@ pub(crate) struct Declared {
     paint: Vec<(&'static str, Vec<Value>)>,
 }
 
-/// Readers require Markdown. An editor can also recognize tokens in plain text.
-pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+/// Where a node declares its `atoms`. Readers require Markdown. An editor can also recognize
+/// tokens in plain text.
+pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<Option<Span>, LowerError> {
     let Some(atom) = attrs
         .iter()
         .find(|a| a.name == "atoms" || a.name == "atomFaces")
     else {
-        return Ok(());
+        return Ok(None);
     };
-    if !attrs.iter().any(|a| a.name == "atoms") {
+    let Some(atoms) = attrs.iter().find(|a| a.name == "atoms") else {
         return err(
             "lower-atom-field",
             "`atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.",
             atom.span,
         );
-    }
+    };
     let markdown = attrs.iter().any(|a| {
         a.name == "markup" && matches!(&a.value, Expr::Str(word, _) if word == "markdown")
     });
@@ -46,7 +47,7 @@ pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
             atom.span,
         );
     }
-    Ok(())
+    Ok(Some(atoms.span))
 }
 
 /// A URL scheme with its colon, by RFC 3986 §3.1.
@@ -173,9 +174,6 @@ impl Lowerer<'_> {
                 attr.span,
             );
         };
-        if let Some(sites) = &mut self.sites {
-            sites.atoms.get_or_insert(attr.span);
-        }
         let visible = self.atom_scopes.get(&attr.span.source_id);
         let mut rows = Vec::new();
         let mut paint = Map::new();
@@ -263,14 +261,20 @@ impl Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), LowerError> {
         let (code, ty) = self.typed_code(&attr.value, scope, locals)?;
-        if !matches!(ty, Ty::List(ref item) | Ty::BoundedList(ref item, _) if **item == Ty::Record("AtomFace".into()))
-        {
+        // The items of `[]` have no type.
+        let faces = |item: &Ty| match item {
+            Ty::Record(name) => name == "AtomFace",
+            item => *item == Ty::Unknown,
+        };
+        if !matches!(&ty, Ty::List(item) | Ty::BoundedList(item, _) if faces(item)) {
             return err(
                 "lower-attr-type",
                 "`atomFaces` takes a list of `AtomFace` records: `AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel)`",
                 attr.span,
             );
         }
+        // A face can name any of the app's icons.
+        crate::icons::computed(&mut self.cx);
         bindings.push(prop_row(PropId::AtomFaces, code, attr.written));
         Ok(())
     }

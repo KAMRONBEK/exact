@@ -3,7 +3,7 @@
 //! `math: None` and link zero bytes of comparison-tree evaluation.
 use super::*;
 use exact_core::{
-    layout_seam::{FontCalculation, LayoutEnv},
+    layout_seam::{FontCalculation, FontSize, LayoutEnv, MeasureFont},
     style_ir::{BodyFont, ComputedStyle, StyleValue},
 };
 pub use exact_layout::{
@@ -23,6 +23,8 @@ pub struct MathEnv<'a> {
     document: &'a LayoutEnv,
     input_px: f64,
     root_font: f32,
+    /// The element's used line height in px, asked only by a length that reads it.
+    line: Option<&'a dyn Fn() -> Option<f64>>,
     font: Option<(f32, &'a Cell<FontCalculation>)>,
     local: [i32; 5],
     regional: Option<&'a [[i32; 4]; 5]>,
@@ -38,6 +40,7 @@ impl<'a> From<&'a LayoutEnv> for MathEnv<'a> {
             document,
             input_px: 0.,
             root_font: BodyFont::default().points(),
+            line: None,
             font: None,
             local: [0; 5],
             regional: None,
@@ -212,6 +215,8 @@ pub enum MathOp {
     Env(u8, f32),
     Viewport(ViewportAxis, f32),
     Rem(f64),
+    /// Line heights of the element itself.
+    Lh(f64),
     Px(f64),
     PercentF64(f64),
     ViewportF64(ViewportAxis, f64),
@@ -321,6 +326,11 @@ fn px_leaf(op: MathOp, env: &MathEnv<'_>) -> Option<Option<f64>> {
         MathOp::Px(v) => Some(v),
         MathOp::Points(v) => Some(f64::from(v)),
         MathOp::Rem(v) => Some(env.rem(v)),
+        // Every line of a terminal is one row, and its driver measures none.
+        MathOp::Lh(n) => match env.line {
+            Some(line) => line().map(|line| line * n),
+            None => Some(f64::from(crate::terminal::ROW_PX) * n),
+        },
         MathOp::Viewport(axis, n) => Some(env.viewport_length(axis, f64::from(n))),
         MathOp::Container(axis, n) => Some(env.container_length(axis, n)),
         MathOp::ViewportF64(axis, n) => Some(env.viewport_length(axis, n)),
@@ -690,9 +700,41 @@ pub fn eval_table<'a>(
 // Only drivers with a box calculation need to retain and roll back its root.
 pub(super) struct BoxMath {
     resolve: MathResolver,
+    lines: Option<LineHeight>,
+    /// The font of the box being solved, when `lines` reads it.
+    font: Option<FontSize>,
     pub root: BodyFont,
     pub before: Option<BodyFont>,
     pub(super) nodes: BTreeSet<SlotId>,
+}
+
+/// The used line height of a font in px.
+type LineHeight = fn(&TextSource, FontSize) -> Option<f64>;
+
+/// The height a font declares for its lines, or that of a line in its first available face.
+fn line_height(source: &TextSource, font: FontSize) -> Option<f64> {
+    if let Some(px) = font.leading() {
+        return Some(f64::from(px));
+    }
+    let font = MeasureFont {
+        size: font,
+        typography: None,
+        runs: None,
+    };
+    let (line, points) = source.unwrapped("0", font, i32::MAX).ok()?;
+    Some(points.map_or(f64::from(line.height) / 64., |p| f64::from(p[1])))
+}
+
+/// Resolve `lh` in a driver that [`with_math`] prepared. Without a length in `lh`, nothing
+/// measures a line.
+pub fn with_lines(mut driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    if let Some(math) = (&mut *driver as &mut dyn core::any::Any)
+        .downcast_mut::<CoreLayoutDriver>()
+        .and_then(|inner| inner.math.as_deref_mut())
+    {
+        math.lines = Some(line_height);
+    }
+    Ok(driver)
 }
 
 /// Attach a CSS math/environment length resolver to a `CoreLayoutDriver` or terminal driver.
@@ -714,6 +756,8 @@ pub fn with_math(
             .collect();
         Box::new(BoxMath {
             resolve: resolver,
+            lines: None,
+            font: None,
             root: BodyFont::default(),
             before: None,
             nodes,
@@ -779,8 +823,12 @@ impl CoreLayoutDriver {
             }
             local[4] = (local[4] - by[2]).max(0);
         }
+        let measurer = &self.measurer;
+        let line = math.lines.zip(math.font);
+        let line = line.map(|(height, font)| move || height(&measurer.borrow(), font));
         let input = MathEnv {
             input_px,
+            line: line.as_ref().map(|line| line as &dyn Fn() -> Option<f64>),
             pane: slot.and_then(|s| self.observations.as_ref()?.queries.get(&s)),
             rtl: self.math_slot.is_some_and(|(_, rtl)| rtl),
             document: &env,
@@ -860,6 +908,27 @@ impl CoreLayoutDriver {
         }
         if changed && self.txn_active {
             self.undo.push(DriverUndo::MathReader(slot, !present));
+        }
+    }
+
+    /// Whether `style` has a calculation, which is noted for `slot` with the font that its `lh`
+    /// reads. A line of a field is a line of its text, without the height of the editor.
+    pub(crate) fn track_math(&mut self, slot: SlotId, style: &ComputedStyle) -> bool {
+        let present = self.math.is_some() && has_math(style);
+        self.set_math_tracked(slot, present);
+        let math = self.math.as_deref_mut().filter(|_| present);
+        if let Some(math) = math.filter(|m| m.lines.is_some()) {
+            math.font = Some(font_size(LayoutKind::Text, style));
+        }
+        present
+    }
+
+    /// Solve lengths again after the host's faces have changed.
+    pub(crate) fn restyle_lines(&mut self) {
+        if self.math.as_ref().is_some_and(|m| m.lines.is_some()) {
+            // These styles solved before, and a face changes nothing that can refuse one.
+            let solved = self.restyle_math_nodes();
+            debug_assert!(solved.is_ok());
         }
     }
 

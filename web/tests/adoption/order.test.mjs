@@ -392,6 +392,47 @@ const has = event => reported.some(([name,type]) => name + ' ' + type === event)
 
 const gestures = ['edit-submit-edit','restored-submit','restored-submit-clear','restored-clear','dialog-controls'];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
+  // A field beside the button gives the page the recorder of ordered input.
+  for (const [doc,lock] of [['button','inert'],['field','inert'],...(mode==='release'?[['shared','inert'],['shared','disabled']]:[])]) test([engine,mode,'discard '+lock+' presses',doc].join('/'),async()=>{
+    const split=doc==='shared';
+    const source=`component App:
+  state n = 0
+  state draft = ""
+  action add:
+    n = n + 1
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      fieldset testId="group":
+        button "Press" press=add testId="press"
+      text n.toString() testId="count"
+${doc==='field'?'      input value=draft input=edit aria-label="Draft"\n':''}`;
+    const origin=site(publication('inert',doc,mode,split?share(source):source),split?undefined:'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    const modules=Promise.withResolvers();
+    try {
+      if(split)await page.route('**/regions/**',async route=>{await modules.promise;await route.fallback();});
+      await page.goto(origin.url,{waitUntil:'commit'});
+      if(!split)await origin.requested;
+      const button=page.getByTestId('press'), group=page.getByTestId('group');
+      // Lock the group after hit testing, before the recorder sees the trusted click.
+      await group.evaluate((n,lock)=>document.addEventListener('click',()=>n[lock]=true,{capture:true,once:true}),lock);
+      await button.click();
+      const enable=()=>group.evaluate((n,lock)=>n[lock]=false,lock);
+      // A shared page also discards the press while its button is still inert.
+      if(!split||lock==='disabled')await enable();
+      origin.release();
+      modules.resolve();
+      await page.waitForFunction(()=>typeof document.querySelector('[data-testid=press]').onclick==='function');
+      const count=()=>page.getByTestId('count').textContent();
+      expect(await count()).toBe('0');
+      await enable();
+      await button.click();
+      expect(await count()).toBe('1');
+    } finally {modules.resolve();origin.close();await browser.close();}
+  },15000);
+
   for (const doc of ['request','split']) for (const act of gestures) {
     test([engine,mode,doc,act].join('/'),async()=>{
       let source=contract({field:'submit',next:act.endsWith('clear')?'clear':'press',transition:'keep'},doc);
@@ -706,6 +747,95 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         expect(await page.evaluate(()=>events.filter(event=>event.deref()).length)).toBe(0);
       }
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
+  },15000);
+
+  for (const refuse of [true,false]) test([engine,mode,refuse?'refused history publishes no media errors':'only the last invalid volume reports'].join('/'),async()=>{
+    const source=`routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state level = 1
+  state errors = ""
+  action loud:
+    level = 2
+  action reset:
+    level = 1
+  action visit:
+    level = 3
+    nav = push(nav, "/other")
+  action report(code: string):
+    errors = errors + code + ";"
+  view:
+    column:
+      text top(nav).name testId="route"
+      text errors testId="errors"
+      button "Loud" testId="loud" press=loud
+      button "Reset" testId="reset" press=reset
+      button "Visit" testId="visit" press=visit
+      video volume=level error=report
+      if top(nav).name == "other":
+        video volume=level error=report
+`;
+    const origin=site(publication('media','errors',mode,source));
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.goto(origin.url);
+      const errors=()=>page.getByTestId('errors').textContent();
+      if(refuse){
+        await page.getByTestId('loud').click();
+        expect(await errors()).toBe('invalid-value;');
+        const attempted=await page.evaluate(()=>{
+          let route;
+          history.pushState=()=>{
+            route=document.querySelector('[data-testid=route]').textContent;
+            throw new DOMException('refused','SecurityError');
+          };
+          document.querySelector('[data-testid=visit]').click();
+          return route;
+        });
+        expect(attempted).toBe('other');
+        expect(await page.getByTestId('route').textContent()).toBe('home');
+      }else{
+        await page.evaluate(()=>{
+          for(const id of ['loud','reset','loud'])document.querySelector('[data-testid='+id+']').click();
+        });
+      }
+      expect(await errors()).toBe('invalid-value;');
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a native pause supersedes a held play without media actions'].join('/'),async()=>{
+    const source = `component App:
+  state paused = true
+  action start:
+    paused = false
+  view:
+    column:
+      button "Play" press=start testId="press"
+      video src="/sound.wav" controls=true loop=true muted=true paused=paused testId="player"
+      text paused.toString() testId="state"
+`;
+    const origin=site(publication('media','silent',mode,source),'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await click(page);
+      const video=page.getByTestId('player');
+      await video.evaluate(async n=>{
+        await n.play();
+        await new Promise(done=>{
+          n.addEventListener('pause',done,{once:true});
+          n.pause();
+        });
+      });
+      expect(await page.getByTestId('state').textContent()).toBe('true');
+      origin.release();
+      await page.waitForLoadState();
+      expect(await page.getByTestId('state').textContent()).toBe('false');
+      expect(await video.evaluate(n=>n.paused)).toBe(true);
+    } finally {origin.close();await browser.close();}
   },15000);
 
   // A browser blocks the `autoplay` of a video with sound.

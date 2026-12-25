@@ -31,6 +31,8 @@ pub(crate) struct Script {
     pub(crate) fieldset: bool,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
+    /// The page has a menu with roving focus, so Home and End move in it.
+    pub(crate) ends: bool,
 }
 
 impl Selection {
@@ -362,7 +364,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
         }
     }
-    let mut keys = None;
+    let (mut keys, mut ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     for (id, groups) in lists {
         if authored.contains(&id) {
@@ -370,6 +372,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         if roving.contains(&id) {
             keys = Some(Keys::Roving);
+            ends |= groups.contains("menu");
         } else if panels.contains(&id) && keys != Some(Keys::Roving) {
             keys = Some(Keys::Panels);
         } else if groups.contains("tablist") && keys.is_none() {
@@ -393,6 +396,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         menu,
         fieldset,
         replace: !replacing.is_subset(&authored),
+        ends,
         press,
     });
     Selection {
@@ -535,6 +539,8 @@ fn install(script: Script, fragment: bool) -> String {
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
         ("fragment", fragment),
+        // This part is also inside the next one, so it is selected first.
+        ("ends", script.ends),
         ("menus", menus),
         ("guarded", selected != Keys::Tabs),
         ("roving", roving),

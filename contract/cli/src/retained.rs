@@ -306,10 +306,9 @@ component Ask:
         };
         let path = Path::new("app.contract");
         let shut = "      Fold(start=shut):\n        Ask()\n";
-        // Lowering refuses a scroll in the column of `Fold`, after the types are checked.
-        let scroll = "      row(height=90):\n        Fold(start=false):\n          Ask()\n          scroll:\n            text(\"long\")\n";
-        for (last, shared, checked_shared) in [("", 0, false), (shut, 9, true), (scroll, 9, false)]
-        {
+        // Lowering refuses the exclusion in the column of `Fold`, after the types are checked.
+        let wrap = "      column(position=\"relative\"):\n        Fold(start=false):\n          Ask()\n          view(position=\"absolute\", wrap-flow=\"both\")\n";
+        for (last, shared, checked_shared) in [("", 0, false), (shut, 9, true), (wrap, 9, false)] {
             let mut session = CompileSession::new();
             session.set_contract_overlay(path, page(last));
             let plan = session.compile_path(path).unwrap();

@@ -375,6 +375,13 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
     let tab = pick(tabs, "cur.tab=g[4];");
     // The compact router has one tab and does not name it.
     let same_tab = pick(super::expanded(plan), "&&(!adm.tab||adm.tab===nav.tab)");
+    // What opens over a refused first page is no sheet, since that page no longer shows. A modal page
+    // that is open already stays what it is.
+    let sheets = super::split::declared_sheets(plan);
+    let page = pick(
+        sheets,
+        "if(!(routeTop()[0]<published?.next))sheetShown.delete(e[0]);",
+    );
     // A message of another window can arrive before the slots and the guard table exist. Hoist
     // only the binding, so its `typeof` check waits for this assignment.
     js.push_str(&format!(
@@ -403,7 +410,7 @@ const stack=nav.stack,top=stack.at(-1);if(!top)return;asked??=top;\
 for(const e of stack){{\
 const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d{top});\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected&&(stack.length!==2||adm.row.name!==top[1])){{{set_hold_false}const back=e===top&&stack.length>1{same_tab};nav=routeMove(back?'go':'open',back?routeMove('back',nav,''):nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);if(hop<routeRows.length)return routeGuardEnforce(hop+1,asked);break;}}\
+if(adm.redirected&&(stack.length!==2||adm.row.name!==top[1])){{{set_hold_false}const back=e===top&&stack.length>1{same_tab};nav=routeMove(back?'go':'open',back?routeMove('back',nav,''):nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{page}if(hop<routeRows.length)return routeGuardEnforce(hop+1,asked);break;}}\
 }}\
 if(nav.tabs){{\
 let tabs=nav.tabs,cloned=false;{refusals}\

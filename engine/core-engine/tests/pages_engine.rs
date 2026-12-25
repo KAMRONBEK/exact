@@ -83,12 +83,18 @@ component App:
     assert_eq!(next.len(), 1);
     assert!(next[0].url.ends_with("/all/last"));
 
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert_eq!(engine.take_cancelled(), [next[0].capability.ticket()]);
     let restored = engine.take_work();
     assert_eq!(restored.len(), 1);
     assert!(restored[0].url.ends_with("/restored/first"));
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert!(engine.take_work().is_empty());
     assert!(engine.take_cancelled().is_empty());
 }

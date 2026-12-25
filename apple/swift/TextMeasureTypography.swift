@@ -65,7 +65,8 @@ final class TextMeasurementResources {
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
     let minimum = width == 0 && width.sign == .minus
-    let simple = runs.count == 1 && runs[0].style.spacing == 0 && !rtl
+    let simple =
+      !holdsAtom(runs, bytes) && runs.count == 1 && runs[0].style.spacing == 0 && !rtl
     if simple, let run = runs.first, run.text_count > 0,
       Int(run.text_offset) + Int(run.text_count) <= bytes.count
     {
@@ -110,7 +111,9 @@ final class TextMeasurementResources {
         mode: settings.1, spacing: run.style.spacing, direction: p.direction, useBounds: useBounds,
         hyphenate: hyphenate)
       let text = measurementText(run, bytes)
-      if let hit = attributes[style] { return NSAttributedString(string: text, attributes: hit) }
+      if let hit = attributes[style] {
+        return atomRun(NSAttributedString(string: text, attributes: hit))
+      }
       var built = lineAttributes(
         font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
         rtl ? .rightToLeft : .leftToRight, hyphenate: hyphenate)
@@ -119,7 +122,7 @@ final class TextMeasurementResources {
       if useBounds, height != nil { built[.baselineOffset] = 0 }
       if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
       attributes[style] = built
-      return NSAttributedString(string: text, attributes: built)
+      return atomRun(NSAttributedString(string: text, attributes: built))
     }
     func buildParagraph() -> NSAttributedString {
       let content =
@@ -135,7 +138,7 @@ final class TextMeasurementResources {
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
     let final = prewrap ? prewrappedLayout(paragraph) : paragraph
-    let width = fittingWidth(width, final, p.wrap, &breaks)
+    let width = fittingWidth(width, atomAdvances(final), p.wrap, &breaks)
     if useBounds {
       let box = CGSize(
         width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude,
@@ -168,3 +171,8 @@ final class TextMeasurementResources {
       baseline: clampBaseline(baseline, height: mh))
   }
 }
+
+// A text with inline atoms links the concrete overloads.
+@inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func atomRun<T>(_ run: T) -> T { run }
+@inline(__always) private func atomAdvances<T>(_ paragraph: T) -> T { paragraph }

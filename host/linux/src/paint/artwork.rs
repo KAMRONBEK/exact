@@ -1,6 +1,7 @@
 //! Symbols and vector drawings in the software frame (LLP 1271.003 D2).
 use super::*;
 use crate::host::artwork::{Art, Artwork, Part, Subject};
+use exact_core_engine::VectorNodeRow;
 
 /// Draw the symbol or `svg` at `id` over `rect`, in the colours it has now.
 pub(super) fn draw(
@@ -48,26 +49,29 @@ pub(super) fn draw(
             .or_else(|| symbol.role.and_then(|role| platform(palette, role.into())));
         art(Subject::Symbol(name), tint.unwrap_or(text));
     } else if let Some(rows) = artwork.vectors.get(&id) {
-        let ink = |(kind, light, dark): (u32, u32, u32)| match kind {
-            0 => text,
-            2 => platform(palette, light).unwrap_or(text),
-            _ => palette.pick([light, dark]),
-        };
-        let parts: Vec<_> = rows
-            .iter()
-            .map(|row| Part {
-                site: row.site,
-                current: ink(row.current),
-                fill: ink(row.fill),
-                stroke: ink(row.stroke),
-            })
-            .collect();
+        let parts = parts(rows, palette, text);
         let subject = Subject::Vector {
             site: rows[0].site,
             parts: &parts,
         };
         art(subject, parts[0].current);
     }
+}
+
+/// The colours of a drawing's parts. `text` stands for a colour that nothing sets.
+pub(crate) fn parts(rows: &[VectorNodeRow], palette: Palette, text: u32) -> Vec<Part> {
+    let ink = |(kind, light, dark): (u32, u32, u32)| match kind {
+        0 => text,
+        2 => platform(palette, light).unwrap_or(text),
+        _ => palette.pick([light, dark]),
+    };
+    let part = |row: &VectorNodeRow| Part {
+        site: row.site,
+        current: ink(row.current),
+        fill: ink(row.fill),
+        stroke: ink(row.stroke),
+    };
+    rows.iter().map(part).collect()
 }
 
 fn platform(palette: Palette, role: u32) -> Option<u32> {

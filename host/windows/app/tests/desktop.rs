@@ -9,7 +9,7 @@ use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID},
     System::{Com::*, Threading::*},
-    UI::{Accessibility::*, WindowsAndMessaging::*},
+    UI::{Accessibility::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
@@ -17,6 +17,9 @@ use windows_core::{Interface, Result, BSTR, HSTRING};
 mod isolated;
 #[path = "../../tests/desktop/process.rs"]
 mod process;
+#[cfg(feature = "standard")]
+#[path = "support/taskbar.rs"]
+mod taskbar;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -148,6 +151,11 @@ fn installed(
         ..describe(&root, false).unwrap()
     };
     app.window.keep_running = keep_running;
+    let copies = source.contains("copyText(");
+    app.grants = copies
+        .then(|| "clipboard.write".into())
+        .into_iter()
+        .collect();
     let runner = admit(&plan, &app).unwrap();
     assert!(program.contains(&runner.program()), "{runner:?}");
     let art = Art::collect(&root, &plan).unwrap();
@@ -369,6 +377,173 @@ component App:
     )
 }
 
+/// No desktop but the person's own has a taskbar, so the test stands in for it.
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_an_icon_opens_its_menu_and_brings_the_window_back() -> Result<()> {
+    const PAGE: &str = r##"component App:
+  state muted = false
+  state placed = false
+  action start:
+    placed = true
+    hideWindow()
+  action done:
+    hideWindow()
+  action show:
+    focus()
+  action mute:
+    muted = !muted
+  view:
+    column align-items="start":
+      if placed:
+        button -exact-menu="status" aria-label="Utility" popovertarget="tools" press=show:
+          svg viewBox="0 0 16 16":
+            path d="M0 0H16V8H0Z" fill=(muted ? "#ff0000" : "#0000ff")
+      column id="tools" popover="auto" role="menu":
+        button press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted:
+          text "Mute"
+      text `Muted ${muted}`
+      button press=start:
+        text "Start"
+      button press=done:
+        text "Done"
+"##;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        use taskbar::{Taskbar, CLICK, MENU};
+        let taskbar = Taskbar::open(desktop);
+        let window = Window::open(desktop, program)?;
+        // The action that places the icon may hide the window too.
+        window.press("Start")?;
+        window.wait_visible(false);
+        let icon = until("the icon", || taskbar.icon());
+        icon.send(CLICK);
+        window.wait_visible(true);
+        window.shows("Muted false");
+        assert!(
+            window.find("Utility").is_none(),
+            "the page shows the button"
+        );
+        assert_eq!((&*icon.tip, icon.version), ("Utility", 4));
+        assert_eq!(icon.colours(), [0x0000ffff, 0]);
+
+        // Without `keepRunning`: the icon brings the window back.
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        icon.send(CLICK);
+        window.wait_visible(true);
+        window.press("Done")?;
+        window.wait_visible(false);
+
+        // The person picks a row of the menu while the window is away.
+        let menu = || {
+            taskbar.icon().unwrap().send(MENU);
+            until("the menu", || {
+                let menu = FindWindowExW(None, None, windows_core::w!("#32768"), None).ok()?;
+                IsWindowVisible(menu).as_bool().then_some(menu)
+            })
+        };
+        let gone = |menu| {
+            until("the menu to close", || {
+                (!IsWindowVisible(menu).as_bool()).then_some(())
+            })
+        };
+        let pick = |menu, keys: &[usize]| -> Result<()> {
+            for key in keys {
+                PostMessageW(Some(menu), WM_KEYDOWN, WPARAM(*key), LPARAM(1))?;
+            }
+            gone(menu);
+            Ok(())
+        };
+        let (down, enter) = (0x28, 0x0d);
+        let open = menu();
+        assert_eq!(taskbar::rows(open), ["Mute", "", "Exit"]);
+        pick(open, &[down, enter])?;
+        window.shows("Muted true");
+        until("the new picture", || {
+            (taskbar.icon()?.colours() == [0xff0000ff, 0]).then_some(())
+        });
+
+        // Explorer restarted: its new taskbar knows no icon.
+        taskbar.restart();
+        until("the icon again", || taskbar.icon()).send(CLICK);
+        window.wait_visible(true);
+
+        // Closing the window closes an open menu, and the icon still answers.
+        let open = menu();
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+        window.wait_visible(false);
+        gone(open);
+
+        let open = menu();
+        assert_eq!(taskbar::rows(open), ["* Mute", "", "Exit"]);
+        pick(open, &[down, down, enter])?;
+        ended(&window.process)?;
+        assert!(taskbar.icon().is_none(), "the icon outlived its app");
+
+        // The app ends while its menu is open.
+        let window = Window::open(desktop, program)?;
+        window.press("Start")?;
+        until("the icon", || taskbar.icon());
+        let open = menu();
+        PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(1), LPARAM(0))?;
+        gone(open);
+        ended(&window.process)?;
+        assert!(taskbar.icon().is_none(), "the icon outlived its app");
+        Ok(())
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// A window station has a clipboard of its own, so the person's stays as it is. No window
+/// there is ever in front.
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "moves its process to another window station"]
+fn seeded_a_click_on_the_icon_copies_text_without_a_window_in_front() -> Result<()> {
+    use windows::Win32::System::{DataExchange::*, StationsAndDesktops::*};
+    const PAGE: &str = r#"component App:
+  action copy:
+    copyText("From the icon")
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" press=copy:
+        image "symbol:star"
+"#;
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let mut name = [0u16; 128];
+        let station = HANDLE(GetProcessWindowStation()?.0);
+        GetUserObjectInformationW(station, UOI_NAME, Some(name.as_mut_ptr().cast()), 256, None)?;
+        let name = String::from_utf16_lossy(&name);
+        let place = format!("{}\\{desktop}", name.trim_end_matches('\0')).into();
+
+        let taskbar = taskbar::Taskbar::open(desktop);
+        OpenClipboard(None)?;
+        EmptyClipboard()?;
+        CloseClipboard()?;
+        let _app = process::start(&place, program.to_str().unwrap(), "")?;
+        until("the icon", || taskbar.icon()).send(taskbar::CLICK);
+        until("the text", || {
+            IsClipboardFormatAvailable(CF_UNICODETEXT).ok()
+        });
+        Ok(())
+    }
+    struct Back(HWINSTA);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let _ = unsafe { SetProcessWindowStation(self.0) };
+        }
+    }
+    let _back = unsafe {
+        let back = Back(GetProcessWindowStation()?);
+        const EVERYTHING: u32 = 0xf037f;
+        SetProcessWindowStation(CreateWindowStationW(None, 0, EVERYTHING, None)?)?;
+        back
+    };
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
 #[cfg(feature = "standard")]
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
@@ -493,6 +668,165 @@ fn seeded_a_burst_of_typing_arrives_whole_and_f4_opens_a_select() -> Result<()> 
             PostMessageW(Some(menu), WM_KEYDOWN, WPARAM(key), LPARAM(1))?;
         }
         window.shows("Size l");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// Windows operates the menu bar. Its keys also work while a field has the focus.
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_menu_bar_answers_its_keys_and_edits_the_focused_field() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state name = ""
+  state said = "nothing"
+  state more = false
+  action rename(v: string):
+    name = v
+  action say(what: string):
+    said = what
+  action extend:
+    more = true
+  view:
+    column gap=8 align-items="start":
+      input value=name input=rename aria-label="Name"
+      button "Save" -exact-menu="file" aria-keyshortcuts="Control+S" press=say("save")
+      button "Save as" -exact-menu="file separator" disabled=(!more) press=say("as")
+      button "Redo move" -exact-menu="edit" aria-keyshortcuts="Control+Y" press=say("redo")
+      button "Cut out" -exact-menu="menu(Tools)" aria-keyshortcuts="Control+X" press=say("cut")
+      button "Clear" -exact-menu="edit" aria-keyshortcuts="F2" press=say("clear")
+      button "Extend" -exact-menu="menu(Tools)" press=extend
+      if more:
+        button "Index" -exact-menu="help" press=say("index")
+      text `Typed ${name}.`
+      text `Said ${said}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        const ALT: isize = 1 << 29;
+        let window = Window::open(desktop, program)?;
+        let titles = || taskbar::listed(GetMenu(window.hwnd));
+        // Until the first frame, the bar has every menu that the app can show.
+        until("the bar", || {
+            (titles() == ["&File", "&Edit", "&Tools"]).then_some(())
+        });
+        // The bar takes nothing from the page's own size.
+        let mut page = RECT::default();
+        GetClientRect(window.hwnd, &mut page)?;
+        let dpi = GetDpiForWindow(window.hwnd) as i32;
+        assert_eq!((page.right * 96 / dpi, page.bottom * 96 / dpi), (960, 720));
+
+        until("the field", || window.find("Name")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        let popup = || {
+            until("the menu", || {
+                let menu = FindWindowExW(None, None, windows_core::w!("#32768"), None).ok()?;
+                IsWindowVisible(menu).as_bool().then_some(menu)
+            })
+        };
+        // Alt with a letter, as the focused editor receives it.
+        let open = |letter: char| -> Result<_> {
+            PostMessageW(
+                Some(editor),
+                WM_SYSCHAR,
+                WPARAM(letter as usize),
+                LPARAM(ALT | 1),
+            )?;
+            Ok(popup())
+        };
+        let pick = |menu, letter: char| -> Result<()> {
+            PostMessageW(Some(menu), WM_CHAR, WPARAM(letter as usize), LPARAM(1))?;
+            until("the menu to close", || {
+                (!IsWindowVisible(menu).as_bool()).then_some(())
+            });
+            Ok(())
+        };
+
+        let menu = open('f')?;
+        assert_eq!(taskbar::rows(menu), ["&Save\tCtrl+S", "", "S&ave as off"]);
+        // A client reads the same menu.
+        let list = window.client.ElementFromHandle(menu)?;
+        let row = |name: &str| {
+            let name = BSTR::from(name).into();
+            let named = window
+                .client
+                .CreatePropertyCondition(UIA_NamePropertyId, &name)?;
+            list.FindFirst(TreeScope_Descendants, &named)
+        };
+        let save = row("Save as")?;
+        assert_eq!(save.CurrentControlType()?, UIA_MenuItemControlTypeId);
+        assert!(!save.CurrentIsEnabled()?.as_bool());
+        pick(menu, 's')?;
+        window.shows("Said save");
+
+        // F10 reaches the bar from the field, and Down opens its first menu.
+        const F10: usize = 0x79;
+        PostMessageW(Some(editor), WM_SYSKEYDOWN, WPARAM(F10), LPARAM(1))?;
+        PostMessageW(Some(editor), WM_KEYUP, WPARAM(F10), LPARAM(0xc000_0001))?;
+        PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(0x28), LPARAM(1))?;
+        assert_eq!(taskbar::rows(popup()).len(), 3);
+        PostMessageW(Some(window.hwnd), WM_CANCELMODE, WPARAM(0), LPARAM(0))?;
+
+        for letter in "ab".chars() {
+            PostMessageW(Some(editor), WM_CHAR, WPARAM(letter as usize), LPARAM(1))?;
+        }
+        window.shows("Typed ab.");
+        let menu = open('e')?;
+        let rows = taskbar::rows(menu);
+        let paste = rows[4].trim_end_matches(" off");
+        // The app's own Redo stands in place of the field's, and its Cut is elsewhere.
+        assert_eq!(
+            [&rows[0], &rows[1], &rows[2], &rows[3], paste],
+            [
+                "&Undo\tCtrl+Z",
+                "R&edo move\tCtrl+Y",
+                "",
+                "&Copy\tCtrl+C off",
+                "&Paste\tCtrl+V"
+            ]
+        );
+        assert_eq!(rows[5..], ["", "Select &All\tCtrl+A", "", "C&lear\tF2"]);
+        pick(menu, 'a')?;
+        // The letter replaces what the menu selected.
+        PostMessageW(Some(editor), WM_CHAR, WPARAM('c' as usize), LPARAM(1))?;
+        window.shows("Typed c.");
+        let menu = open('e')?;
+        pick(menu, 'u')?;
+        window.shows("Typed ab.");
+
+        // A menu that the page adds, and the Edit menu without a field.
+        let menu = open('t')?;
+        pick(menu, 'e')?;
+        until("the new menu", || {
+            (titles() == ["&File", "&Edit", "&Tools", "&Help"]).then_some(())
+        });
+        until("the button", || window.find("Clear")).SetFocus()?;
+        // The page's own button tells its keys too.
+        let save = until("the button", || window.find("Save"));
+        assert_eq!(save.CurrentAcceleratorKey()?.to_string(), "Control+S");
+        until("the editor to close", || {
+            (!IsWindow(Some(editor)).as_bool()).then_some(())
+        });
+        PostMessageW(
+            Some(window.hwnd),
+            WM_SYSCHAR,
+            WPARAM('e' as usize),
+            LPARAM(ALT | 1),
+        )?;
+        let menu = popup();
+        let rows = taskbar::rows(menu)
+            .into_iter()
+            .filter(|row| !row.is_empty());
+        let on: Vec<_> = rows.filter(|row| !row.ends_with(" off")).collect();
+        assert_eq!(on, ["R&edo move\tCtrl+Y", "C&lear\tF2"]);
+        pick(menu, 'e')?;
+        window.shows("Said redo");
+        const F2: usize = 0x71;
+        PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(F2), LPARAM(1))?;
+        window.shows("Said clear");
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)

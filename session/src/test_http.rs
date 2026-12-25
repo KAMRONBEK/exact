@@ -48,8 +48,8 @@ impl Http {
 
     /// The call's reply, or `None` while the reply to its request is withheld.
     pub fn end(&self, reply: Reply) -> Option<Reply> {
-        if let (Some(faults), Reply::Called(Err(failure))) = (&self.0.replies, &reply) {
-            faults.lock().failed_call = Some(failure.message.clone());
+        if let (Some(faults), Reply::Called(result)) = (&self.0.replies, &reply) {
+            faults.lock().called(self.target().0, result);
         }
         (!self.call().withheld).then_some(reply)
     }

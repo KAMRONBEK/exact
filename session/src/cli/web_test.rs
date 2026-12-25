@@ -79,6 +79,9 @@ pub(super) fn run(
             } => Action::Screenshot(target, *rect, name, *within),
             _ => {
                 let span = step.span();
+                if let Some(why) = step.secret_refusal("web") {
+                    return Err((span, why));
+                }
                 let line = source
                     .lines()
                     .nth(span.line as usize - 1)

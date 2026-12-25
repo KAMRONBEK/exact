@@ -1,7 +1,7 @@
 family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
-corpus/actions	34	0	0	0	13
+corpus/actions	36	0	0	0	11
 corpus/components	39	0	1	8	1
 corpus/counter.contract	1	0	0	0	0
 corpus/derives	5	0	0	0	0
@@ -31,7 +31,7 @@ corpus/views	11	0	0	0	6
 departures	2	0	2	1	0
 events	2	0	0	0	0
 expression	2	0	0	0	0
-generated	4	0	12	1	15
+generated	9	0	22	1	0
 generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
@@ -70,8 +70,8 @@ case	corpus/actions	"corpus/actions/match-first.contract: scan"	equal
 case	corpus/actions	"corpus/actions/params.contract: curried args"	equal
 case	corpus/actions	"corpus/actions/params.contract: args track state"	equal
 case	corpus/actions	"corpus/actions/params.contract: bool arg"	equal
-case	corpus/actions	"corpus/actions/play-sound.contract: sounds are commands, in order"	refused	command.playSound
-case	corpus/actions	"corpus/actions/play-sound.contract: a refused action issues no sound"	refused	command.playSound
+case	corpus/actions	"corpus/actions/play-sound.contract: sounds are commands, in order"	equal
+case	corpus/actions	"corpus/actions/play-sound.contract: a refused action issues no sound"	equal
 case	corpus/actions	"corpus/actions/record-param.contract: record params"	equal
 case	corpus/actions	"corpus/actions/refused-atomic.contract: nothing lands"	refused	command.copyText
 case	corpus/actions	"corpus/actions/refused-taps.contract: missing testId"	equal
@@ -715,36 +715,36 @@ case	corpus/views	"corpus/views/testid-dynamic.contract: after flip"	equal
 case	corpus/views	"corpus/views/text-positional.contract: positional texts"	refused	node.SvgTSpan
 case	corpus/views	"corpus/views/when-else.contract: branches"	equal
 case	generated	"gen-0"	differs	line 3: core Some("slot s0 n3fe0000000000000"), reference Some("slot s0 n4020000000000000")
-case	generated	"gen-1"	refused	command.stopSounds
-case	generated	"gen-2"	refused	command.setSounds
+case	generated	"gen-1"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	generated	"gen-2"	differs	line 11: core Some("derive d0 false"), reference Some("store s1 n0000000000000001")
 case	generated	"gen-3"	differs	line 5: core Some("slot s1 \"`tick`\""), reference Some("slot s1 \"Hello\"")
 case	generated	"gen-4"	differs	line 4: core Some("resource r0 [\" padded \"]"), reference Some("slot c11#4 {[],n7fefffffffffffff}")
 case	generated	"gen-5"	differs	line 4: core Some("derive d0 true"), reference Some("slot c8#2 some(n4004000000000000)")
-case	generated	"gen-6"	refused	command.stopSounds
-case	generated	"gen-7"	refused	command.sendMIDI
-case	generated	"gen-8"	refused	command.setSounds
+case	generated	"gen-6"	differs	line 6: core Some("resource r0 [\"x y\",\"\\\"q\\\"\",\" padded \",\"x y\"]"), reference Some("store s2 nc036c00000000000")
+case	generated	"gen-7"	differs	line 7: core Some("derive d0 \"11:59 PM\""), reference Some("store s1 false")
+case	generated	"gen-8"	equal
 case	generated	"gen-9"	unverified	refusal-reason: core `resource 1: NonFiniteSourceArgument { pc: None, argument: 0 }`, reference `refused: the oracle has no answer for load0`
 case	generated	"gen-10"	differs	line 7: core Some("derive navUrl \"/\""), reference Some("store s1 false")
-case	generated	"gen-11"	refused	command.playSound
+case	generated	"gen-11"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	generated	"gen-12"	equal
-case	generated	"gen-13"	refused	command.stopSounds
-case	generated	"gen-14"	refused	command.stopSounds
+case	generated	"gen-13"	differs	line 7: core Some("derive d0 {none}"), reference Some("store s2 nc051280000000000")
+case	generated	"gen-14"	equal
 case	generated	"gen-15"	differs	line 3: core Some("slot s0 []"), reference Some("slot s0 [n401c000000000000,n4018000000000000,n4024000000000000,n3fb999999999999a]")
-case	generated	"gen-16"	refused	command.sendMIDI
+case	generated	"gen-16"	differs	line 7: core Some("derive d0 \"\""), reference Some("store s0 false")
 case	generated	"gen-17"	equal
 case	generated	"gen-18"	differs	line 7: core Some("derive navUrl \"/\""), reference Some("slot c1#2 n4340000000000000")
-case	generated	"gen-19"	refused	command.playSound
-case	generated	"gen-20"	refused	command.stopSounds
+case	generated	"gen-19"	differs	line 6: core Some("resource r0 []"), reference Some("store s2 n4024000000000000")
+case	generated	"gen-20"	differs	line 8: core Some("derive d0 n4000000000000000"), reference Some("store s1 \"%20&?=/#+\"")
 case	generated	"gen-21"	differs	line 6: core Some("derive navUrl \"/\""), reference Some("store s0 \"back\\\\slash\"")
 case	generated	"gen-22"	differs	line 8: core Some("resource r0 [n4022000000000000]"), reference Some("store s0 n7e37e43c8800759c")
-case	generated	"gen-23"	refused	command.stopSounds
+case	generated	"gen-23"	equal
 case	generated	"gen-24"	differs	line 4: core Some("derive d0 \"NaN\""), reference Some("store s0 false")
 case	generated	"gen-25"	equal
-case	generated	"gen-26"	refused	command.playSound
+case	generated	"gen-26"	differs	line 3: core Some("slot s0 none"), reference Some("slot s0 some(false)")
 case	generated	"gen-27"	differs	line 7: core Some("derive d0 \"${x}\""), reference Some("store s0 []")
-case	generated	"gen-28"	refused	command.sendMIDI
+case	generated	"gen-28"	equal
 case	generated	"gen-29"	equal
-case	generated	"gen-30"	refused	command.playSound
+case	generated	"gen-30"	equal
 case	generated	"gen-31"	differs	line 3: core Some("slot s0 false"), reference Some("slot s0 true")
 case	controls	"hello"	equal
 case	controls	"string-slot"	equal

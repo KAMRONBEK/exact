@@ -43,6 +43,8 @@ internal fun SceneState.removeSelect(id: Int) {
     selects.remove(id)
 }
 
+internal fun SceneState.isSelect(id: Int) = id in selects
+
 /** Read the options, which replace the tail that a field would have. */
 internal fun SceneState.readSelect(node: SceneNode, buf: ByteBuffer): FieldHints? {
     val selected = buf.int

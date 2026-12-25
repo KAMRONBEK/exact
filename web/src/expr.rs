@@ -1194,7 +1194,7 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !exact_plan_analysis::page::skips_share(plan, &ops, at, "web") {
+                    if !exact_plan_analysis::page::skips_command(plan, &ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,

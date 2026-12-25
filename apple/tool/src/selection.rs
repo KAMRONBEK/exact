@@ -589,6 +589,17 @@ pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item =
         .map(|b| b.expr)
 }
 
+/// UIKit's own interaction sends `contextmenu` for a link that opens a menu, without the event's
+/// record.
+pub(crate) fn context_events(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Contextmenu, 0)
+        || plan.nodes.iter().any(|node| {
+            exact_core_plan::handles(plan, &node, EventKind::Contextmenu)
+                && !exact_core_plan::node_bindings(plan, &node)
+                    .any(|binding| binding.is_prop(PropId::ContextPopover))
+        })
+}
+
 pub(crate) fn listens(plan: &Plan, event: EventKind) -> bool {
     plan.handlers.iter().any(|h| h.event == event)
 }

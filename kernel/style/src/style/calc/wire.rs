@@ -4,7 +4,7 @@
 //! the text and the parser hold one form of every value.
 
 use super::super::env::{Edge, Region, SegmentVar, TitleBarVar};
-use super::super::ViewportUnit;
+use super::super::{cells, ViewportUnit};
 use super::{Comparison, Entry, EnvTerm, Node, Unit};
 use crate::error::DecodeError;
 use crate::wire::codec::{Reader, Writer};
@@ -21,7 +21,7 @@ pub(super) const MAX_LEVELS: usize = 2 * super::MAX_DEPTH + 2;
 /// codec's string (a `u32` length and UTF-8 bytes); a tree node by node,
 /// each a tag (0 a value, 1 `env()`, 2 a sum, 3 a product, 4 a negation, 5
 /// an inversion, 6 min, 7 max, 8 clamp), then a value's `f64` and unit (0 a
-/// number, 1 a percentage, 2 px, 3–12 a viewport unit, 13–18 a container unit, 128 rem); an `env()`'s tag
+/// number, 1 a percentage, 2 px, 3–12 a viewport unit, 13–18 a container unit, 128 rem, 129 lh); an `env()`'s tag
 /// (0–3 an inset's edge, 8–13 a segment's variable, then its two indices,
 /// 16–35 a layout region's inset, 36–39 a title-bar area variable);
 /// a list's `u8` count; clamp's three presence bytes, each before its
@@ -39,6 +39,7 @@ pub(super) fn encode(entry: &Entry, w: &mut Writer) {
 
 /// `rem`'s unit tag, past the viewport units' (3 onward).
 const REM: u8 = 128;
+const LH: u8 = 129;
 
 fn node_out(n: &Node, w: &mut Writer) {
     match n {
@@ -52,6 +53,7 @@ fn node_out(n: &Node, w: &mut Writer) {
                 Unit::Viewport(u) => 3 + *u as u8,
                 Unit::Container(u) => 13 + *u as u8,
                 Unit::Rem => REM,
+                Unit::Lh => LH,
             });
         }
         Node::Env(term) => {
@@ -126,7 +128,7 @@ pub(super) fn decode(r: &mut Reader<'_>, row: StyleId) -> Result<Comparison, Dec
     *r = start;
     // A dimension that has a compact form travels in that form.
     match super::dimension(checked_tree(r)?) {
-        crate::Dimension::Compare(c) => Ok(c),
+        crate::Dimension::Compare(c) if cells::admits_lines(row) || c.in_rows().is_none() => Ok(c),
         _ => Err(refused),
     }
 }
@@ -192,6 +194,7 @@ fn node(r: &mut Reader<'_>, level: usize, nodes: &mut usize) -> Option<Node> {
                 2 => Unit::Px,
                 u @ 13..=18 => Unit::Container(super::ContainerUnit::ALL[usize::from(u - 13)]),
                 REM => Unit::Rem,
+                LH => Unit::Lh,
                 u => Unit::Viewport(*ViewportUnit::ALL.get(usize::from(u.checked_sub(3)?))?),
             };
             Node::Value(v, unit)

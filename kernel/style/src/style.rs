@@ -633,6 +633,10 @@ impl StyleValue<'_> {
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
         let math = !is_plain_text
             && matches!(self, StyleValue::Text(t) if calc::names_math(t) && !calc::is_env(t));
+        let value = match cells::admits_lines(style) {
+            true => value,
+            false => value.in_rows(),
+        };
         calc::signed(style, value, math)
     }
 

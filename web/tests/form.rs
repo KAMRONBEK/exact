@@ -606,7 +606,7 @@ component App
     let template = std::fs::read_to_string(out.join(template.trim_start_matches('/'))).unwrap();
     assert!(template.contains(DESCRIPTION));
     let home = std::fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(inline_script(&home).is_empty());
+    assert_eq!(inline_script(&home), include_str!("../src/back-reload.js"));
 
     let full_out = app.join("full");
     let full = build_with_cold_entries(&options(app, &full_out, false), ColdEntries::Full);

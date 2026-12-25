@@ -1,5 +1,6 @@
 import { resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
 import { pageDetails, readPageMarkdown } from '../markdown-sections.ts';
+import { hitTitle } from '../search-hit.ts';
 
 (() => {
   const mc = document.modelContext;
@@ -9,7 +10,6 @@ import { pageDetails, readPageMarkdown } from '../markdown-sections.ts';
   const SEARCH_APP_ID = 'SNB9MIQMWS';
   const SEARCH_KEY = '52773430b6f61a807e7704bda6f3829b';
   const SEARCH_INDEX = 'exact_docs';
-  const LEVELS = ['lvl0', 'lvl1', 'lvl2', 'lvl3', 'lvl4', 'lvl5', 'lvl6'];
 
   let siteDataPromise = null;
   const loadSiteData = () => (siteDataPromise ??= fetch('/assets/content/site-data.json').then(r => {
@@ -62,7 +62,7 @@ import { pageDetails, readPageMarkdown } from '../markdown-sections.ts';
     const { hits } = await response.json();
     return JSON.stringify(hits.map(hit => {
       const url = new URL(hit.url);
-      return { title: LEVELS.map(level => hit.hierarchy[level]).filter(Boolean).join(' > '), path: `${url.pathname}${url.hash}` };
+      return { title: hitTitle(hit), path: `${url.pathname}${url.hash}` };
     }));
   }
 

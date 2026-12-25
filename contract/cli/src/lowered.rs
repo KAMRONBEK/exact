@@ -734,7 +734,7 @@ fn compile_loaded_lowered_with_holes(
             let check_table = checking || client_shell;
             // Separate documents can use Unicode literals. Check captures for
             // overlap and leave output path conflicts to the publisher.
-            let documents = sources.allow_web_options && !check_table && !reserved;
+            let documents = sources.allow_web_options && !client_shell && !reserved;
             let checked = if enabled {
                 // Static pages have already been checked against the literal paths.
                 let patterns: Vec<_> = plan

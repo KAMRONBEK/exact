@@ -56,21 +56,24 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.swift");
-    let bin = dir.path().join("picker");
     std::fs::write(&main, include_str!("../DatePickerHarness.swift")).unwrap();
-    assert!(Command::new("xcrun")
-        .args([
-            "swiftc",
-            "../../apple/scene/PickerValue.swift",
-            "swift/MacDatePicker.swift",
-            "swift/MacTimePicker.swift"
-        ])
-        .arg(main)
-        .arg("-o")
-        .arg(&bin)
-        .status()
-        .unwrap()
-        .success());
+    let build = |name: &str, picker: &std::path::Path| {
+        let bin = dir.path().join(name);
+        let built = Command::new("xcrun")
+            .args([
+                "swiftc",
+                "../../apple/scene/PickerValue.swift",
+                "swift/MacDatePicker.swift",
+            ])
+            .args([picker, main.as_path()])
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .unwrap();
+        assert!(built.success(), "{name}");
+        bin
+    };
+    let bin = build("picker", "swift/MacTimePicker.swift".as_ref());
     let french = dir.path().join("fr.lproj");
     std::fs::create_dir(&french).unwrap();
     std::fs::create_dir(dir.path().join("en.lproj")).unwrap();
@@ -79,15 +82,42 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
         r#""Cancel" = "Annuler"; "Done" = "Terminé";"#,
     )
     .unwrap();
-    for (zone, language) in [
-        ("America/Los_Angeles", "(en)"),
-        ("Pacific/Kiritimati", "(fr)"),
-    ] {
-        assert!(Command::new(&bin)
-            .args(["-AppleLanguages", language, "-AppleLocale", "en_US"])
+    let run = |bin: &std::path::Path, zone: &str, language: &str, locale: &str| {
+        Command::new(bin)
+            .args(["-AppleLanguages", language, "-AppleLocale", locale])
             .env("TZ", zone)
-            .status()
+            .output()
             .unwrap()
-            .success());
+    };
+    for (zone, language, locale) in [
+        ("America/Los_Angeles", "(en)", "en_US"),
+        ("Pacific/Kiritimati", "(fr)", "fr_FR"),
+    ] {
+        let out = run(&bin, zone, language, locale);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let source = std::fs::read_to_string("swift/MacTimePicker.swift").unwrap();
+    let halves = "[.oneToTwelve, .zeroToEleven].contains(Locale.current.hourCycle)";
+    for (name, find, replacement, sent) in [
+        ("limits", ">= 86_400", "< 0", "change 3 23:00"),
+        ("arrows", " && typed", "", "change 3 00:45"),
+        ("typed", " && typed", " && false", "change 3 20:00"),
+        ("halves", halves, "false", "change 3 23:00"),
+    ] {
+        assert_eq!(source.matches(find).count(), 1, "{name}");
+        let seeded = dir.path().join("Seeded.swift");
+        std::fs::write(&seeded, source.replace(find, replacement)).unwrap();
+        let bin = build(name, &seeded);
+        let out = run(&bin, "UTC", "(en)", "en_US");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains(sent),
+            "{name}: {error}"
+        );
     }
 }

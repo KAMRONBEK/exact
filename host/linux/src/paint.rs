@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "artwork")]
-mod artwork;
+pub(crate) mod artwork;
 #[cfg(feature = "dialogs")]
 mod card;
 mod extent;

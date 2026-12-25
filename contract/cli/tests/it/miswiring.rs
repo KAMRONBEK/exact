@@ -392,6 +392,13 @@ fn beside(extra: &str) -> String {
     first_screen(LEAVE, WELCOME).replace(BUTTON, &format!("{BUTTON}{extra}"))
 }
 
+/// The welcome at `/` drawn by an `outlet`, with `guard` under its route.
+fn outlet(guard: &str) -> String {
+    format!(
+        "routes nav\n  welcome \"/\" Welcome{guard}\n  habits \"/habits\" Habits\ncomponent App\n  state ready = true\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      outlet\ncomponent Welcome\n  action begin\n{LEAVE}  view\n    column\n      button press=begin testId=\"continue\"\n        text \"Continue\"\ncomponent Habits\n  view\n    text \"Habits\"\n"
+    )
+}
+
 #[test]
 fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
     // The welcome app: Continue replaced the root with the main list, which the router
@@ -429,6 +436,8 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         // A list, which a wide window shows beside a pushed screen: none is
         // pushed before the press.
         ("a split", beside("            list\n              text \"Rows\"\n")),
+        ("an outlet", outlet("")),
+        ("an outlet with a guarded launch screen", outlet("\n    when ready else redirect habits")),
         ("a task that is refused", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, resume)\n  action resume\n    if welcomed\n      nav = replace(nav, path(\"habits\"))\n  action begin\n")),
     ] {
         let named = warned(&src).into_iter().filter(|(id, _)| id == ROOT).count();

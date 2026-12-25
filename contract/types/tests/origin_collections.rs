@@ -748,6 +748,58 @@ fn origin_window_admitted_inside_route_stack_arm() {
 }
 
 #[test]
+fn origin_window_refused_under_a_second_test_of_an_authored_arm() {
+    let source = format!(
+        r#"{ROUTED_DECL}component Notes
+  state searching = false
+  view
+    main navigationKey=`${{top(nav).id}}`
+      for e in stack(nav) key=e.id
+        if e.name == "list" && !searching
+          list virtualized=true height=480 estimated-item-height=56 testId="notes-list"
+            for n in notes
+              row height=56
+                text n.title
+"#
+    );
+    let file = parse(&source).unwrap();
+    let errors = contract_types::check(&file, |_| false).err().unwrap();
+    assert!(
+        errors.to_string().contains("type-collection-window"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn origin_window_admitted_on_a_guarded_page() {
+    let source = format!(
+        r#"routes nav:
+  login "/login" Login
+  list "/" List:
+    when signedIn else redirect login
+type Note = {{
+  id: string
+  title: string }}
+collection notes: Note key id origin:
+  order (id)
+component App
+  state signedIn = false
+  view
+    main navigationKey=`${{top(nav).id}}`
+      outlet
+component Login
+  view
+    text "Login"
+component List
+  view
+{WINDOW}"#
+    );
+    contract_types::check(&parse(&source).unwrap(), |_| false)
+        .map_err(|e| e.to_string())
+        .unwrap();
+}
+
+#[test]
 fn origin_window_in_route_arm_refuses_neighbours() {
     let list_window = "list virtualized=true height=480 estimated-item-height=56\n                for n in notes\n                  row height=56\n                    text n.title\n";
     let cases = [

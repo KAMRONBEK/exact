@@ -158,7 +158,7 @@ fn fixture_root_publishes_against_its_bar() {
         assert!(n.saturating_sub(1) <= cap, "shrinkage passes");
     }
     println!(
-        "ROOT_BYTES={raw}/{compressed} raw/Brotli; closure={}/{}; SCRIPT=0",
+        "ROOT_BYTES={raw}/{compressed} raw/Brotli; closure={}/{}",
         raw + hero["raw"].as_u64().unwrap(),
         compressed + hero["brotli"].as_u64().unwrap()
     );
@@ -189,11 +189,18 @@ fn fixture_root_publishes_against_its_bar() {
         );
         return;
     }
+    // The counter's page opens these in place, so they load the page before after a reload.
+    let listener = concat!(
+        "<script>",
+        include_str!("../src/back-reload.js"),
+        "</script>"
+    );
     for file in ["index.html", "docs/index.html"] {
         let html = std::fs::read_to_string(out.join(file)).unwrap();
+        assert!(html.contains(listener), "{file} has no listener");
         assert!(
-            !html.contains("<script"),
-            "{file}: marketing and documentation require zero script"
+            !html.replace(listener, "").contains("<script"),
+            "{file}: marketing and documentation require no other script"
         );
     }
 }

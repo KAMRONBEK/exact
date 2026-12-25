@@ -3,6 +3,28 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export function registerTileReorder(build, visit, cli) {
+  test('a pan keeps the percentage offset at recognition and adds the drag in pixels', async () => {
+    const {result,out} = build('relative-pan',`component App:
+  view:
+    box testId="card" width=200 height=100 translate="10% -5%" gesture="pan"
+`,false);
+    expect(result.exitCode,result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+      await page.goto(url.href);
+      const card = page.getByTestId('card');
+      await page.waitForFunction(()=>document.querySelector('[data-testid=card]').style.touchAction);
+      const start = await card.boundingBox();
+      expect(start).toEqual({x:20,y:-5,width:200,height:100});
+      await card.hover();
+      await page.mouse.down();
+      await page.mouse.move(140,45);
+      expect(await card.boundingBox()).toEqual(start);
+      await page.mouse.move(160,55);
+      expect(await card.boundingBox()).toEqual({...start,x:40,y:5});
+      await page.mouse.up();
+    }, path => path!=='/' ? new Response(Bun.file(join(out,path))) : undefined);
+  },60000);
+
   for (const dev of [false, true]) {
     test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
       const layout = dev ? 'virtualized=false display="grid" grid-template-columns="100px 100px 100px"' :

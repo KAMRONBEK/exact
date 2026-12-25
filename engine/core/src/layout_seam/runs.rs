@@ -48,6 +48,43 @@ impl crate::Turn<'_> {
             Ok(())
         })
     }
+
+    /// Set a text's declared atoms, or the faces its app supplies. A label or an icon can
+    /// change what the paragraph measures, so its runs are read again.
+    #[cfg(exact_inline_atoms)]
+    pub fn set_atoms(
+        &mut self,
+        id: SlotId,
+        faces: bool,
+        text: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if !is_text_slot(row.kind) {
+                return Ok(());
+            }
+            let mut atoms = row.atoms.as_deref().cloned().unwrap_or_default();
+            let held = if faces {
+                &mut atoms.faces
+            } else {
+                &mut atoms.kinds
+            };
+            let text = text.unwrap_or_default();
+            if held == text {
+                return Ok(());
+            }
+            *held = text.into();
+            let markdown = row.markdown;
+            s.layout.edit(id, &mut s.scratch.journal)?.atoms = Some(alloc::rc::Rc::new(atoms));
+            if markdown {
+                s.layout
+                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 impl LayoutSeam {
@@ -73,8 +110,21 @@ impl LayoutSeam {
     #[cfg(exact_markdown_runs)]
     fn read_markdown(&self, row: &LayoutRow) -> Result<Vec<OwnedTextRun>, CoreFault> {
         let style = row.style.get();
+        #[cfg(not(exact_inline_atoms))]
         let read = self.markdown_runs.ok_or(CoreFault::InvalidPlan)?;
+        #[cfg(exact_inline_atoms)]
+        let none = AtomSource::default();
+        #[cfg(exact_inline_atoms)]
+        let read = {
+            let read = self.markdown_runs.as_ref().ok_or(CoreFault::InvalidPlan)?;
+            let atoms = row.atoms.as_deref().unwrap_or(&none);
+            move |text: &str, style: &ComputedStyle| read(text, style, atoms)
+        };
         Ok(row.text.with_str(|text| {
+            // The atoms' reader transforms what it reads.
+            #[cfg(exact_inline_atoms)]
+            let source = text;
+            #[cfg(not(exact_inline_atoms))]
             let source = crate::style_ir::apply_text_transform(text, style.text_transform());
             read(&source, &style)
         }))

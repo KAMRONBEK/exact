@@ -413,8 +413,9 @@ component Row({footer}: view):
         )
     };
     let hidden = refusals(&wrapped("      children"));
-    assert_eq!(hidden.len(), 1);
+    assert_eq!(hidden.len(), 2, "{hidden:?}");
     assert!(hidden[0].starts_with("9:7 [type-misplaced-slot]"));
+    assert!(hidden[1].contains("[syntax-no-slot] `Inner` does not draw `children`"));
     let (_, r) = boot(&wrapped("      @footer:\n        children"), EmptySource);
     assert_eq!(text_of(&r, "foot"), "foot");
     let errors = refusals(&app("footer", "@footer:", "@footer?", both));
@@ -423,6 +424,53 @@ component Row({footer}: view):
     assert!(errors.iter().any(|e| e == missing), "{errors:?}");
     let (_plan, r) = boot(&app("footer", "@footer", "@footer?", both), EmptySource);
     assert_eq!(text_of(&r, "foot"), "foot");
+}
+
+/// A component with only named slots shows nothing else that is indented under it.
+#[test]
+fn content_that_no_slot_takes_is_refused() {
+    let app = |under: &str, card: &str| {
+        format!(
+            "component App:
+  view:
+    Card():
+{under}      @footer:
+        text(\"foot\")
+component Card(@head?: view, @footer: view):
+{card}      @head
+      @footer
+"
+        )
+    };
+    let lost = "      text(\"lost\")\n";
+    let named = "  view:\n    column:\n";
+    assert_eq!(
+        refusals(&app(lost, named)),
+        [
+            "4:7 [syntax-no-slot] `Card` does not draw `children`, so this is never shown. \
+             Indent it under `@head:` or `@footer:`"
+        ]
+    );
+    assert_eq!(refusals(&app("", named)), [""; 0]);
+    let both = "  slot\n  view:\n    column:\n      children\n";
+    assert_eq!(refusals(&app(lost, both)), [""; 0]);
+    // Slots filled inside the content belong to the components in it.
+    let inner = "component Inner(@body: view):\n  view:\n    column:\n      @body\n";
+    let fill = "Inner():\n          @body:\n            text(\"lost\")\n";
+    for lost in [
+        format!("      {}", fill.replace("\n  ", "\n")),
+        format!("      column:\n        {fill}"),
+        "      list(height=100px):\n        @header:\n          text(\"lost\")\n".to_string(),
+    ] {
+        let refused = refusals(&format!("{}{inner}", app(&lost, named)));
+        assert_eq!(refused.len(), 1, "{lost}{refused:?}");
+        assert!(refused[0].starts_with("4:7 [syntax-no-slot] `Card`"));
+    }
+    // A condition is not content: the message names the line of what it shows.
+    let shown = format!("      if true:\n  {lost}");
+    let refused = refusals(&app(&shown, named));
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].starts_with("5:9 [syntax-no-slot] `Card`"));
 }
 
 /// Nothing is indented under the components a route draws, so none of them

@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
 /// Note: `scroll` is excluded because `scroll_bounds::check` inspects the caller's enclosing
-/// layout (`parent_stacks`, `parent_bounded_column`), so a `scroll`-bearing component must stay
-/// inline to match inline expansion (`scroll-root-under-row`).
+/// layout (`parents`), so a `scroll`-bearing component must stay inline to match inline
+/// expansion (`scroll-root-under-row`).
 const FRAMED_BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input", "svg",
     "g", "path", "circle", "rect", "line", "polyline", "polygon",
@@ -193,7 +193,23 @@ pub(crate) fn framed_candidate<'a>(
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => {
                 return Err("conditional-svg");
             }
-            Node::Element { tag, attrs, .. } => {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
+                let holds = || Node::walk(children).any(|n| matches!(n, Node::Children { .. }));
+                // The merged label includes text that only the caller has.
+                let merges =
+                    |a: &Attr| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(false, _));
+                if attrs.iter().any(merges) && holds() {
+                    return Err("merged-children");
+                }
+                // A `scroll` among the children needs the values that the caller gives the box.
+                if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
+                    return Err("sized-children");
+                }
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 framed_element(tag, attrs, (in_svg, classes, keyed))?;
             }

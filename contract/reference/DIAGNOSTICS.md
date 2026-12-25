@@ -707,6 +707,37 @@ an `…` is a heading of level …: drop its `…`, or write `text … role="hea
 `Id` carrier must be `string` or `number`, found `…`
 ```
 
+### `syntax-inline-copies`
+
+```contract
+component App:
+  state on = false
+  view:
+    column:
+      Wrap(on=on):
+        Wrap(on=on):
+          Wrap(on=on):
+            Wrap(on=on):
+              Wrap(on=on):
+                Wrap(on=on):
+                  Wrap(on=on):
+                    text "leaf"
+component Wrap(on: bool):
+  slot
+  view:
+    column role="group" aria-label="wrap":
+      if on:
+        children
+        children
+      else:
+        children
+        children
+```
+
+```text
+12:21 [syntax-inline-copies] The page holds more than 4096 copies of this, because the calls around it draw `children` at several places: `Wrap`. Draw `children` at one place in each and put the conditions on what surrounds it
+```
+
 ### `syntax-inline-depth`
 
 ```text
@@ -5929,6 +5960,7 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ```text
 `atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
+`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.
 `…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
 `…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
 ```
@@ -10094,7 +10126,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web or macOS.
+`…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
 ### `event-stream-target`

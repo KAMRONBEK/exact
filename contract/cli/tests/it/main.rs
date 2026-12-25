@@ -33,6 +33,7 @@ mod control_roles;
 mod current;
 mod dataset;
 mod declared_source;
+mod default_focus;
 mod delete_rows;
 mod diagnostic_edits;
 mod diagnostics;

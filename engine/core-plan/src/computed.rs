@@ -557,6 +557,11 @@ fn open_colour(s: &str) -> Option<StyleValue> {
     halves.next().is_none().then_some(pair)
 }
 
+/// A CSS colour in sRGB, or a `light-dark()` pair of them, as its light and dark values.
+pub fn colour_text(text: &str) -> Option<[u32; 2]> {
+    colour_pair(open_colour(text.trim())?)
+}
+
 /// Read an open style or paint binding with all supported scalar forms.
 pub fn parse_scalar_open(p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
     parse_scalar_open_with_numbers::<true>(p, b, value)

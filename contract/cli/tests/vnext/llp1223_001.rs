@@ -602,6 +602,30 @@ component ProductScreen:
         "horizontal scroll must be skipped by chrome scroll-edge = primary"
     );
 
+    let guarded = chrome_src
+        .replace(
+            "\"/product\" ProductRoute\n",
+            "\"/product\" ProductRoute:\n    when allowed else redirect home\n",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  state allowed = true\n",
+        );
+    let (_, mut r) = boot(&guarded, EmptySource);
+    let tab_prod = view_id(&r, "tab-prod");
+    r.dispatch(tab_prod, Event::Press).unwrap();
+    let id = |name, prop| {
+        let key = r.kernel().find_by_test_id(name)[0];
+        let node = r.kernel().node_by_key(key).unwrap();
+        node.props.str(prop).map(str::to_owned)
+    };
+    assert!(id("vert-body", PropId::Id).is_some());
+    assert_eq!(
+        id("prod-root", PropId::NavigationScroll),
+        id("vert-body", PropId::Id),
+        "a guarded page keeps its chrome"
+    );
+
     // Seeded `chrome` refusals.
     let chrome_no_scroll = r#"
 routes nav

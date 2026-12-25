@@ -520,8 +520,11 @@ impl<'a> Editor<'a> {
     fn expression(&mut self, e: &Expr, scopes: &[Scope<'_>]) -> Result<(), SyntaxError> {
         if let Some(text) = literal(e) {
             let span = e.span();
-            let value = css::resolve(text, scopes, false, &mut self.remaining)
-                .map_err(|why| manual(span, why))?;
+            let value = match css::resolve(text, scopes, false, &mut self.remaining) {
+                Ok(value) => value,
+                Err(_) if !self.legacy => return Ok(()),
+                Err(why) => return Err(manual(span, why)),
+            };
             if value.changed {
                 self.edits
                     .push((self.range(span), crate::gallery::literal(&value.text)));
@@ -613,7 +616,7 @@ fn define<'a>(
         }
     }
     if !legacy {
-        // A cycle can still be published. Refuse only a Contract read that needs its value.
+        // Leave unresolved reads for the compiler, which sees the expanded tree.
         scopes
             .last_mut()
             .unwrap()

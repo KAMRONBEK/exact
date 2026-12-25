@@ -92,6 +92,8 @@ impl Targets {
             save: None,
             #[cfg(all(windows, feature = "shortcut-menu"))]
             choice: None,
+            #[cfg(all(windows, feature = "tray"))]
+            status: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
         }

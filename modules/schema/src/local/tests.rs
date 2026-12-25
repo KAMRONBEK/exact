@@ -653,8 +653,18 @@ fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
 
 #[test]
 fn reading_desk_requires_its_declared_access() {
-    let id = "local/reading-desk";
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/reading-room");
+    check_browser_grants("reading-room", "local/reading-desk", 4);
+}
+
+#[test]
+fn form_check_requires_automation() {
+    check_browser_grants("form-check", "local/webview-automation", 1);
+}
+
+fn check_browser_grants(folder: &str, id: &str, count: usize) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps")
+        .join(folder);
     let schema = load(&source, id, Target::Macos).unwrap();
     let required = &schema.slices[0].grants;
     apple_access(&source, id, Target::Macos, required).unwrap();
@@ -662,7 +672,10 @@ fn reading_desk_requires_its_declared_access() {
     let mut manifest: Value =
         serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
     let approved = manifest["grants"].as_array().unwrap().clone();
-    assert_eq!(approved.len(), 4);
+    assert_eq!(approved.len(), count);
+    if id == "local/webview-automation" {
+        assert_eq!(approved[0], "browser.automation");
+    }
     let app = App::new();
     for index in 0..approved.len() {
         let mut grants = approved.clone();

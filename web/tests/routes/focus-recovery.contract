@@ -47,5 +47,6 @@ component App:
       column role="menu" popover="auto" aria-label="File":
         button "Open" role="menuitem" testId="open"
         button "Save" role="menuitem" testId="save"
+        button "Print" role="menuitem" disabled=true testId="print"
       button "After" testId="after"
       button "Replace" display="none" press=replaceTab testId="replace"

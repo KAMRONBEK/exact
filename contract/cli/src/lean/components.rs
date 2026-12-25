@@ -37,17 +37,20 @@ fn emit_file(
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
 ) -> Result<String, CompileError> {
     contract_syntax::scope::qualify_data(&mut file)?;
-    let checked = contract_types::check_all(&file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
-    let e = Emitter {
-        out: String::new(),
-        checked: &checked,
-        root: checked.expanded.root.clone(),
-        merged: None,
-        format_used: Default::default(),
-        records: Default::default(),
-    };
-    e.components(name)
+    contract_syntax::inline::or_shared(&file, |file| {
+        let style = contract_lower::tags::style;
+        let checked = contract_types::check_all(file, false, style, strings.clone())
+            .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+        let e = Emitter {
+            out: String::new(),
+            checked: &checked,
+            root: checked.expanded.root.clone(),
+            merged: None,
+            format_used: Default::default(),
+            records: Default::default(),
+        };
+        e.components(name)
+    })
 }
 
 /// The next node number.

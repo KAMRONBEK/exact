@@ -125,6 +125,9 @@ fn admission() -> String {
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
+                styles::Disposition::Behaviour(why) if !nodes::keep_style("div", *id as u16, true) => {
+                    format!("Accepted without effect ({why})")
+                }
                 _ if matches!(id, StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ) => {
                     "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
                 }

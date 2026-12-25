@@ -877,6 +877,40 @@ fn equality_with_an_unresolved_payload_still_checks_the_action() {
     .is_empty());
 }
 
+/// The branch of a guarded page repeats the condition of its guard and of the guards around it.
+#[test]
+fn a_guard_with_a_wrong_condition_has_one_error() {
+    for (outer, inner, id, line) in [
+        ("count", "ready", "type-route-guard-bool", 4),
+        ("ready", "count", "type-route-guard-bool", 6),
+        ("ready && count", "ready", "type-operand", 4),
+        ("ready", "ready && count", "type-operand", 6),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  login "/login" Page
+  home "/" Page:
+    when {outer} else redirect login
+    item "/item" Page:
+      when {inner} else redirect login
+component App:
+  state ready = true
+  state count = 1
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        let errors = errors.unwrap_or_default();
+        let found: Vec<_> = errors.iter().map(|e| (e.id, e.span.line)).collect();
+        assert_eq!(found, [(id, line)], "{source}\n{errors:?}");
+    }
+}
+
 const SPLIT_FNS: &str = r#"fn single(r: Router) -> bool = splitCollapsed(r, "home")
 fn narrow(r: Router) -> bool = single(r)"#;
 

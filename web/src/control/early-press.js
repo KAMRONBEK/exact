@@ -1,3 +1,3 @@
 r.onclick=e=>{
-  /*control.point*/if(e.isTrusted)/*control.sample*/q.push([/*control.button*/,/*control.event*/]);
+  /*control.point*/if(e.isTrusted&&!e.target.closest('[inert]'))/*control.sample*/q.push([/*control.button*/,/*control.event*/]);
 };

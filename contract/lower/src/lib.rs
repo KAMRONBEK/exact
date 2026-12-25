@@ -374,8 +374,7 @@ pub(crate) struct Lowerer<'a> {
     /// Enclosing compiled-once `slot` host instances (`Sites::instances` indices, outermost first)
     /// while lowering a `component_use_frames.slot_arm` fill.
     site_slot_hosts: Vec<u32>,
-    parent_bounded_column: bool,
-    parent_stacks: bool,
+    parents: scroll_bounds::Parents,
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
@@ -405,8 +404,7 @@ struct Inside {
     button_context: Option<&'static str>,
     sizing_titles: Option<(Attr, bool)>,
     menu_parent: Option<menu_rows::Parent>,
-    bounded: bool,
-    stacks: bool,
+    parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
     horizontal_flex: Option<bool>,
     row_depth: u8,
@@ -536,8 +534,7 @@ fn lower_with_sites(
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
-        parent_bounded_column: false,
-        parent_stacks: true,
+        parents: scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
         sizing_titles: None,
@@ -942,6 +939,7 @@ fn lower_body<'a>(
             }
         }
     }
+    l.unsettle_late_properties();
     for (i, m) in root.mutations.iter().enumerate() {
         if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
             let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
@@ -1092,8 +1090,14 @@ impl<'a> Lowerer<'a> {
         parent_tag: Option<&str>,
         svg_limit: Option<keyframes::Limit>,
     ) -> Result<(), LowerError> {
-        if matches!(n, Node::Element { .. }) {
-            return self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+        if let Node::Element { tag, attrs, .. } = n {
+            let inner = self.property_scope(tag, attrs, scope, arm, locals)?;
+            let scope = inner.as_deref().unwrap_or(scope);
+            let result = self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+            if inner.is_some() {
+                self.pop_properties();
+            }
+            return result;
         }
         self.lower_other_node(n, parent, arm, order, scope, locals, parent_tag, svg_limit)
     }
@@ -1192,8 +1196,7 @@ impl<'a> Lowerer<'a> {
             button_context: step.button_context.or(self.button_context),
             sizing_titles: std::mem::replace(&mut self.sizing_titles, sizing_titles),
             menu_parent: step.menu_parent,
-            bounded: step.bounded,
-            stacks: step.stacks,
+            parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
             horizontal_flex: step.horizontal_flex,
             row_depth: match step.rows {
@@ -1217,8 +1220,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.button_context, &mut inside.button_context);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
         swap(&mut self.menu_parent, &mut inside.menu_parent);
-        swap(&mut self.parent_bounded_column, &mut inside.bounded);
-        swap(&mut self.parent_stacks, &mut inside.stacks);
+        swap(&mut self.parents, &mut inside.parents);
         swap(&mut self.nav_place, &mut inside.nav_place);
         swap(
             &mut self.parent_horizontal_flex,

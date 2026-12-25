@@ -897,6 +897,22 @@ pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static
     ))
 }
 
+/// A host without a face reader would show a link's text in place of its label (LLP 1045.000 D2).
+pub fn unlinked_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::atom_faces(plan).then_some((
+        "prop.atomFaces",
+        "Omit `atomFaces` to show each link's text, or build a standalone UIKit app.",
+    ))
+}
+
+/// Tier-2 text lays out glyphs of its own, with no attachment among them.
+pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::atom_faces(plan).then_some((
+        "prop.atomFaces",
+        "Tier-2 text cannot draw `atomFaces`. Remove them, or the styles that need Tier-2 text.",
+    ))
+}
+
 /// The shared shell has no per-window orientation reader (LLP 1172.008.001 D3).
 pub fn unlinked_orientationlock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::orientationlock_required(plan).then_some((
@@ -983,6 +999,7 @@ fn classify_plan(
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
+        ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {

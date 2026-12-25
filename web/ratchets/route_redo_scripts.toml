@@ -191,11 +191,12 @@
 "member-routed-count-release" = [13190]
 "member-routed-release" = [13033] # The script checks arguments in bytecode order and settles cancelled edits.
 "member-scroller-release" = [12773] # The script checks arguments in bytecode order and settles cancelled edits.
-# Shared modules use an authenticated import map and one executable boot.
-"member-selector-12-release" = [153, 322]
+# Shared modules use an authenticated import map and one executable boot. The boot tries a failed
+# fetch again and leaves a press on a locked control alone; its limit is the exact count.
+"member-selector-12-release" = [153, 409]
 "member-selector-3-release" = [10073]
 "member-selector-array-release" = [10326]
-"member-selector-distinct-16-release" = [153, 322]
+"member-selector-distinct-16-release" = [153, 409]
 "member-selector-distinct-2-release" = [9980]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-shared-equal-release" = [12929]
@@ -206,9 +207,10 @@
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "members-release" = [11781]
 # Notes shares the data split's modules (LLP 1191 D2.3): each document keeps its import map and
-# boot, which holds each press with the values of its fields. Limits as for the request pages.
-"notes/404.html-release" = [238, 351]
-"notes/routes/1.html-release" = [2075, 238, 395]
+# boot, which holds each press with the values of its fields and tries a failed fetch again. The
+# limit of a boot is the exact count.
+"notes/404.html-release" = [238, 461]
+"notes/routes/1.html-release" = [2075, 238, 496]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
 "web-fixture/turn-startup/8/404.html-release" = [101, 13521]

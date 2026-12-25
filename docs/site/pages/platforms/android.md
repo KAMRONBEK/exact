@@ -67,12 +67,13 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - Text fields
 - Alerts and action sheets, and the window that holds a sheet or popover
 - The menu that a `select` opens (`PopupMenu`)
+- The calendar of a date input (`DatePickerDialog`)
 - Pickers that a package opens, such as the photo picker
 - Web views and video
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-The canvas draws progress bars and spinners in the accent colour. Checkboxes, switches, radio buttons and date and time inputs do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
+The canvas draws switches, checkboxes, progress bars and spinners in the accent colour. Radio buttons and inputs for a time or for a date with a time do not appear on Android yet. An app with an input for a colour, a month or a week does not start. `exact check android` does not report any of these. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 

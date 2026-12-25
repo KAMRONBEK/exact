@@ -539,7 +539,7 @@ test('the complete root journey matches runner checkpoints and native cold heads
         const keys=Object.keys(f.state.values),actual=await p.evaluate(`({title:document.title,description:document.head.querySelector('meta[name="description"]')?.content??null,values:Object.fromEntries(${JSON.stringify(keys)}.map(id=>{const n=document.querySelector('[data-testid="'+id+'"]');return [id,${JSON.stringify(f.state.values)}[id]===true||${JSON.stringify(f.state.values)}[id]===false?!!n:n?.textContent??null]}))})`);
         const{status,...expected}=f.state;expect(actual,'root checkpoint '+index+' '+f.op+' '+f.arg).toEqual(expected);
         expect(await p.evaluate('queue.size?Math.min(...[...queue.values()].map(t=>t.at)):null'),'deadline '+index).toBe(f.timer_due);expect(await p.evaluate('errors'),'root exceptions '+index).toEqual([]);
-        if(index===0){expect(await p.evaluate('document.scripts.length')).toBe(0);expect(await p.evaluate("(async()=>{const n=document.querySelector('[data-testid=hero-image]');await n.decode();return [n.complete,n.naturalWidth,n.naturalHeight]})()" )).toEqual([true,960,480]);}
+        if(index===0){expect(await p.evaluate('[...document.scripts].map(s=>s.text)')).toEqual([readFileSync(resolve(import.meta.dir,'../src/back-reload.js'),'utf8')]);expect(await p.evaluate("(async()=>{const n=document.querySelector('[data-testid=hero-image]');await n.decode();return [n.complete,n.naturalWidth,n.naturalHeight]})()" )).toEqual([true,960,480]);}
       }
     });}
     expect(data.frames.length).toBe(35);await compare();

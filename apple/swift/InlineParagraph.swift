@@ -118,6 +118,7 @@ func inlineParagraph(
         host, child, text, label, height, direction, hyphenate, spacing, attributes)
         ?? NSAttributedString(string: text, attributes: attributes))
   }
+  directAtoms(content, label)
   let final = paragraphText(content, white)
   if let owner = host.views[id], snapshot.role(id) != .none,
     exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(id)) == nil
@@ -130,3 +131,6 @@ func inlineParagraph(
 }
 
 let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func directAtoms<T>(_: T, _: UIView?) {}

@@ -271,15 +271,17 @@ export async function engine({
           velocity: [f[i + 8], f[i + 9]],
         });
         i += 10;
-      } else if (tag === 2 && i + 6 <= n) {
+      } else if (tag === 2 || tag === 5) {
+        const end = i + (tag === 5 ? 8 : 6);
+        if (end > n) break;
         out.push({
           type: 'present',
           programId: f[i + 1],
           node: f[i + 2],
           property: PROPS[f[i + 3]] ?? 'translate',
-          value: [f[i + 4], f[i + 5]],
+          value: tag === 5 ? [f[i + 4], f[i + 5], f[i + 6], f[i + 7]] : [f[i + 4], f[i + 5]],
         });
-        i += 6;
+        i = end;
       } else if (tag === 3 && i + 3 <= n) {
         out.push({ type: 'haptic', node: f[i + 1], kind: GP_HAPTICS[f[i + 2]] ?? 'selection' });
         i += 3;

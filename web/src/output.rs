@@ -98,6 +98,22 @@ fn has_overlay(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an element that holds a size can have scroll bars of its own. A shared page may take its
+/// first element from another component, so there any scroller counts.
+fn page_scrolls(plan: &Plan) -> bool {
+    let shared = plan.component_uses.iter().any(|site| {
+        let arm = plan.component_defs[site.def.0 as usize].arm;
+        let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+        let scrolls = |(id, node)| crate::route_scroll::is_scroller(plan, id, &node);
+        crate::routes::split::visit_depth(plan, site).is_some()
+            && (roots.peek().is_none() || roots.any(scrolls))
+    });
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        crate::route_scroll::is_scroller(plan, site, &node)
+            && (shared || holds_size(plan, exact_plan::NodesId(site as u32)))
+    })
+}
+
 /// Before another page comes on top, record the size of each page in the flow: a covered page
 /// keeps it, for its own lists and scrollers. A page that starts covered has its own styles' size.
 pub(crate) fn hold_pages(plan: &Plan) -> String {
@@ -123,11 +139,17 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     } else {
         ("if(!n.inert)", "")
     };
+    // The computed size of a content box leaves its scroll bars out, so there they go while it is
+    // covered.
+    let bars = choose(below, "--exact-page-bars:0", "scrollbar-width:none");
+    let bars = optional(page_scrolls(plan), || {
+        format!("+(at.boxSizing==='content-box'?';{bars}':'')")
+    });
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
          for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
-         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width;}}"
+         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width{bars};}}"
     )
 }
 
@@ -199,12 +221,16 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
 /// Takes a covered page out of the flow, in the size that `hold_pages` left in properties.
 /// `fixed` keeps it out of the scroll range as well. A page that the script has not measured keeps
 /// its own styles; a fallback of `revert-layer` would drop them.
-pub(crate) fn out_of_flow(covered: &str, sized: bool) -> String {
+pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
+    let bars = pick(
+        page_scrolls(plan),
+        format!("{covered}[style*=\"--exact-page-bars\"]{{scrollbar-width:none!important}}"),
+    );
     let size = pick(
         sized,
         format!(
             "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
-             height:var(--exact-page-h)!important}}"
+             height:var(--exact-page-h)!important}}{bars}"
         ),
     );
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
@@ -238,7 +264,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
                 tabs,
                 format!("{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}"),
             );
-            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(covered, overlay)));
+            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(plan, covered, overlay)));
         }
         css
     })

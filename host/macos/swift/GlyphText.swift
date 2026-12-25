@@ -21,7 +21,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   weak var host: SessionView?
   private var wireString: String = "", ink: (UInt32, UInt32)?
-  private var document = ExglWire.DecodedDocument.empty
+  private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [ExglWire.DecodedLine] { document.lines }
   var sourceText: String { document.sourceText }
   private(set) var selectedRange: Range<Int>? {

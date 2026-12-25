@@ -4,6 +4,7 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
+use crate::scroll_bounds::Parents;
 use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_plan::{
@@ -99,6 +100,8 @@ impl<'a> Mappings<'a> {
 pub(crate) struct Compiled<'a> {
     pub(crate) defs: BTreeMap<(String, ContextKey), CompiledDef<'a>>,
     pub(crate) site_contexts: SiteContexts,
+    /// Known answers of [`Lowerer::fill_parents`].
+    pub(crate) fill_parents: BTreeMap<(String, Parents), Parents>,
     pub(crate) active_component: usize,
     pub(crate) active_props: Vec<Option<DerivesId>>,
     pub(crate) active_action_prop_types: BTreeMap<usize, usize>,
@@ -741,6 +744,8 @@ impl<'a> Lowerer<'a> {
             if let Some(inst) = host_instance {
                 self.site_slot_hosts.push(inst);
             }
+            let parents = self.fill_parents(name, self.parents)?;
+            let outer = std::mem::replace(&mut self.parents, parents);
             self.nodes_ordered(
                 children,
                 None,
@@ -750,6 +755,7 @@ impl<'a> Lowerer<'a> {
                 locals,
                 parent_tag,
             );
+            self.parents = outer;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }

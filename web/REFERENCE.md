@@ -7,7 +7,9 @@ See the [website guide](AUTHORING.md) to build an app with the installed `exact`
 The static web build compiles Contract, boots each literal build route in the
 runner, and projects its settled nodes to HTML.
 The browser owns layout. No kernel geometry enters the output. Static release
-routes ship no script except for the focus helper on applicable tab lists.
+routes ship no script, with two exceptions: the focus helper on applicable tab
+lists, and a short listener on a page that another page of the app can open in
+place. After a reload it loads the page that Back or Forward leads to.
 The element, property and style tables state what can publish and name
 unsupported rows before publication. The counter entry adds
 only its reachable scalar state, action parameters and text/value bindings.
@@ -168,7 +170,7 @@ To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
 and look for `content-encoding`. A page answers no input until its script has
 arrived, so on a slow connection the difference can be ten seconds.
 
-`exact build web` and `exact --static-web build` print the largest HTML file:
+A web build prints its largest HTML file:
 
 ```
 Largest page: index.html, 718.3 kB, 125.1 kB compressed

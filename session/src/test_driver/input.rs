@@ -38,7 +38,7 @@ pub(super) fn run(
     if requests
         && (target(step).is_some() || matches!(step, Step::Back { .. } | Step::Burst { .. }))
     {
-        take_requests(client)?;
+        take_requests(client, faults)?;
     }
     let mut send = |input: &Step, wait| {
         let case = case.as_mut().map(|(root, result)| (*root, &mut **result));

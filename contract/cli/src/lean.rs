@@ -110,8 +110,16 @@ fn emit_file(
     ascribed: bool,
 ) -> Result<String, CompileError> {
     contract_syntax::scope::qualify_data(&mut file)?;
-    let checked = contract_types::check_all(&file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+    // The compiler can share a call that it cannot expand. The semantics run every call expanded.
+    let style = contract_lower::tags::style;
+    let checked =
+        contract_types::check_all_expanded(&file, false, style, strings).map_err(|mut all| {
+            let e = all.swap_remove(0);
+            refuse(
+                format!("This page compiles with a component shared, and the semantics expand it. `contract lean --components` embeds it as written. Expanding it is refused: {}", e.message),
+                e.span,
+            )
+        })?;
     if ascribed {
         emit_checked(&checked, name)
     } else {

@@ -880,6 +880,15 @@ pub fn needs_switch(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Switch).next().is_some()
 }
 
+/// Whether the plan mounts a checkbox or a switch.
+pub fn needs_toggle(p: &Plan) -> bool {
+    use LayoutKind::{Checkbox, Switch};
+    p.nodes.iter().any(|n| {
+        matches!(form_control(p, &n), Some(Checkbox | Switch))
+            && literal_text(p, &n, PropId::Type) != Some("radio")
+    })
+}
+
 /// Shared by saved-plan admission and the AppKit suppression button link.
 pub fn alert_checkboxes(p: &Plan) -> bool {
     let mut cache = crate::ComponentCache::default();

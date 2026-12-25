@@ -569,6 +569,109 @@ component Login:
   });
 }
 
+for (const [what, name, routes, paths] of [
+  ['of a visitor', 'guard-sheet-page', `home "/" render=client Home`, ['/private']],
+  ['of an app', 'guard-sheet-first', `home "/" render=client Home:
+    when session.signedIn else redirect login`, ['/', '/private']],
+  ['of a tab', 'guard-sheet-tab', `tab home "/" render=client Home
+  tab account "/account" render=client Private:
+    when session.signedIn else redirect login
+    detail "/account/detail" render=client Private`, ['/', '/account', '/account/detail']],
+]) published(`a modal login page instead of the first page ${what} is a page`, name, `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  ${routes}
+  private "/private" render=client Private:
+    when session.signedIn else redirect login
+  login "/login" modal render=client Login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      h1 "home"
+      link "Private" href="/private"
+component Private:
+  view:
+    h1 "private"
+component Login:
+  view:
+    column:
+      h1 "login"
+`, '/', async page => {
+  await page.route('https://session.invalid/**', route => route.fulfill({
+    json: {signedIn: false}, headers: {'access-control-allow-origin': '*'},
+  }));
+  const login = async sheets => {
+    await page.getByRole('heading', {name: 'login'}).waitFor();
+    expect(page.url()).toEndWith('/login');
+    expect(await page.getByRole('dialog').count()).toBe(sheets);
+  };
+  for (const path of paths) {
+    await page.goto(new URL(path, page.url()).href);
+    await login(0);
+  }
+  if (paths.includes('/')) return;
+  // Beside a page that shows, the login page is a sheet.
+  await page.goto(new URL('/', page.url()).href);
+  await page.getByRole('link', {name: 'Private'}).click();
+  await login(1);
+  await page.locator('h1', {hasText: 'home'}).waitFor();
+});
+
+published('a modal page is a sheet only over a page that was on the screen', 'fresh-sheet', `routes nav:
+  home "/" render=client Home
+  item "/item" render=client Login
+    edit "/item/edit" modal render=client Login
+  login "/login" modal render=client Login
+component App:
+  action out:
+    nav = reset(nav, path("login"))
+  action sheet:
+    nav = push(nav, path("login"))
+  action edit:
+    nav = open(nav, path("edit"))
+  action away:
+    nav = back(nav)
+  view:
+    column:
+      outlet
+      button "Out" press=out
+      button "Sheet" press=sheet
+      button "Edit" press=edit
+      button "Away" press=away
+component Home:
+  view:
+    column:
+      h1 "home"
+component Login:
+  view:
+    column:
+      h1 "login"
+`, '/', async page => {
+  const press = name => page.getByRole('button', {name}).click({force: true});
+  for (const [name, sheets, under] of [['Sheet', 1, 'home'], ['Out', 0, 'home'], ['Edit', 0, 'login']]) {
+    await page.goto(new URL('/', page.url()).href);
+    await press(name);
+    await page.waitForURL(name === 'Edit' ? '**/item/edit' : '**/login');
+    await page.getByRole('heading', {name: 'login'}).waitFor();
+    expect(await page.getByRole('dialog').count()).toBe(sheets);
+    // Back shows the page under it, and from there the modal page is a sheet.
+    if (sheets) continue;
+    await press('Away');
+    await page.getByRole('heading', {name: under}).waitFor();
+    await press('Sheet');
+    await page.waitForURL('**/login');
+    expect(await page.getByRole('dialog').count()).toBe(1);
+  }
+});
+
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
   constructor "/" render=request
   item "/item/:id" render=request
@@ -774,6 +877,42 @@ ${article === 'else' ? '' : `      else:
   await page.getByRole('button', {name: 'Count 1'}).waitFor();
 });
 
+for (const [what, name, target, render, allowed = true] of [
+  ['the first page', 'guard-document-home', 'home', 'build'],
+  ['a live page', 'guard-document-live', 'other', 'client'],
+  ['a published page', 'guard-document-built', 'other', 'build'],
+  ['at once a page', 'guard-document-opening', 'other', 'client', false],
+]) published(`a guard beside documents opens ${what} that the script does not draw`, name, `routes nav:
+  home "/" render=build
+  article "/a/:slug" render=build pages=["first", "second"]
+  other "/other" render=${render}
+  private "/private" render=client
+    when allowed else redirect ${target}
+component App:
+  state allowed = ${allowed}
+  action leave:
+    allowed = false
+  view:
+    column:
+      if top(nav).name != "article":
+        if top(nav).name == "home":
+          h1 "home"
+        if top(nav).name == "other":
+          h1 "other"
+        if top(nav).name == "private":
+          h1 "private"
+          button "Leave" press=leave
+      else:
+        text(top(nav).params.slug, markup="markdown")
+`, '/private', async page => {
+  if (allowed) {
+    await heading(page, 'private');
+    await page.getByRole('button', {name: 'Leave'}).click();
+  }
+  await heading(page, target);
+  expect(new URL(page.url()).pathname).toBe(target === 'home' ? '/' : '/other');
+});
+
 published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
   home "/" render=request
   invite "/invite" render=request
@@ -845,6 +984,70 @@ component App:
   await page.getByRole('button', {name: 'More'}).press('Enter');
   await page.getByText(`Visit ${visit} count 1`, {exact: true}).waitFor();
   expect(page.url()).toEndWith(to);
+});
+
+const byState = ['allowed', 'allowed = true'], byServer = ['session.signedIn', 'refresh session'];
+const inTabs = guard => `  tab home "/" render=client Home
+  tab account "/account" render=client Account:
+    when ${guard} else redirect login
+  login "/login" render=client Login`;
+const first = (guard, modal = '') => `  account "/" render=client Account
+    when ${guard} else redirect login
+  login "/login"${modal} render=client Login`;
+for (const [where, name, routes, [guard, enter], paths] of [
+  ['in a closed tab', 'refused-tab-state', inTabs, byState, ['/', '/account']],
+  ['in a closed tab, by the answer of a server', 'refused-tab-server', inTabs, byServer, ['/', '/account']],
+  ['under the login page', 'refused-first', first, byServer, ['/', '/login']],
+  ['behind a modal login page', 'refused-modal', guard => first(guard, ' modal'), byState, ['/', '/login']],
+]) published(`a refused page has no view and no request ${where}`, name, `type Session = {
+  signedIn: bool,
+  name: string,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+source getProfile() -> Session:
+  url "https://session.invalid/profile"
+routes nav:
+${routes(guard)}
+component App:
+  state allowed = false
+  resource session = getSession() as shape Session else empty()
+  action enter:
+    ${enter}
+  view:
+    column:
+      button "Enter" press=enter
+      outlet
+component Home:
+  view:
+    h1 "Home"
+component Account:
+  resource profile = getProfile() as shape Session
+  view:
+    h1 \`Account of \${profile.name}\`
+component Login:
+  view:
+    h1 "Login"
+`, '/', async page => {
+  const asked = [];
+  let signedIn = false;
+  await page.route('https://session.invalid/**', route => {
+    asked.push(new URL(route.request().url()).pathname);
+    return route.fulfill({json: {signedIn, name: 'Ann'}, headers: {'access-control-allow-origin': '*'}});
+  });
+  // The refused page leads the app to the login page from both addresses.
+  for (const path of paths) {
+    const answered = page.waitForResponse('https://session.invalid/session');
+    await page.goto(new URL(path, page.url()).href);
+    await heading(page, 'Login');
+    await answered;
+    expect(await page.locator('h1', {hasText: 'Account'}).count()).toBe(0);
+    expect(asked).not.toContain('/profile');
+  }
+  signedIn = true;
+  await page.getByRole('button', {name: 'Enter'}).press('Enter');
+  await page.locator('h1', {hasText: 'Account of Ann'}).waitFor({state: 'attached'});
+  expect(asked.at(-1)).toBe('/profile');
 });
 
 for (const [what, history, guard, initial, from, shown, to, next] of [

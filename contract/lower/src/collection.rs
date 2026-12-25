@@ -91,7 +91,8 @@ fn measure_length_in(
 
 /// A fixed nonnegative margin that can be measured in every windowed row's
 /// wrapper. A device pixel has one size across the display.
-fn window_margin(value: &StyleValue) -> Result<WindowMargin, &'static str> {
+/// The margin of a windowed row. On a `terminal` an `lh` is one row of cells.
+fn window_margin(value: &StyleValue, terminal: bool) -> Result<WindowMargin, &'static str> {
     let nonnegative = |points: f64| {
         if points < 0.0 {
             Err("is negative")
@@ -108,7 +109,8 @@ fn window_margin(value: &StyleValue) -> Result<WindowMargin, &'static str> {
     let mut style = StyleProps::default();
     let (set, _) = theme::recorded(|| style.set_dynamic(row, value));
     set.map_err(|_| "does not resolve to a length")?;
-    let margin = point_margin(style.margin_top.clone());
+    let margin = style.margin_top.clone();
+    let margin = point_margin(if terminal { margin.in_rows() } else { margin });
     match (margin, style.relative.get(row)) {
         (_, Some((relative::Unit::Hairline, n))) => {
             debug_assert!(n == 1.0);
@@ -492,7 +494,8 @@ impl Lowerer<'_> {
 
     fn window_margin_text(&self, text: &str) -> Result<(), String> {
         let takes = |kind, _| kind == theme::Kind::Length;
-        let check = |value: &str| window_margin(&StyleValue::Text(value.into()));
+        let terminal = self.profile == super::Profile::Terminal;
+        let check = |value: &str| window_margin(&StyleValue::Text(value.into()), terminal);
         if theme::measure(text, takes).is_none() {
             return check(text)
                 .map(drop)
@@ -518,7 +521,6 @@ impl Lowerer<'_> {
         });
         let mut varies = false;
         for (host, column) in scale::COLUMNS {
-            let terminal = self.profile == super::Profile::Terminal;
             if terminal != (column == Column::Terminal) {
                 continue;
             }
@@ -551,7 +553,7 @@ impl Lowerer<'_> {
         row_names: [Option<&str>; 2],
     ) -> Result<(), String> {
         if let Some(n) = numeric_literal(value) {
-            return window_margin(&StyleValue::Number(n))
+            return window_margin(&StyleValue::Number(n), false)
                 .map(drop)
                 .map_err(|why| format!("{n} {why}"));
         }

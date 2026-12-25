@@ -154,9 +154,14 @@ fn seeded_mutable_markdown_refuses_before_publication() {
             );
             assert_eq!(finding.range.as_ref().unwrap().line, 8);
             assert!(finding.fixes[0].title.contains("typed text runs"));
-            assert_eq!(
-                finding.doc,
-                "web/AUTHORING.md#formatted-replies-and-ordered-history"
+            let (page, anchor) = finding.doc.split_once('#').unwrap();
+            let guide = std::fs::read_to_string(root().join(page)).unwrap();
+            assert!(
+                guide
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("### "))
+                    .any(|heading| heading.to_lowercase().replace(' ', "-") == anchor),
+                "{page} has no section #{anchor}"
             );
             assert!(!out.exists());
         }

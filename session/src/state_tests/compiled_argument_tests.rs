@@ -1092,3 +1092,62 @@ component Badge
     assert_eq!(mounted(&mut state, "a"), opened);
     assert_eq!(mounted(&mut state, "b"), pressed);
 }
+
+/// A dial and a token each replay before a typed edit, in either order of the two edits.
+#[test]
+fn a_design_edit_and_a_typed_edit_give_the_same_page_in_both_orders() {
+    for (name, value) in [("roundness", "16px"), ("radius.card", "4px")] {
+        let pages = [true, false].map(|design_first| {
+            let app = std::path::PathBuf::from(format!(
+                "/tmp/exs-state-orders-{name}-{design_first}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&app).unwrap();
+            let source = app.join("app.contract");
+            let design = app.join("app.forma");
+            std::fs::write(
+                &source,
+                "component App:\n  view:\n    column padding=12 border-radius=\"radius.card\" testId=\"card\":\n      text \"Tonight\"\n",
+            )
+            .unwrap();
+            std::fs::write(
+                &design,
+                "forma pulse\n\ndials\n  roundness: length = 12px  in 0px..24px  step=1\n\ntheme\n  radius.card = roundness\n",
+            )
+            .unwrap();
+            let entry = source.clone();
+            let make = move || exact_core_engine::CoreEngine::from_app(&entry, 7);
+            let mut state = State::new(make().unwrap(), Box::new(make), Some(&app), String::new());
+            state.handle(Op::Open("/".into())).unwrap();
+            let token = Op::Sync(Question::SetToken {
+                name: name.into(),
+                value: value.into(),
+            });
+            let style = Op::SetStyle {
+                test_id: "card".into(),
+                property: "padding".into(),
+                value: "16".into(),
+            };
+            let edits = if design_first {
+                [token, style]
+            } else {
+                [style, token]
+            };
+            let answers = edits.map(|edit| state.handle(edit).unwrap());
+            let styles = ["padding_top", "border_top_left_radius"]
+                .map(|property| format!("{:?}", state.style("card", property).unwrap()));
+            let files = [&source, &design].map(|file| std::fs::read_to_string(file).unwrap());
+            std::fs::remove_dir_all(app).unwrap();
+            assert!(
+                !answers
+                    .iter()
+                    .any(|answer| matches!(answer, Answer::StyleSet(Err(_)))),
+                "{name}, design first {design_first}: {answers:?}"
+            );
+            (styles, files)
+        });
+        assert_eq!(pages[0], pages[1], "{name}");
+        assert!(pages[0].1[0].contains("padding=16"), "{pages:?}");
+        assert!(pages[0].1[1].contains(value), "{pages:?}");
+    }
+}

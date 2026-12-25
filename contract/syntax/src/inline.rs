@@ -601,6 +601,7 @@ fn expand_once(
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
+        copies: owned::Copies::default(),
         popover_child: false,
         errors: Vec::new(),
         missing_injects: HashMap::new(),
@@ -771,6 +772,7 @@ struct Ctx<'a> {
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
     /// How many sites the expansion has so far.
     sites: usize,
+    copies: owned::Copies,
     popover_child: bool,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -878,6 +880,9 @@ fn inline_fill(
     let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
         return Ok(());
     };
+    if ctx.overdrawn(fill.instance, nodes) {
+        return Ok(());
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -922,7 +927,7 @@ fn inline_when(
             route,
             entry,
             parent_instance: ctx.instance,
-            depth: ctx.gates.len() + 1,
+            depth: ctx.gates.len() + 1 + usize::from(routes::asks_guards(then)),
         })
     });
     let written = cond;

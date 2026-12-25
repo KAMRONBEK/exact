@@ -542,6 +542,31 @@ fn a_cancelled_carrier_return_leaves_the_journal_and_can_settle_a_restored_relea
     ));
 }
 
+/// A replay can issue a withheld call's ticket again.
+#[test]
+fn a_reopen_forgets_the_withheld_calls_it_drops() {
+    let mut state = caltrain(None);
+    state.handle(Op::Open("/".into())).unwrap();
+    answer(&mut state);
+    let change = node(&mut state, "change-station").unwrap();
+    input(&mut state, Event::Press { node: change }).unwrap();
+    answer(&mut state);
+    let checkpoint = state.checkpoint();
+    let search = |state: &mut State<CoreEngine>| {
+        let node = node(state, "station-search").unwrap();
+        let text = "m".into();
+        input(state, Event::Text { node, text }).unwrap();
+        let [call] = state.take_asked().try_into().ok().expect("one search");
+        call.ticket
+    };
+    let first = search(&mut state);
+    state.withhold(first);
+    assert!(!state.waiting_for_calls());
+    state.handle(Op::Reopen(checkpoint)).unwrap();
+    assert_eq!(search(&mut state), first);
+    assert!(state.waiting_for_calls());
+}
+
 #[test]
 fn burst_holds_a_ready_carrier_answer_until_the_data_wait() {
     let mut state = caltrain(None);

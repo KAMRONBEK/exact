@@ -47,7 +47,7 @@ pub fn check_colour_boot_admission(
 ) -> Result<(), String> {
     if !has_dynamic_colours && exact_core_link::plan_uses_android_palette(plan) {
         return Err(
-            "Android colour roles, accent-color, button faces and progress require --cfg exact_dynamic_colours on android/hybrid"
+            "Android colour roles, accent-color, button faces, progress and toggles require --cfg exact_dynamic_colours on android/hybrid"
                 .into(),
         );
     }
@@ -124,6 +124,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
+    } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
+        "a checkbox or switch requires --cfg exact_native --cfg exact_android_toggles"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

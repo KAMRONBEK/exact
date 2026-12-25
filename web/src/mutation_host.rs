@@ -695,6 +695,14 @@ pub(super) fn route_turn(
     } else {
         "return {navigation:nav,slots:read(),"
     };
+    if plan.facts.media.enabled() {
+        runtime.after(
+            "const saved=snapshot();",
+            "const priorMedia=mediaBatch;mediaBatch=null;",
+        )?;
+        runtime.after("commitView();", "const dueMedia=mediaBatch;mediaBatch=priorMedia;if(dueMedia)for(const e of dueMedia)mediaInvalid(...e);")?;
+        runtime.before("turn.error=error;", "mediaBatch=priorMedia;")?;
+    }
     if !plan.facts.embed_non_doc.get() && crate::regions::redirects(plan) {
         // The address already changed. Give it a fresh turn while the failed
         // handler still returns refusal to the queue that owns its commands.

@@ -408,6 +408,11 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (declared("").replace("    column:", "    section:"), true),
         (stack("section"), true),
         (tabs("").replace("column role", "section role"), true),
+        (stack("column overflow=\"hidden\""), true),
+        // These can have a scroll bar.
+        (stack("scroll max-height=400"), true),
+        (declared(" overflow-y=\"auto\""), true),
+        (tabs(" overflow-y=\"auto\""), true),
     ] {
         for development in [false, true] {
             let (_dir, mut build) = crate::regressions_tests::fixture(&source);
@@ -423,11 +428,15 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
             let below = below.iter().any(|name| source.contains(name));
             // Only without these does `inert` mean that a page is covered.
             let inert = source.contains(" inert=");
+            let scrolls = source.contains("  scroll ") || source.contains("overflow-y");
             for (part, expected) in [
                 ("n._box=';", flows),
                 ("if(!n.inert)", flows && !below && !inert),
                 ("style:row._attrs.style+node._box", flows),
                 ("--exact-page-w", flows && below),
+                ("?';scrollbar-width:none':''", scrolls && !below),
+                ("?';--exact-page-bars:0':''", scrolls && below),
+                ("{scrollbar-width:none!important}", scrolls && below),
             ] {
                 assert_eq!(found(part), expected, "{part}: {source}");
             }

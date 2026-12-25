@@ -21,8 +21,9 @@ import UIKit
       || (paint.top == 0 && paint.right == 0 && paint.bottom == 0 && paint.left == 0))
   if inside != nested {
     // The fill owns its colour clock in both positions. Only the sibling needs a copy of the pose.
+    // A held link and a lifted row clear only the layers they animated, so a copy would stay.
     let source = inside ? layer : face
-    for key in source.animationKeys() ?? [] {
+    for key in source.animationKeys() ?? [] where key != "exact.link" && key != "exact.reorder" {
       guard let curve = source.animation(forKey: key) as? CAPropertyAnimation,
         let path = curve.keyPath, path == "opacity" || path.hasPrefix("transform")
       else { continue }

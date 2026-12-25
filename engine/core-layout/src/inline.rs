@@ -24,7 +24,14 @@ impl Shaper for LateShaper {
         self.with_shaper(|s| s.borrow_mut().shape(req))
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        self.with_shaper(|s| s.borrow_mut().metrics(font))
+        let mut m = self.with_shaper(|s| s.borrow_mut().metrics(font));
+        // As a browser does. On a 1x display a fractional height can round down and cut a descender.
+        if cfg!(exact_host_appkit) {
+            for extent in [&mut m.ascent, &mut m.descent, &mut m.line_gap] {
+                *extent = (*extent + 0.5) as u32 as f32;
+            }
+        }
+        m
     }
     fn fallback(
         &mut self,

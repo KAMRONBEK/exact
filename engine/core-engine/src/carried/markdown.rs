@@ -2,8 +2,15 @@
 use exact_core::layout_seam::{font_size, run_decorations, LayoutKind, OwnedTextRun};
 use exact_core::style_ir::ComputedStyle;
 
-pub(crate) fn runs(text: &str, style: &ComputedStyle) -> Vec<OwnedTextRun> {
+pub(crate) fn runs(
+    #[cfg(not(exact_inline_atoms))] text: &str,
+    #[cfg(exact_inline_atoms)] pieces: Vec<exact_markdown::Piece>,
+    style: &ComputedStyle,
+) -> Vec<OwnedTextRun> {
+    #[cfg(not(exact_inline_atoms))]
     let mut runs = styled(exact_markdown::pieces(text), style);
+    #[cfg(exact_inline_atoms)]
+    let mut runs = styled(pieces, style);
     // Clearing the runs restores the source. A lone opening fence displays nothing.
     if runs.is_empty() {
         let font = font_size(LayoutKind::Text, style);
@@ -61,6 +68,7 @@ pub(crate) fn publish(
     id: exact_core::SlotId,
     node: u32,
     sides: &mut exact_scene::Sides,
+    #[cfg(exact_inline_atoms)] mut pills: super::atoms::Pills<'_>,
 ) -> Result<String, &'static str> {
     use exact_scene::MarkdownRun as Span;
     let style = core
@@ -71,6 +79,8 @@ pub(crate) fn publish(
     let mut wire = Vec::new();
     for run in styled(pieces, &style) {
         let shown = hyphens.shown(run.text.into());
+        #[cfg(exact_inline_atoms)]
+        pills.run(run.size, &shown);
         if shown.is_empty() {
             continue;
         }
@@ -92,11 +102,11 @@ pub(crate) fn publish(
         text.push_str(&shown);
     }
     if !wire.is_empty() {
-        crate::publication::insert(
-            sides,
-            exact_scene::MarkdownRuns::new(node),
-            exact_scene::exgl::encode_base64(&wire),
-        );
+        #[cfg(exact_inline_atoms)]
+        let wire = pills.finish(exact_scene::exgl::encode_base64(&wire));
+        #[cfg(not(exact_inline_atoms))]
+        let wire = exact_scene::exgl::encode_base64(&wire);
+        crate::publication::insert(sides, exact_scene::MarkdownRuns::new(node), wire);
     }
     Ok(text)
 }

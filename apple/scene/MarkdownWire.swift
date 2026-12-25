@@ -5,9 +5,10 @@ func readMarkdownRuns(
   _ snapshot: Snapshot, _ id: UInt32, _ text: String, _ refuse: (String) -> Void,
   _ visit: (NSRange, ExactSceneMarkdownRun) -> Void
 ) -> Bool {
-  let wire = stringBytes {
-    exact_snapshot_side_text(snapshot.raw, SceneTable.markdownruns.rawValue, UInt64(id), $0)
-  }
+  let wire = markdownRunText(
+    stringBytes {
+      exact_snapshot_side_text(snapshot.raw, SceneTable.markdownruns.rawValue, UInt64(id), $0)
+    })
   guard !wire.isEmpty else { return false }
   let width = MemoryLayout<ExactSceneMarkdownRun>.stride
   guard let data = Data(base64Encoded: wire), data.count.isMultiple(of: width) else {
@@ -34,3 +35,5 @@ func readMarkdownRuns(
   }
   return true
 }
+
+@inline(__always) private func markdownRunText<T>(_ wire: T) -> T { wire }

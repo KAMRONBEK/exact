@@ -58,7 +58,8 @@ fn rewrite(request: &Request, checklist: &mut Vec<String>) -> Result<(), Vec<Dia
     let action = if before == after {
         "unchanged"
     } else {
-        super::super::fmt::write_atomic_source(&path, after.as_bytes()).map_err(io)?;
+        super::super::fix::write_source(&path, &before, &after)
+            .map_err(|why| refuse(format!("{file}: {why}")))?;
         "migrated"
     };
     checklist.push(format!("{file}: {action}"));

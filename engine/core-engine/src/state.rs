@@ -277,7 +277,7 @@ impl HostConfig {
     ) -> SessionInputs {
         let mut inputs =
             SessionInputs::with_column(scene_session, self.column).expect("kernel font column");
-        #[cfg(exact_markdown_labels)]
+        #[cfg(all(exact_markdown_labels, not(exact_inline_atoms)))]
         {
             inputs.markdown_runs = Some(crate::carried::markdown::runs);
         }

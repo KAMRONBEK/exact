@@ -1124,3 +1124,17 @@ fn a_style_block_is_no_template_but_the_web_and_linux_draw_the_file() {
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 }
+
+/// A face's icon is a value that only the running app has.
+#[test]
+fn atom_faces_keep_every_icon_they_can_name() {
+    let path = app(
+        "faces",
+        "\"ios\": {}",
+        "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n",
+        "atom rank link=\"rank:\"\ncomponent App\n  derive faces = [AtomFace(source=\"[1](rank:key)\", label=\"\", icon=\"symbol:icon.reply\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  view\n    text \"[1](rank:key)\" markup=\"markdown\" atoms=\"rank\" atomFaces=faces\n",
+    );
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(plan.icons.len(), 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

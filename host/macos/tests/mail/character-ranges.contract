@@ -19,6 +19,7 @@ component App:
         text "生の👨‍👩‍👧é" user-select="text" contextmenu=inspect testId="reader"
       row:
         text "🍵生の声を生かす" user-select="text" contextmenu=inspect testId="sentence"
+      text "gypsy" font-size=14 testId="small"
       text record testId="record"
       text clicks testId="clicks"
       // An app has a worker session only with a virtual list.

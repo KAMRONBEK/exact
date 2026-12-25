@@ -264,8 +264,14 @@ fn publish_with_compiler(
     };
     let _lock =
         publish().map_err(|error| format!("lock {platform} catalogue publication: {error}"))?;
-    return_if!(catalogue.inputs.bypass.is_none() && catalogue.directory.exists() =>
-        catalogue.read(simulator));
+    if catalogue.inputs.bypass.is_none() {
+        return_if!(verify(&catalogue.directory, simulator, &catalogue.key).is_ok() =>
+            catalogue.read(simulator));
+        // No reader accepts it, and it holds the name this publication takes.
+        let stale = &catalogue.directory;
+        store::remove_if_present(stale)
+            .map_err(|error| format!("delete the stale {}: {error}", stale.display()))?;
+    }
     let jobs = jobs.map_or_else(recipe_runner::job_limit, Ok)?;
     let mut private = catalogue.inputs.bypass.is_some();
     let store = if let Some(reason) = catalogue.inputs.bypass {

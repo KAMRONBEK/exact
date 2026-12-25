@@ -20,8 +20,19 @@ pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
-#[cfg(exact_markdown_runs)]
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
+/// The reader also takes the text's declared atoms and the faces its app supplies.
+#[cfg(exact_inline_atoms)]
+pub type MarkdownRuns =
+    alloc::rc::Rc<dyn Fn(&str, &ComputedStyle, &AtomSource) -> Vec<OwnedTextRun>>;
+/// The `atoms` and `atomFaces` of one text, as their tables' text (LLP 1045.000 D2, D3).
+#[cfg(exact_inline_atoms)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AtomSource {
+    pub kinds: alloc::string::String,
+    pub faces: alloc::string::String,
+}
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
@@ -503,6 +514,8 @@ impl core::fmt::Debug for Shared {
 pub(crate) struct LayoutRow {
     #[cfg(exact_markdown_runs)]
     markdown: bool,
+    #[cfg(exact_inline_atoms)]
+    atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
     kind: LayoutKind,
@@ -530,7 +543,8 @@ pub(crate) struct LayoutRow {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    let layout = if cfg!(exact_typography) { 216 } else { 208 };
+    let layout = if cfg!(exact_typography) { 216 } else { 208 }
+        + if cfg!(exact_inline_atoms) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
     assert!(core::mem::size_of::<Extended>() <= 120);
 };
@@ -919,6 +933,8 @@ impl LayoutSeam {
         let row = LayoutRow {
             #[cfg(exact_markdown_runs)]
             markdown: false,
+            #[cfg(exact_inline_atoms)]
+            atoms: None,
             formatted_time: false,
             reads_body: false,
             kind,

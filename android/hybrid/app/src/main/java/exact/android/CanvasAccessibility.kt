@@ -569,6 +569,9 @@ internal class CanvasAccessibility(
                 } else {
                     AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
                 }
+                if (TOGGLES && Build.VERSION.SDK_INT >= 30 && scene.nodes[id]?.isToggle == true) {
+                    types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+                }
             }
             if ((changeBits and AX_CHANGE_VALUE) != 0) {
                 types = types or if (Build.VERSION.SDK_INT >= 30) {
@@ -1003,6 +1006,7 @@ internal class CanvasAccessibility(
         if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
         info.isScrollable = node.canScrollX || node.canScrollY
         applyAccessibilityNodeRoleAndRange(info, node)
+        if (TOGGLES && node.isToggle && Build.VERSION.SDK_INT >= 30) info.stateDescription = node.stateWords(view.context)
         applyLinkRole(info, node, view)
         val focused = axFocusedId == virtualViewId && axFocusedGeneration == node.generation
         info.isAccessibilityFocused = focused

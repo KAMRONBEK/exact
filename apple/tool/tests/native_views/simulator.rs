@@ -1,4 +1,5 @@
 use super::{fs, repo_root, xctest, Path};
+use exact_apple_tool::simulator::Simulator;
 
 pub(super) fn check_keychain_sections(
     executable: &Path,
@@ -65,7 +66,17 @@ pub(super) fn check_native_fixture(
     test: &str,
     source: &str,
 ) -> exact_apple_tool::Result<()> {
-    use exact_apple_tool::{build, simulator::Simulator};
+    check_fixture_on(Simulator::named, name, contract, test, source)
+}
+
+pub(super) fn check_fixture_on(
+    device: fn(&str) -> exact_apple_tool::Result<Simulator>,
+    name: &str,
+    contract: &str,
+    test: &str,
+    source: &str,
+) -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
     let product = build::build_app_core_from(
         build::Options {
             simulator: true,
@@ -75,7 +86,7 @@ pub(super) fn check_native_fixture(
         name,
         &repo_root().join("apple/tool/tests").join(contract),
     )?;
-    let mut device = Simulator::named(&format!("{name}-{}", std::process::id()))?;
+    let mut device = device(&format!("{name}-{}", std::process::id()))?;
     let result = device.install(&product).and_then(|()| {
         let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
         xctest::run_xctest(&device, test, &source)

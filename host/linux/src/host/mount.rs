@@ -93,6 +93,8 @@ where
     ) -> Self {
         let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
+            #[cfg(feature = "status-item")]
+            placed: status::uses(engine.plan()).then(Default::default),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,

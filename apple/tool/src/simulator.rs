@@ -404,6 +404,15 @@ impl Simulator {
         Ok(simulator)
     }
 
+    /// Like `fresh_named`, with an iPad, which takes the pointer of a UI test.
+    pub fn pad(session: &str) -> Result<Self> {
+        let mut simulator = Self::unbooted(session, false)?;
+        simulator.pin.device_type =
+            "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB";
+        simulator.fresh_boot(1, Self::boot)?;
+        Ok(simulator)
+    }
+
     /// UI tests can start once SpringBoard runs, while a cold device finishes migration.
     pub fn named_for_automation(session: &str) -> Result<Self> {
         let mut simulator = Self::unbooted(session, true)?;

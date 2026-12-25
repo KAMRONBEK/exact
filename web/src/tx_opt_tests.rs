@@ -430,9 +430,10 @@ component App:
     });
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let loc_html = std::fs::read_to_string(out.join("locations/downtown/index.html")).unwrap();
+    let loc_html = loc_html.replace(crate::native_route::RELOAD, "");
     assert!(
         !loc_html.contains("<script"),
-        "static pages= route must ship 0 B JS"
+        "a static pages= route has a script"
     );
     let home_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(

@@ -256,6 +256,12 @@ fn paint_roles(snap: &Snapshot, id: u32) -> Option<ColourRoles> {
         let node = &snap.item(id)?.node;
         if node.kind == exact_scene::Kind::Progress as u32 {
             roles.tint = R::AccentColor;
+        } else if let Some(on) = crate::fields::checked(snap, id) {
+            roles.tint = match on {
+                _ if node.flags & flag::DISABLED != 0 => R::GrayText,
+                true => R::AccentColor,
+                false => R::SecondaryLabel,
+            };
         } else if node.kind == exact_scene::Kind::Button as u32 {
             let Some((face, _)) = snap.row::<ButtonFace>(id) else {
                 return authored;

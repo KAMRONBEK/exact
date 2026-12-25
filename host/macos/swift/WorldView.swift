@@ -64,7 +64,9 @@ final class MacWorldView: NSView, WorldGamepadHost {
       readMacWorldSnapshot(
         handle, &w, &h, &gen, raw.bindMemory(to: UInt8.self).baseAddress, byteCount)
     }
-    guard copied == byteCount else { return false }
+    // A frame from before a resize would fill the picture stretched.
+    guard copied == byteCount, metalLayer.drawableSize == CGSize(width: Int(w), height: Int(h))
+    else { return false }
     let info = CGBitmapInfo(
       rawValue: CGBitmapInfo.byteOrder32Little.rawValue
         | CGImageAlphaInfo.premultipliedFirst.rawValue)
@@ -121,6 +123,8 @@ final class MacWorldView: NSView, WorldGamepadHost {
 
   private static let wantsSnapshotCapture =
     ProcessInfo.processInfo.arguments.contains("--exact-snapshot-png")
+    || macWorldSnapshotSupported()
+      && ProcessInfo.processInfo.arguments.contains("--exact-control-socket")
   private static let isOffscreenBackgroundProbe =
     wantsSnapshotCapture && ProcessInfo.processInfo.arguments.contains("--exact-background")
 

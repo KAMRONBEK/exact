@@ -46,7 +46,6 @@ const SCRIPT_END: &str = "})();</script>";
 /// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
-    enabled: &str,
     arrow: &str,
     mouse: Mouse,
     drawings: Pressed,
@@ -158,7 +157,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!n.closest(':disabled:not(fieldset),[inert]')){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -187,7 +186,6 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = enabled,
         click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
@@ -278,10 +276,9 @@ fn boot(
 }
 
 /// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
-/// long each time up to 32 seconds, or when the browser is back online. The boot declares `t`
-/// and `w`, and its `go` starts the wait over when an event calls it.
-pub(crate) const RETRY: &str =
-    "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);addEventListener('online',go,{once:1});";
+/// long each time up to 32 seconds. The boot declares `t` and `w`, and its `go` starts the wait
+/// over when an event calls it. The boot also listens for the browser to be back online.
+pub(crate) const RETRY: &str = "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
@@ -313,11 +310,11 @@ fn capture(
     };
     format!(
         concat!(
-            "<script>{{{setup}let o,t,w=500;const s=document.currentScript,r=s.parentNode,d=e=>{{",
-            "if(e){{if(e.target.closest('a[href]'))return;",
+            "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=500,o,t,d=e=>{{",
+            "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
             "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "for(const n of['pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}}}})}},",
             "go=e=>{{if(e)w=500;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -650,20 +647,11 @@ pub(crate) fn split(
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
     let cooperative = census.cooperative_boot;
-    let enabled = if drawings.in_control {
-        "&&!n.closest(':disabled:not(fieldset),[inert]')"
-    } else {
-        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
-    };
     let below = Below::new(plan, census);
     let mut contexts = below.contexts();
     contexts.retain(|_, name| views.contains_key(*name));
     let mut source = runtime(
         library.as_deref(),
-        &crate::control_emission::disabled_guard(
-            enabled,
-            mouse.event && !plan.disabled_fieldsets().is_empty(),
-        ),
         plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,

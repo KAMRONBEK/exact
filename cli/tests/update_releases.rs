@@ -66,3 +66,21 @@ fn update_releases_flags_enforce_readonly_and_fail_closed_without_trust() {
     assert!(!tmp.path().join("app.json").exists());
     assert!(!tmp.path().join(".exact").exists());
 }
+
+/// Without an origin nothing is wrong inside `exact`: the finding is the toolchain's own,
+/// and its fix names the variable to set.
+#[test]
+fn a_check_without_an_origin_names_the_variable_to_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["update", "--check", "--json"][..],
+        &["update", "--check", "--releases", "--json"],
+    ] {
+        let (code, env) = run_exact(tmp.path(), args, &[]);
+        assert_eq!(code, 3, "{env}");
+        let finding = &env["findings"][0];
+        assert_eq!(finding["id"], "toolchain.offline", "{env}");
+        let title = finding["fixes"][0]["title"].as_str().unwrap();
+        assert!(title.contains("EXACT_TOOLCHAIN_ORIGIN"), "{title}");
+    }
+}

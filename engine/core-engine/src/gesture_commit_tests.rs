@@ -39,19 +39,21 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (PointerUp, "3,4,5,6,0,1,0"),
         (PointerMove, "NaN,4,5,6,0,1,0"),
         (PointerMove, "3,4,5,6,1.5,1,0"),
-        (PointerMove, "3,4,5,6,0,1,16"),
         (PointerMove, "3,4,5,6,0,2,0"),
         (Contextmenu, "3,4,5,6,0,0,0"),
         (Contextmenu, "3,4,5,6,0,2,0,-1,1"),
         (Contextmenu, "3,4,5,6,0,2,0,3,3"),
         (Contextmenu, "3,4,5,6"),
+        (Contextmenu, "3,4,5,6,0,2,16"),
+        (Contextmenu, "3,4,5,6,0,0,48"),
+        (PointerMove, "3,4,5,6,0,0,16"),
     ] {
         assert!(parse_core_gesture_commit(kind, payload, [0.; 2], true).is_none());
     }
     assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3", [0.; 2], true).is_some());
-    let click = |button, buttons, flags, character| {
+    let click = |pointer, button, buttons, flags, character| {
         super::super::pointer_record(
-            "mouse",
+            pointer,
             [3., 4.],
             [5., 6.],
             button,
@@ -63,13 +65,18 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     };
     let character = Value::record(vec![Value::Number(2.), Value::Number(3.)]);
     for (payload, record) in [
-        ("3,4,5,6,0,2,1", click(2., 2., 1, None)),
-        ("3,4,5,6,0,1,2", click(0., 1., 2, None)),
+        ("3,4,5,6,0,2,1", click("mouse", 2., 2., 1, None)),
+        ("3,4,5,6,0,1,2", click("mouse", 0., 1., 2, None)),
+        ("3,4,5,6,0,0,17", click("touch", -1., 0., 17, None)),
+        ("3,4,5,6,0,0,32", click("pen", -1., 0., 32, None)),
         (
             "3,4,5,6,0,2,0,2,3",
-            click(2., 2., 0, Some(Value::some(character))),
+            click("mouse", 2., 2., 0, Some(Value::some(character))),
         ),
-        ("3,4,5,6,0,2,0,-1,-1", click(2., 2., 0, Some(Value::NONE))),
+        (
+            "3,4,5,6,0,2,0,-1,-1",
+            click("mouse", 2., 2., 0, Some(Value::NONE)),
+        ),
     ] {
         assert_eq!(
             parse_core_gesture_commit(Contextmenu, payload, [0.; 2], true),
@@ -79,7 +86,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     // The development host measures for every plan, and this one does not name the field.
     assert_eq!(
         parse_core_gesture_commit(Contextmenu, "3,4,5,6,0,2,0,2,3", [0.; 2], false),
-        Some(vec![click(2., 2., 0, None)])
+        Some(vec![click("mouse", 2., 2., 0, None)])
     );
 }
 

@@ -506,6 +506,19 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
     assert_eq!(asking.checkpoint(), "live");
     drop(asking);
     assert_eq!(run("clock ios +1").result["now_ms"], 1.);
+    // The second device closes by its name, and the first keeps its count of reads.
+    let reads = || run("show ios reading").result["texts"][0].clone();
+    assert_eq!(reads(), "1");
+    let closed = run("close ios#2");
+    assert_eq!(closed.exit_code, 0, "{closed:?}");
+    assert_eq!(closed.result["closed"], serde_json::json!(["ios#2"]));
+    assert_eq!(closed.result["session"], "running");
+    assert_eq!(reads(), "2");
+    assert_eq!(
+        run("close ios ios#2").findings[0].id,
+        "session.conflicting-arguments"
+    );
+    assert_ne!(run("close phone").exit_code, 0);
     drop(client);
     exact_session::close(&dir).unwrap();
     if let exact_session::Started::New(handle) = server {

@@ -157,7 +157,11 @@ fn binary_returns_one_envelope_with_the_matching_exit_code() {
     let temp = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
     let out = temp.path().join("site");
-    for expected in [0, 3] {
+    // A build replaces the site that the last build wrote, and nothing else.
+    for expected in [0, 0, 3] {
+        if expected == 3 {
+            std::fs::write(out.join("notes.txt"), "mine").unwrap();
+        }
         let output = Command::new(env!("CARGO_BIN_EXE_exact"))
             .arg("--static-web")
             .args([
@@ -175,6 +179,10 @@ fn binary_returns_one_envelope_with_the_matching_exit_code() {
         assert_eq!(result["exit_code"], expected);
         assert_eq!(result["receipt"]["argv"][0], "build");
     }
+    assert_eq!(
+        std::fs::read_to_string(out.join("notes.txt")).unwrap(),
+        "mine"
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_exact"))
         .arg("--static-web")
         .arg("--json")

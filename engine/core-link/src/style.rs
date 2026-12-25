@@ -10,7 +10,7 @@
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
-use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
+use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
@@ -233,6 +233,15 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     };
     set_binding_style(&mut patch, &b, &Value::str(lit), plan).ok()?;
     literal_pair(patch.text_color)
+}
+
+/// Each fixed colour of the theme, by its name.
+pub(super) fn theme_pairs(plan: &Plan) -> impl Iterator<Item = (&str, [u32; 2])> {
+    plan.theme
+        .iter()
+        .filter(|r| r.kind == 0 && r.slices.len == 0)
+        .map(|r| plan.str(r.name))
+        .filter_map(|name| Some((name, literal_role(plan, name)?)))
 }
 
 pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
@@ -713,9 +722,27 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = supports_colour_roles(Some(column));
-    match in_column(plan, b, value, column) {
+    let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
+    };
+    terminal_rows(b, value, column, declared?)
+}
+
+/// Every line of a terminal is one row, whatever the element's font.
+fn terminal_rows(
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    declared: Declaration,
+) -> Option<Declaration> {
+    match (column, declared) {
+        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) if math::in_lines(id) => {
+            let style = StyleId::from_bit(u32::from(b.id))?;
+            let length = cells::terminal_length(style, math::dimension(id)?)?;
+            box_values::dimension(super::style_operand(style)?, length, value).map(Declaration::Set)
+        }
+        (_, declared) => Some(declared),
     }
 }
 
@@ -800,12 +827,14 @@ pub(super) fn metric_with_roles(
             .as_str()
             .and_then(exact_kernel_style::style::metrics::sheet)
             .is_some();
-    match parse_metric(plan, b, value, &written, column, allow_roles)? {
+    let declared = parse_metric(plan, b, value, &written, column, allow_roles)?;
+    match terminal_rows(b, value, column, declared)? {
         d @ Declaration::Clear => Some(d),
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
         d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)

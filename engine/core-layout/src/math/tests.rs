@@ -176,6 +176,15 @@ fn undefined_clamp_tracks_the_same_sources_as_the_calculation_tree() {
     assert_eq!(reads.get().window, expected);
 }
 
+/// A terminal's driver has no font to measure, and each of its lines is a row of 16 px.
+#[test]
+fn a_line_without_a_font_is_a_terminals_row() {
+    let doc = LayoutEnv::default();
+    let ops = [MathOp::Lh(2.)];
+    let value = eval_ops(&ops, 0, &doc, false, &mut |_| unreachable!());
+    assert_eq!(value, Some(LengthValue::Px(32.)));
+}
+
 #[test]
 fn restyling_a_table_keeps_its_tracks_and_placed_parts() {
     let mut driver = with_math(driver_all_without_inline(), |_, env, _, _| {

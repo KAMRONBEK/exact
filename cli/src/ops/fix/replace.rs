@@ -89,6 +89,22 @@ fn open_writable(copy: &Path, meta: &Metadata) -> io::Result<File> {
     OpenOptions::new().write(true).truncate(true).open(copy)
 }
 
+/// Why replacing the file would part it from another name it has.
+/// Windows: the standard library does not give the link count; no check.
+pub fn linked(_meta: &Metadata) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let links = _meta.nlink();
+        if links > 1 {
+            return Some(format!(
+                "it has {links} hard links, and replacing it would part them"
+            ));
+        }
+    }
+    None
+}
+
 /// Renames a file over another: the last step of a real run.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)

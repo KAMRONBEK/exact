@@ -816,9 +816,9 @@ async function visitWithTools(page, path = '/docs/start', open = visit) {
   return (name, input) => page.evaluate(([name, input]) => window.offered.find(tool => tool.name === name).execute(input), [name, input]);
 }
 
-const searchHit = { objectID: '1', url: 'https://exact.expo.dev/docs/start-site#routes-with-parameters', hierarchy: { lvl0: 'Get started', lvl1: 'Build a website', lvl2: 'Routes with parameters' } };
+const searchHit = { objectID: '1', url: 'https://exact.expo.dev/docs/start-site#routes-with-parameters', hierarchy: { lvl0: 'Get started', lvl1: 'Build &amp; serve &lt;site&gt;', lvl2: 'Routes with parameters' } };
 const searchHeaders = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
-const searchAnswer = JSON.stringify([{ title: 'Get started > Build a website > Routes with parameters', path: '/docs/start-site#routes-with-parameters' }]);
+const searchAnswer = JSON.stringify([{ title: 'Get started > Build & serve <site> > Routes with parameters', path: '/docs/start-site#routes-with-parameters' }]);
 
 test('search groups hits by section, each page with its description or matching snippet', () => withPage({}, async page => {
   const hit = (objectID, path, hierarchy, more) => ({ objectID, url: `https://exact.expo.dev${path}`, hierarchy, ...more });
