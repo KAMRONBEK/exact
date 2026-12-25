@@ -82,7 +82,8 @@ component Scrolls(done: action):
 }
 
 /// Each place that draws a fill needs a copy of its own, so the calls to `Frame` stay inline.
-/// The cards beside them and in them still share one body.
+/// The cards beside them and in them still share one body. A card shows its state in a text,
+/// because a style snapshot decides a shared body's conditions from their first values.
 #[test]
 fn a_fill_drawn_twice_leaves_the_other_components_shared() {
     let arms = "if wide:\n        row:\n          children\n      else:\n        children";
@@ -138,8 +139,7 @@ component Card(name: string):
   view:
     column:
       button name press=flip
-      if open:
-        text "Open"
+      text (open ? "Open" : "Closed")
 "#,
             "      Card(name=\"beside\")\n".repeat(20),
         );
