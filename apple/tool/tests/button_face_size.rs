@@ -120,6 +120,7 @@ func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.Symb
 
 enum ImagePriority: Equatable { case visible, lookahead, behind }
 func classifyImagePriority(frame: CGRect, contentRect: CGRect, inWindow: Bool) -> ImagePriority { .visible }
+func cacheOnlyImage(_ kind: UInt32) -> Bool { false }
 final class ImageLoader {
   var flights: [Int: Int] = [:]
   var priorityRebalancePending = false
@@ -139,7 +140,10 @@ final class SceneImageView: UIView {
   var imageEdges: UInt32 = 0
   var loadedKind: UInt32 = 0
   func setImagePriority(_ p: ImagePriority) {}
+  var displayedImage: UIImage?
   func resetRecycledImage() {}
+  func keepRecycledSymbol() {}
+  func shows(symbol: String, _ font: UIFont?) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?,

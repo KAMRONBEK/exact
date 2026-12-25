@@ -218,6 +218,7 @@ pub(crate) struct Faults(Arc<Mutex<Table>>);
 
 /// Unlike source fixtures, these replies belong to one engine launch. Only the
 /// session thread can hold or release an answer against its live capabilities.
+/// A key is a declared name. Each use of a component numbers its own slot, as in `saved#2`.
 #[derive(Default)]
 pub(crate) struct DeferredSends(BTreeMap<String, Vec<(CapabilityInfo, Reply)>>);
 
@@ -233,18 +234,17 @@ impl DeferredSends {
     }
 
     pub fn release(&mut self, slot: &str) -> Result<Vec<(CapabilityInfo, Reply)>, String> {
-        self.0.remove(slot).ok_or_else(|| {
-            format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.")
-        })
+        let why = || format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.");
+        self.0.remove(slot).ok_or_else(why)
     }
 
     pub fn replies(&mut self, slot: &str) -> Option<&mut Vec<(CapabilityInfo, Reply)>> {
-        self.0.get_mut(slot)
+        self.0.get_mut(slot.split('#').next()?)
     }
 
     pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
         self.0
-            .get(&work.target)
+            .get(work.target.split('#').next().unwrap_or_default())
             .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
     }
 

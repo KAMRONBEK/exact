@@ -110,7 +110,7 @@ pub(super) fn bind_injects<'a>(
 /// substitution erases the component boundary.
 fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
     match &p.ty {
-        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
+        Some(ty) if untyped_leaf(&value) || !is_action(ty) && (typed || ty.contains_enum()) => {
             let span = value.span();
             Expr::Typed(Box::new(value), ty.clone(), span)
         }
@@ -249,6 +249,18 @@ pub(super) fn inline_use(
         }
     }
     Ok(body)
+}
+
+/// The empty action of a use that omits `p`, whose default is `noop`. The caller declares it, so
+/// it is renamed with the caller's other actions.
+pub(super) fn omitted_noop(
+    c: &Component,
+    p: &Param,
+    file: &File,
+    subst: &mut Subst<'_, Expr>,
+) -> Option<Expr> {
+    let default = file.prop_default(&c.name, &p.name)?;
+    default.is_noop().then(|| subst_expr(default, subst))
 }
 
 pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr>) {
@@ -391,6 +403,8 @@ fn prepare_use<'a>(
         let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
             // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
             subst_expr(&a.value, subst)
+        } else if let Some(noop) = omitted_noop(c, p, ctx.file, subst) {
+            noop
         } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
             def
         } else {
@@ -482,12 +496,10 @@ fn prepare_use<'a>(
     let mut captures = captures;
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
     for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
-        let is_action = prop.ty.as_ref().is_some_and(|ty| {
-            matches!(ty, TypeExpr::Action(Some(_), _))
-                || ((matches!(ty, TypeExpr::Action(None, _))
-                    || matches!(ty, TypeExpr::Named(name, _) if name == "action"))
-                    && !ctx.file.shapes.iter().any(|s| s.name == "action"))
-        });
+        let is_action = prop
+            .ty
+            .as_ref()
+            .is_some_and(|ty| super::is_callback(ty, &ctx.file.shapes));
         let used = is_action
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
             && c.actions.iter().any(|a| commands(&a.body, &prop.name));

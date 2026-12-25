@@ -111,7 +111,10 @@ fn status_icons_follow_the_source_image() {
     column width="100%" height="100%":
       button -exact-menu="status" press=toggle aria-label="Shape" testId="shape":
         svg width=16 height=16 viewBox="0 0 16 16":
-          path d="M2 2H14V14H2Z"
+          path d="M2 2H14V10H2Z"
+      button -exact-menu="status" press=toggle aria-label="Red" testId="red":
+        svg width=16 height=16 viewBox="0 0 16 16" color="red":
+          path d="M2 2H14V10H2Z"
       button -exact-menu="status" press=toggle aria-label="Photo" testId="photo" display=(visible ? "flex" : "none"):
         image "assets/sample.png" width=16 height=16
 "#).unwrap();
@@ -374,23 +377,24 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
         .replace(r#" target="cover""#, "")
         .replace(r#" target="settings""#, "");
     let local = "/preferences";
-    for (href, target, windows) in [
-        (local, "", true),
-        (local, r#" target="settings""#, true),
-        (local, r#" target="compose""#, true),
-        (local, r#" target="_top""#, false),
-        ("https://example.org/", "", false),
-        (local, r#" target="_self""#, false),
-        (local, r#" target="_blank""#, true),
+    for (href, target, windows, named) in [
+        (local, "", true, true),
+        (local, r#" target="settings""#, true, true),
+        (local, r#" target="compose""#, true, true),
+        (local, r#" target="_top""#, false, false),
+        ("https://example.org/", "", false, false),
+        (local, r#" target="_self""#, false, false),
+        (local, r#" target="_blank""#, true, false),
         (
             local,
             r#" target=(top(nav).name == "home" ? "_blank" : "_self")"#,
             true,
+            true,
         ),
-        (local, r#" window="new""#, true),
-        (local, r#" window="reuse""#, true),
-        (local, r#" window="auto""#, true),
-        ("https://example.org/", r#" target="_blank""#, false),
+        (local, r#" window="new""#, true, false),
+        (local, r#" window="reuse""#, true, false),
+        (local, r#" window="auto""#, true, false),
+        ("https://example.org/", r#" target="_blank""#, false, false),
     ] {
         let source = plain
             .replacen(r#"href="/preferences""#, &format!(r#"href="{href}""#), 1)
@@ -402,7 +406,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
         let plan = contract::compile(&source).unwrap();
         assert!(plan.route_windows.is_empty());
         let selected = select_for_plan(&plan, &config, true);
-        assert_eq!(selected.multi_window, windows, "{href} {target:?}");
+        let found = (selected.multi_window, selected.named_windows);
+        assert_eq!(found, (windows, named), "{href} {target:?}");
         let (header, _) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_app_for_window("), windows);
     }

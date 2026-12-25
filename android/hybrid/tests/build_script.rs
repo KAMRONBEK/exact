@@ -914,3 +914,48 @@ printf '%s' "$rustflags""#
         ]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn play_debug_metadata_uses_each_selected_unstripped_library() {
+    let script = include_str!("../build.sh");
+    let start = script.find("play_debug_metadata() {").unwrap();
+    let end = script[start..].find("\n}\n").unwrap();
+    let helper = &script[start..start + end + 2];
+    let probe = format!(
+        r#"set -eu
+{helper}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+stage="$tmp/stage"
+play_input="$tmp/play input"
+ndk="$tmp/ndk"
+ndk_host=fixture
+tools="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin"
+mkdir -p "$stage/lib/arm64-v8a" "$stage/unstripped" "$tools"
+cat > "$tools/llvm-objcopy" <<'SH'
+#!/bin/sh
+set -eu
+test "$1" = --only-keep-debug
+cat "$2" > "$3"
+SH
+chmod +x "$tools/llvm-objcopy"
+for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+    printf stripped > "$stage/lib/arm64-v8a/$name"
+    printf '%s' "$name" > "$stage/unstripped/$name"
+done
+printf stale > "$stage/unstripped/unused.so"
+play_debug_metadata
+for name in libexact_android.so libexact_surface.so libexact_delivery.so; do
+    cmp "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
+done
+test ! -e "$play_input/debug/arm64-v8a/unused.so.dbg"
+test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
+"#
+    );
+    assert!(std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .status()
+        .unwrap()
+        .success());
+}

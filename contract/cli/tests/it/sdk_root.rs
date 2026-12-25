@@ -29,6 +29,23 @@ impl Drop for Dir {
     }
 }
 
+/// An app that imports a standard module, and the one checkout that has it.
+fn probe(name: &str) -> (Dir, Dir) {
+    let app = Dir::new(&format!("{name}-app"));
+    app.write("app.contract", APP);
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["@exact/root-probe"]}"#,
+    );
+    let root = Dir::new(&format!("{name}-checkout"));
+    root.write("contract/cli/Cargo.toml", "");
+    root.write(
+        "modules/registry/declarations/root-probe.json",
+        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe","grants":[]}},"targetRefusals":{}}"#,
+    );
+    (app, root)
+}
+
 /// `contract build` of `app` with neither of the variables that name a
 /// checkout, then whatever `env` sets.
 fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
@@ -47,18 +64,7 @@ fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
 
 #[test]
 fn under_exact_root_a_standard_module_is_that_checkouts() {
-    let app = Dir::new("app");
-    app.write("app.contract", APP);
-    app.write(
-        "app.json",
-        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["@exact/root-probe"]}"#,
-    );
-    let root = Dir::new("checkout");
-    root.write("contract/cli/Cargo.toml", "");
-    root.write(
-        "modules/registry/declarations/root-probe.json",
-        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe","grants":[]}},"targetRefusals":{}}"#,
-    );
+    let (app, root) = probe("root");
     let binary = Path::new(env!("CARGO_BIN_EXE_contract"));
 
     let theirs = build(binary, &app.0, &[("EXACT_ROOT", &root.0)]);
@@ -115,4 +121,119 @@ fn a_binary_outside_a_checkout_needs_exact_root() {
             && said.contains("standard module `@exact/root-probe` is not available in this tree"),
         "{said}"
     );
+}
+
+#[test]
+fn a_program_whose_checkout_is_gone_refuses_and_reads_no_other() {
+    // A program names its checkout once, for the whole process.
+    const CHILD: &str = "EXACT_SDK_ROOT_TEST_APP";
+    if let Some(app) = std::env::var_os(CHILD) {
+        contract::root::built_in("/no/such/checkout/cli", 1);
+        let app = Path::new(&app).join("app.contract");
+        let said = contract::compile_path(&app).unwrap_err().to_string();
+        // With an installed toolchain named, the message says nothing about this checkout.
+        let expected = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+            "standard module `@exact/root-probe` is not available in this tree"
+        } else {
+            "no exact3 checkout at /no/such/checkout,"
+        };
+        assert!(said.contains(expected), "{said}");
+        return;
+    }
+    let (app, root) = probe("gone");
+    for toolchain in [None, Some("/no/such/toolchain"), Some("")] {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "sdk_root::a_program_whose_checkout_is_gone_refuses_and_reads_no_other",
+            ])
+            .env(CHILD, &app.0)
+            .env("EXACT_ROOT", &root.0)
+            .env("CARGO_MANIFEST_DIR", root.0.join("contract/cli"))
+            .env_remove("EXACT_TOOLCHAIN_ROOT");
+        if let Some(toolchain) = toolchain {
+            child.env("EXACT_TOOLCHAIN_ROOT", toolchain);
+        }
+        let child = child.output().unwrap();
+        let ran = String::from_utf8_lossy(&child.stdout).contains("1 passed");
+        assert!(child.status.success() && ran, "{toolchain:?} {child:?}");
+    }
+}
+
+/// Cargo decides how a package outside the workspace names its own source, so this
+/// runs real builds for an app inside another checkout. They compile only the lookup.
+#[test]
+fn a_build_script_reads_the_checkout_its_dependency_is_in() {
+    let dir = Dir::new("build-script");
+    let around = dir.0.join("around");
+    for checkout in ["theirs", "around", "around/app/exact"] {
+        let package = "[package]\nname = \"contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\n";
+        dir.write(&format!("{checkout}/contract/cli/Cargo.toml"), package);
+        dir.write(
+            &format!("{checkout}/contract/cli/src/lib.rs"),
+            "pub mod root;",
+        );
+        dir.write(
+            &format!("{checkout}/contract/cli/src/root.rs"),
+            include_str!("../../src/root.rs"),
+        );
+        dir.write(
+            &format!("{checkout}/contract/cli/build.rs"),
+            include_str!("../../build.rs"),
+        );
+    }
+    dir.write("around/app/src/lib.rs", "");
+    dir.write("around/app/build.rs", "fn main() { std::fs::write(\"found\", contract::root::checkout().to_str().unwrap()).unwrap() }");
+    let found = |checkout: &str, flags: &str| {
+        dir.write("around/app/Cargo.toml", &format!("[package]\nname = \"app\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[build-dependencies]\ncontract = {{ path = \"{checkout}/contract/cli\" }}\n"));
+        let built = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+            .args(["check", "--offline"])
+            .current_dir(around.join("app"))
+            .env("CARGO_TARGET_DIR", around.join("target"))
+            .env("EXACT_ROOT", &around)
+            .env("CARGO_ENCODED_RUSTFLAGS", flags)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        PathBuf::from(std::fs::read_to_string(around.join("app/found")).unwrap())
+    };
+    for checkout in ["../../theirs", "exact"] {
+        let theirs = around.join("app").join(checkout).canonicalize().unwrap();
+        assert_eq!(found(checkout, "").canonicalize().unwrap(), theirs);
+    }
+    // Flags can rewrite the path the compiler records for a source.
+    for rewritten in ["/hidden", "."] {
+        let theirs = dir.0.join("theirs");
+        let flags = format!("--remap-path-prefix={}={rewritten}", theirs.display());
+        assert_eq!(
+            found("../../theirs", &flags).canonicalize().unwrap(),
+            theirs.canonicalize().unwrap()
+        );
+    }
+    // A build cache reads the inputs of a library here. Without the path among
+    // them, it could answer with the library of another checkout.
+    let mut declared = Vec::new();
+    let mut unread = vec![around.join("target")];
+    while let Some(dir) = unread.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                unread.push(path);
+            } else if path.extension().is_some_and(|kind| kind == "d") {
+                let inputs = std::fs::read_to_string(path).unwrap();
+                let named = inputs
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("# env-dep:CARGO_MANIFEST_DIR="));
+                declared.extend(named.map(|path| Path::new(path).canonicalize().unwrap()));
+            }
+        }
+    }
+    for checkout in ["../../theirs", "exact"] {
+        let package = around.join("app").join(checkout).join("contract/cli");
+        assert!(
+            declared.contains(&package.canonicalize().unwrap()),
+            "{declared:?}"
+        );
+    }
 }

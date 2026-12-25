@@ -22,12 +22,13 @@ pub extern "C" fn exact_carrier_body_ceiling() -> usize {
 macro_rules! session_transport {
     ($prefix:literal, $session:ty, $vis:vis $poll:ident, $deliver:ident, $open_kept:ident, $take_kept:ident) => {
         /// # Safety
-        /// Session is exclusive; start takes ownership of each request and abort borrows its ticket.
+        /// Session is exclusive; start takes ownership of each request, with the milliseconds its
+        /// source allows or 0, and abort borrows its ticket.
         #[export_name = concat!($prefix, "carrier_poll")]
         $vis unsafe extern "C" fn $poll(
             raw: *mut c_void,
             context: *mut c_void,
-            start: extern "C" fn(*mut c_void, *mut c_void),
+            start: extern "C" fn(*mut c_void, *mut c_void, u32),
             abort: extern "C" fn(*mut c_void, u64),
         ) {
             let s = &mut *raw.cast::<$session>();
@@ -39,7 +40,8 @@ macro_rules! session_transport {
                 abort(context, ticket);
             }
             for request in e.take_work() {
-                start(context, Box::into_raw(Box::new(request)).cast());
+                let limit = exact_apple_session::request_limit(e, &request.capability);
+                start(context, Box::into_raw(Box::new(request)).cast(), limit);
             }
         }
         /// # Safety
@@ -257,6 +259,7 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
     context: *mut c_void,
     emit: extern "C" fn(
         *mut c_void,
+        u32,
         *const u8,
         usize,
         *const u8,
@@ -275,7 +278,7 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         return;
     };
     let stripped = exact_apple_session::strip_app_scheme(location);
-    for req in exact_loader::launch::requests_with::<{ exact_apple_session::ROUTES_LINKED }>(
+    for (req, limit) in exact_loader::launch::requests_with::<{ exact_apple_session::ROUTES_LINKED }>(
         bytes, &stripped,
     ) {
         if req.method != "GET" && req.method != "POST" {
@@ -290,6 +293,7 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         }
         emit(
             context,
+            limit,
             req.method.as_ptr(),
             req.method.len(),
             req.url.as_ptr(),

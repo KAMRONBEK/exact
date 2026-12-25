@@ -4,9 +4,42 @@
 //! untouched) so apps that use none of these forms pay zero allocation overhead
 //! while multi-file `use` merges carry declarations across files automatically.
 
-use crate::ast::{Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
+use crate::ast::{Action, Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
 use std::collections::BTreeMap;
+
+/// The start of the name that the compiler gives the action behind `prop: action = noop`. The
+/// name of the prop follows, for messages.
+pub const NOOP: &str = "@noop:";
+
+impl VNextSyntax {
+    /// Read `noop` as a value again in the defaults of `props` that scoping found to be records:
+    /// `action` can name a shape of another file.
+    pub(crate) fn unmark_noops(&mut self, owner: &str, props: &[Param]) {
+        for p in props {
+            if matches!(p.ty, Some(TypeExpr::Named(..))) {
+                let default = self.prop_defaults.get_mut(&(owner.into(), p.name.clone()));
+                if let Some(Expr::Ident(name, _)) = default.filter(|d| d.is_noop()) {
+                    *name = "noop".into();
+                }
+            }
+        }
+    }
+}
+
+impl Expr {
+    /// Whether it is the `noop` of an `action` prop's default.
+    pub(crate) fn is_noop(&self) -> bool {
+        matches!(self, Expr::Ident(name, _) if name.starts_with(NOOP))
+    }
+}
+
+impl Action {
+    /// Whether the file declares it, rather than a prop's default.
+    pub fn is_authored(&self) -> bool {
+        !self.name.starts_with(NOOP)
+    }
+}
 
 /// A scalar field initializer, checked where the shape is declared.
 #[derive(Debug, Clone, PartialEq)]

@@ -51,11 +51,6 @@ private def kernelCos (x y : F64) : F64 :=
 
 private def toInt (x : F64) : Int := x.scaled.tdiv (2 ^ 1074)
 
-/-- scalbn on the finite values used during reduction, rounded once. -/
-private def scale (x : F64) (n : Int) : F64 :=
-  if n ≥ 0 then round x.sign (x.mag * 2 ^ n.toNat) 1
-  else round x.sign x.mag (2 ^ (-n).toNat)
-
 private def medium (x : F64) : Int × F64 × F64 := Id.run do
   let invpio2 := ofBits 0x3fe45f306dc9c883
   let toint := ofBits 0x4338000000000000

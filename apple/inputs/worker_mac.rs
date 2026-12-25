@@ -1255,6 +1255,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                 let token = WorkerCapability {
                     ticket: info.ticket,
                     info,
+                    limit: 0,
                     app_call: Some(cap),
                     #[cfg(exact_mac_modules)]
                     module: None,

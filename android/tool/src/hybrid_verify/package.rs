@@ -166,7 +166,7 @@ fn prepare_host(
             HostCode::Kotlin(lib) => (absolute()?.join("kotlin"), lib, Features::default()),
         }
     } else {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         let src = tool_path(&root.join(KOTLIN))?;
         let lib = kotlin_lib(&src)?;
         let features = Features::for_plan(plan.ok_or("Missing Android plan")?);

@@ -26,7 +26,7 @@ extern "C" {
     fn exact_clock_shown_carrier_poll(
         session: *mut c_void,
         context: *mut c_void,
-        start: extern "C" fn(*mut c_void, *mut c_void),
+        start: extern "C" fn(*mut c_void, *mut c_void, u32),
         abort: extern "C" fn(*mut c_void, u64),
     );
     fn exact_clock_shown_carrier_deliver(
@@ -87,7 +87,7 @@ unsafe fn deliver_rows(session: *mut c_void, body: &[u8]) {
         requests: Vec<Request>,
         cancelled: Vec<u64>,
     }
-    extern "C" fn start(context: *mut c_void, raw: *mut c_void) {
+    extern "C" fn start(context: *mut c_void, raw: *mut c_void, _: u32) {
         unsafe { (*context.cast::<Work>()).requests.push(Request(raw)) };
     }
     extern "C" fn abort(context: *mut c_void, ticket: u64) {

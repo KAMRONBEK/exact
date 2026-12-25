@@ -8,8 +8,7 @@ pub(super) const DEFAULT_OUT: &str = ".exact/build/windows";
 /// Whether this is the checkout's own Hello. Every other app copies an
 /// installed program (LLP 1271.001).
 pub(super) fn source_hello(request: &Request) -> bool {
-    let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
-    let hello = hello.canonicalize().ok();
+    let hello = fs::canonicalize(contract::root::checkout().join("apps/hello")).ok();
     hello.is_some() && hello == request.cwd.canonicalize().ok()
 }
 
@@ -54,7 +53,7 @@ pub(crate) fn cargo_path() -> Option<PathBuf> {
 
 pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome {
     let release = request.flag("release");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let root = contract::root::checkout();
     let mut blockers = Vec::new();
     if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
         blockers

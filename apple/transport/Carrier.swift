@@ -25,8 +25,10 @@ private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UIn
     var message: String?
     var kind: UInt32 = 0
   }
+  /// Method, address, headers, body, and the milliseconds the source allows or 0.
+  private typealias LaunchRow = (String, String, [(String, String)], Data, UInt32)
   private final class CollectedLaunchRequests {
-    var items: [(String, String, [(String, String)], Data)] = []
+    var items: [LaunchRow] = []
   }
 #endif
 public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -147,10 +149,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         // Only skip a later bundled plan read for this URL when its digest was verified
         // and bit 1 (deferred or unencodable rows) is clear.
         verifiedExlsPlanURL = (planBytes != nil && (decoded.flags & 2) == 0) ? planURL : nil
-        for (method, address, hdrs, reqBody) in decoded.rows {
-          startPreload(
-            client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
-        }
+        for row in decoded.rows { startPreload(client, row) }
       }
     }
     private func preloadPlanData(_ data: Data, location: String) {
@@ -162,7 +161,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           exact_carrier_launch_requests(
             rawPlan.bindMemory(to: UInt8.self).baseAddress, data.count, rawLoc.baseAddress,
             rawLoc.count, Unmanaged.passUnretained(collected).toOpaque()
-          ) { ctx, m, mLen, u, uLen, h, hLen, b, bLen in
+          ) { ctx, limit, m, mLen, u, uLen, h, hLen, b, bLen in
             guard let ctx, let m, let u else { return }
             let method = String(
               decoding: UnsafeBufferPointer(start: m, count: mLen), as: UTF8.self)
@@ -181,21 +180,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
             }
             let body = (b != nil && bLen > 0) ? Data(bytes: b!, count: bLen) : Data()
             Unmanaged<CollectedLaunchRequests>.fromOpaque(ctx).takeUnretainedValue().items.append(
-              (method, url, pairs, body))
+              (method, url, pairs, body, limit))
           }
         }
       }
-      for (method, address, hdrs, reqBody) in collected.items {
-        startPreload(client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
-      }
+      for row in collected.items { startPreload(client, row) }
     }
-    private func startPreload(
-      client: URLSession,
-      method: String,
-      address: String,
-      hdrs: [(String, String)],
-      reqBody: Data
-    ) {
+    private func startPreload(_ client: URLSession, _ row: LaunchRow) {
+      let (method, address, hdrs, reqBody, limit) = row
       guard let url = URL(string: address),
         ["https", "http"].contains(url.scheme?.lowercased() ?? "")
       else { return }
@@ -210,6 +202,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         body: reqBody)
       guard preloadsByKey[key] == nil else { return }
       var req = URLRequest(url: url)
+      Self.allow(limit, &req)
       req.httpMethod = method
       for (k, v) in hdrs { req.addValue(v, forHTTPHeaderField: k) }
       if !reqBody.isEmpty { req.httpBody = reqBody }
@@ -280,13 +273,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     }
     private static func decodeExls(
       _ data: Data, planData: Data? = nil
-    ) -> (flags: UInt16, rows: [(String, String, [(String, String)], Data)])? {
+    ) -> (flags: UInt16, rows: [LaunchRow])? {
       guard data.count >= 17, data.count <= 65_536,
         data[0] == 0x45, data[1] == 0x58, data[2] == 0x4C, data[3] == 0x53
       else { return nil }
       let ver = UInt16(data[4]) | (UInt16(data[5]) << 8)
       let flags = UInt16(data[6]) | (UInt16(data[7]) << 8)
-      guard ver == 1, (flags & ~3) == 0 else { return nil }
+      guard ver == 1, (flags & ~7) == 0 else { return nil }
       if let planData {
         let digest = Array(SHA256.hash(data: planData).prefix(8))
         guard Array(data[8..<16]) == digest else { return nil }
@@ -294,6 +287,11 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       let count = Int(data[16])
       guard count <= 8 else { return nil }
       var pos = 17
+      func readU32() -> UInt32? {
+        guard pos + 4 <= data.count else { return nil }
+        defer { pos += 4 }
+        return (0..<4).reduce(0) { $0 | UInt32(data[pos + $1]) << (8 * $1) }
+      }
       func readStr() -> String? {
         guard pos + 2 <= data.count else { return nil }
         let len = Int(data[pos]) | (Int(data[pos + 1]) << 8)
@@ -306,7 +304,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       let allowArbitraryLoads =
         (Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])?[
           "NSAllowsArbitraryLoads"] as? Bool == true
-      var rows: [(String, String, [(String, String)], Data)] = []
+      var rows: [LaunchRow] = []
       for _ in 0..<count {
         guard let method = readStr(), method == "GET" || method == "POST",
           let url = readStr(),
@@ -323,15 +321,12 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           else { return nil }
           hdrs.append((k, v))
         }
-        guard pos + 4 <= data.count else { return nil }
-        let blen =
-          Int(data[pos]) | (Int(data[pos + 1]) << 8) | (Int(data[pos + 2]) << 16)
-          | (Int(data[pos + 3]) << 24)
-        pos += 4
-        guard blen <= 32_768, pos + blen <= data.count else { return nil }
+        guard let blen = readU32().map(Int.init), blen <= 32_768, pos + blen <= data.count
+        else { return nil }
         let body = blen > 0 ? Data(data[pos..<(pos + blen)]) : Data()
         pos += blen
-        rows.append((method, url, hdrs, body))
+        guard let limit = (flags & 4) == 0 ? 0 : readU32() else { return nil }
+        rows.append((method, url, hdrs, body, limit))
       }
       return pos == data.count ? (flags, rows) : nil
     }
@@ -363,8 +358,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #endif
     exact_carrier_poll(
       engine, Unmanaged.passUnretained(self).toOpaque(),
-      { ctx, request in
-        Unmanaged<URLCarrier>.fromOpaque(ctx!).takeUnretainedValue().start(request!)
+      { ctx, request, limit in
+        Unmanaged<URLCarrier>.fromOpaque(ctx!).takeUnretainedValue().start(request!, limit)
       },
       { ctx, ticket in
         let c = Unmanaged<URLCarrier>.fromOpaque(ctx!).takeUnretainedValue()
@@ -385,7 +380,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   private func retire(_ ticket: UInt64) -> Bool {
     admission.withLock { live.remove(ticket) != nil }
   }
-  private func start(_ raw: UnsafeMutableRawPointer) {
+  private func start(_ raw: UnsafeMutableRawPointer, _ limit: UInt32) {
     let ticket = exact_carrier_ticket(raw)
     _ = admission.withLock { live.insert(ticket) }
     #if CARRIER_CHECK || DEVELOPMENT
@@ -401,7 +396,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       let overrideOrigin = ""
     #endif
     wire.async { [self] in
-      let sent = send(raw, ticket: ticket, overrideOrigin: overrideOrigin)
+      let sent = send(raw, limit, ticket: ticket, overrideOrigin: overrideOrigin)
       #if CARRIER_CHECK || DEVELOPMENT
         if sent, let started {
           let time = Date().timeIntervalSince1970
@@ -410,8 +405,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       #endif
     }
   }
-  private func send(_ raw: UnsafeMutableRawPointer, ticket: UInt64, overrideOrigin: String) -> Bool
-  {
+  /// Wait for data at least as long as the source's `timeout` allows, if it is longer than the
+  /// session's limit. The session's limit for a whole transfer still applies.
+  private static func allow(_ limit: UInt32, _ request: inout URLRequest) {
+    if limit > 30_000 { request.timeoutInterval = Double(limit) / 1000 }
+  }
+  private func send(
+    _ raw: UnsafeMutableRawPointer, _ limit: UInt32, ticket: UInt64, overrideOrigin: String
+  ) -> Bool {
     var address = carrierText { exact_carrier_url(raw, $0) }
     #if CARRIER_CHECK || DEVELOPMENT
       if !overrideOrigin.isEmpty {
@@ -492,6 +493,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       }
     #endif
     var request = URLRequest(url: url)
+    Self.allow(limit, &request)
     request.httpMethod = method
     for (k, v) in hdrs { request.addValue(v, forHTTPHeaderField: k) }
     if n > 0 { request.httpBody = Data(bytes: bytes!, count: n) }

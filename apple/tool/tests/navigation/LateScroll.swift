@@ -471,3 +471,12 @@ extension NavigationChecks {
     }
   }
 }
+
+#if !DEVELOPMENT
+  extension NavigationChecks {
+    func sheetPicker(_: SessionView) {
+      check(false, "the picker walk needs a development build")
+      finish()
+    }
+  }
+#endif

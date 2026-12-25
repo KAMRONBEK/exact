@@ -1230,6 +1230,95 @@ fn only_a_localized_plan_samples_the_system_language_and_hour_cycle() {
 }
 
 #[test]
+fn macos_header_controls_link_the_toolbar_once_the_engine_hides_the_header() {
+    let config = MacosAppConfig::defaults_for("Study");
+    let select = |page: &str| {
+        let page = page.replace('\n', "\n    ");
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state n = 0
+  state q = ""
+  action go:
+    n = 1
+  action find(v: string):
+    q = v
+  view:
+    {page}
+component Add(add: action()):
+  view:
+    button "Add" press=add
+component Tab(add: action()):
+  view:
+    button "One" role="tab" press=add
+"#
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        select_for_plan(&plan, &config, true)
+    };
+    let check = |page: &str, linked: bool| {
+        let selected = select(page);
+        let toolbar = emit_links(&selected).1.contains("func installMacToolbar(");
+        assert_eq!((selected.nav_chrome, toolbar), (linked, linked), "{page}");
+        selected
+    };
+    let page = |header: &str| {
+        let header = header.replace('\n', "\n    ");
+        format!(
+            r#"column navigationKey="1":
+  header:
+    {header}
+  text "Body" title="Tip""#
+        )
+    };
+    for header in [
+        "h1 \"A\"\nbutton \"Add\" press=go",
+        "h1 \"A\"\nif n > 0:\n  button \"Add\" press=go",
+        "h1 \"A\"\nAdd(add=go)",
+        "link \"Next\" href=\"/\"\nh1 \"A\"",
+        "h1 \"A\"\nrow href=`/${n}`:\n  text \"b\"",
+        "h1 \"A\"\nbutton \"Add\" disabled=true",
+        "h1 \"A\"\nbutton \"Add\" popovertarget=(n > 0 ? \"a\" : \"b\")",
+        "h1 \"A\"\nbutton \"Add\" command=\"show-modal\" commandfor=(n > 0 ? \"a\" : \"b\")",
+        // Without its heading, a pressable title is a button.
+        "button press=go:\n  if n > 0:\n    h1 \"A\"\n  else:\n    text \"Set a name\"",
+        "button press=go:\n  h1 \"A\" display=(n > 0 ? \"flex\" : \"none\")\n  text \"b\"",
+        "button press=go:\n  row role=\"heading\":\n    text \"b\"",
+        "button popovertarget=\"menu\":\n  h1 \"A\"",
+        // The engine skips a heading in a popover, and only the first title is not a button.
+        "button press=go:\n  text \"b\"\n  column popover=\"auto\" id=\"menu\":\n    h1 \"A\"",
+        "button press=go:\n  h1 \"A\"\nbutton press=go:\n  h1 \"B\"",
+    ] {
+        check(&page(header), true);
+    }
+    let button = page("h1 \"A\"\nbutton \"Add\" press=go");
+    for header in [
+        "h1 \"A\"\ntext \"b\"",
+        "h1 \"A\"\ntext \"b\" role=\"status\"",
+        "button press=go:\n  h1 \"A\"",
+        "h1 \"A\"\nrow role=\"tablist\":\n  button \"One\" role=\"tab\" press=go",
+        "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
+        "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
+        "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
+    ] {
+        check(&page(header), false);
+    }
+    for page in [
+        // The minimal engine leaves the header in the page.
+        button.replace(" title=\"Tip\"", ""),
+        button.replace(" navigationKey=\"1\"", ""),
+        button.replace("  header:", "  text \"Above\"\n  header:"),
+    ] {
+        check(&page, false);
+    }
+    let search = r#"input type="search" value=q input=find aria-label="Find""#;
+    let search = page(&format!("h1 \"A\"\n{search}"));
+    assert!(check(&search, true).header_search);
+    check(&search.replace(" navigationKey=\"1\"", ""), false);
+}
+
+#[test]
 fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
     let config = MacosAppConfig::defaults_for("Study");
     let select = |source: &str| {

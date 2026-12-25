@@ -57,6 +57,10 @@ fn only_a_value_that_arithmetic_can_make_infinite_is_checked() {
         ("marks = marks.concat([total / count])", checked("marks")),
         ("marks = [sum(marks)]", checked("marks")),
         ("marks = [sqrt(-total)]", checked("marks")),
+        ("marks = [exp(total)]", checked("marks")),
+        ("marks = [log(total)]", checked("marks")),
+        ("marks = [pow(total, count)]", checked("marks")),
+        ("marks = [atan2(total, count), cbrt(total)]", None),
         ("stats = shared", checked("stats")),
         (
             "marks = sortBy(marks.concat([total / count]), n => n)",

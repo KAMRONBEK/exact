@@ -183,3 +183,41 @@ fn reading_list_bookmark_follows_the_article_until_the_session_ends() {
         Some("No bookmark on this page")
     );
 }
+
+#[test]
+#[cfg(feature = "shortcut-menu")]
+fn a_context_menu_beside_the_stack_opens_from_every_page() {
+    let source = r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state aimed = ""
+  state chosen = ""
+  action aim(page: string):
+    aimed = page
+  action choose:
+    chosen = aimed
+  view:
+    column width="100%" height="100%":
+      main width="100%" flex=1:
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            button "Row" width="100%" height=40 contextmenu=aim(e.name) contextPopover="actions"
+            link "Next" href="/item" width="100%" height=40
+      text `Chosen ${chosen}` testId="chosen"
+      column id="actions" popover="auto" role="menu":
+        button "Choose" press=choose popovertarget="actions" popovertargetaction="hide"
+"#;
+    let mut display = Display::boot(contract::compile(source).unwrap(), (320, 240), 96).unwrap();
+    let show = |f, _| Ok(f);
+    display.dispatch(Expose, show).unwrap();
+    for chosen in ["Chosen home", "Chosen item"] {
+        display.dispatch(Context(Some((12, 12))), show).unwrap();
+        let menu = display.host.shortcut().expect(chosen);
+        display.host.invoke_shortcut(&menu, 0).unwrap();
+        assert_eq!(display.host.text("chosen").as_deref(), Some(chosen));
+        for input in [Down(12, 60), Up(12, 60)] {
+            display.dispatch(input, show).unwrap();
+        }
+    }
+}

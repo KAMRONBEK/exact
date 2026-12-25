@@ -457,12 +457,13 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     assert_eq!(b.text, "é");
     assert_eq!(selection.offsets, [u32::MAX, 2]);
     assert_eq!(replacement.range, Some([1, 3]));
-    let send = |host: &mut Host, target, request| {
+    let change = "change 4 2 12 18 3 20 8 18";
+    let send = |host: &mut Host, target, request, sample: &str| {
         let event = Event::Native {
             target,
             kind: exact_scene::NativeEvent::SelectionChange,
             request,
-            value: "1 3 backward change 4 2 12 18 3 20 8 18\na🌊".into(),
+            value: format!("1 3 backward {sample}\na🌊"),
         };
         assert_eq!(host.engine.post(event), Verdict::Queued);
         host.engine.run()
@@ -474,11 +475,12 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
                 generation: target.generation + 1,
                 ..target
             },
-            1
+            1,
+            change,
         ),
         Verdict::Dropped
     );
-    assert_eq!(send(&mut host, target, 3), Verdict::Accepted);
+    assert_eq!(send(&mut host, target, 3, change), Verdict::Accepted);
     let width = |host: &Host| {
         host.engine
             .session
@@ -488,7 +490,7 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
             .cloned()
     };
     assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
-    assert_eq!(send(&mut host, target, 2), Verdict::Dropped);
+    assert_eq!(send(&mut host, target, 2, change), Verdict::Dropped);
     // An unfocused field reports saved offsets without any glyphs.
     let other = host.node("other");
     let saved = Event::Native {
@@ -506,7 +508,25 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
     assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
     host.apply(&Op::Present);
-    assert_eq!(send(&mut host, target, 5), Verdict::Dropped);
+    // The selection still names the same text, but the rectangles belong to the old scene.
+    assert!(host.scene.header.revision > target.revision);
+    assert_eq!(
+        send(&mut host, target, 5, "change 4 2 50 18"),
+        Verdict::Accepted
+    );
+    assert_eq!(width(&host), Some(exact_plan::Value::Number(0.)));
+    host.apply(&Op::Present);
+    let live = Target {
+        revision: host.scene.header.revision,
+        ..target
+    };
+    assert_eq!(
+        send(&mut host, live, 6, "measure 4 2 12 18 3 20 8 18"),
+        Verdict::Accepted
+    );
+    assert_eq!(width(&host), Some(exact_plan::Value::Number(0.)));
+    assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
+    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

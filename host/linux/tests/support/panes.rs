@@ -320,6 +320,104 @@ fn split_read_follows_painted_clickable_and_accessible_columns() {
     assert_eq!(d.host.url(), "/item");
 }
 
+const MENU: &str = r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" popovertarget="menu" popovertargetaction="hide" testId="choice" width="100%" height=44
+"#;
+
+#[test]
+fn a_split_button_distinguishes_window_menus_from_visit_zero() {
+    for (before, visible) in [("component Shortcuts:", true), ("component Inbox:", false)] {
+        let source = include_str!("../split.contract")
+            .replace("press=add width", r#"popovertarget="menu" width"#)
+            .replace(before, &format!("{MENU}{before}"));
+        let mut d = Driver::launch(&source, "/", 720);
+        let choice = d.host.find("choice").unwrap();
+        let shown = |d: &Driver| {
+            d.host
+                .presented()
+                .unwrap()
+                .controls
+                .iter()
+                .any(|c| c.node == choice)
+        };
+        assert!(!shown(&d));
+        d.tap("add");
+        assert_eq!(shown(&d), visible, "{before}");
+        if visible {
+            d.key("Escape");
+            assert!(!shown(&d));
+        }
+    }
+}
+
+#[test]
+fn a_menu_whose_column_has_folded_still_closes() {
+    let menu = MENU.replace("popovertarget=\"menu\"", "press=add popovertarget=\"menu\"");
+    let source = include_str!("../split.contract")
+        .replace("press=add width", r#"popovertarget="menu" width"#)
+        .replace(
+            "component Message:",
+            &format!(
+                r#"{menu}        button "More" role="menuitem" popovertarget="more" testId="open-more" width="100%" height=44
+      column id="more" popover="auto" role="menu" position="absolute" width=140:
+        button "Last" role="menuitem" testId="last" width="100%" height=44
+component Message:"#
+            ),
+        );
+    let mut d = Driver::folded(&source);
+    let shown = |d: &Driver, id: &str| {
+        let node = d.host.find(id).unwrap();
+        let controls = &d.host.presented().unwrap().controls;
+        controls.iter().any(|c| c.node == node)
+    };
+    d.tap("add");
+    d.tap("open-more");
+    d.fold(true);
+    assert!(shown(&d, "last"));
+    d.tap("open-more");
+    assert!(shown(&d, "choice") && !shown(&d, "last"));
+    d.tap("choice");
+    assert!(!shown(&d, "choice"));
+    assert_eq!(d.host.text("total").as_deref(), Some("Total 1"));
+}
+
+#[test]
+fn a_menu_whose_column_has_folded_opens_a_window_submenu() {
+    let source = include_str!("../split.contract")
+        .replace("press=add width", r#"popovertarget="menu" width"#)
+        .replace(
+            "component Message:",
+            r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "More" role="menuitem" popovertarget="more" testId="open-more" width="100%" height=44
+component Message:"#,
+        )
+        .replace(
+            "component App:",
+            "component App:\n  state counted = 0\n  action count:\n    counted = counted + 1",
+        )
+        .replace(
+            "component Shortcuts:",
+            r#"      column id="more" popover="auto" role="menu" position="absolute" width=140:
+        button `Counted ${counted}` role="menuitem" press=count testId="count" width="100%" height=44
+        button "Done" role="menuitem" popovertarget="menu" popovertargetaction="hide" testId="done" width="100%" height=44
+component Shortcuts:"#,
+        );
+    let mut d = Driver::folded(&source);
+    let shown = |d: &Driver, id: &str| {
+        let node = d.host.find(id).unwrap();
+        let controls = &d.host.presented().unwrap().controls;
+        controls.iter().any(|c| c.node == node)
+    };
+    d.tap("add");
+    d.fold(true);
+    d.tap("open-more");
+    assert!(shown(&d, "open-more") && shown(&d, "done"));
+    d.tap("count");
+    assert!(shown(&d, "open-more") && shown(&d, "done"));
+    d.tap("done");
+    assert!(!shown(&d, "open-more") && !shown(&d, "done"));
+}
+
 pub(super) fn break_split_index(plan: &mut exact_plan::Plan) {
     let record = plan.type_(plan.resources[0].ty);
     let id = record.fields.iter().next().unwrap();

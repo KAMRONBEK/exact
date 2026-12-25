@@ -253,9 +253,9 @@ fn all_event_payload_arities_share_the_lowering_rule() {
 
 struct App(PathBuf);
 impl App {
-    fn new() -> Self {
+    fn new(name: &str) -> Self {
         let path =
-            std::env::temp_dir().join(format!("exact-related-imports-{}", std::process::id()));
+            std::env::temp_dir().join(format!("exact-related-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -273,7 +273,7 @@ impl Drop for App {
 
 #[test]
 fn related_import_locations_resolve_independently_and_cli_prints_them() {
-    let app = App::new();
+    let app = App::new("imports");
     let root = app.write(
         "app.contract",
         &root("Wrap(callback=one)", "").replacen(
@@ -356,4 +356,209 @@ component Item:
     let error = refusal(&source);
     assert!(error.message.contains("pick"), "{error}");
     contract::compile(&source.replace("callback()", "callback(1)")).unwrap();
+}
+
+const MODAL: &str = r#"type Pt = { x: number }
+component App:
+  state hits = 0
+  action record(n: number):
+    hits = hits + n
+  view:
+    column:
+      Modal(closed=record)
+      Wrapper()
+      text `${hits}` testId="hits"
+component Wrapper:
+  view:
+    Modal()
+component Modal(closed: action(number) = noop, dismissed: action = noop, moved: action(Pt) = noop):
+  state n = 0
+  action close:
+    let next = n + 1
+    n = next
+    closed(next)
+  view:
+    column:
+      button `Close ${n}` press=close
+      button "Dismiss" press=dismissed
+      button "Move" press=moved(Pt(x=1))
+"#;
+
+#[test]
+fn a_use_can_omit_a_callback_whose_default_is_noop() {
+    contract::compile(MODAL).unwrap();
+    let route = MODAL
+        .replacen(
+            "component App",
+            "routes nav:\n  home \"/\" Modal\ncomponent App",
+            1,
+        )
+        .replace("      Wrapper()\n", "      outlet\n");
+    contract::compile(&route).unwrap();
+}
+
+#[test]
+fn a_use_can_pass_or_omit_a_callback_with_an_enum_parameter() {
+    let app = r#"component App:
+  state last = "off"
+  action choose(to: enum<"on", "off">):
+    last = to
+  view:
+    column:
+      text last
+      Child(picked=choose)
+component Child(picked: action(enum<"on", "off">) = noop):
+  action go:
+    picked("on")
+  view:
+    button "Go" press=go testId="go"
+"#;
+    contract::compile(app).unwrap();
+    contract::compile(&app.replace("Child(picked=choose)", "Child()")).unwrap();
+}
+
+#[test]
+fn a_value_named_noop_does_not_replace_the_default() {
+    let child = |prop: &str| {
+        format!("component Child({prop}):\n  view:\n    button \"Go\" press=hit testId=\"b\"\n")
+    };
+    let app = |head: &str, child: &str| {
+        format!("{head}component App:\n  view:\n    column:\n      Child()\n{child}")
+    };
+    let value = "data noop: number = 1\n";
+    contract::compile(&app(value, &child("hit: action = noop"))).unwrap();
+    // `action` can name a shape, and `noop` a value of it.
+    let shape = "type action = {\n  n: number,\n}\ndata noop: action = action(n=1)\n";
+    let record = "component Child(hit: action = noop):\n  view:\n    text `${hit.n}`\n";
+    contract::compile(&app(shape, record)).unwrap();
+
+    let files = App::new("noop-values");
+    let write = |name: &str, source: &str| files.write(name, source);
+    let import = "use action, noop from \"./shape.contract\"\n";
+    write("shape.contract", shape);
+    contract::compile_path(&write("record.contract", &app(import, record))).unwrap();
+    write("child.contract", &child("hit: action = noop"));
+    write("values.contract", value);
+    let own = format!("use Child from \"./child.contract\"\n{value}");
+    contract::compile_path(&write("own.contract", &app(&own, ""))).unwrap();
+    let alias = "use noop as other from \"./values.contract\"\n";
+    let alias = write("alias.contract", &app(alias, &child("hit: action = other")));
+    let error = contract::compile_path(&alias).unwrap_err();
+    assert_eq!(error.id, "type-prop", "{error}");
+}
+
+#[test]
+fn a_refusal_names_the_callback_and_not_its_noop() {
+    let go = "  view:\n    button \"Go\" press=go testId=\"go\"\n";
+    for (prop, body, said) in [
+        (
+            "hit: action",
+            format!("  action go:\n    hit(\"a\")\n{go}"),
+            "`hit` is declared `action()`, but called with 1 argument(s)",
+        ),
+        (
+            "hit: action",
+            go.replace("press=go", "press=hit(\"a\")"),
+            "`hit` is declared `action()`, but `press=` calls it with 1 explicit argument(s)",
+        ),
+        (
+            "hit: action(number)",
+            "  view:\n    input value=\"\" change=hit testId=\"go\"\n".into(),
+            "`change=` passes a `string` to `hit`, which declares a `number` there",
+        ),
+        (
+            "hit: action(number)",
+            format!("  state n = 0\n  action go:\n    n = n + 1\n    hit(n)\n{go}"),
+            "called action `hit`",
+        ),
+        (
+            "hit: action",
+            "  view:\n    text hit\n".into(),
+            "`hit` is an action, not a value",
+        ),
+        ("hit: action(action)", go.replace("go", "hit"), "`hit`"),
+        (
+            "hit: action(number)",
+            "  view:\n    Inner(hit=hit)\ncomponent Inner(hit: action):\n  view:\n    button \"Go\" press=hit() testId=\"go\"\n".into(),
+            "`press=hit` calls `hit` with nothing; declare `hit: action()`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      Child()\ncomponent Child({prop} = noop):\n{body}"
+        );
+        let error = contract::compile(&source).unwrap_err().to_json();
+        assert!(error.contains(said), "{said}: {error}");
+        assert!(
+            !error.contains("noop:") && !error.contains("_p0"),
+            "{error}"
+        );
+    }
+    // What a bare `action` takes does not depend on the uses.
+    let passed = "component App:\n  state last = \"\"\n  action keep(to: string):\n    last = to\n  view:\n    column:\n      text last\n      Child(hit=keep)\ncomponent Child(hit: action = noop):\n  action go:\n    hit(\"a\")\n";
+    contract::compile(&format!("{passed}{go}")).unwrap_err();
+    let typed = passed.replace("hit: action", "hit: action(string)");
+    contract::compile(&format!("{typed}{go}")).unwrap();
+    let tool = MODAL.replacen(
+        "  view:",
+        "  tool add writes \"Add.\" = missing\n  view:",
+        1,
+    );
+    let error = contract::compile(&tool).unwrap_err().to_string();
+    assert!(
+        error.contains("its actions: record\n") || error.ends_with("its actions: record"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_noop_that_no_use_reads_costs_nothing() {
+    let used = r#"component App:
+  state hits = 0
+  action record(n: number):
+    hits = hits + n
+  view:
+    column:
+      Modal(closed=record)
+      Modal(closed=record)
+component Modal(closed: action(number) = noop):
+  view:
+    button "Close" press=closed(1)
+"#;
+    let plan = |source: &str| contract::compile(source).unwrap().encode();
+    assert_eq!(plan(used), plan(&used.replace(" = noop", "")));
+}
+
+#[test]
+fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
+    let base = MODAL
+        .replace("      Modal(closed=record)\n", "")
+        .replace("Wrapper()", "text \"w\"");
+    let mut file = contract_syntax::parse(&base).unwrap();
+    let joined = contract_syntax::parse(MODAL).unwrap();
+    file.components[0].view = joined.components[0].view.clone();
+    contract_syntax::normalize_merged(&mut file).unwrap();
+    contract_syntax::normalize_merged(&mut file).unwrap();
+    contract_types::check(&file, contract_lower::is_module_tag).unwrap();
+    let noops =
+        |c: &contract_syntax::Component| c.actions.iter().filter(|a| !a.is_authored()).count();
+    let noops: Vec<_> = file.components.iter().map(noops).collect();
+    // The app passes `closed` alone. `Wrapper` passes nothing.
+    assert_eq!(noops, [2, 3, 0]);
+}
+
+#[test]
+fn the_name_of_a_noop_does_not_reach_tools() {
+    let files = App::new("noop-tools");
+    let app = files.write("app.contract", MODAL);
+    let mut said = vec![("Modal", contract::symbols_json(&app, None).unwrap())];
+    for name in ["App", "Modal", "Wrapper", "Modal.closed", "App.record"] {
+        said.push((name, contract::why_path_json(&app, name, None).to_string()));
+    }
+    for (name, said) in said {
+        assert!(
+            said.contains("\"name\":") && said.contains(name),
+            "{name}: {said}"
+        );
+        assert!(!said.contains("noop:") && !said.contains("_p0"), "{said}");
+    }
 }

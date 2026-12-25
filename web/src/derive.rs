@@ -679,10 +679,14 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
     !inherited
 }
 
+pub(crate) fn may_be_nonfinite(f: Stdlib) -> bool {
+    matches!(f, Stdlib::Sqrt | Stdlib::Exp | Stdlib::Log | Stdlib::Pow)
+}
+
 pub(crate) fn arithmetic(i: &Instruction) -> bool {
     use Opcode::*;
     matches!(i.op, Add | Sub | Mul | Div | Rem | CallFn)
-        || i.op == Call && i.args[0] == Stdlib::Sqrt as u64
+        || i.op == Call && Stdlib::from_wire(i.args[0] as u8).is_some_and(may_be_nonfinite)
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {

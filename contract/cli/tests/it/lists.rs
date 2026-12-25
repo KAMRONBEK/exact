@@ -357,6 +357,8 @@ component A:
       text sum([-0]).toString() testId="zero"
       text sum(xs).toString() testId="big"
       text `${sqrt(25)} ${sqrt(-1)} ${1 / sqrt(-0)} ${sqrt(1 / 0)}` testId="roots"
+      text `${cbrt(-8)} ${1 / cbrt(-0)} ${atan2(0, -0)} ${1 / atan2(-0, 1)}` testId="polar"
+      text `${exp(1)} ${log(1)} ${log(0)} ${pow(-2, 3)} ${pow(-2, 0.5)}` testId="powers"
       text `${sin(0)} ${cos(0)} ${round(sin(3.141592653589793 / 2) * 1000)} ${round(cos(3.141592653589793) * 1000)} ${sin(1)} ${cos(1)}` testId="trig"
 "#;
     struct Xs(usize);
@@ -393,6 +395,8 @@ component A:
     assert_eq!(text("order"), "0.6000000000000001");
     assert_eq!(text("zero"), "0");
     assert_eq!(text("big"), "65536");
+    assert_eq!(text("polar"), "-2 -Infinity 3.141592653589793 -Infinity");
+    assert_eq!(text("powers"), "2.7182818284590455 0 -Infinity -8 NaN");
     assert_eq!(text("roots"), "5 NaN -Infinity Infinity");
     assert_eq!(
         text("trig"),

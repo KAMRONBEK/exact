@@ -5,15 +5,17 @@ use exact_data_seam::Value;
 use exact_engine_api::Reply;
 use exact_engine_carrier::{built, built_drawing_in, Answered, Asked, Carrier, Heard};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+fn sdk() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    root.canonicalize().unwrap()
+}
+
 fn caltrain_app(app: &Path) {
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
+    let tree = sdk();
     let data = app.join("data");
     fs::create_dir_all(data.join("src")).unwrap();
     let fixture = tree.join("apps/caltrain/data/src");
@@ -44,10 +46,10 @@ fn caltrains_carrier_builds_once_and_answers() {
     let app = scratch.path().join("Caltrain app");
     caltrain_app(&app);
     let cold = Instant::now();
-    let exe = built(&app).unwrap();
+    let exe = built(&app, &sdk()).unwrap();
     let cold = cold.elapsed();
     let warm = Instant::now();
-    assert_eq!(built(&app).unwrap(), exe);
+    assert_eq!(built(&app, &sdk()).unwrap(), exe);
     let warm = warm.elapsed();
     eprintln!("carrier build: cold {cold:?}, warm {warm:?}");
     let (tell, heard) = std::sync::mpsc::channel();
@@ -76,20 +78,20 @@ fn a_private_worker_reads_caltrain_drawers_and_reuses_its_executable() {
     let app = dir.path().join("Caltrain source");
     let target = dir.path().join("Private build");
     caltrain_app(&app);
-    let worker = built_drawing_in(&app, &target).unwrap();
+    let worker = built_drawing_in(&app, &sdk(), &target).unwrap();
     assert!(worker.starts_with(&target));
     let output = Command::new(&worker).arg("--drawers").output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let drawers: Vec<(String, usize)> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(drawers, [("map".into(), 5)]);
-    assert_eq!(built_drawing_in(&app, &target).unwrap(), worker);
+    assert_eq!(built_drawing_in(&app, &sdk(), &target).unwrap(), worker);
     assert!(!app.join(".exact").exists());
 }
 
 #[test]
 fn an_app_without_a_data_crate_is_refused_with_the_fix() {
     let dir = tempfile::tempdir().unwrap();
-    let refused = built(dir.path()).unwrap_err();
+    let refused = built(dir.path(), &sdk()).unwrap_err();
     assert!(
         refused.contains(
             &dir.path()

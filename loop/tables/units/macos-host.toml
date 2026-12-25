@@ -64,6 +64,7 @@ paths = [
     "apple/tool/src/selection/appkit.rs",
     "apple/tool/src/selection/bars.rs",
     "apple/tool/src/selection/fields.rs",
+    "apple/tool/src/selection/headers.rs",
     "apple/kinds.rs",
     "engine/core-link/src/reader.rs",
     "apple/scene/SceneReads.swift",

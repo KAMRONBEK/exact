@@ -140,10 +140,18 @@ exact release android --store-input "${out:?}/shop-module" \
 
 Keep `app.aab`, `symbols.zip`, the R8 mapping when present, and
 `receipt.json` together. Save `result.store.receipt_sha256` separately.
+Current Android worker inputs include matching native debug metadata. The
+publisher also embeds these symbols and any R8 mapping in the AAB for
+[automatic Play upload](https://developer.android.com/build/include-native-symbols);
+they are not installed with the APK. Expect an AAB several times larger to
+upload, while the APKs that Play makes from it keep their size. Older
+approved worker inputs still export their native symbols separately.
+Rebuild to include them in the AAB.
 For a game, `symbols.zip` contains both the host and renderer libraries.
 The receipt identifies their builds in `native` and `surface`, respectively.
-Native symbols and mappings can reveal implementation details. Give them
-only to the intended diagnostics service. Test the actual splits from
+Native symbols and mappings can reveal implementation details. Give them,
+and an AAB that holds them, only to the store and the intended diagnostics
+service. Test the actual splits from
 [bundletool](https://developer.android.com/tools/bundletool) on a device.
 A local export cannot prove acceptance by Play.
 

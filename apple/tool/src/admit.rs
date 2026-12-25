@@ -705,8 +705,6 @@ fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
-    use exact_plan::EventKind::{Pan, Pancancel, Panrelease};
-
     let mut refusals = Vec::new();
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
@@ -771,12 +769,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             );
         }
         if !bridge && !node.handlers.is_empty() {
-            let events = || node.handlers.iter().map(|id| plan.handler(id).event);
-            let layout_pan = events().any(|event| event == Pan);
-            for event in events().filter(|&event| build::is_gesture_commit(event)) {
-                if layout_pan && matches!(event, Pan | Pancancel | Panrelease) {
-                    continue;
-                }
+            for event in build::bridge_events(plan, &node) {
                 refuse(
                     format!("handlers.event.{}", event.name()),
                     format!("UIKit needs a gesture to deliver `{}`", event.name()),

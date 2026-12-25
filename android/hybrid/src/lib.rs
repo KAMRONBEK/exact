@@ -656,7 +656,14 @@ impl Session {
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
     pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
-        std::mem::take(&mut self.transport.started)
+        let mut started = std::mem::take(&mut self.transport.started);
+        for request in &mut started {
+            let exchange = self.transport.exchanges.get(&request.id);
+            let asker = exchange.and_then(|x| self.loader.asker(x));
+            let limit = asker.and_then(|cap| self.engine.request_limit(cap));
+            request.limit = limit.unwrap_or(0);
+        }
+        started
     }
 
     /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).

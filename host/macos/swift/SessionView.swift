@@ -940,8 +940,13 @@ final class SessionView: SessionViewBase {
     var timingsMs: [Double] = []
     var stepsRun = 0
     var missedSteps: [String] = []
+    var reasons: [[String: String]] = []
     var timeouts: [[String: Any]] = []
     var burst: (step: String, sent: Int, ran: Int)?
+    let targetSteps: Set = [
+      "press", "bench-press", "submit", "type", "focus", "blur", "request-close", "select",
+      "range", "toggle", "scroll", "scroll-settle", "contextmenu",
+    ]
 
     func executeNext(_ deadline: DispatchTime? = nil) {
       var localDeadline = deadline
@@ -966,6 +971,12 @@ final class SessionView: SessionViewBase {
           .map(String.init)
         guard let op = parts.first, !op.isEmpty else { continue }
         let value = parts.count == 3 ? parts[2] : nil
+        var refusal =
+          "The element cannot take this step now: check its kind and whether it is disabled."
+        func miss(_ reason: String) {
+          missedSteps.append(rawStep)
+          reasons.append(["step": rawStep, "reason": reason])
+        }
         func targetId() -> UInt32? { parts.count >= 2 ? nodeByTestId(parts[1]) : nil }
         func timed(_ body: () -> Bool) -> Bool {
           let start = CFAbsoluteTimeGetCurrent()
@@ -974,8 +985,19 @@ final class SessionView: SessionViewBase {
           return true
         }
         func performAction() -> Bool {
-          if op == "shortcut" { return parts.count >= 2 && dispatchAppShortcutSpec(self, parts[1]) }
-          guard let id = targetId() else { return false }
+          if op == "shortcut" {
+            refusal =
+              "Write a chord that an enabled element has in aria-keyshortcuts, such as Meta+Shift+K. A field being edited keeps its own keys, such as Meta+Z."
+            return parts.count >= 2 && dispatchAppShortcutSpec(self, parts[1])
+          }
+          guard targetSteps.contains(op) else {
+            refusal = "No step has this name."
+            return false
+          }
+          guard let id = targetId() else {
+            refusal = "No element with this testId is mounted."
+            return false
+          }
           switch op {
           case "press", "bench-press": return timed { performAccessiblePress(id) }
           case "submit": return timed { deliverAppFieldSubmit(self, id) }
@@ -989,7 +1011,10 @@ final class SessionView: SessionViewBase {
               ? scriptMacSelectControl(view, value) : scriptMacRangeControl(view, value)
           case "toggle": return views[id].map(scriptMacToggleControl) == true
           case "scroll":
-            guard let value, let offset = Double(value), offset.isFinite else { return false }
+            guard let value, let offset = Double(value), offset.isFinite else {
+              refusal = "Give the offset in points, as in scroll:list:300."
+              return false
+            }
             return timed { scriptAppScroll(self, id, offset) }
           case "scroll-settle": return scriptAppScrollSettle(self, id)
           case "contextmenu":
@@ -1001,7 +1026,10 @@ final class SessionView: SessionViewBase {
         }
         switch op {
         case "wait":
-          guard parts.count >= 2, let ms = Double(parts[1]), ms > 0 else { continue }
+          guard parts.count >= 2, let ms = Double(parts[1]), ms > 0 else {
+            miss("Give the wait in milliseconds, as in wait:250.")
+            continue
+          }
           pumpAppTransport(self)
           stepsRun += 1
           let delay = DispatchTimeInterval.milliseconds(Int(ms.rounded()))
@@ -1009,8 +1037,9 @@ final class SessionView: SessionViewBase {
           return
         case "wait-for", "bench-press":
           let count = value.flatMap(Int.init) ?? 0
-          guard (1...(op == "wait-for" ? 60_000 : 5000)).contains(count), !parts[1].isEmpty else {
-            missedSteps.append(rawStep)
+          let most = op == "wait-for" ? 60_000 : 5000
+          guard (1...most).contains(count), !parts[1].isEmpty else {
+            miss("Write \(op):<testId>:<whole number from 1 to \(most)>.")
             continue
           }
           if op == "bench-press" {
@@ -1025,7 +1054,7 @@ final class SessionView: SessionViewBase {
               continue
             }
             stepsRun += run.ran
-            if run.ran < count { missedSteps.append(rawStep) }
+            if run.ran < count { miss("\(run.ran) of \(count) presses were accepted. \(refusal)") }
             burst = nil
             continue
           }
@@ -1035,7 +1064,7 @@ final class SessionView: SessionViewBase {
           func timeout() {
             let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
             timeouts.append(["test_id": parts[1], "waited_ms": Int(elapsed.rounded())])
-            missedSteps.append(rawStep)
+            miss("No element with this testId was mounted in time.")
             executeNext()
           }
           // A plan without identifiers needs only the deadline.
@@ -1064,15 +1093,22 @@ final class SessionView: SessionViewBase {
         case "resize":
           guard let h = value.flatMap(Double.init), let w = Double(parts[1]), w > 0, h > 0,
             let window
-          else { continue }
+          else {
+            miss("Write resize:<width>:<height> in points.")
+            continue
+          }
           window.setContentSize(NSSize(width: w, height: h))
           layoutSubtreeIfNeeded()
         case "scheme":
-          guard parts.count >= 2 else { continue }
+          guard parts.count >= 2 else {
+            miss("Write scheme:light, scheme:dark or scheme:system.")
+            continue
+          }
           let name = parts[1].lowercased()
           applyWindowScheme(name == "dark" ? 2 : name == "light" ? 1 : 0)
         case "hover":
           guard let id = targetId(), let v = views[id], v.window === pointerRoot.window else {
+            miss("No element with this testId is mounted in the window.")
             continue
           }
           let mid = NSPoint(x: v.bounds.midX, y: v.bounds.midY)
@@ -1085,7 +1121,10 @@ final class SessionView: SessionViewBase {
               windowNumber: window?.windowNumber ?? 0, context: nil, characters: parts[1],
               charactersIgnoringModifiers: parts[1], isARepeat: false,
               keyCode: value.flatMap(UInt16.init) ?? 0)
-          else { continue }
+          else {
+            miss("Write key:<characters> or key:<characters>:<key code>.")
+            continue
+          }
           _ = timed {
             _ = dispatchMacKeyEvent(event)
             return true
@@ -1093,7 +1132,7 @@ final class SessionView: SessionViewBase {
         case "tab": window?.selectNextKeyView(nil)
         default:
           guard performAction() else {
-            missedSteps.append(rawStep)
+            miss(refusal)
             continue
           }
         }
@@ -1112,6 +1151,7 @@ final class SessionView: SessionViewBase {
         "image_views": views.values.filter { isMacImageView($0) }.count,
         "vector_views": views.values.filter { isMacVectorView($0) }.count,
       ]
+      if !reasons.isEmpty { metrics["reasons"] = reasons }
       if !timeouts.isEmpty { metrics["timeouts"] = timeouts }
       if macCoreOffMain { metrics["timing"] = "host" }
       completion(metrics)

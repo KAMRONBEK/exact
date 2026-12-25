@@ -68,7 +68,7 @@ extension ExactMacAppDelegate {
         panel.order.contains(where: { panel.text($0) == "Name \(name)." })
       else { fatalError("wrong window identity for \(name)") }
     }
-    let minimum = NSSize(width: 820, height: 540)
+    let minimum = NSSize(width: 820, height: 400)
     func checkMinimum(_ win: ExactWindow) {
       win.setFrame(NSRect(origin: win.frame.origin, size: win.minSize), display: false)
       let content = win.contentView!.bounds.size
@@ -124,20 +124,20 @@ extension ExactMacAppDelegate {
     precondition(fromKey.title == "Privacy" && fromKey.frame == savedFrame)
     checkMinimum(fromKey)
     // A programmatic frame change can leave a saved window shorter than its minimum.
-    fromKey.setFrame(NSRect(x: 80, y: 90, width: 860, height: 400), display: false)
+    fromKey.setFrame(NSRect(x: 80, y: 90, width: 860, height: 300), display: false)
     fromKey.close()
     guard let item = app.items.first(where: { $0.keyEquivalent == "," }) else {
       fatalError("no Settings command on the main window")
     }
     precondition(NSApp.sendAction(item.action!, to: item.target, from: item))
     let fromMenu = preferences(4)
-    precondition(fromMenu.contentView?.bounds.size == NSSize(width: 860, height: 540))
+    precondition(fromMenu.contentView?.bounds.size == NSSize(width: 860, height: minimum.height))
     click("preferences")
     precondition(preferences(4) === fromMenu)
     click("fresh")
     precondition(registry.liveCount == 3)
     checkName(registry.findWindow(sessionId: 5, targetId: nil)!, "")
-    window.setFrame(NSRect(x: 80, y: 90, width: 600, height: 400), display: false)
+    window.setFrame(NSRect(x: 80, y: 90, width: 600, height: 300), display: false)
     // No display shows this frame.
     UserDefaults.standard.set("{{90000, 90000}, {900, 640}}", forKey: "exact:window:compose")
     click("compose")
@@ -152,17 +152,21 @@ extension ExactMacAppDelegate {
     precondition(registry.liveCount == 4)
     precondition(registry.findWindow(sessionId: 6, targetId: nil) === compose)
     checkMinimum(compose)
-    // Each page changes its title bar after the window opens.
+    // Each page changes its title bar after the window opens. The frames leave room for that on
+    // the display.
     var id: UInt64 = 6
+    let visible = NSScreen.main!.visibleFrame
+    let size = NSSize(
+      width: max(minimum.width, min(900, visible.width - 40)),
+      height: min(640, visible.height - 100))
+    let free = NSPoint(x: visible.minX + 20, y: visible.minY + 60)
     func reopen(_ name: String, _ first: ExactWindow) -> ExactWindow {
       var current = first
       let count = registry.liveCount
-      let size = NSSize(width: 900, height: 640)
-      let dock = NSScreen.main!.visibleFrame.minY
       for left in [
-        NSRect(origin: NSPoint(x: 120, y: 240), size: first.minSize),
-        NSRect(origin: NSPoint(x: 120, y: 240), size: size),
-        NSRect(origin: NSPoint(x: 120, y: dock), size: size),
+        NSRect(origin: free, size: first.minSize),
+        NSRect(origin: free, size: size),
+        NSRect(origin: NSPoint(x: free.x, y: visible.minY), size: size),
       ] {
         current.setFrame(left, display: false)
         for _ in 0..<2 {
@@ -180,15 +184,14 @@ extension ExactMacAppDelegate {
     }
     compose = reopen("compose", compose)
     precondition(compose.toolbar != nil)
-    // This frame fits the screen until the toolbar attaches.
-    let visible = NSScreen.main!.visibleFrame
-    let low = NSRect(x: 120, y: visible.minY, width: 900, height: 640)
+    // This window hangs over the side of the screen and rests on the Dock until the toolbar attaches.
+    let low = NSRect(origin: NSPoint(x: visible.maxX - 600, y: visible.minY), size: size)
     compose.close()
     UserDefaults.standard.set(NSStringFromRect(low), forKey: "exact:window:compose")
     click("compose")
     id += 1
     compose = registry.findWindow(sessionId: id, targetId: nil)!
-    guard compose.frame.height > low.height, visible.contains(compose.frame)
+    guard compose.frame.height > low.height, compose.frame.minY >= visible.minY
     else { fatalError("the toolbar left Compose at \(compose.frame)") }
     checkMinimum(compose)
     click("cover")
@@ -196,10 +199,10 @@ extension ExactMacAppDelegate {
     let cover = reopen("cover", registry.findWindow(sessionId: id, targetId: nil)!)
     guard cover.styleMask.contains(.fullSizeContentView), cover.toolbar != nil
     else { fatalError("the page did not cover its toolbar") }
-    // The window rests on the Dock, and a plain title bar makes it taller.
+    // The window rests on the Dock, and it grows when its page uncovers the title bar.
     let page = cover.sessionView!
     guard page.performAccessiblePress(page.testIds.first { $0.value == "done" }!.key),
-      !cover.styleMask.contains(.fullSizeContentView), cover.frame.height > 640,
+      !cover.styleMask.contains(.fullSizeContentView), cover.frame.height > size.height,
       visible.contains(cover.frame)
     else { fatalError("the plain title bar left the page at \(cover.frame)") }
     cover.close()

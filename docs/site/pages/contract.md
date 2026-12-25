@@ -361,7 +361,9 @@ component App:
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
 
-For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. All three functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
+For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. To recover the angle from a gesture, write `atan2(dy, dx)`. The vertical distance comes first.
+
+Use `cbrt(x)` for a real cube root, including when `x` is negative. Use `pow(x, y)` for other powers, `exp(-rate * time)` for exponential decay and `log(x)` for a natural logarithm. These functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -395,7 +397,7 @@ component App:
       text(cheap ? "Something is under $5" : "Nothing is under $5")
 ```
 
-Contract has no `sort`, `reduce`, `pow` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
+Contract has no `sort`, `reduce` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
 
 ## State, derives and actions
 
@@ -558,7 +560,7 @@ component App:
 
 ## Components, providers and slots
 
-A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent.
+A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent. Give it the default `noop` if a use can leave it out.
 
 ```contract
 type Contact = {
@@ -853,7 +855,7 @@ Add `when cond` (for example `resource detail = store.item(id) when id != ""`) t
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
-`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument. Check `current(items)` before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
 ### Limit how long a request may take
 
@@ -884,7 +886,7 @@ component App:
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
-- On native hosts, the host's own limit still ends a request that reaches it first, so a longer `timeout` does not extend it yet.
+- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux.
 - The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Keep a resource up to date
@@ -925,9 +927,9 @@ component App:
 
 - Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
 - An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
-- After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer.
+- After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
-- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns. On iOS, the wait that was left runs out first.
+- Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns, and on the web also when the browser is back online. Either starts the waits after a failure again at 1 second. On iOS, the wait that was left runs out first.
 
 Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 

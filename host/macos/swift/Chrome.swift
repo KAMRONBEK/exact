@@ -67,6 +67,18 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     self.toolbar.allowsUserCustomization = false
   }
 
+  /// A page without an outlet has an entry without a node. Its actions name the page.
+  func routes(_ active: Set<UInt32>, in snapshot: Snapshot) -> Set<UInt32> {
+    guard active == [0] else { return active }
+    // A page can also stay mounted and hidden outside the stack.
+    return active.union(
+      Set(actions.values.map(\.route)).subtracting(snapshot.entries.map(\.node)).filter { page in
+        !sequence(first: page, next: { UInt32(exactly: snapshot.parent($0)) }).contains {
+          snapshot.displayNone($0)
+        }
+      })
+  }
+
   /// Keep Back visible but disabled while the root withholds it.
   func sync(items newItems: [ItemSpec], showBack: Bool, search: NSToolbarItem? = nil) {
     if let backItem { backItem.isEnabled = validateToolbarItem(backItem) }
@@ -283,7 +295,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
     reuse: Bool, epoch: UInt64, present: Bool = true
   ) -> ExactWindow {
-    let named = targetId?.hasPrefix("exact:window:") == true
+    let named = macosHasNamedWindows && targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
     if reuse, let targetId, !targetId.isEmpty,
       let existing = findWindow(
@@ -377,7 +389,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         let pane = stringBytes { exact_session_url(session, $0) }
         lastSettings = (request.url, pane, request.epoch)
       }
-      if macosHasMultiWindow { saveFrame(of: win) }
+      if macosHasNamedWindows { saveFrame(of: win) }
       sv.retireWindow()
       (NSApp.delegate as? ExactMacAppDelegate)?.releasePrimaryWindow(win)
     }
@@ -389,7 +401,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   }
 
   func teardownAuxiliarySessions() {
-    windows.values.forEach(saveFrame)
+    if macosHasNamedWindows { windows.values.forEach(saveFrame) }
     // A module can close a window while it releases its resources.
     let sessions = windows.values.compactMap(\.sessionView)
     for session in sessions where !session.isPrimaryWindow {

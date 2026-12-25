@@ -14,7 +14,8 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `xs.indexOf(x) -> number` · `xs.join(sep)` · `sum(xs)` · `sortBy(xs, x => key)`, stable ·
   `range(n)`.
 - **Numbers:** `floor(n)` · `ceil(n)` · `round(n)` · `min(a, b)` · `max(a, b)` ·
-  `sqrt(x)` · `sin(rad)` · `cos(rad)` · `+ - * / %`.
+  `sqrt(x)` · `cbrt(x)` · `sin(rad)` · `cos(rad)` · `atan2(y, x)` ·
+  `exp(x)` · `log(x)` · `pow(x, y)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal"|"percent", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow")` ·
@@ -36,6 +37,10 @@ what to write for a name Contract lacks. The web's methods are called on their v
 - **Values:** `some(x)`, `none` · `Shape(field=value, …)` · `base with { field: value, … }` ·
   `empty(field=value)` (a resource placeholder).
 
+If you declare `fn log`, calls to `log(x)` use your function. Rename it to call
+the natural logarithm. You can still use `log` as a page source in
+`pages=log()` or as a write result in `write log = notes.add(Note(title="new"))`.
+
 Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,
 `close(id)`, `copyText(s)`, `openURL(url)`, `share(…)`, `haptic(…)`, `scrollIntoView(id)`
 ([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` too.
@@ -51,6 +56,6 @@ What the web has and Contract lacks is a composition or the data module's:
   `xs.map(p).indexOf(true)`.
 - A count's noun follows the number: `${n} ${n == 1 ? "book" : "books"}`, never "1 books"
   (`lower-count-plural`).
-- Grouping, folds and other maths (`reduce`, `pow`, `abs`) are the data module's.
+- Use the data module for grouping and folds. For absolute value, write `max(x, -x)`.
   On screen, upper case is `text-transform="uppercase"`; `s.toUpperCase()` is for a string sent
   elsewhere (`share`, data).

@@ -139,3 +139,16 @@ fn ids_are_within_their_budget() {
          merge ids that mean one thing, or raise the budget there with the reason"
     );
 }
+
+/// Another checkout can share this crate's build only while its generated source names no path.
+#[test]
+fn the_generated_catalogue_is_the_same_in_every_checkout() {
+    // Written as in source, with a Windows path's backslashes doubled.
+    let here = format!("{:?}", env!("CARGO_MANIFEST_DIR"));
+    for generated in [
+        include_str!(concat!(env!("OUT_DIR"), "/catalog.rs")),
+        include_str!(concat!(env!("OUT_DIR"), "/ids.rs")),
+    ] {
+        assert!(!generated.contains(here.trim_matches('"')));
+    }
+}

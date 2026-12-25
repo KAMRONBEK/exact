@@ -181,13 +181,13 @@ fn snapshot(
 }
 
 fn main() -> std::process::ExitCode {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     let mut stdout = io::BufWriter::new(io::stdout().lock());
-    let mut stdin = io::stdin().lock();
     let mut args = std::env::args().skip(1);
     let result = match args.next().as_deref() {
         Some("snapshot") => snapshot(&mut stdout, args),
-        Some("plan") => plan(&mut stdin, &mut stdout, args, true),
-        Some("queries") => plan(&mut stdin, &mut stdout, args, false),
+        Some("plan") => plan(&mut io::stdin().lock(), &mut stdout, args, true),
+        Some("queries") => plan(&mut io::stdin().lock(), &mut stdout, args, false),
         Some("build") => {
             let work = Work::default();
             build_app(args, compile_publication, |app, package, names| {

@@ -191,3 +191,37 @@ fn seeded_sheet_keeps_the_semantic_background() {
         assert_eq!(host.frame().unwrap().pixel(280, 320), Some(expected));
     }
 }
+
+#[test]
+fn a_height_handle_on_every_page_resizes_the_sheet_around_the_stack() {
+    let source = r##"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state tall = 240
+  action released(height: number, velocity: number):
+    tall = height
+  view:
+    column width="100%" height="100%" position="relative":
+      column id="box" position="absolute" bottom=0 left=0 right=0 height=tall max-height="80%" box-sizing="border-box":
+        main navigationBack="back" width="100%" flex=1:
+          for e in stack(nav) key=e.id:
+            column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+              column heightDragFor="box" heightrelease=released touch-action="none" testId=`handle-${e.name}` height=46:
+                text "Resize"
+              link "Next" href="/item" testId=`next-${e.name}`
+"##;
+    let mut host = boot(source);
+    for (page, to) in [("home", 170_u8), ("item", 200)] {
+        let handle = host.find(&format!("handle-{page}")).unwrap();
+        let binding = host.height_binding(handle).expect(page);
+        host.height_input(&binding, 1, Begin).unwrap();
+        host.height_input(&binding, 1, Drag(to.into())).unwrap();
+        host.frame().unwrap();
+        assert_eq!(height(&host, "box"), f32::from(to), "{page}");
+        host.height_input(&binding, 1, Cancel).unwrap();
+        host.press(host.find(&format!("next-{page}")).unwrap())
+            .unwrap();
+        host.frame().unwrap();
+    }
+}

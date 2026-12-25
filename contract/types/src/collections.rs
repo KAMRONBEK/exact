@@ -619,7 +619,7 @@ pub(super) fn check_write(
             || shapes.effects.contains(name)
             || contract_syntax::HOST_COMMANDS.contains(&name.as_str())
             || contract_syntax::scope::STATUS_CALLS.contains(&name.as_str())
-            || super::Stdlib::from_name(name).is_some()
+            || super::shadows::stdlib_reserves_name(name)
         {
             return result_name_error(name, *at);
         }

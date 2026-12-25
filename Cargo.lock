@@ -4003,6 +4003,7 @@ dependencies = [
 name = "exact-session-web"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-diag",
  "exact-session",
  "exact-session-host",
@@ -4210,6 +4211,7 @@ dependencies = [
 name = "exact-studio-server"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-session-host-engine",
  "exact-session-web",
  "exact-static-web",

@@ -11,6 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "jvm/app_files.rs"]
+mod app_files;
+#[path = "jvm/pan.rs"]
+mod pan;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -69,90 +74,6 @@ fn native_event_tags() -> [u64; 3] {
             .as_u64()
             .unwrap()
     })
-}
-
-#[test]
-fn preview_and_product_select_pan_and_viewport_scheme() {
-    // Exercise the plan-to-host branch used to build the Android library and its Kotlin facade.
-    let script = include_str!("../build.sh");
-    let start = script.find("links=\"\"\n").unwrap();
-    let end = script[start..].find("sysroot=\"\"\n").unwrap();
-    let cases = script
-        .split_once("case \"$base\" in")
-        .unwrap()
-        .1
-        .split_once("esac")
-        .unwrap()
-        .0;
-    let select = format!(
-        r#"{}
-host_dir=host
-base=WindowSchemeStub.kt
-f=$base
-case "$base" in
-{cases}
-esac
-printf '%s\n' "$has_pan" "$f" "$rustflags""#,
-        &script[start..start + end]
-    );
-    // A release with signed updates takes other plans, so it links what a preview links.
-    for (profile, delivery, product) in [
-        ("host-dev", "0", false),
-        ("release", "0", true),
-        ("release", "1", false),
-    ] {
-        for (pan, scheme) in [(false, false), (false, true), (true, false), (true, true)] {
-            let bit = |value: bool| if value { "1" } else { "0" };
-            let out = Command::new("sh")
-                .args(["-eu", "-c", &select])
-                .env("stage", ".")
-                .env("use_core", "1")
-                .env("profile", profile)
-                .env("has_delivery", delivery)
-                .env("has_native_views", "1")
-                .env("has_local_calls", "0")
-                .env("has_ibc", "0")
-                .env("has_markdown", "0")
-                .env("text_root", "0")
-                .env("gestures", "0")
-                .env("field_length", "0")
-                .env("installed", "1")
-                .env("export_kit", "")
-                .env("rustflags", "")
-                .env("has_pan", bit(pan))
-                .env("viewport_scheme", bit(scheme))
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{:?}", out.stderr);
-            let output = String::from_utf8(out.stdout).unwrap();
-            let mut lines = output.lines();
-            assert_eq!(lines.next(), Some(bit(!product || pan)));
-            let file = if !product || scheme {
-                "host/scheme/WindowScheme.kt"
-            } else {
-                "WindowSchemeStub.kt"
-            };
-            assert_eq!(lines.next(), Some(file));
-            let flags = lines.next().unwrap();
-            let includes = |cfg| flags.split_ascii_whitespace().any(|flag| flag == cfg);
-            assert_eq!(includes("exact_core_product"), product);
-            assert_eq!(includes("exact_canvas_pans"), product && pan);
-            assert_eq!(includes("exact_viewport_scheme"), product && scheme);
-        }
-    }
-}
-
-#[test]
-fn android_pan_delivery_matches_the_native_event_table() {
-    let pan = include_str!("../app/src/main/java/exact/android/pan/LayoutPan.kt");
-    let names = [(pan, "PAN"), (pan, "PAN_RELEASE"), (pan, "PAN_CANCEL")];
-    for ((source, name), tag) in names.into_iter().zip(native_event_tags()) {
-        let constant = format!("const val {name} = {tag}");
-        assert!(
-            source.lines().any(|line| line.ends_with(&constant)),
-            "missing {constant}"
-        );
-    }
 }
 
 #[test]
@@ -1305,78 +1226,6 @@ component NotFound
             suite,
         );
     }
-}
-
-/// Each seeded copy needs its own package so the JVM can load it alongside the real reader.
-#[test]
-#[ignore = "compiles the Android app file reader with kotlinc and runs AppFilesTest on the JVM"]
-fn app_files_resolve_like_apple_and_refuse_each_seed() {
-    let jdk = tools::Jdk::resolve(&["java"]);
-    let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let root = repo_root().join("android/hybrid");
-    let images = root.join("app/src/main/java/exact/android/images");
-    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    let stage = TempDir(
-        std::env::temp_dir().join(format!("exact-app-files-{}-{nanos}", std::process::id())),
-    );
-    fs::create_dir_all(&stage.0).unwrap();
-    let mut compile = kotlinc();
-    compile
-        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-        .arg(&stdlib);
-    let sources = ["AppFiles.kt", "AppImages.kt"].map(|file| {
-        let path = images.join(file);
-        compile.arg(&path);
-        fs::read_to_string(path).unwrap()
-    });
-    let seeds = [
-        ("dots", r#" || it == "..""#, ""),
-        ("backslash", r" || it == '\\'", ""),
-        (
-            "links",
-            "BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)",
-            "BasicFileAttributes::class.java)",
-        ),
-        ("percent", " || it == '%'", ""),
-        ("limit", " || size > limit", ""),
-        ("roots", r#"File(cacheDir, "tmp")"#, "cacheDir"),
-        ("cancelled", "if (!current()) return false", ""),
-        ("unmount", "held.keys.retainAll { urlOf(it) in shown }", ""),
-        ("misses", "        missed.clear()\n", ""),
-    ];
-    for (name, from, to) in seeds {
-        let mut matches = 0;
-        for (index, source) in sources.iter().enumerate() {
-            matches += source.matches(from).count();
-            let seeded = source.replacen(
-                "package exact.android.images\n",
-                &format!("package exact.android.images.{name}\n"),
-                1,
-            );
-            let staged = stage.0.join(format!("{name}{index}.kt"));
-            fs::write(&staged, seeded.replacen(from, to, 1)).unwrap();
-            compile.arg(staged);
-        }
-        assert_eq!(matches, 1, "{name} seed");
-    }
-    let jar = stage.0.join("app-files.jar");
-    run_checked(
-        compile
-            .arg(root.join("tests/jvm/AppFilesTest.kt"))
-            .arg("-d")
-            .arg(&jar),
-        "kotlinc AppFiles",
-    );
-    let stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths([&jar, &stdlib]).unwrap())
-            .arg("exact.android.images.AppFilesTest")
-            .args(seeds.map(|(name, ..)| name)),
-        "java AppFilesTest",
-    );
-    let receipt = format!("AppFilesTest passed; refused {} seeds", seeds.len());
-    assert!(stdout.lines().any(|line| line == receipt), "{stdout}");
 }
 
 #[test]

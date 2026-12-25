@@ -382,6 +382,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
 
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
+      if let content = viewIfLoaded as? SceneContent, let host = content.host {
+        paintFitSheet(host, UInt32(content.tag))
+      }
       guard let lastLayout, !isBeingPresented, presentedViewController == nil,
         lastLayout != (view.bounds.size, view.safeAreaInsets)
       else { return scheduleReport() }
@@ -453,6 +456,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         configuredSheet?.invalidateDetents()
       }
     }
+  }
+
+  /// The view UIKit shows as the sheet of a modal dialog.
+  func sheetContent(_ id: UInt32) -> SceneContent? {
+    guard let panel = controllers[id] as? ContentController,
+      panel.modalPresentationStyle == .pageSheet
+    else { return nil }
+    return panel.viewIfLoaded as? SceneContent
   }
 
   private func configure(
@@ -841,6 +852,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           configure(panel, r, resized: reframed.contains(id))
         }
       }
+      paintFitSheet(host, id)
     }
   }
   func retryPendingShows() {
@@ -1431,6 +1443,7 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   _: some UIViewController, _: ExactSceneDialog, in _: DialogHost
 ) {}
 @MainActor private func stopFollowingAnchor(_: some UIViewController) {}
+@MainActor private func paintFitSheet(_: some UIView, _: UInt32) {}
 @MainActor private func placePopover(
   _ popover: UIPopoverPresentationController, _: some UIView, _: UIView
 ) {

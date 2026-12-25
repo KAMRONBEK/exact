@@ -1,5 +1,4 @@
 // libm 0.2.16, FreeBSD msun (s_sin, s_cos, k_sin, k_cos, e_rem_pio2, k_rem_pio2).
-/* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. Developed at SunPro / SunSoft, a Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved. */
 
 // Keep the order of operations. The runner rounds after each one.
 const $trig=(()=>{

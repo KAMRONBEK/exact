@@ -345,23 +345,29 @@ fn render_findings(label: &str, source: &str) -> Vec<contract::CompileError> {
 }
 
 #[test]
-fn square_root_preserves_range_warnings() {
+fn scalar_math_preserves_range_warnings() {
     let findings = |count: &str| {
         let source = render(
             "  state n = 2",
             &format!("    column\n      for i in range({count}) key=i\n        text i.toString()"),
         );
-        render_findings("sqrt", &source)
+        render_findings("math", &source)
             .into_iter()
             .map(|w| (w.id, w.message))
             .collect::<Vec<_>>()
     };
     let expected = [findings("100000"), findings("n")];
     assert!(expected.iter().all(|warnings| !warnings.is_empty()));
-    assert_eq!(
-        [findings("sqrt(10000000000)"), findings("sqrt(n)")],
-        expected
-    );
+    for (large, dynamic) in [
+        ("sqrt(10000000000)", "sqrt(n)"),
+        ("cbrt(1000000000000000)", "cbrt(n)"),
+        ("pow(10, 5)", "pow(10, n)"),
+    ] {
+        assert_eq!([findings(large), findings(dynamic)], expected, "{dynamic}");
+    }
+    for small in ["atan2(n, 1)", "log(n)", "floor(exp(1))"] {
+        assert!(findings(small).is_empty(), "{small}");
+    }
 }
 
 #[test]

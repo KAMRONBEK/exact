@@ -84,7 +84,7 @@ impl Expr {
             Self::Op(Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div | Opcode::Rem, _) => {
                 true
             }
-            Self::Function(Stdlib::Sqrt, _) => true,
+            Self::Function(f, _) if crate::derive::may_be_nonfinite(*f) => true,
             Self::Op(_, args) | Self::Function(_, args) => args.iter().any(|arg| arg.arithmetic()),
             Self::Choose(_, yes, no) => yes.arithmetic() || no.arithmetic(),
             Self::Option(Some(value))
@@ -411,13 +411,21 @@ fn scalar_slot(plan: &Plan, id: u32) -> bool {
 
 fn callable(f: Stdlib) -> bool {
     use Stdlib::*;
-    let scalar = matches!(
-        f,
-        IsEmpty | StartsWith | EndsWith | UtcOffsetAt |
-        ToString | Trim | EscapeHtml | Length | IndexOf | Slice | Includes
-        // Sine and cosine select the runner's kernels. The rest use Math.
-        | Floor | Ceil | Round | Max | Min | Sqrt | Sin | Cos
-    );
+    let scalar = expr::scalar_math(f)
+        || matches!(
+            f,
+            IsEmpty
+                | StartsWith
+                | EndsWith
+                | UtcOffsetAt
+                | ToString
+                | Trim
+                | EscapeHtml
+                | Length
+                | IndexOf
+                | Slice
+                | Includes
+        );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
 }
 

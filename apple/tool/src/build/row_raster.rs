@@ -223,7 +223,29 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
     }
 }
 
+impl super::LayoutPan {
+    pub(in crate::build) fn companions(self, sources: &mut Vec<PathBuf>) {
+        sources.swift(self.axis, "transform/AxisLayoutPan");
+        sources.swift(self.selection, "transform/PanSelection");
+    }
+}
+
 impl SwiftHooks {
+    pub(in crate::build) fn gesture_companions(
+        &self,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        return_if!(!self.gestures);
+        sources.swift(true, "motion/GestureEvents");
+        if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
+            sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+        } else {
+            sources.swift(true, "motion/NoReorder");
+        }
+    }
+
     /// Select the bridges and their Swift hosts together (LLP 1238.000 D4).
     pub(crate) fn attach_optional_bridges(
         &mut self,
@@ -236,8 +258,7 @@ impl SwiftHooks {
     ) {
         if let Some(pan) = self.layout_pan {
             sources.swift(true, "transform/LayoutPan");
-            sources.swift(pan.axis, "transform/AxisLayoutPan");
-            sources.swift(pan.selection, "transform/PanSelection");
+            pan.companions(sources);
         }
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
         sources.swift(self.ibex_carrier, "native-views/AppWorker");
@@ -245,15 +266,8 @@ impl SwiftHooks {
         header.when(self.app_http, super::super::APP_HTTP_HEADER);
         sources.swift(self.app_http, "native-views/HttpSender");
         header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
-        if self.gestures {
-            sources.swift(true, "motion/GestureEvents");
-            if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
-                sources.group("motion", &["AppleReorder", "ReorderGesture"]);
-            } else {
-                sources.swift(true, "motion/NoReorder");
-            }
-            sources.swift(true, "swift/GestureBridge");
-        }
+        self.gesture_companions(plan, reloadable, sources);
+        sources.swift(self.gestures, "swift/GestureBridge");
         // Raster rows dispatch a node id without the touch that ended on the button.
         self.row_raster = self.row_recycle
             && !self.press_detail
@@ -288,7 +302,7 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
         scroll: true,
         ..Default::default()
     };
-    hooks.select_menus(&mut out, &mut Vec::new(), false, false, false, false);
+    hooks.select_menus(&mut out, &mut Vec::new(), false, false, false);
     hooks.emit(&mut out);
     out
 }

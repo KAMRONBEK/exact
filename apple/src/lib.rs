@@ -75,6 +75,13 @@ pub use snapshot::*;
 pub use {drive::*, window::*};
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
+
+/// The milliseconds the source of request `x` allows, or 0.
+pub fn request_limit(loaded: &SessionLoader<CoreEngine>, x: &exact_loader::Exchange) -> u32 {
+    let asker = loaded.loader.asker(x);
+    let limit = asker.and_then(|cap| loaded.engine.request_limit(cap));
+    limit.unwrap_or(0)
+}
 #[derive(Clone, Copy)]
 enum TurnRetention {
     Forgetting,

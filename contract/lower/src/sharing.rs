@@ -132,6 +132,15 @@ impl<'a> Sharing<'a> {
     }
 }
 
+enum Placed {
+    /// The node lowers here, at this order.
+    At(u32),
+    /// Its body has lowered.
+    Done,
+    /// No further sibling lowers.
+    Stop,
+}
+
 // A later header can be first only if the preceding siblings can all be empty.
 fn always_has_content(node: &Node) -> bool {
     let content = |nodes: &[Node]| nodes.iter().any(always_has_content);
@@ -158,7 +167,7 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
         parent_tag: Option<&str>,
-    ) -> Result<(), LowerError> {
+    ) {
         let mut next_order = 0usize;
         self.nodes_ordered(
             nodes,
@@ -168,7 +177,7 @@ impl Lowerer<'_> {
             scope,
             locals,
             parent_tag,
-        )
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -181,83 +190,124 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
         parent_tag: Option<&str>,
-    ) -> Result<(), LowerError> {
+    ) {
         let outer = (self.sharing.arm, self.sharing.instance);
         self.sharing.arm = arm;
-        // Expansion has substituted each instance's arguments. Flatten only
-        // SVG conditions the compiler can decide, before assigning sibling order.
-        let (folded, plain) = if self.svg_depth > 0 {
-            let folded =
-                self.sharing
-                    .svg_fold
-                    .children(nodes, &self.fns, &self.sharing.svg_arm_owners);
-            (folded, &[][..])
-        } else {
-            (Vec::new(), nodes)
+        let folded = self.fold_svg(nodes);
+        let count = folded.as_ref().map_or(nodes.len(), Vec::len);
+        let at = |i: usize| match &folded {
+            Some(folded) => folded[i],
+            None => (&nodes[i], None),
         };
         let mut passed_bar = false;
-        let mut previous = None;
-        for (n, svg_limit) in folded.into_iter().chain(plain.iter().map(|n| (n, None))) {
-            if self.cx.stops_at_refusal() && !self.errors.is_empty() {
-                break;
-            }
-            if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
-                if *bar_child && previous.is_some_and(always_has_content) {
-                    *bar_child = false;
-                    passed_bar = true;
+        for i in 0..count {
+            let (n, svg_limit) = at(i);
+            passed_bar |= i > 0 && self.pass_bar(at(i - 1).0);
+            match self.place(
+                n, outer.1, parent, arm, next_order, scope, locals, parent_tag,
+            ) {
+                Placed::At(order) => {
+                    let lowered =
+                        self.node(n, parent, arm, order, scope, locals, parent_tag, svg_limit);
+                    self.keep_error(lowered);
                 }
-                previous = Some(n);
-            }
-            if let Node::Let {
-                name,
-                value,
-                body,
-                span,
-            } = n
-            {
-                if let Err(e) = self.lower_let_node(
-                    name, value, body, *span, parent, arm, next_order, scope, locals, parent_tag,
-                ) {
-                    self.errors.push(e);
-                }
-                continue;
-            }
-            if let Node::WithStyle { attrs, body, .. } = n {
-                if let Err(e) = self.lower_with_style_node(
-                    attrs, body, parent, arm, next_order, scope, locals, parent_tag,
-                ) {
-                    self.errors.push(e);
-                }
-                continue;
-            }
-            self.sharing.instance = match n {
-                Node::Element { instance, .. } => *instance,
-                Node::When { tag, .. }
-                | Node::Each { tag, .. }
-                | Node::Match { tag, .. }
-                | Node::MatchArms { tag, .. } => {
-                    self.sharing.regions.get(tag).copied().unwrap_or(outer.1)
-                }
-                _ => outer.1,
-            };
-            let order_idx = *next_order;
-            *next_order += 1;
-            let order = match crate::expr::members(order_idx, n.span()) {
-                Ok(order) => order,
-                Err(e) => {
-                    self.errors.push(e);
-                    break;
-                }
-            };
-            if let Err(e) = self.node(n, parent, arm, order, scope, locals, parent_tag, svg_limit) {
-                self.errors.push(e);
+                Placed::Done => {}
+                Placed::Stop => break,
             }
         }
         if let crate::routes::NavPlace::InRoute { bar_child, .. } = &mut self.nav_place {
             *bar_child |= passed_bar;
         }
         (self.sharing.arm, self.sharing.instance) = outer;
-        Ok(())
+    }
+
+    /// Expansion has substituted each instance's arguments. Flatten only the SVG conditions
+    /// that the compiler can decide, before assigning sibling order.
+    #[inline(never)]
+    fn fold_svg<'n>(
+        &mut self,
+        nodes: &'n [Node],
+    ) -> Option<Vec<(&'n Node, Option<crate::keyframes::Limit>)>> {
+        (self.svg_depth > 0).then(|| {
+            self.sharing
+                .svg_fold
+                .children(nodes, &self.fns, &self.sharing.svg_arm_owners)
+        })
+    }
+
+    /// Whether the content of `previous` ends the place where a header can be the bar.
+    #[inline(never)]
+    fn pass_bar(&mut self, previous: &Node) -> bool {
+        match &mut self.nav_place {
+            crate::routes::NavPlace::InRoute { bar_child, .. }
+                if *bar_child && always_has_content(previous) =>
+            {
+                *bar_child = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[inline(never)]
+    fn keep_error(&mut self, lowered: Result<(), LowerError>) {
+        self.errors.extend(lowered.err());
+    }
+
+    /// Gives a node its order among its siblings. A binding or a style block takes none: its
+    /// body lowers here, among the same siblings.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        &mut self,
+        n: &Node,
+        instance: u32,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        next_order: &mut usize,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+    ) -> Placed {
+        if self.cx.stops_at_refusal() && !self.errors.is_empty() {
+            return Placed::Stop;
+        }
+        let lowered = match n {
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => self.lower_let_node(
+                name, value, body, *span, parent, arm, next_order, scope, locals, parent_tag,
+            ),
+            Node::WithStyle { attrs, body, .. } => self.lower_with_style_node(
+                attrs, body, parent, arm, next_order, scope, locals, parent_tag,
+            ),
+            _ => {
+                self.sharing.instance = match n {
+                    Node::Element { instance, .. } => *instance,
+                    Node::When { tag, .. }
+                    | Node::Each { tag, .. }
+                    | Node::Match { tag, .. }
+                    | Node::MatchArms { tag, .. } => {
+                        self.sharing.regions.get(tag).copied().unwrap_or(instance)
+                    }
+                    _ => instance,
+                };
+                let index = *next_order;
+                *next_order += 1;
+                return match crate::expr::members(index, n.span()) {
+                    Ok(order) => Placed::At(order),
+                    Err(e) => {
+                        self.errors.push(e);
+                        Placed::Stop
+                    }
+                };
+            }
+        };
+        self.keep_error(lowered);
+        Placed::Done
     }
 
     #[inline(never)]

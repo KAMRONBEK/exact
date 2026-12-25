@@ -1,7 +1,7 @@
-use super::{Path, PathBuf, Request};
+use super::{PathBuf, Request};
 
 #[cfg(windows)]
-pub(super) fn windows_recipe(root: &Path, app: Option<&Path>) -> Result<(), String> {
+pub(super) fn windows_recipe(root: &super::Path, app: Option<&super::Path>) -> Result<(), String> {
     let missing =
         "Select a Windows toolchain with an android-builder part or use --host-pack STAGE.";
     let core = exact_toolchain::manifest(root).map_err(|e| format!("{e}. {missing}"))?;
@@ -21,7 +21,7 @@ pub(super) fn builder(
 ) -> Result<Option<PathBuf>, String> {
     let unix_android = !cfg!(windows) && usage == exact_toolchain::Use::AndroidBuild;
     let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
-        return Ok(unix_android.then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..")));
+        return Ok(unix_android.then(contract::root::checkout));
     };
     let core = exact_toolchain::manifest(&root).map_err(|e| e.to_string())?;
     let &[name] = exact_toolchain::parts_for(usage) else {

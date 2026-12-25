@@ -135,6 +135,18 @@ fn a_required_route_leaves_the_page_that_carried_it() {
     assert!(index.contains("addEventListener") && !index.contains("import(\"regions/"));
 }
 
+#[test]
+fn a_page_that_reads_its_fragment_leaves_a_required_route_out() {
+    let source = app(OWN, "", 45)
+        .replacen("render=build", "render=request", 1)
+        .replace("`home ${n}`", "`home ${fragment(top(nav))}`");
+    let (result, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let home = first_load(&temp, "index.html");
+    assert!(!home.contains("ADMIN-VIEW"));
+    assert!(home.contains("location.hash.slice(1)"));
+}
+
 /// Waiving the weight must not also move a large page's own script behind a fetch.
 #[test]
 fn a_waived_weight_keeps_a_large_page_inline() {

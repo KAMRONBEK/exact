@@ -181,22 +181,24 @@ fn first_legend(children: &[Node]) -> Result<Option<usize>, LowerError> {
     Ok(Some(i))
 }
 
-/// The first legend escapes only its own fieldset. Lower it in the outer
-/// scope, keeping the sibling order shared by all three slices.
-pub(super) fn lower_children(
-    children: &[Node],
-    outer: &Scope,
-    group: Option<&Group>,
-    mut lower: impl FnMut(&[Node], &Scope) -> Result<(), LowerError>,
-) -> Result<(), LowerError> {
-    let Some(group) = group else {
-        return lower(children, outer);
+/// The children of an element in one or three parts, each with the scope it lowers in. The first
+/// legend escapes only its own fieldset: it lowers in the outer scope.
+pub(super) fn parts<'a>(
+    children: &'a [Node],
+    outer: &'a Scope,
+    group: Option<&'a Group>,
+) -> impl Iterator<Item = (&'a [Node], &'a Scope)> {
+    let inner = group.map_or(outer, |group| &group.scope);
+    let (parts, count) = match group.and_then(|group| group.first) {
+        Some(i) => (
+            [
+                (&children[..i], inner),
+                (&children[i..=i], outer),
+                (&children[i + 1..], inner),
+            ],
+            3,
+        ),
+        None => ([(children, inner); 3], 1),
     };
-    let inner = &group.scope;
-    let Some(i) = group.first else {
-        return lower(children, inner);
-    };
-    lower(&children[..i], inner)?;
-    lower(&children[i..=i], outer)?;
-    lower(&children[i + 1..], inner)
+    parts.into_iter().take(count)
 }

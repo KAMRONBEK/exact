@@ -376,7 +376,15 @@ fn routes_declare_their_render_and_activation_policies() {
 #[test]
 fn a_parameterized_route_lists_its_pages_with_a_source() {
     // @ref LLP 1048.000 D2, LLP 1048.003 D5
-    let src = "routes nav\n  tab home \"/\"\n    post \"/post/:post\" render=build pages=posts(\"public\", 50)\n  person \"/people/:person\" render=cached pages=people()\ncomponent A\n  view\n    text \"a\"\n";
+    let src = r#"routes nav
+  tab home "/"
+    post "/post/:post" render=build pages=posts("public", 50)
+  person "/people/:person" render=cached pages=people()
+  item "/item/:id" render=build pages=log()
+component A
+  view
+    text "a"
+"#;
     let plan = contract::compile(src).unwrap();
     let row = |name: &str| {
         plan.routes
@@ -390,6 +398,7 @@ fn a_parameterized_route_lists_its_pages_with_a_source() {
         exact_plan::Value::list(vec![Value::str("public"), Value::Number(50.0)])
     );
     assert_eq!(plan.str(row("person").pages), "people");
+    assert_eq!(plan.str(row("item").pages), "log");
     assert_eq!(plan.str(row("home").pages), "");
     // The source's signature is the seam's: its values, a list of strings.
     let posts = plan

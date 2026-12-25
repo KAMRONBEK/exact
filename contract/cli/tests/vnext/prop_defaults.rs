@@ -61,7 +61,7 @@ fn a_default_cannot_read_a_component() {
     }
     let (id, message, at) = refusal("go: action = hit");
     assert_eq!((id, at), ("type-prop", 18));
-    let want = "`go` is an `action` prop, which takes no default";
+    let want = "`go` is an `action` prop, whose only default is `noop`";
     assert!(message.starts_with(want), "{message}");
 }
 

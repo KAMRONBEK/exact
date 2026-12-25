@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 [features]
 reports = []
+clipboard-writer = ["exact-apple-inputs/clipboard-writer"]
 gestures = ["exact-apple-session/gestures"]
 ibex-carrier = ["exact-apple-session/ibex-carrier"]
 [dependencies]

@@ -21,12 +21,14 @@ fn push_hex(out: &mut String, b: u8, upper: bool) {
 /// Resolved launch-set requests for `url`, derived from an encoded plan.
 #[inline]
 pub fn requests(plan_bytes: &[u8], url: &str) -> Vec<Request> {
-    requests_with::<true>(plan_bytes, url)
+    let requests = requests_with::<true>(plan_bytes, url);
+    requests.into_iter().map(|(request, _)| request).collect()
 }
 
-/// Like [`requests`], omitting route resolution when `ROUTED` is `false`.
+/// Like [`requests`], omitting route resolution when `ROUTED` is `false`. Each comes with the
+/// milliseconds its source allows, or 0.
 #[inline]
-pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<Request> {
+pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(Request, u32)> {
     let Ok(plan) = Plan::decode(plan_bytes) else {
         return Vec::new();
     };
@@ -42,7 +44,10 @@ pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<Re
     };
     set.rows
         .iter()
-        .filter_map(|row| resolve_with::<ROUTED>(&plan, row, entry.as_ref(), &params, route_idx))
+        .filter_map(|row| {
+            let request = resolve_with::<ROUTED>(&plan, row, entry.as_ref(), &params, route_idx)?;
+            Some((request, plan.timeout_named(&row.source).unwrap_or(0)))
+        })
         .collect()
 }
 

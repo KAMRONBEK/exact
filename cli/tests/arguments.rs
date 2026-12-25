@@ -443,3 +443,49 @@ fn source_web_builds_explain_relative_paths_without_a_session() {
         assert_eq!(result["findings"][0]["id"], "cli.host-unsupported");
     }
 }
+
+/// A build cache or a copy can put the program inside another checkout, with `EXACT_ROOT`
+/// and `CARGO_MANIFEST_DIR` naming that other one.
+#[test]
+fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = tmp.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    // Only the other checkout has the probe, and only the program's own has the clipboard.
+    write("contract/cli/Cargo.toml", "");
+    write("contract/cli/src/root.rs", "");
+    write(
+        "modules/registry/declarations/root-probe.json",
+        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe","grants":[]}},"targetRefusals":{}}"#,
+    );
+    write(
+        "app/app.contract",
+        "use readText from \"@exact/clipboard\"\nuse probe from \"@exact/root-probe\"\n\ncomponent App\n  action go\n    probe()\n  view\n    text \"hi\"\n",
+    );
+    write(
+        "app/app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"grants":["clipboard.read"],"packages":["@exact/clipboard","@exact/root-probe"]}"#,
+    );
+    let program = format!("target/debug/exact{}", std::env::consts::EXE_SUFFIX);
+    let program = tmp.path().join(program);
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_exact"), &program).unwrap();
+    let output = Command::new(program)
+        .args(["check", "app.contract", "--json"])
+        .current_dir(tmp.path().join("app"))
+        .env("EXACT_ROOT", tmp.path())
+        .env("CARGO_MANIFEST_DIR", tmp.path().join("contract/cli"))
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("standard module `@exact/root-probe` is not available in this tree")
+            && !said.contains("module `@exact/clipboard` is not")
+            && !said.contains("cannot read `@exact/clipboard`"),
+        "{said}"
+    );
+}

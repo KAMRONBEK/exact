@@ -604,7 +604,20 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
 
+    let style = include_str!("../../swift/Style.swift");
+    let from = style
+        .find("@MainActor func opaqueGroundColor")
+        .expect("the ground color reader");
+    let to = from + style[from..].find("\n}\n").unwrap() + 3;
+    let ground = format!(
+        "{}\n{}",
+        include_str!("../../swift/FitSheet.swift"),
+        &style[from..to]
+    );
+
     let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
+        let ground_path = dir.join("Ground.swift");
+        fs::write(&ground_path, &ground).unwrap();
         let anim_path = dir.join("AnimHelpers.swift");
         let dialogs_path = dir.join("Dialogs.swift");
         let harness_path = dir.join("Harness.swift");
@@ -628,6 +641,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
                 "CAPTURED_SHOWN",
                 anim_path.to_str().unwrap(),
                 dialogs_path.to_str().unwrap(),
+                ground_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
                 bin_path.to_str().unwrap(),

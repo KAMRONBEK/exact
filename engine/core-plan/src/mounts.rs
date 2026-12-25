@@ -233,7 +233,7 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
     /// Only follow paths whose first mounted node passes the filter.
     /// The boundary sees the node, its attachment order and whether it
     /// starts this path. Include the first boundary on each accepted path.
-    pub(super) fn ancestors_until(
+    pub fn ancestors_until(
         &self,
         start: Option<NodesId>,
         start_arm: Option<ArmsId>,

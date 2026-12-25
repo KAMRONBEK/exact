@@ -8,6 +8,15 @@ use crate::Shapes;
 use contract_syntax::{members::declared, Expr, File};
 use exact_plan::Stdlib;
 
+/// These scalar calls leave existing page source and write result names available.
+pub(crate) fn stdlib_reserves_name(name: &str) -> bool {
+    use Stdlib::*;
+    !matches!(
+        Stdlib::from_name(name),
+        None | Some(Cbrt | Atan2 | Exp | Log | Pow)
+    )
+}
+
 /// Each action and `fn` named like a standard function, by (its component,
 /// empty for a `fn`; its name). An action prop (`action`, its arity
 /// inferred) refuses no call's arguments, so none is listed.

@@ -42,11 +42,12 @@ where
         let slot = session.height_owner(handle_slot)?;
         let owner_node = self.view.numbers.held(slot)?;
         let name = companion.nodes.get(&owner_node)?.id.as_deref()?;
-        let owner = companion.resolve_id(scene, handle, name, |n| {
-            covered(n)
-                || !std::iter::successors(scene.parent(node), |&id| scene.parent(id))
-                    .any(|id| id == n)
-        })?;
+        let encloses =
+            |n| std::iter::successors(scene.parent(node), |&id| scene.parent(id)).any(|id| id == n);
+        // A sheet around the whole stack is in reach of a handle on every page.
+        let window = |to: Occurrence| to.visit.is_none();
+        let owner =
+            companion.resolve_id(scene, handle, name, window, |n| covered(n) || !encloses(n))?;
         if owner.node != owner_node {
             return None;
         }

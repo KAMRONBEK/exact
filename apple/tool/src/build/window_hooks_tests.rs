@@ -132,7 +132,7 @@ component App:
         let plan = contract::compile(&src.replace(r#""plain""#, style)).unwrap();
         let mut hooks = super::super::SwiftHooks {
             button: true,
-            button_face: true,
+            native_hints: true,
             ..Default::default()
         };
         hooks.select_chrome_extras(true, &plan, reloadable, &mut Vec::new());

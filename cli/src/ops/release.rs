@@ -866,12 +866,14 @@ fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::
         previous: None,
         app_source_maps: false,
     };
-    // The bundle command reports artifact revisions, never compressed sizes.
-    exact_static_web::build_recorded_with_measure(
+    // Compressing every file is slow, so only the largest page is measured.
+    let mut envelope = exact_static_web::build_recorded_with_measure(
         options,
         Some(&recording),
         exact_static_web::Measure::RawOnly,
-    )
+    );
+    exact_static_web::report_largest_page(&mut envelope, &options.out);
+    envelope
 }
 
 fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
@@ -921,8 +923,10 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());
-    if let Some(loading) = envelope.result.get("route_loading") {
-        result["route_loading"] = loading.clone();
+    for key in ["route_loading", "largest_page"] {
+        if let Some(value) = envelope.result.get(key) {
+            result[key] = value.clone();
+        }
     }
     let mut outcome = Outcome::new(
         result,

@@ -128,10 +128,9 @@ fn hybrid_sdk(needs_rust: bool) -> Result<(sdk::Sdk, Option<std::path::PathBuf>)
 }
 
 fn workspace() -> Result<std::path::PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .map_err(|error| format!("resolve Android tool workspace: {error}"))
+    let root = contract::root::checkout();
+    let fix = format!("restore {} or build this program again", root.display());
+    root.canonicalize().map_err(|e| format!("{fix}: {e}"))
 }
 
 /// Validate the same public client for Android admission and the APK.

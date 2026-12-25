@@ -1317,3 +1317,78 @@ mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {
     server.stop(true);
   }
 }, 120000);
+
+// A release gives each of these routes a file of its own, so a reloaded page has one of them.
+published('Back after a reload loads the route of the visit it goes to', 'split-back', `
+routes nav:
+  tab home "/" render=build:
+    detail "/items/:id" render=request
+  tab other "/other"
+  notfound
+
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button "Add" press=add
+      text \`\${count}\` testId="count"
+      text top(nav).id testId="visit"
+      link "Other" href="/other"
+      link "Item" href="/items/3"
+      link "Next" href="/items/4"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "home":
+              h1 "Home pane"
+            if visit.name == "detail":
+              h1 \`Item \${visit.params.id}\`
+            if visit.name == "other":
+              h1 "Other pane"
+`, '/', async (page, mode) => {
+  if (mode === 'release') expect(await page.locator('script[type=importmap]').count()).toBe(1);
+  const read = id => page.getByTestId(id).textContent();
+  const back = () => page.evaluate(() => { history.back(); });
+  const forward = () => page.evaluate(() => { history.forward(); });
+  const follow = async (name, title) => {
+    await page.getByRole('link', {name}).click();
+    await heading(page, title);
+  };
+  await follow('Item', 'Item 3');
+  const visit = await read('visit');
+  await follow('Next', 'Item 4');
+  await page.reload();
+  await page.getByRole('button', {name: 'Add'}).click();
+  await back();
+  await heading(page, 'Item 3');
+  // The recorded visit comes back. A link to the same address would open another one.
+  expect([await read('visit'), await read('count')]).toEqual([visit, '1']);
+  await forward();
+  await heading(page, 'Item 4');
+  // A link starts the whole runtime, which has not loaded the first visit either.
+  await page.reload();
+  await follow('Other', 'Other pane');
+  await back();
+  await heading(page, 'Item 4');
+  await back();
+  await heading(page, 'Item 3');
+  await back();
+  await heading(page, 'Home pane');
+  // The script that watches the history comes after the page.
+  await page.reload({waitUntil: 'commit'});
+  await forward();
+  await heading(page, 'Item 3');
+  await page.reload({waitUntil: 'commit'});
+  await back();
+  await heading(page, 'Home pane');
+  await forward();
+  await heading(page, 'Item 3');
+  await page.reload();
+  await page.route('**/regions/**', route => route.abort());
+  await back();
+  await heading(page, 'Home pane');
+});

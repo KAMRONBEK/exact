@@ -79,11 +79,11 @@ fn main() {
         all.push(name.clone());
         let _ = writeln!(
             entries,
-            "    Entry {{ id: crate::ids::{name}, layer: {:?}, rule: {:?}, input: {}, record: include_str!({:?}), repaired: {} }},",
+            "    Entry {{ id: crate::ids::{name}, layer: {:?}, rule: {:?}, input: {}, record: {:?}, repaired: {} }},",
             row.layer,
             row.rule.trim(),
             tree(&dir.join("input")),
-            dir.join("record.json").display().to_string(),
+            std::fs::read_to_string(dir.join("record.json")).unwrap(),
             tree(&dir.join("repaired")),
         );
     }
@@ -184,6 +184,8 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+// Embeds the files' bytes, not their paths, so that every checkout generates the same source
+// and can share the build.
 fn tree(dir: &Path) -> String {
     let mut out = String::from("&[");
     for file in files(dir) {
@@ -194,8 +196,8 @@ fn tree(dir: &Path) -> String {
             .replace('\\', "/");
         let _ = write!(
             out,
-            "crate::catalog::FixtureFile {{ path: {rel:?}, bytes: include_bytes!({:?}) }}, ",
-            file.display().to_string()
+            "crate::catalog::FixtureFile {{ path: {rel:?}, bytes: b\"{}\" }}, ",
+            std::fs::read(&file).unwrap().escape_ascii()
         );
     }
     out.push(']');

@@ -31,12 +31,12 @@ corpus/views	11	0	0	0	6
 departures	2	0	2	1	0
 events	2	0	0	0	0
 expression	2	0	0	0	0
-generated	4	0	13	0	15
+generated	4	0	12	1	15
 generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
 regions	4	0	0	0	0
-roster	53	0	2	0	1
+roster	58	0	2	0	1
 row-slots	224	0	0	0	0
 style-turns	2	0	0	0	0
 turns	2	0	0	0	0
@@ -721,7 +721,7 @@ case	generated	"gen-5"	differs	line 4: core Some("derive d0 true"), reference So
 case	generated	"gen-6"	refused	command.stopSounds
 case	generated	"gen-7"	refused	command.sendMIDI
 case	generated	"gen-8"	refused	command.setSounds
-case	generated	"gen-9"	differs	line 10: core Some("resource r0 [\" padded \",\"\\\"q\\\"\"]"), reference Some("store s0 n3fd5555555555555")
+case	generated	"gen-9"	unverified	refusal-reason: core `resource 1: NonFiniteSourceArgument { pc: None, argument: 0 }`, reference `refused: the oracle has no answer for load0`
 case	generated	"gen-10"	differs	line 7: core Some("derive navUrl \"/\""), reference Some("store s1 false")
 case	generated	"gen-11"	refused	command.playSound
 case	generated	"gen-12"	equal
@@ -1112,6 +1112,11 @@ case	roster	"formatDay"	equal
 case	roster	"sin"	equal
 case	roster	"cos"	equal
 case	roster	"sqrt"	equal
+case	roster	"cbrt"	equal
+case	roster	"atan2"	equal
+case	roster	"exp"	equal
+case	roster	"log"	equal
+case	roster	"pow"	equal
 case	generated/state	"state-0"	equal
 case	generated/state	"state-1"	equal
 case	generated/state	"state-2"	equal

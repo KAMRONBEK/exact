@@ -369,6 +369,39 @@ private func roundedBorder(_ width: Float, color: UInt32 = .max, radius: Float =
 }
 
 @MainActor
+private func checkGlyphHits(_ host: SessionView, _ wire: String) {
+  let row = SceneBoxView(nodeId: 2, frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+  host.addSubview(row)
+  defer { row.removeFromSuperview() }
+  let button = SceneBoxView(nodeId: 3, frame: row.bounds)
+  button.isPressable = true
+  row.addSubview(button)
+  let overlay = SceneBoxView(nodeId: 4, frame: row.bounds)
+  overlay.pointerEventsNone = true
+  row.addSubview(overlay)
+  let label = MacGlyphTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+  label.pointerEventsNone = true
+  label.apply(wire: wire, lightInk: 0, darkInk: 0, hasInk: false, host: host)
+  overlay.addSubview(label)
+  let toggle = SceneBoxView(nodeId: 5, frame: NSRect(x: 276, y: 0, width: 24, height: 24))
+  toggle.isPressable = true
+  overlay.addSubview(toggle)
+
+  let text = NSPoint(x: 6, y: 12)
+  precondition(row.hitTest(NSPoint(x: 240, y: 12)) === button, "overlay intercepted blank space")
+  precondition(row.hitTest(NSPoint(x: 288, y: 12)) === toggle, "overlay blocked its toggle")
+  precondition(row.hitTest(text) === button, "glyph label intercepted the row press")
+  label.pointerEventsNone = false
+  precondition(row.hitTest(text) === label, "explicit auto blocked text selection")
+  label.pointerEventsNone = true
+  label.resetForRecycle(keeping: wire)
+  precondition(row.hitTest(text) === label, "reused label kept pointer-events: none")
+  overlay.pointerEventsNone = false
+  overlay.isPressable = true
+  precondition(row.hitTest(text) === overlay, "label intercepted its own control's press")
+}
+
+@MainActor
 private func checkIdleLayerParity() {
   _ = NSApplication.shared
   checkAlphabeticEnd()
@@ -430,6 +463,7 @@ private func checkIdleLayerParity() {
 
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
   let wire = makeWire("Cafe\u{301} — shaped label", font: font)
+  checkGlyphHits(host, wire)
   glyph.apply(wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
   panel.addSubview(glyph)
   precondition(glyph.wantsUpdateLayer, "MacGlyphTextView must use wantsUpdateLayer")

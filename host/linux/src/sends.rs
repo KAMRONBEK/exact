@@ -322,12 +322,11 @@ impl Sends {
             uncertain: false,
         };
         let ticket = work.capability.ticket();
-        // No pool reuse on the write path. A new connection makes one attempt.
         let result = thread::Builder::new()
             .name("exact-submit".into())
             .spawn(move || {
                 attempt.uncertain = true;
-                let result = reads::send(&reads::agent(), &work.method, &work.url, &work.body);
+                let result = reads::send(&work, answer.limit);
                 attempt.uncertain = match &result {
                     Ok(Reply::Response { status, .. }) => {
                         !matches!(status, 200..=299 | 400..=407 | 409..=499)

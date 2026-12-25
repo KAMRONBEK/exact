@@ -1378,7 +1378,7 @@ test('the work law refuses a press loader that scans the route rows', async () =
 test('the work law refuses a loader that looks up every route on each press', async () => {
   await requestLaw(8);
   await assert.rejects(() => requestLaw(64, {press: html => {
-    return once(html, 'if(!name||!resume&&need.some(([,p])=>held.has(p)))return;', 'if(!name||rows.filter(([,p])=>held.has(p)).length||!resume&&need.some(([,p])=>held.has(p)))return;');
+    return once(html, 'if(!name||!travel&&need.some(([,p])=>held.has(p)))return;', 'if(!name||rows.filter(([,p])=>held.has(p)).length||!travel&&need.some(([,p])=>held.has(p)))return;');
   }}), /each press does the same bookkeeping at every size/);
 }, 300000);
 

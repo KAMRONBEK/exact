@@ -11,6 +11,14 @@ const INTL: &str =
     "the runner's format tables; the page's Intl output is not yet compared with them";
 const NATIVE: &str = "a native host's command or attributes, with no web carrier";
 
+pub(crate) fn scalar_math(f: Stdlib) -> bool {
+    use Stdlib::*;
+    matches!(
+        f,
+        Floor | Ceil | Round | Max | Min | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+    )
+}
+
 /// The disposition of operation `op`.
 #[rustfmt::skip]
 pub(crate) const fn opcode(op: Opcode) -> Disposition {
@@ -99,6 +107,11 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Sin => Lowered("$sin({0})"),
         F::Cos => Lowered("$cos({0})"),
         F::Sqrt => Lowered("Math.sqrt({0})"),
+        F::Cbrt => Lowered("$cbrt({0})"),
+        F::Atan2 => Lowered("$atan2({0},{1})"),
+        F::Exp => Lowered("$exp({0})"),
+        F::Log => Lowered("$log({0})"),
+        F::Pow => Lowered("$pow({0},{1})"),
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
         F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
         | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
@@ -147,7 +160,7 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
         | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
         | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatDay
-        | Sin | Cos | Sqrt | Fragment => Total,
+        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

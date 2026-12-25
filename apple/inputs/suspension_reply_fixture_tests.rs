@@ -105,7 +105,7 @@ where
 pub type Poll = unsafe extern "C" fn(
     *mut c_void,
     *mut c_void,
-    extern "C" fn(*mut c_void, *mut c_void),
+    extern "C" fn(*mut c_void, *mut c_void, u32),
     extern "C" fn(*mut c_void, u64),
 );
 pub type Deliver =
@@ -120,7 +120,7 @@ pub unsafe fn foreign_reply(
     body: unsafe extern "C" fn(*mut c_void, *const u8, usize),
     release: unsafe extern "C" fn(*mut c_void),
 ) {
-    extern "C" fn start(context: *mut c_void, raw: *mut c_void) {
+    extern "C" fn start(context: *mut c_void, raw: *mut c_void, _: u32) {
         unsafe { (&mut *context.cast::<Vec<*mut c_void>>()).push(raw) };
     }
     extern "C" fn abort(_: *mut c_void, _: u64) {}

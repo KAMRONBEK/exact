@@ -16,7 +16,7 @@ pub fn is_external_pages_call(expr: &Expr, shapes: &Shapes) -> bool {
         && !shapes.static_data.contains_key(name)
         && !shapes.map.contains_key(name)
         && !shapes.tagged_enums.contains_key(name)
-        && exact_plan::Stdlib::from_name(name).is_none()
+        && !crate::shadows::stdlib_reserves_name(name)
         && !contract_syntax::scope::STATUS_CALLS.contains(&name.as_str())
         && !matches!(name.as_str(), "path" | "t" | "formatId")
 }

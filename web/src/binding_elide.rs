@@ -149,17 +149,10 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
                 let arity = if op == Opcode::Call {
                     let function = Stdlib::from_wire(id as u8)?;
                     match function {
+                        f if crate::expr::scalar_math(f) => f.arity(),
                         Stdlib::ToString
-                        | Stdlib::Floor
-                        | Stdlib::Ceil
-                        | Stdlib::Round
-                        | Stdlib::Sin
-                        | Stdlib::Cos
-                        | Stdlib::Sqrt
                         | Stdlib::Length
                         | Stdlib::IsEmpty
-                        | Stdlib::Max
-                        | Stdlib::Min
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal => function.arity(),
                         _ => return None,

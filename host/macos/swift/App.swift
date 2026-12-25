@@ -87,12 +87,12 @@ extension NSWindow {
     macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
   }
 
-  /// Puts the top edge back after the title bar changed around the same content, unless that makes
-  /// a window that fitted the screen leave it.
+  /// Puts the top edge back after the title bar changed around the same content, unless that moves
+  /// the bottom edge of a window behind the Dock.
   func keepTop(of before: NSRect) {
     let settled = frame.offsetBy(dx: 0, dy: before.maxY - frame.maxY)
     guard settled != frame, let visible = (screen ?? .main)?.visibleFrame,
-      visible.contains(settled) || !visible.contains(before)
+      settled.minY >= visible.minY || before.minY < visible.minY
     else { return }
     setFrame(settled, display: false)
   }

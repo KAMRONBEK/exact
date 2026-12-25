@@ -162,6 +162,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             completion: true,
             commands: true,
             autofocus: true,
+            next: false,
             prompt_return: false,
             image_queue_probe: false,
             secure: selected.secure_field,

@@ -21,7 +21,7 @@ pub type Starts = Box<dyn Fn() -> Command + Send>;
 /// [`exact_engine_carrier::built`].
 pub fn built() -> Carrying {
     Arc::new(|app| {
-        let exe = exact_engine_carrier::built(app)?;
+        let exe = exact_engine_carrier::built(app, &contract::root::checkout())?;
         Ok(Box::new(move || Command::new(&exe)))
     })
 }

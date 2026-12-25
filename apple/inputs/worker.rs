@@ -37,6 +37,7 @@ const WORKER_QUEUE_CAPACITY: usize = 64;
 struct WorkerCapability {
     ticket: Ticket,
     info: CapabilityInfo,
+    limit: u32,
     #[cfg(exact_mac_calls)]
     app_call: Option<<CoreEngine as Engine>::Capability>,
     #[cfg(exact_mac_modules)]
@@ -556,11 +557,13 @@ impl Engine for WorkerCore {
         for work in pending {
             let info = work.capability.info();
             let ticket = info.ticket;
+            let limit = exact_apple_session::request_limit(&self.loaded, &work.capability);
             self.live_exchanges.insert(ticket, work.capability);
             out.push(Work {
                 capability: WorkerCapability {
                     ticket,
                     info,
+                    limit,
                     #[cfg(exact_mac_calls)]
                     app_call: None,
                     #[cfg(exact_mac_modules)]

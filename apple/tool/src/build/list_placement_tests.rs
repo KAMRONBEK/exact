@@ -142,10 +142,7 @@ fn seeded_late_gesture_callbacks_cannot_move_a_recycled_list() {
 #[test]
 fn the_hooks_call_the_captured_entries() {
     let (mut header, mut swift) = (String::new(), String::new());
-    let inputs = super::CapturedInputs {
-        clock: true,
-        shown: true,
-    };
+    let inputs = super::CapturedInputs::CLOCK_SHOWN;
     super::emit(inputs, false, &mut header, &mut swift);
     assert!(header.contains("bool exact_clock_shown_placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);"));
     assert!(swift.contains("let exact_session_place_lists = exact_clock_shown_place_lists\n"));

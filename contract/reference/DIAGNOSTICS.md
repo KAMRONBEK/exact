@@ -9506,7 +9506,9 @@ standard module `…` is not available in this tree; remove its import and uses 
 
 ### `contract-use-unreadable`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+cannot read `…`: there is no exact3 checkout at …, the path recorded when this program was built; restore it or build the program again
+```
 
 ### `contract-use-unresolved`
 

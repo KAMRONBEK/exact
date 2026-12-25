@@ -293,16 +293,16 @@ theorem stdlib_ty {env : Env} {sh f vs ts v} (h : stdlib env f vs = .ok v) (hts 
   case h_32 =>
     split at h <;> simp at h; subst h
     split <;> simp [VTy]
-  case h_38 =>
+  case h_43 =>
     split at h <;> simp at h; subst h; simp [VTy]
-  case h_40 =>
+  case h_45 =>
     split at h
     · split at h <;> simp at h; subst h
       exact VTyAll.of_mem fun x hx => by
         obtain ⟨i, _, rfl⟩ := List.mem_map.mp hx
         simp [VTy]
     · simp at h
-  case h_41 _ _ xss =>
+  case h_46 _ _ xss =>
     split at h <;> simp at h; subst h
     rcases ts with _ | ⟨t0, ts⟩
     · simp [VTys] at hts

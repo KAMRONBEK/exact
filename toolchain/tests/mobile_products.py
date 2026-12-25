@@ -21,10 +21,11 @@ import mobile_release as release
 import mobile_worker as worker
 import expo_handoff as expo
 from activity_repack import ActivityRepack
+from android_debug_metadata import AndroidDebugMetadata
 from archive_icons import ArchiveIcons
 
 
-class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
+class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 
@@ -1031,7 +1032,9 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
         surface = "lib/arm64-v8a/libexact_surface.so"
         for name, data in [(release.LIB, b"host"), (surface, b"renderer"), ("dex/classes.dex", b"dex"),
                            ("unstripped/libexact_android.so", b"host-debug"),
-                           ("unstripped/libexact_surface.so", b"renderer-debug")]:
+                           ("unstripped/libexact_surface.so", b"renderer-debug"),
+                           (release.debug_path(release.LIB), b"host-debug-metadata"),
+                           (release.debug_path(surface), b"renderer-debug-metadata")]:
             (raw / name).parent.mkdir(parents=True, exist_ok=True)
             (raw / name).write_bytes(data)
         proto = self.root / "resources.apk"
@@ -1046,8 +1049,10 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
             code = data.removesuffix(b"-debug")
             return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
 
-        with patch.object(release, "elf", elf):
+        with patch.object(release, "elf", elf), patch.object(release, "check_debug_metadata") as debug:
             worker.write_module(raw, proto, root, meta)
+            self.assertEqual(debug.call_count, 2)
+            self.assertEqual((root / release.debug_path(release.LIB)).read_bytes(), b"host-debug-metadata")
             self.assertEqual(self.preview(root, meta)["surface"], "c" * 40)
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
@@ -1086,7 +1091,9 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
         for name, data in [(release.LIB, b"host"), (release.UPDATES, b"updates"), ("dex/classes.dex", b"dex"),
                            ("assets/delivery.json", b"packaged"),
                            ("unstripped/libexact_android.so", b"host-debug"),
-                           ("unstripped/libexact_delivery.so", b"updates-debug")]:
+                           ("unstripped/libexact_delivery.so", b"updates-debug"),
+                           (release.debug_path(release.LIB), b"host-debug-metadata"),
+                           (release.debug_path(release.UPDATES), b"updates-debug-metadata")]:
             (raw / name).parent.mkdir(parents=True, exist_ok=True)
             (raw / name).write_bytes(data)
         proto = self.root / "resources.apk"
@@ -1102,8 +1109,10 @@ class Products(ActivityRepack, ArchiveIcons, unittest.TestCase):
             code = data.removesuffix(b"-debug")
             return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
 
-        with patch.object(release, "elf", elf):
+        with patch.object(release, "elf", elf), patch.object(release, "check_debug_metadata") as debug:
             worker.write_module(raw, proto, root, meta)
+            self.assertEqual(debug.call_count, 2)
+            self.assertEqual((root / release.debug_path(release.LIB)).read_bytes(), b"host-debug-metadata")
             self.assertEqual(self.preview(root, meta)["updates"], "c" * 40)
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}

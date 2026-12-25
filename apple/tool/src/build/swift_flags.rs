@@ -30,8 +30,8 @@ pub(super) fn selected<'a>(
         .filter_map(|(enabled, flag)| enabled.then_some(flag))
 }
 
-pub(super) fn swift_defines<const N: usize>(
-    flags: [(bool, &'static str); N],
+pub(super) fn swift_defines(
+    flags: impl IntoIterator<Item = (bool, &'static str)> + 'static,
 ) -> impl Iterator<Item = String> {
     swift_args("-D", selected(flags))
 }

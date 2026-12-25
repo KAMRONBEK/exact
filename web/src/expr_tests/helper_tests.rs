@@ -2,14 +2,14 @@ pub(super) fn helper_rows() -> Vec<(&'static str, String)> {
     use crate::expr::Helper;
     Helper::ALL
         .iter()
-        .filter_map(|helper| match helper {
-            Helper::Trig => {
-                let source = crate::events::compact_script(helper.source());
-                Some(("$trig", source))
-            }
-            _ => helper
-                .example()
-                .map(|(name, _)| (name, helper.source().to_owned())),
+        .filter_map(|helper| {
+            let name = match helper {
+                Helper::Trig => "$trig",
+                Helper::High => "$high",
+                Helper::ExpKernel => "$expPoly",
+                _ => helper.example()?.0,
+            };
+            Some((name, helper.published().into_owned()))
         })
         .collect()
 }

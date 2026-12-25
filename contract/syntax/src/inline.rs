@@ -421,6 +421,12 @@ pub(crate) fn is_action(ty: &TypeExpr) -> bool {
     matches!(ty, TypeExpr::Action(..)) || matches!(ty, TypeExpr::Named(name, _) if name == "action")
 }
 
+/// Whether a prop of type `ty` takes an action: a file can name a shape `action`.
+pub(crate) fn is_callback(ty: &TypeExpr, shapes: &[crate::ast::ShapeDecl]) -> bool {
+    matches!(ty, TypeExpr::Action(Some(_), _))
+        || is_action(ty) && !shapes.iter().any(|s| s.name == "action")
+}
+
 /// The stand-in for a value a refused use could not supply.
 fn absent(span: crate::Span) -> Expr {
     Expr::Ident("?".into(), span)

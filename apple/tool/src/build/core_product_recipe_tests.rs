@@ -688,7 +688,7 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),
-            "exact-apple-session/gestures",
+            "exact-apple-session/gestures,clipboard-writer",
         ),
     ] {
         let args = ios_dynamic_recipe(

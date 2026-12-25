@@ -19,7 +19,8 @@
 
 use crate::ast::vnext::{FragmentDecl, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Attr, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl, TypeExpr,
+    Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt,
+    StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,6 +173,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     }
 
     crate::scope::fill_shape_field_defaults(file);
+    declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
     crate::scope::local_ids::expand(file)
 }
@@ -1238,4 +1240,84 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
         }
     }
     out
+}
+
+/// Mark the `noop` that is the default of an `action` prop. Do it as the file is parsed: scoping
+/// gives a value of another file its own name, which can be `noop`.
+pub(crate) fn mark_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let owner = file.components.iter().find(|c| c.name == *owner);
+        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == *prop));
+        let ty = prop.and_then(|p| p.ty.as_ref());
+        if let Expr::Ident(name, _) = default {
+            if name == "noop" && ty.is_some_and(|ty| crate::inline::is_callback(ty, &file.shapes)) {
+                *name = NOOP.into();
+            }
+        }
+    }
+}
+
+/// `prop: action = noop` lets a use omit a callback. Declare an empty action in each component
+/// that omits one. This step can run again when a file gains a component.
+fn declare_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    let mut noops = Vec::new();
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let Expr::Ident(marked, span) = default else {
+            continue;
+        };
+        let owned = file.components.iter_mut().find(|c| c.name == *owner);
+        let declared = owned.and_then(|c| c.props.iter_mut().find(|p| p.name == *prop));
+        let Some(ty) = declared.and_then(|p| p.ty.as_mut()) else {
+            continue;
+        };
+        if !marked.starts_with(NOOP) {
+            continue;
+        }
+        let types = match ty {
+            TypeExpr::Action(Some(types), _) => types.clone(),
+            // A bare `action` leaves its arguments open. The empty action takes none.
+            _ => {
+                *ty = TypeExpr::Action(Some(Vec::new()), ty.span());
+                Vec::new()
+            }
+        };
+        let params = types.into_iter().enumerate().map(|(i, ty)| Param {
+            name: format!("_p{i}"),
+            ty: Some(ty),
+            span: *span,
+        });
+        *marked = format!("{NOOP}{prop}:{owner}");
+        let action = Action {
+            name: marked.clone(),
+            params: params.collect(),
+            requires: Vec::new(),
+            body: Vec::new(),
+            span: *span,
+        };
+        noops.push((owner.clone(), prop.clone(), action));
+    }
+    if noops.is_empty() {
+        return;
+    }
+    // The root's outlet uses the components of the routes.
+    let root = file.components.first();
+    let routed = root.and_then(|c| crate::inline::routes::expand_outlets(file, &c.view));
+    for (owner, prop, action) in noops {
+        let omits = |n: &Node| {
+            matches!(n, Node::Use { name, args, .. }
+                if *name == owner && !args.iter().any(|a| a.name == prop))
+        };
+        for (i, c) in file.components.iter_mut().enumerate() {
+            let view = routed.as_ref().filter(|_| i == 0).unwrap_or(&c.view);
+            if Node::walk(view).any(omits) && !c.actions.iter().any(|a| a.name == action.name) {
+                c.actions.push(action.clone());
+            }
+        }
+    }
 }

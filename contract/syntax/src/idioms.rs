@@ -186,7 +186,7 @@ pub fn refusal(name: &str) -> Option<String> {
         ),
         // @ref LLP 1116.016 D5 — each edit means what the refused form did, or says what differs.
         "localeCompare" => "Contract has no locale order (it would differ by device): `a < b` compares by UTF-16 code unit, as TypeScript's `<` does; an order for people to read is the data source's".into(),
-        "floor" | "ceil" | "round" | "sin" | "cos" | "sqrt" => format!(
+        "floor" | "ceil" | "round" | "sin" | "cos" | "sqrt" | "cbrt" | "exp" | "log" => format!(
             "write `{name}(n)`: `Math.{name}(n)`, written as a function"
         ),
         // @ref LLP 1027.000 D1 — a draw is a pure function of a seed passed in.
@@ -204,9 +204,9 @@ pub fn refusal(name: &str) -> Option<String> {
         "padStart" | "padEnd" => format!(
             "`{name}` is not in Contract: pad in the data module, or align with CSS (`text-align`, a fixed `width`)"
         ),
-        "pow" | "abs" => format!(
-            "`{name}` is not in Contract: `x * x` is a square and `max(x, -x)` a magnitude; compute other maths in the data source and hand the view the result"
-        ),
+        "atan2" => "write `atan2(y, x)` for the angle in radians".into(),
+        "pow" => "write `pow(x, y)` to raise x to the power y".into(),
+        "abs" => "write `max(x, -x)` for the magnitude of x".into(),
         // LLP 1116.018: repairs changed what an unreadable field shows
         // without saying so; the message names where the two differ.
         "Number" | "parseInt" | "parseFloat" => {

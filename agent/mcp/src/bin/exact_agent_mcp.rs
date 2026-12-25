@@ -14,14 +14,14 @@ use contract::agent_manifest::{
 };
 
 fn main() -> ExitCode {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("dev-preflight") {
         return run_dev_preflight(&args[1..]);
     }
     match run(&args) {
         Ok(json) => {
-            let mut stdout = std::io::stdout().lock();
-            if let Err(err) = writeln!(stdout, "{json}") {
+            if let Err(err) = writeln!(std::io::stdout(), "{json}") {
                 eprintln!("exact-agent-mcp: failed to write output: {err}");
                 return ExitCode::from(1);
             }

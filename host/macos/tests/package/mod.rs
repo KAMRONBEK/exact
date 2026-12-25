@@ -260,6 +260,9 @@ fn check_refusals(
     let script = &probe["script"];
     assert_eq!(script["missed"], serde_json::json!(steps), "{probe}");
     assert_eq!(script["steps"], 0, "{probe}");
+    let reasons = script["reasons"].as_array().unwrap();
+    let explained: Vec<_> = reasons.iter().map(|row| &row["step"]).collect();
+    assert_eq!(explained, steps.iter().collect::<Vec<_>>(), "{probe}");
     for metric in ["median_ms", "p95_ms", "max_ms"] {
         assert_eq!(script[metric].as_f64(), Some(0.0), "{probe}");
     }
@@ -602,6 +605,30 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
+
+    // The report says why it left out each step, and the later steps still run.
+    let reasons = [
+        ("wait-for:playtest:60001", "whole number from 1 to 60000"),
+        ("bench-press:playtest:5001", "whole number from 1 to 5000"),
+        ("shortcut:cmd+z", "aria-keyshortcuts"),
+        ("tap:playtest", "No step has this name"),
+        ("sleep:500", "No step has this name"),
+        ("press:absent", "No element with this testId"),
+        ("press:locked", "disabled"),
+        ("bench-press:locked:3", "0 of 3 presses"),
+        ("wait:soon", "wait:250"),
+        ("resize:big", "resize:<width>:<height>"),
+        ("hover:absent", "No element with this testId"),
+        ("scroll:playtest:far", "scroll:list:300"),
+        ("wait-for:absent:25", "in time"),
+    ];
+    let explained = check_refusals(run, &reasons.map(|(step, _)| step));
+    for (row, (step, reason)) in
+        (explained["script"]["reasons"].as_array().unwrap().iter()).zip(reasons)
+    {
+        let given = row["reason"].as_str().unwrap();
+        assert!(given.contains(reason), "{step}: {given}");
+    }
 
     // An already mounted target must not yield to the queued callback.
     let misses = [

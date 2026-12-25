@@ -157,3 +157,49 @@ test "the selected failure survives a change of fixture":
     }
     assert!(rows[3].1.is_empty(), "{rows:?}");
 }
+
+#[test]
+fn defer_send_reaches_a_mutation_of_a_child_component() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  view:
+    column:
+      Card(id="a")
+      Card(id="b")
+
+component Card(id: string):
+  mutation saved as shape string
+  action save:
+    send saved = store()
+  view:
+    button("Save", press=save, disabled=pending(saved), testId=`save-${id}`)
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "both cards wait":
+  answer call "store" with "A"
+  defer send saved
+  tap "save-b"
+  tap "save-a"
+  clock settle
+  expect disabled "save-a"
+  expect disabled "save-b"
+  release send saved
+  expect enabled "save-a"
+  expect enabled "save-b"
+  expect no failures
+test "no such mutation":
+  defer send save
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
+    assert_eq!(out.result["tests"][0]["held_sends"]["6"]["saved"], 2);
+    let why = format!("{:?}", out.findings);
+    assert!(why.contains("No component has a mutation `save`"), "{why}");
+}

@@ -174,7 +174,9 @@ component App:
 #[cfg(exact_native)]
 #[test]
 fn a_plan_opens_windows_by_link_only_when_a_followed_link_requests_one() {
-    use exact_core_plan::native_tables::{plan_uses_scene_links, plan_uses_window_links};
+    use exact_core_plan::native_tables::{
+        plan_uses_named_windows, plan_uses_scene_links, plan_uses_window_links,
+    };
     use exact_scene::{NativeEvent, Target};
     let mut opened = 0;
     for navigate in ["", "navigate=follow"] {
@@ -228,7 +230,16 @@ component App:
                 let case = format!("{navigate} {target} {view}");
                 assert_eq!(h.engine.post(event), Verdict::Queued, "{case}");
                 assert_eq!(h.engine.run(), Verdict::Accepted, "{case}");
-                let opens = !h.engine.take_window_intents().is_empty();
+                let intents = h.engine.take_window_intents();
+                let opens = !intents.is_empty();
+                let named = intents.iter().any(|intent| {
+                    matches!(intent, WindowIntent::Open { target_id: Some(id), .. }
+                        if id.starts_with("exact:window:"))
+                });
+                assert!(
+                    !cfg!(exact_host_appkit) || plan_uses_named_windows(&plan) == named,
+                    "{case}"
+                );
                 let predicted = if cfg!(exact_host_appkit) {
                     plan_uses_window_links(&plan)
                 } else {

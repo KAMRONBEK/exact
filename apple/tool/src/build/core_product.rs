@@ -940,7 +940,7 @@ fn ios_dynamic_recipe(
 ) -> Vec<String> {
     let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images);
     let features = match (host.module_host, piece) {
-        (false, _) => "exact-apple-session/gestures",
+        (false, _) => "exact-apple-session/gestures,clipboard-writer",
         (true, "session") => "app-modules,clipboard-writer",
         (true, _) => "exact-apple-session/app-modules,clipboard-writer",
     };

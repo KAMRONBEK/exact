@@ -611,6 +611,9 @@ impl<'a> Resolver<'a> {
                 .chain(c.mutations.iter().map(|m| m.name.as_str()))
                 .collect();
             for (ai, action) in c.actions.iter().enumerate() {
+                if !action.is_authored() {
+                    continue;
+                }
                 let at =
                     self.graph
                         .define("action", &action.name, names.name(action.span), cn, None);
@@ -968,6 +971,9 @@ impl<'a> Resolver<'a> {
                 }
             }
             for (ai, a) in c.actions.iter().enumerate() {
+                if !a.is_authored() {
+                    continue;
+                }
                 self.owner = Some(a.name.clone());
                 for (pi, p) in a.params.iter().enumerate() {
                     if let Some(ty) = &p.ty {

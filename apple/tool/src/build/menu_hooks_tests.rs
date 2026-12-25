@@ -38,10 +38,10 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             ..Default::default()
         };
         let mut no_menus = String::new();
-        hooks.select_menus(&mut no_menus, &mut sources, true, false, false, false);
+        hooks.select_menus(&mut no_menus, &mut sources, true, false, false);
         assert!(sources.is_empty() && !no_menus.contains("settleBarSelection"));
         assert!(no_menus.contains("func bindButtonMenu"));
-        hooks.select_menus(&mut plain, &mut sources, false, true, false, false);
+        hooks.select_menus(&mut plain, &mut sources, false, true, false);
         assert!(!plain.contains("BarPop"));
         assert_eq!(
             sources,
@@ -49,7 +49,9 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         );
         let mut routed = String::new();
         sources.clear();
-        hooks.select_menus(&mut routed, &mut sources, true, true, false, true);
+        hooks.images = true;
+        hooks.select_menus(&mut routed, &mut sources, true, true, false);
+        hooks.images = false;
         assert!(routed.contains("host.buttonSymbol"));
         assert!(!plain.contains("host.buttonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
@@ -74,7 +76,7 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             ("context_menus", |h, _| {
                 let mut reg = String::new();
                 let mut srcs = Vec::new();
-                h.select_menus(&mut reg, &mut srcs, false, true, true, false);
+                h.select_menus(&mut reg, &mut srcs, false, true, true);
             }),
         ];
         for (name, enable) in cases {

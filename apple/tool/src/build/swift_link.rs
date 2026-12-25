@@ -222,6 +222,38 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs || self.native_views || self.playback.audio_reports
     }
+
+    /// Presenters on the main thread read rows of the native scene catalogue.
+    pub(super) fn reads_native_rows(&self) -> bool {
+        self.press_detail
+            || self.alerts
+            || self.hrefs
+            || self.hover
+            || self.refresh
+            || self.box_shadow
+            || self.motion
+            || self.native_tab_bar
+            || self.visual_effects
+            || self.snap
+            || self.viewport
+            || self.gestures
+            || self.video
+            || self.select_control
+            || self.slider
+            || self.switch_control
+            || self.file_picker
+            || self.date_picker.any()
+            || self.scroll_edge
+    }
+
+    pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
+        self.reads_native_rows()
+            || self.padded_fields
+            || self.native_views
+            || self.material
+            || self.transform
+            || exact_core_link::plan_uses_button_face(plan)
+    }
 }
 
 pub(super) fn select_opt_in_hosts(
@@ -369,6 +401,54 @@ pub(super) fn deployment_target(
     };
     let suffix = if simulator { "-simulator" } else { "" };
     Ok((format!("arm64-apple-ios{minimum_os}{suffix}"), minimum_os))
+}
+
+/// The Swift conditions of the presenters that a host links.
+pub(super) fn host_defines(
+    hooks: &swift_hooks::SwiftHooks,
+    flags: &SwiftFlags,
+) -> impl IntoIterator<Item = (bool, &'static str)> {
+    [
+        (hooks.scroll, "SCROLL"),
+        (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
+        (hooks.row_recycle, "REPORTS"),
+        (hooks.clock, "CLOCK"),
+        (hooks.heading, "HEADING"),
+        (hooks.button, "BUTTON"),
+        (hooks.select_control, "SELECT_CONTROL"),
+        (hooks.field, "FIELD"),
+        (flags.field_policy, "FIELD_POLICY"),
+        (flags.field_input, "FIELD_INPUT"),
+        (hooks.field_keys, "FIELD_KEYS"),
+        (hooks.hover, "HOVER"),
+        (hooks.appearance, "APPEARANCE"),
+        (flags.box_paint, "BOX_PAINT"),
+        (hooks.text_styles, "TEXT_STYLES"),
+        (hooks.typography, "TYPOGRAPHY"),
+        (hooks.native_hints, "NATIVE_HINTS"),
+        (hooks.alerts, "ALERTS"),
+        (flags.dialog_commands, "DIALOG_COMMANDS"),
+        (flags.back_guards, "BACK_GUARDS"),
+        (flags.prompt_fields, "PROMPT_FIELDS"),
+        (hooks.visual_effects, "VISUAL_STYLE"),
+        (hooks.snap, "SNAP"),
+        (flags.nav_chrome, "NAV_CHROME"),
+        (hooks.hrefs, "HREFS"),
+        (hooks.viewport, "VIEWPORT"),
+        (flags.landmarks, "LANDMARKS"),
+        (flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
+        (flags.authored_inert, "AUTHORED_INERT"),
+        (hooks.colour_scopes, "COLOUR_SCOPES"),
+        (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
+        (hooks.images, "IMAGES"),
+        (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
+        (hooks.vectors, "VECTORS"),
+        (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
+        (hooks.accessibility, "ACCESSIBILITY"),
+        (hooks.test_identifiers, "TEST_IDENTIFIERS"),
+        (hooks.window_host, "NAVIGATION"),
+        (flags.routed_paint, "ROUTED_PAINT"),
+    ]
 }
 
 #[derive(Default)]
@@ -718,51 +798,13 @@ pub(super) fn compile_and_link(
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
         let lifecycle = ctx.own.config.wakelock || ctx.own.config.orientationlock;
+        args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
-            (hooks.scroll, "SCROLL"),
-            (ctx.flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
-            (hooks.row_recycle, "REPORTS"),
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),
-            (hooks.clock, "CLOCK"),
             (transport, "TRANSPORT"),
-            (hooks.heading, "HEADING"),
-            (hooks.button, "BUTTON"),
-            (hooks.select_control, "SELECT_CONTROL"),
-            (hooks.field, "FIELD"),
-            (ctx.flags.field_policy, "FIELD_POLICY"),
-            (ctx.flags.field_input, "FIELD_INPUT"),
-            (hooks.field_keys, "FIELD_KEYS"),
-            (hooks.hover, "HOVER"),
-            (hooks.appearance, "APPEARANCE"),
-            (ctx.flags.box_paint, "BOX_PAINT"),
-            (hooks.text_styles, "TEXT_STYLES"),
-            (hooks.typography, "TYPOGRAPHY"),
-            (hooks.native_hints, "NATIVE_HINTS"),
-            (hooks.alerts, "ALERTS"),
-            (ctx.flags.dialog_commands, "DIALOG_COMMANDS"),
-            (ctx.flags.back_guards, "BACK_GUARDS"),
-            (ctx.flags.prompt_fields, "PROMPT_FIELDS"),
-            (hooks.visual_effects, "VISUAL_STYLE"),
-            (hooks.snap, "SNAP"),
-            (ctx.flags.nav_chrome, "NAV_CHROME"),
-            (hooks.hrefs, "HREFS"),
-            (hooks.viewport, "VIEWPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.
             (hooks.document_head || lifecycle, "DOCUMENT_HEAD"),
-            (ctx.flags.landmarks, "LANDMARKS"),
-            (ctx.flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
-            (ctx.flags.authored_inert, "AUTHORED_INERT"),
-            (hooks.colour_scopes, "COLOUR_SCOPES"),
-            (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
-            (hooks.images, "IMAGES"),
-            (ctx.flags.image_control_hit, "IMAGE_CONTROL_HIT"),
-            (hooks.vectors, "VECTORS"),
-            (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
-            (hooks.accessibility, "ACCESSIBILITY"),
-            (hooks.test_identifiers, "TEST_IDENTIFIERS"),
             (counted, "ORIGIN_ROW_REUSE"),
-            (hooks.window_host, "NAVIGATION"),
-            (ctx.flags.routed_paint, "ROUTED_PAINT"),
             (ctx.app == "notes", "NOTES"),
             (reference, "REFERENCE"),
             (development, "DEVELOPMENT"),

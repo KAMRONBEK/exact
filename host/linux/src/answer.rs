@@ -49,6 +49,8 @@ impl Mailbox {
 /// session has moved to another route by the time the response arrives.
 pub struct HttpAnswer {
     capability: Option<Capability>,
+    /// The milliseconds the request's source allows it, if it declares a `timeout`.
+    pub limit: Option<u32>,
     mailbox: std::sync::Weak<Mailbox>,
 }
 
@@ -64,9 +66,10 @@ impl HttpAnswer {
         }
     }
 
-    pub(crate) fn to(capability: Capability, mailbox: &Arc<Mailbox>) -> Self {
+    pub(crate) fn to(capability: Capability, limit: Option<u32>, mailbox: &Arc<Mailbox>) -> Self {
         Self {
             capability: Some(capability),
+            limit,
             mailbox: Arc::downgrade(mailbox),
         }
     }

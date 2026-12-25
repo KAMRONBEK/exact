@@ -53,4 +53,6 @@ fn main() {
             .expect("compile Markdown host")
             .success());
     }
+    // The library holds the path it was compiled in, and only the hosts above need it.
+    std::fs::remove_file(library).expect("remove the intermediate library");
 }

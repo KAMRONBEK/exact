@@ -265,6 +265,41 @@ test('a hidden page stops asking and asks at once on its return',()=>open(async 
   await app.show({title:'two'});
 }),30000);
 
+for(const [name,wake] of Object.entries({
+  'a connection that is back':app=>app.page.evaluate(()=>dispatchEvent(new Event('online'))),
+  'a page that is back':async app=>{
+    await app.hide(true);
+    await app.hide(false);
+  },
+}))test(name+' asks at once and starts the backoff again',()=>open(async app=>{
+  await app.answer(0,'one');
+  for(const [n,ms] of [1000,1000,2000,4000,8000].entries()){
+    await app.wait(ms);
+    await app.cut(n+1);
+  }
+  await app.show({title:'one',failed:'failed'});
+  await app.quiet(3000);
+  await wake(app);
+  await app.cut(6);
+  await app.wait(1000);
+  await app.answer(7,'two');
+  await app.show({title:'two',failed:'fine'});
+  await app.wait(250);
+}),30000);
+
+// A refused ask meets the same refusal on any connection.
+test('a connection that is back wakes neither a hidden page nor a refused read',()=>open(async app=>{
+  const online=()=>app.page.evaluate(()=>dispatchEvent(new Event('online')));
+  await app.answer(0,'one');
+  await app.hide(true);
+  await online();
+  await app.quiet(60000);
+  await app.hide(false);
+  await app.answer(1,'',403);
+  await online();
+  await app.quiet(60000);
+}),30000);
+
 // The page keeps an ask that is out while it hides, and reads its answer as any other.
 test('an answer that arrives on a hidden page counts',()=>open(async app=>{
   await app.answer(0,'one');

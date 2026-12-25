@@ -2240,6 +2240,36 @@
       "params": ["number"],
       "returns": "number",
       "_comment": "@ref LLP 1172.011 E10: IEEE 754 square root, rounded to nearest. Negative zero keeps its sign. Negative inputs give NaN."
+    },
+    {
+      "name": "cbrt",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "Correctly rounded real cube root, preserving negative zero."
+    },
+    {
+      "name": "atan2",
+      "params": ["number", "number"],
+      "returns": "number",
+      "_comment": "Angle of (x, y) in radians. Takes y first. Both signs of zero select the quadrant."
+    },
+    {
+      "name": "exp",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "Natural exponential."
+    },
+    {
+      "name": "log",
+      "params": ["number"],
+      "returns": "number",
+      "_comment": "Natural logarithm. Zero gives negative infinity and negative inputs give NaN."
+    },
+    {
+      "name": "pow",
+      "params": ["number", "number"],
+      "returns": "number",
+      "_comment": "Raise x to y. As in libm 0.2.16, pow(1, y) and pow(x, 0) always give one."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

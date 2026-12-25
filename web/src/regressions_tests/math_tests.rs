@@ -15,26 +15,40 @@ const APP: &str = r#"component App:
 
 #[test]
 fn only_live_calls_select_their_helpers() {
-    for (call, sin, cos) in [
-        ("floor(x)", false, false),
-        ("sqrt(x)", false, false),
-        ("sin(x)", true, false),
-        ("cos(x)", false, true),
-        ("sin(x) + cos(x)", true, true),
+    for call in [
+        "floor(x)",
+        "sqrt(x)",
+        "sin(x)",
+        "cos(x)",
+        "sin(x) + cos(x)",
+        "cbrt(x)",
+        "atan2(x, 2)",
+        "exp(x)",
+        "log(x)",
+        "pow(x, 2)",
+        "cbrt(2) + atan2(3, 4) + exp(1) + log(2) + pow(3, 2) + x",
     ] {
         let html = build(&APP.replace("sin(x)", call)).unwrap();
-        assert_eq!(html.matches("function $sin(").count(), usize::from(sin));
-        assert_eq!(html.matches("function $cos(").count(), usize::from(cos));
+        for name in ["sin", "cos", "cbrt", "atan2", "exp", "log", "pow"] {
+            let needed = call.contains(&format!("{name}(x"));
+            assert_eq!(
+                html.matches(&format!("function ${name}(")).count(),
+                usize::from(needed),
+                "{call}: {name}"
+            );
+        }
+        let trig = call.contains("sin") || call.contains("cos");
+        assert_eq!(html.matches("const $trig=").count(), usize::from(trig));
         assert_eq!(
-            html.matches("const $trig=").count(),
-            usize::from(sin || cos)
+            html.contains("Math.sqrt("),
+            matches!(call, "sqrt(x)" | "pow(x, 2)")
         );
+        let msun = matches!(call, "atan2(x, 2)" | "log(x)" | "exp(x)" | "pow(x, 2)");
         assert_eq!(
             html.matches("provided that this notice is preserved.")
                 .count(),
-            usize::from(sin || cos)
+            usize::from(trig || msun)
         );
-        assert_eq!(html.contains("Math.sqrt("), call == "sqrt(x)");
     }
 }
 
@@ -49,19 +63,39 @@ const LIVE: &str = r#"component App:
     x = sin(x / 0)
   action badCosine:
     x = cos(x / 0)
+  action overflow:
+    x = exp(x * 400)
+  action badLog:
+    x = log(-x)
+  action badPower:
+    x = pow(-x, x)
   view:
     column:
-      text `${value} ${cos(x)} ${sqrt(x)}` testId="value"
+      text `${value} ${cos(x)} ${sqrt(x)} ${cbrt(x)} ${atan2(x, 2)} ${exp(x)} ${log(x)} ${pow(x, 3)}` testId="value"
       button "Flip" press=flip
       button "Root" press=badRoot
       button "Sine" press=badSine
       button "Cosine" press=badCosine
+      button "Overflow" press=overflow
+      button "Log" press=badLog
+      button "Power" press=badPower
 "#;
 
 fn vectors(count: usize) -> Vec<u8> {
     let mut rows = Vec::new();
-    let mut emit = |x: f64| {
-        for n in [x, math::sin(x), math::cos(x), math::sqrt(x)] {
+    let mut emit = |x: f64, y: f64| {
+        for n in [
+            x,
+            y,
+            math::sin(x),
+            math::cos(x),
+            math::sqrt(x),
+            math::cbrt(x),
+            math::atan2(y, x),
+            math::exp(x),
+            math::log(x),
+            math::pow(x, y),
+        ] {
             rows.extend_from_slice(&n.to_le_bytes());
         }
     };
@@ -74,19 +108,25 @@ fn vectors(count: usize) -> Vec<u8> {
     };
     for i in 0..count {
         let (a, b) = (next(), next());
-        let u = (a >> 11) as f64 / (1u64 << 53) as f64;
-        emit(match i % 6 {
-            0 => f64::from_bits(a),
-            1 => (u - 0.5) * 20.,
-            2 => (u - 0.5) * 1500.,
-            3 => {
-                (a % 2000) as f64 * std::f64::consts::FRAC_PI_4 * if b & 1 == 0 { 1. } else { -1. }
-            }
-            4 => u,
-            _ => (u - 0.5) * 2f64.powi((b % 80) as i32),
-        });
+        let unit = |v| (v >> 11) as f64 / (1u64 << 53) as f64;
+        let (u, v) = (unit(a), unit(b));
+        let (x, y) = match i % 6 {
+            0 => (f64::from_bits(a), f64::from_bits(b)),
+            1 => ((u - 0.5) * 20., (v - 0.5) * 20.),
+            2 => ((u - 0.5) * 1500., (v - 0.5) * 10.),
+            3 => (
+                (a % 2000) as f64 * std::f64::consts::FRAC_PI_4 * if b & 1 == 0 { 1. } else { -1. },
+                (b % 2000) as f64 / 8.,
+            ),
+            4 => (u, v),
+            _ => (
+                (u - 0.5) * 2f64.powi((b % 80) as i32),
+                (v - 0.5) * 2f64.powi((a % 60) as i32 - 20),
+            ),
+        };
+        emit(x, y);
     }
-    for x in [
+    let edges = [
         0.,
         -0.,
         1.,
@@ -108,8 +148,17 @@ fn vectors(count: usize) -> Vec<u8> {
         1e300,
         1e22,
         2.5,
-    ] {
-        emit(x);
+    ];
+    for x in edges {
+        for y in edges {
+            emit(x, y);
+        }
+    }
+    emit(f64::MAX, 0.25);
+    for y in [0.5, 1024., -1075., 2147485696., 1e15, -1e15] {
+        for x in [2., 1. + f64::EPSILON, 1. - f64::EPSILON] {
+            emit(x, y);
+        }
     }
     // Probe both signs at the high-word branch boundaries and where reduction loses precision.
     use std::f64::consts::FRAC_PI_2;
@@ -140,8 +189,8 @@ fn vectors(count: usize) -> Vec<u8> {
     {
         for bits in x.to_bits() - 5..x.to_bits() + 5 {
             let v = f64::from_bits(bits);
-            emit(v);
-            emit(-v);
+            emit(v, 1.);
+            emit(-v, -1.);
         }
     }
     rows
@@ -163,6 +212,11 @@ fn published_math_matches_the_runner() {
     let helpers = Helpers::default()
         .with(Sin)
         .with(Cos)
+        .with(Cbrt)
+        .with(Atan2)
+        .with(Exp)
+        .with(Log)
+        .with(Pow)
         .definitions(false, false)
         .unwrap();
     assert!(html.contains(&helpers));

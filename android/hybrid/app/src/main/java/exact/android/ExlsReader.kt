@@ -12,12 +12,15 @@ object ExlsReader {
     private const val MAX_BODY_BYTES = 32_768
     private const val FLAG_HAS_ROUTE_GUARDS = 1
     private const val FLAG_HAS_ROUTE_DEPENDENT = 2
+    private const val FLAG_HAS_LIMITS = 4
 
     data class Row(
         val method: String,
         val url: String,
         val headers: List<Pair<String, String>>,
         val body: ByteArray,
+        /** The milliseconds the source allows, or 0. */
+        val limitMs: Int = 0,
     )
 
     fun decode(bytes: ByteArray, allowCleartextHttp: Boolean): List<Row>? {
@@ -32,7 +35,7 @@ object ExlsReader {
         val version = buf.short.toInt() and 0xFFFF
         if (version != 1) return null
         val flags = buf.short.toInt() and 0xFFFF
-        if ((flags and (FLAG_HAS_ROUTE_GUARDS or FLAG_HAS_ROUTE_DEPENDENT).inv()) != 0) return null
+        if ((flags and (FLAG_HAS_ROUTE_GUARDS or FLAG_HAS_ROUTE_DEPENDENT or FLAG_HAS_LIMITS).inv()) != 0) return null
         buf.long // The package verifier checks the plan digest.
         val count = buf.get().toInt() and 0xFF
         if (count > MAX_ROWS) return null
@@ -75,7 +78,9 @@ object ExlsReader {
             if (blen < 0 || blen > MAX_BODY_BYTES || blen > buf.remaining()) return null
             val body = ByteArray(blen)
             if (blen > 0) buf.get(body)
-            rows.add(Row(method, url, headers, body))
+            val limited = (flags and FLAG_HAS_LIMITS) != 0
+            if (limited && buf.remaining() < 4) return null
+            rows.add(Row(method, url, headers, body, if (limited) buf.int else 0))
         }
         if (buf.remaining() != 0) return null
         return rows

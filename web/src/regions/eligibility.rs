@@ -289,6 +289,13 @@ pub(super) fn needs_router(plan: &Plan, timers: &[usize], stack_views: &BTreeSet
     {
         return true;
     }
+    // The projection knows only the fragment that the page opened with. The full entry follows it,
+    // but it brings every view, which these documents leave out.
+    let apart = !plan.facts.route_options.separate.is_empty()
+        || crate::static_pages::has_static_pages(plan);
+    if !apart && reads_entry_fragment(plan, codes.clone()) {
+        return true;
+    }
     let ops = active::walk(plan, codes);
     if uses_router_value(plan, &ops) {
         return true;

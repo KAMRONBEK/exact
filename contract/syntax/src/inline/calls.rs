@@ -26,7 +26,7 @@
 //! statements or generated argument bindings, before expansion copies any body.
 
 use super::subst::{subst_expr, subst_outcome_subject, subst_stmts, Subst};
-use crate::ast::{Action, BinOp, Component, Expr, File, ShapeDecl, Stmt};
+use crate::ast::{Action, BinOp, Component, Expr, File, ShapeDecl, Stmt, NOOP};
 use crate::parser::SyntaxError;
 use crate::{Span, HOST_COMMANDS};
 use std::borrow::Cow;
@@ -1076,7 +1076,10 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// A name as its author wrote it, without its component, view or data suffix.
+/// A name as its author wrote it, without its component, view or data suffix. The action behind
+/// a prop's `noop` shows as the prop.
 pub fn shown(name: &str) -> &str {
-    crate::data_name(name.split('#').next().unwrap_or(name))
+    let name = crate::data_name(name.split('#').next().unwrap_or(name));
+    let noop = name.strip_prefix(NOOP).and_then(|n| n.split(':').next());
+    noop.unwrap_or(name)
 }

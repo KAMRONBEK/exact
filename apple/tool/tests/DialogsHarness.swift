@@ -172,6 +172,11 @@ final class TransitioningOwner: UIViewController {
   override var isBeingPresented: Bool { fakeMoving }
 }
 
+@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {
+  guard let content = host.dialogues.sheetContent(id), let root = host.views[id] else { return }
+  applyFitSheetGround(content, root.frame, root.layer, traits: root.traitCollection)
+}
+
 @main
 @MainActor
 struct DialogsMain {
@@ -229,6 +234,49 @@ struct DialogsMain {
     host.dialogues.refresh(replaced: [])
     check(sheet.detents.count == 1 && !sheet.prefersGrabberVisible, "return to the default height")
     check(host.refusals.isEmpty, "sheet configuration refused")
+  }
+
+  /// A sheet can be larger than its dialog. The dialog's surface continues through it.
+  static func checkSheetGround() {
+    let host = makeSheet()
+    let content = host.dialogues.sheetContent(1)!
+    let root = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 180))
+    host.views[1] = root
+    content.bounds.size = CGSize(width: 300, height: 400)
+    func ground(_ style: UIUserInterfaceStyle, _ message: String, is expected: UIColor) {
+      host.dialogues.refresh(replaced: [])
+      let traits = UITraitCollection(userInterfaceStyle: style)
+      check(
+        content.backgroundColor?.resolvedColor(with: traits)
+          == expected.resolvedColor(with: traits),
+        "\(message): \(String(describing: content.backgroundColor))")
+    }
+    root.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .blue : .red }
+    ground(.light, "the light surface", is: .red)
+    ground(.dark, "the dark surface", is: .blue)
+    root.overrideUserInterfaceStyle = .dark
+    ground(.light, "the dialog's own color scheme", is: .blue)
+    root.overrideUserInterfaceStyle = .unspecified
+    root.backgroundColor = .green
+    ground(.light, "a changed surface", is: .green)
+    let others: [(String, () -> Void, () -> Void)] = [
+      ("rounded", { root.layer.cornerRadius = 12 }, { root.layer.cornerRadius = 0 }),
+      ("faded", { root.alpha = 0.5 }, { root.alpha = 1 }),
+      ("inset", { root.frame.origin.x = 20 }, { root.frame.origin.x = 0 }),
+      (
+        "translucent", { root.backgroundColor = .red.withAlphaComponent(0.5) },
+        { root.backgroundColor = .green }
+      ),
+    ]
+    for (name, change, restore) in others {
+      change()
+      ground(.light, "a \(name) dialog keeps the system sheet", is: .systemBackground)
+      restore()
+      ground(.light, "after a \(name) dialog", is: .green)
+    }
+    content.bounds.size.width = 390
+    host.dialogues.controllers[1]!.viewDidLayoutSubviews()
+    check(content.backgroundColor == .systemBackground, "a wider sheet than its dialog")
   }
 
   static func wait(until ready: () -> Bool) {
@@ -400,6 +448,7 @@ struct DialogsMain {
 
   static func main() {
     checkSheet()
+    checkSheetGround()
     checkAlert(replaceAuthority: false)
     checkAlert(replaceAuthority: true)
     checkCloseTargets()

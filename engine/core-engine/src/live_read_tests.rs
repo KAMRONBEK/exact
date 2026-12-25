@@ -396,6 +396,18 @@ fn a_first_load_that_fails_shows_it_and_tries_again() {
 }
 
 #[test]
+fn a_failed_ask_for_new_arguments_keeps_the_old_answer_and_is_not_current() {
+    let mut app = App::shown(ROOM);
+    app.press("move");
+    let moved = app.engine.take_work().remove(0);
+    app.deliver(&moved, offline());
+    app.sees(["one", "ready", "failed", "stale"]);
+    let again = app.asks_after(1000.);
+    app.answer(&again, "two");
+    app.sees(["two", "ready", "fine", "current"]);
+}
+
+#[test]
 fn a_refusal_stops_until_something_asks_again() {
     for id in ["renew", "move", "again"] {
         for status in [400, 401, 403, 404, 410] {
@@ -429,6 +441,21 @@ fn a_hidden_page_stops_asking_and_asks_on_return() {
     app.engine.set_window_visibility(true, false).unwrap();
     assert_eq!(app.wait(0.).len(), 1);
     assert_eq!(app.engine.cancelled_work(), [back[0].capability.ticket()]);
+}
+
+#[test]
+fn a_return_to_the_page_starts_the_backoff_again() {
+    let mut app = App::shown(ROOM);
+    for wait in [1000., 1000., 2000., 4000.] {
+        let ask = app.asks_after(wait);
+        app.deliver(&ask, offline());
+    }
+    app.engine.set_window_visibility(false, true).unwrap();
+    app.engine.set_window_visibility(true, false).unwrap();
+    let back = app.wait(0.).remove(0);
+    app.deliver(&back, offline());
+    app.sees(["one", "ready", "failed", "current"]);
+    app.asks_after(1000.);
 }
 
 /// The app has no timer and reads no clock, so the read itself must supply the deadline.

@@ -511,6 +511,7 @@ impl Parser<'_> {
                         std::mem::take(&mut self.expression_ranges),
                     );
                     file.names = std::mem::take(&mut self.names);
+                    crate::normalize_vnext::mark_noops(&mut file);
                     if errors.is_empty() {
                         if !normalize {
                             return Ok(file);

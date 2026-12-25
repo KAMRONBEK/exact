@@ -62,6 +62,7 @@ const LINKS: exact_core_plan::Links =
         .with_wakelock(cfg!(exact_wakelock));
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true)
+    .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
     .with_wakelock(cfg!(any(exact_wakelock, test)))
     .with_orientationlock(cfg!(test));
 

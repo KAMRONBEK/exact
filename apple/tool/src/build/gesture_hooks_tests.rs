@@ -332,6 +332,23 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 }
 
 #[test]
+fn a_dialog_sheet_continues_its_surface_only_in_an_app_with_dialogs_and_paint() {
+    for (alerts, appearance) in [(true, true), (true, false), (false, true)] {
+        let mut links = String::new();
+        SwiftHooks {
+            alerts,
+            appearance,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        let linked = alerts && appearance;
+        assert_eq!(links.contains("func applyFitSheetGround"), linked);
+        assert_eq!(links.contains("host.dialogues.sheetContent(id)"), linked);
+        assert!(!links.contains("host.modals.navigation"));
+    }
+}
+
+#[test]
 fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
     use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
     let outer = r#"box-shadow="0 4px 12px #000000""#;

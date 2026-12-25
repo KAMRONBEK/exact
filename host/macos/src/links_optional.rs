@@ -1201,6 +1201,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
     let actions = source.actions.values
+    let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     let items = actions.filter { action in
       if action.item.searchFlags != 0 {

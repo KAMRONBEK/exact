@@ -60,6 +60,7 @@ internal class ExactPreloadCache(private val openAsset: (String) -> InputStream)
                             url = rewriteOrigin(row.url),
                             headers = row.headers,
                             body = row.body,
+                            limitMs = row.limitMs,
                         ) { reply -> future.complete(reply) }
                         future.whenComplete { _, _ -> if (future.isCancelled) handle.cancel() }
                     } catch (_: Throwable) {

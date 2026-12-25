@@ -719,7 +719,8 @@ impl Lowerer<'_> {
             &inner,
             locals,
             parent_tag,
-        )
+        );
+        Ok(())
     }
 
     /// Lower view-local `Node::Let`, threading sibling `next_order` without introducing any wrapper node
@@ -752,7 +753,8 @@ impl Lowerer<'_> {
                 self.push_unsettled_derive(format!("__let_{name}"), &ty, code, arm, span)?;
             inner.push(vec![(name.to_owned(), Ref::Derive(d_idx), ty)]);
         }
-        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag)
+        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+        Ok(())
     }
 
     /// Lower `Node::WithStyle`, pushing inherited defaults onto `self.inherited_styles` and threading
@@ -771,9 +773,9 @@ impl Lowerer<'_> {
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         self.inherited_styles.push(attrs.to_vec());
-        let res = self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
+        self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
         self.inherited_styles.pop();
-        res
+        Ok(())
     }
 
     /// Collect applicable defaults from active `with style(...)` frames for `tag` under `parent_tag`,

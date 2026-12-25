@@ -907,12 +907,12 @@ collection notes: Note key slug origin
 component Notes
   state lastId = ""
   action add
-    write made = notes.add(Note(title="new"))
-    lastId = made.id
+    write log = notes.add(Note(title="new"))
+    lastId = log.id
   view
     text lastId
 "#;
-    let wrong = source.replace("made.id", "made.slug");
+    let wrong = source.replace("log.id", "log.slug");
     let positive = contract_types::check(&parse(source).unwrap(), |_| false).map(|_| ());
     let negative = contract_types::check(&parse(&wrong).unwrap(), |_| false).map(|_| ());
     assert!(

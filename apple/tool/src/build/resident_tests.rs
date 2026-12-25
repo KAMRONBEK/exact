@@ -191,3 +191,20 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
     let plain = contract::compile("component App:\n  view:\n    text \"Tea\"\n").unwrap();
     check_unlinked(&plain, true).unwrap();
 }
+
+#[test]
+fn a_resident_app_copies_text_only_with_its_grant() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  action copy:\n    copyText(\"Diary\")\n  view:\n    button \"Copy\" press=copy\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for (grants, granted) in [("[]", false), ("[\"clipboard.write\"]", true)] {
+        let manifest = format!(
+            "{{\"app\":{{\"id\":\"org.example.copy\",\"name\":\"Copy\"}},\"grants\":{grants}}}"
+        );
+        fs::write(app.path().join("app.json"), manifest).unwrap();
+        match Resident::check("copy", app.path()) {
+            Ok(()) => assert!(granted),
+            Err(error) => assert!(!granted && error.to_string().contains("clipboard.write")),
+        }
+    }
+}

@@ -1093,7 +1093,7 @@ open class ExactActivity : HapticActivity() {
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             httpCoordinator.tracker.noteInitialHttp()
-            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
+            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r)
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -1342,32 +1342,27 @@ open class ExactActivity : HapticActivity() {
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
-    private fun dispatchHttp(
-        id: Long,
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ) {
+    private fun dispatchHttp(r: DecodedHttpRequest) {
         val scheduleOnOwner: (() -> Unit) -> Unit = { task ->
             owner.execute {
                 if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
             }
         }
-        val preloaded = preloadCache.take(method, url, headers, body)
-        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
+        val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+        val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
             HTTP_PRIORITY_NORMAL
         } else {
             HTTP_PRIORITY_HIGH
         }
         httpCoordinator.dispatch(
-            id = id,
-            method = method,
-            url = preloadCache.rewriteOrigin(url),
-            headers = headers,
-            body = body,
+            id = r.id,
+            method = r.method,
+            url = preloadCache.rewriteOrigin(r.url),
+            headers = r.headers,
+            body = r.body,
             maxBytes = API_BODY_CEILING_BYTES,
             priority = priority,
+            limitMs = r.limitMs,
             scheduleOwner = scheduleOnOwner,
             preload = preloaded,
             onAfterReply = { drainOwner() },

@@ -154,7 +154,7 @@ impl Recipe {
     pub(super) fn rust_features(&self) -> Option<&'static str> {
         match self.kind {
             ResidentKind::Core if self.live => {
-                Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier")
+                Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier,exact-apple-images/clipboard-writer")
             }
             ResidentKind::Calls | ResidentKind::CanvasCalls => Some("app-calls"),
             _ => None,
@@ -174,7 +174,12 @@ impl Recipe {
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
-        input_key(&root(), self.packages(), SDK, &self.cache_recipe(), read)
+        let mut recipe = self.cache_recipe();
+        if self.live {
+            let runtime = root().join("modules/apple-runtime/ExactModules.swift");
+            recipe.push_str(&digest(&read(&runtime)?));
+        }
+        input_key(&root(), self.packages(), SDK, &recipe, read)
     }
 
     pub(super) fn rust_flags(&self, development: bool, app: Option<Configuration>) -> String {

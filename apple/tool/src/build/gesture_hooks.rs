@@ -83,6 +83,21 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
     )
 }
 
+// A layout pan delivers its own release and cancellation through native input.
+pub(crate) fn bridge_events<'a>(
+    plan: &'a exact_plan::Plan,
+    node: &'a exact_plan::NodesRow,
+) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
+    use exact_plan::EventKind::{Pan, Pancancel, Panrelease};
+    let direct = exact_core_plan::handles(plan, node, Pan);
+    node.handlers
+        .iter()
+        .map(move |id| plan.handler(id).event)
+        .filter(move |&event| {
+            is_gesture_commit(event) && !(direct && matches!(event, Pan | Pancancel | Panrelease))
+        })
+}
+
 pub(super) fn emit_face(out: &mut String, transform: bool) {
     out.push_str(
         r#"  @MainActor func gestureFace(_ id: UInt32) {

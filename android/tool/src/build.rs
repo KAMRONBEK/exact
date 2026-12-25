@@ -54,7 +54,7 @@ pub(crate) struct Inputs<'a> {
 fn product_workspace(product: Product) -> Result<PathBuf> {
     // A standalone reference build uses the source location only to protect it from writes.
     if cfg!(windows) && matches!(product, Product::Reference) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         return resolve(&root, "resolve the reference build location");
     }
     crate::workspace()

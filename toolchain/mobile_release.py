@@ -207,7 +207,7 @@ def publish(out):
             raise
 
 
-def elf(data, symbols):
+def elf_sections(data):
     check(data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", data, 16) == (3, 183),
           "expected an arm64 ELF shared library")
     ph, sh = struct.unpack_from("<QQ", data, 32)
@@ -222,11 +222,45 @@ def elf(data, symbols):
     content = {table[name:].split(b"\0", 1)[0]: data[pos:pos + size]
                for name, kind, pos, size in sections if kind != 8}
     note = content.get(b".note.gnu.build-id", b"")
-    check(note[:16] == struct.pack("<III4s", 4, 20, 3, b"GNU\0") and len(note) == 36
-          and content.get(b".text"), "missing native code or ELF build ID")
+    check(note[:16] == struct.pack("<III4s", 4, 20, 3, b"GNU\0") and len(note) == 36,
+          "missing native code or ELF build ID")
+    return note[16:].hex(), content
+
+
+def elf(data, symbols):
+    identity, content = elf_sections(data)
+    check(content.get(b".text"), "missing native code or ELF build ID")
     if symbols:
         check(content.get(b".symtab") and content.get(b".debug_line"), "native symbols missing")
-    return note[16:].hex(), digest(content[b".text"])
+    return identity, digest(content[b".text"])
+
+
+def check_debug_metadata(source, metadata):
+    # --only-keep-debug turns code into NOBITS and may renumber the symbol
+    # table. Keep checking the full ELF's code digest separately, and compare
+    # its build ID and actual DWARF payload with the debug-only image.
+    source_id, original = elf_sections(source)
+    debug_id, extracted = elf_sections(metadata)
+
+    def dwarf(sections):
+        return {name: data for name, data in sections.items()
+                if name.startswith((b".debug_", b".zdebug_"))}
+
+    def functions(sections):
+        strings = sections[b".strtab"]
+        result = []
+        for name, info, other, _index, value, size in struct.iter_unpack("<IBBHQQ", sections[b".symtab"]):
+            if (info & 15) not in (2, 10):
+                continue
+            end = strings.find(b"\0", name)
+            check(end >= name, "native debug metadata has an invalid function name")
+            result.append((strings[name:end], info, other, value, size))
+        return sorted(result)
+
+    check(source_id == debug_id and extracted.get(b".symtab")
+          and extracted.get(b".debug_line") and not extracted.get(b".text")
+          and dwarf(original) == dwarf(extracted)
+          and functions(original) == functions(extracted), "native debug metadata mismatch")
 
 
 def android_libraries(world, updates):
@@ -236,6 +270,25 @@ def android_libraries(world, updates):
 
 def symbol_path(lib):
     return "symbols/" + lib.removeprefix("lib/")
+
+
+def debug_path(lib):
+    return "debug/" + lib.removeprefix("lib/") + ".dbg"
+
+
+def android_debug_files(root, libraries, files):
+    paths = {debug_path(lib) for lib in libraries.values()}
+    present = paths & files
+    if not present:
+        # Previously approved worker inputs contain only the full ELF sidecars.
+        return {}
+    check(present == paths, "missing native debug metadata")
+    result = {}
+    for lib in libraries.values():
+        debug = debug_path(lib)
+        check_debug_metadata((root / symbol_path(lib)).read_bytes(), (root / debug).read_bytes())
+        result["com.android.tools.build.debugsymbols/" + lib.removeprefix("lib/") + ".dbg"] = debug
+    return result
 
 
 def android_input(root, world):
@@ -339,15 +392,18 @@ def android_manifest(xml, meta):
 def android_product(root, meta):
     files = set(meta["files"])
     world = meta.get("world")
-    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world, "updates" in meta).values())}
+    libraries = android_libraries(world, "updates" in meta)
+    required = {"base.zip", *(symbol_path(lib) for lib in libraries.values())}
     check(required <= files, "expected base.zip and arm64 symbols")
-    reject_extra_files(files - required - {"symbols/mapping.txt"})
+    debug = android_debug_files(root, libraries, files)
+    reject_extra_files(files - required - set(debug.values()) - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
     measured = android_input(root, world)
     claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
     check(claimed == measured, "worker plan or native mismatch")
     if "updates" in meta:
         check_updates(root / "base.zip", meta["delivery"])
+    return debug
 
 
 # A certificate listing cannot establish that the effective key password works.
@@ -396,7 +452,7 @@ def android_signer():
 
 
 def sign_android(root, meta, work, out):
-    android_product(root, meta)
+    debug = android_product(root, meta)
     tool = Path(require("EXACT_BUNDLETOOL"))
     check(sha(tool) == BUNDLETOOL, "expected bundletool-all-1.18.3.jar")
     store, alias, pin = android_signer()
@@ -409,8 +465,12 @@ def sign_android(root, meta, work, out):
     }))
     unsigned = work / "unsigned.aab"
     signed = out / "app.aab"
+    mapping = root / "symbols/mapping.txt"
+    if "symbols/mapping.txt" in meta["files"]:
+        debug["com.android.tools.build.obfuscation/proguard.map"] = "symbols/mapping.txt"
+    metadata = [f"--metadata-file={name}:{root / path}" for name, path in sorted(debug.items())]
     run(*bundletool, "build-bundle", f"--modules={root / 'base.zip'}", f"--output={unsigned}",
-        f"--config={config}")
+        f"--config={config}", *metadata)
     key = ["-keypass:env", "EXACT_KEY_PASSWORD"] if os.getenv("EXACT_KEY_PASSWORD") else []
     run("jarsigner", *store, *key, "-signedjar", signed, unsigned, alias)
     run("jarsigner", "-verify", "-strict", *store, signed, alias)
@@ -424,10 +484,13 @@ def sign_android(root, meta, work, out):
         for name in before.namelist():
             if name.startswith(("assets/", "lib/", "dex/")):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+        for name, path in debug.items():
+            member = "BUNDLE-METADATA/" + name
+            check(member in after.namelist() and digest(after.read(member)) == sha(root / path),
+                  f"bundle debug metadata missing or changed: {member}")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
         for lib in android_libraries(meta.get("world"), "updates" in meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
-    mapping = root / "symbols/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, out / "mapping.txt")
     return {"certificate": pin}

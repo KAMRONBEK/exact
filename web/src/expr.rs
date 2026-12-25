@@ -38,7 +38,7 @@ pub(crate) use analysis::{
 use analysis::{hint_values, reused, Navigation};
 pub(crate) use calls::{
     arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
-    opcode, CallCheck,
+    opcode, scalar_math, CallCheck,
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{

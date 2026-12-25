@@ -837,9 +837,6 @@ component NotFound
 #[cfg(all(exact_native, exact_video))]
 #[test]
 fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
-    use exact_android::{FixedMeasure, Session};
-    use exact_engine_api::{SafeAreaInsets, Viewport};
-
     let columns = exact_plan::MAX_SITE_DEPTH - 1;
     let mut src = String::from("component App\n  view\n");
     for d in 0..columns {
@@ -854,8 +851,28 @@ fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
     let plan = contract::compile(&src)
         .expect("compile deep video")
         .encode();
+    // The app mounts pages on a thread with the platform's default stack, 1 MiB. An optimised
+    // build keeps to half of that. The frames of a debug build are several times as large.
+    let stack = if cfg!(debug_assertions) {
+        2 << 20
+    } else {
+        512 << 10
+    };
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || mount_deep_video(&plan, columns))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(all(exact_native, exact_video))]
+fn mount_deep_video(plan: &[u8], columns: usize) {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
     let mut session = Session::boot(
-        &plan,
+        plan,
         1,
         Viewport {
             width: 390.0,

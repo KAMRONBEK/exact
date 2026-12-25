@@ -141,7 +141,7 @@ fn clock<'a>(
 
 /// A name as written: a lifted child's `name#N` without its suffix.
 fn shown(name: &str) -> String {
-    name.split('#').next().unwrap_or(name).to_string()
+    contract_syntax::inline::calls::shown(name).to_string()
 }
 
 /// Both change tasks and page requests depend on the free inputs of every

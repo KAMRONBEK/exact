@@ -150,6 +150,21 @@ final class SceneImageView: UIImageView {
     clearImageScopeTint()
     clearLoadFailure()
   }
+  func shows(symbol: String, _ font: UIFont?) -> Bool {
+    symbolFont == font && source.utf8.elementsEqual(symbol.utf8)
+  }
+  /// UIKit draws a symbol again when its image or size changes. A view whose next item shows
+  /// the same symbol keeps both and drops the rest of what the leaving item set. The entering
+  /// item has yet to hear the symbol's size, so its next configuration counts as renewed.
+  func keepRecycledSymbol() {
+    if imageBlur != nil { imageBlur = nil }
+    imageEdges = 0
+    (recycledImage, renewed, label, onNatural) = (true, true, nil, nil)
+    cancelImageRequest()
+    clipCorners(from: nil)
+    clearImageScopeTint()
+    clearLoadFailure()
+  }
   func clipCorners(from layer: CALayer?) {
     if let m = layer?.mask as? CAShapeLayer, let p = m.path {
       let c = (self.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
@@ -257,6 +272,8 @@ final class SceneImageView: UIImageView {
         natural = size
         onNatural?(displayedImage == nil ? nil : natural)
       }
+    } else if wasRenewed, kind == 2 {
+      onNatural?(natural)
     }
     #if COLOUR_SCOPES
       applyImageTint()

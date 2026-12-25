@@ -292,7 +292,7 @@ final class SessionView: UIView {
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {}
   func resetRecycledGesture(_ view: UIView) {}
   func resetRecycledGlyphText(_ view: UIView) {}
-  func resetRecycledImage(_ id: UInt32, _ view: UIView) {}
+  func resetRecycledImage(_ id: UInt32, _ view: UIView, next: UInt32) {}
   func resetRecycledScroll(_ id: UInt32, _ view: UIView) {}
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}

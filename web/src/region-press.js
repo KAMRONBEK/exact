@@ -18,14 +18,14 @@ async function loadRegion(path){
 /*}integrity*/const held=new Set,read=(path,warmed,s)=>warmed?warmed.catch(()=>(s.throwIfAborted(),loadRegion(path))):loadRegion(path);
 const nativeLink='/*region.native*/',
       door=e=>{
-  const resume=e.navigationType==='traverse'&&e.destination.key===regionState.depart?.pending?.key;
-  if(regionState.native||!r.isConnected||!e.canIntercept||e.downloadRequest!==null||!resume&&!['push','replace'].includes(e.navigationType)||regionFragment(e))return;
+  const travel=e.navigationType==='traverse',away=regionState.depart,again=travel&&away?.pending===navigation.currentEntry;
+  if(regionState.native||!r.isConnected||!e.canIntercept||e.downloadRequest!==null||e.navigationType==='reload'||travel&&e.destination.key===away?.key||!again&&regionFragment(e))return;
   const a=e.sourceElement?.closest('a'),url=new URL(e.destination.url);
   if(a?.matches(nativeLink))return;/*external*/
   const name=target(url.pathname),need=name&&/*redirect{*/[name[1],rows[/*region.source*/][1],/*region.kernel*/]/*}else{*/[[,/*region.kernel*/],name/*single{*//*}else{*/,rows[/*region.source*/]/*}single*/]/*}redirect*/;
-  if(!name||!resume&&need.some(/*redirect{*/p=>held.has(p)/*}else{*/([,p])=>held.has(p)/*}redirect*/))return;
-  if(!regionCapture(e))return;
-  e.intercept({focusReset:'manual',scroll:url.hash?undefined:'manual',async handler(){
+  if(!name||!travel&&need.some(/*redirect{*/p=>held.has(p)/*}else{*/([,p])=>held.has(p)/*}redirect*/))return;
+  if(!again&&!regionCapture(e))return;
+  e.intercept({focusReset:'manual',scroll:travel||url.hash?undefined:'manual',async handler(){
     const depart=regionState.depart;
     depart.pending=navigation.currentEntry;
     let loaded=false;
@@ -43,3 +43,4 @@ const nativeLink='/*region.native*/',
   }});};
 const warm=e=>{if(!e.isTrusted||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.key!='Enter'&&e.button!=0||navigator.connection?.saveData)return;try{const a=e.target.closest('a');if(a?.origin!==location.origin||a.matches(nativeLink)||a.closest('[hidden]')||!a.checkVisibility())return;/*external*/const name=target(a.pathname);/*redirect{*/const path=name?.[1];if(!path)return;const w=rows[path]=read(path);w.catch(()=>rows[path]=0)/*}else{*/if(!name)return;const w=name[2]=read(name[1]);w.catch(()=>name[2]=0)/*}redirect*/}catch{}};
 const press=m=>{if(typeof navigation!=='undefined')navigation[m]('navigate',door);r[m]('keydown',warm);r[m]('pointerdown',warm)};press('addEventListener');
+const first=globalThis.navigation?.activation?.entry;if(first?.index>=0&&first.index!==navigation.currentEntry.index&&first.url?.split('#')[0]!==location.href.split('#')[0])location.reload();

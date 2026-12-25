@@ -1,5 +1,5 @@
 //! Session-owned workers for declared HTTP reads (LLP 1231.000 D7).
-pub(crate) use crate::http_agent::agent;
+pub(crate) use crate::http_agent::{agent, allow};
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 use crate::Http;
 use crate::HttpAnswer;
@@ -12,6 +12,7 @@ struct Read {
     accept: String,
     #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
     body: Option<Vec<u8>>,
+    limit: Option<u32>,
     answer: Answer,
 }
 
@@ -51,6 +52,7 @@ impl Reads {
                         feature = "loopback-post"
                     ))]
                     body: None,
+                    limit: None,
                     answer: Answer::Png(answer),
                 })
                 .is_ok()
@@ -80,9 +82,10 @@ impl Reads {
                             feature = "loopback-post"
                         ))]
                         if let Some(body) = &job.body {
-                            return submit(agent.post(&job.url), body);
+                            return submit(allow(agent.post(&job.url), job.limit), body);
                         }
-                        agent.get(&job.url).header("Accept", &job.accept).call()
+                        let get = allow(agent.get(&job.url), job.limit);
+                        get.header("Accept", &job.accept).call()
                     };
                     let read = || request().and_then(decode).unwrap_or_else(failure);
                     match job.answer {
@@ -128,6 +131,7 @@ impl Http for Reads {
         let job = Read {
             url: work.url.clone(),
             accept: accept.clone(),
+            limit: answer.limit,
             answer: Answer::Data(answer),
             #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
             body: None,
@@ -179,6 +183,7 @@ impl Reads {
         self.queue(Read {
             url,
             accept: "application/json".into(),
+            limit: answer.limit,
             answer: Answer::Data(answer),
             body: Some(body),
         });
@@ -345,6 +350,7 @@ impl Loopback {
             accept: "application/json".into(),
             #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
             body: None,
+            limit: answer.limit,
             answer: Answer::Data(answer),
         });
     }
@@ -371,18 +377,14 @@ fn single_json(reply: Response) -> Result<Reply, ureq::Error> {
 }
 
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
-pub(crate) fn send(
-    agent: &ureq::Agent,
-    method: &str,
-    url: &str,
-    body: &[u8],
-) -> Result<Reply, ureq::Error> {
-    let request = match method {
-        "POST" => agent.post(url),
-        "PATCH" => agent.patch(url),
+pub(crate) fn send(work: &Work<Capability>, limit: Option<u32>) -> Result<Reply, ureq::Error> {
+    // No pool reuse on the write path. A new connection makes one attempt.
+    let request = match work.method.as_str() {
+        "POST" => agent().post(&work.url),
+        "PATCH" => agent().patch(&work.url),
         _ => return Ok(refused("unsupported submission")),
     };
-    submit(request, body).and_then(response)
+    submit(allow(request, limit), &work.body).and_then(response)
 }
 
 #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
@@ -439,3 +441,6 @@ pub(crate) fn failure(error: ureq::Error) -> Reply {
         message: "HTTP request failed".into(),
     }
 }
+
+#[cfg(all(test, feature = "web-reads"))]
+mod tests;

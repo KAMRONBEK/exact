@@ -291,16 +291,20 @@ fn exls_preload_skips_later_plan_read_only_when_verified_and_complete() {
     let header = apple.join("transport/Carrier.h");
     let include = apple.join("include");
 
+    // It accepts connections and answers none, so a launch request stays in flight.
+    let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     // 1. Plain plan whose launch row fits in EXLS (bit 1 clear).
     let complete_plan = contract::compile(
-        r#"type Item = { id: string }
+        &r#"type Item = { id: string }
 source load() -> Item[]:
   url "http://127.0.0.1:1/complete"
+  timeout 45000
 component App:
   resource items = load() as shape Item[] else empty()
   view:
     text "ok"
-"#,
+"#
+        .replace(":1/", &format!(":{}/", silent.local_addr().unwrap().port())),
     )
     .unwrap()
     .encode();
@@ -341,7 +345,7 @@ static _Atomic int launch_decode_calls = 0;
 static _Atomic bool sentinel_seen = false;
 int probe_take_launch_calls(void) { return atomic_exchange(&launch_decode_calls, 0); }
 bool probe_take_sentinel(void) { return atomic_exchange(&sentinel_seen, false); }
-void exact_carrier_poll(void *a, void *b, void (*c)(void *, void *), void (*d)(void *, uint64_t)) {}
+void exact_carrier_poll(void *a, void *b, void (*c)(void *, void *, uint32_t), void (*d)(void *, uint64_t)) {}
 void exact_carrier_release(void *a) {}
 uint64_t exact_carrier_ticket(const void *a) { return 0; }
 size_t exact_carrier_body_ceiling(void) { return 1024; }
@@ -363,7 +367,7 @@ void exact_links_router(void *a) {}
 void exact_carrier_debug_free(uint8_t *a, size_t n) {}
 void exact_carrier_launch_requests(
     const uint8_t *p, size_t plen, const uint8_t *u, size_t ulen, void *ctx,
-    void (*emit)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t)) {
+    void (*emit)(void *, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t)) {
   (void)p; (void)u; (void)ulen; (void)ctx; (void)emit;
   if (plen == 1) atomic_store(&sentinel_seen, true);
   else atomic_fetch_add(&launch_decode_calls, 1);
@@ -410,6 +414,11 @@ import Foundation
     }
     precondition(drained, "\(label): the sentinel did not run")
     let actual = Int(probe_take_launch_calls())
+    if expectedDecodes == 0 {
+      let sent = Mirror(reflecting: carrier).descendant("preloadsByTask") as! [Int: AnyObject]
+      let task = Mirror(reflecting: sent.first!.value).descendant("task") as! URLSessionDataTask
+      precondition(task.originalRequest!.timeoutInterval == 45, "\(label): the source's timeout")
+    }
     carrier.close()
     precondition(
       actual == expectedDecodes,

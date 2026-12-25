@@ -76,6 +76,7 @@ impl Drop for ConnectionGuard {
 type Answer = (u16, &'static str, Vec<u8>);
 
 fn main() {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     if let Err(why) = run(std::env::args().skip(1).collect()) {
         eprintln!("exact-studio-server: {why}\n{USAGE}");
         std::process::exit(2);

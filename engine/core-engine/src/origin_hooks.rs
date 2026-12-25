@@ -64,6 +64,16 @@ where
         &self.plan
     }
 
+    /// The milliseconds the source of `cap`'s live request allows, for a host that would
+    /// otherwise stop the transfer sooner. The engine ends the request itself.
+    pub fn request_limit(&self, cap: &Capability) -> Option<u32> {
+        if !self.plan.has_timeouts() {
+            return None;
+        }
+        let (HttpOwner::Resource(name) | HttpOwner::Mutation(name)) = self.http_owner(cap)?;
+        self.plan.timeout_named(name)
+    }
+
     /// Names of app sources declared on this plan that need a host call carrier.
     pub fn own_app_sources(&self) -> Vec<String> {
         exact_core_plan::app_sources(&self.plan)

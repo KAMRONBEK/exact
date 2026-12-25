@@ -252,26 +252,33 @@ pub(crate) fn classify_and_compile(
         }
     }
     let writer = crate::clipboard_writer(&plan, &manifest.json);
-    match &writer {
-        Ok(true) if req.development_host.is_some() => contract_reason(
-            &mut reasons,
-            "clipboard_writer_unlinked",
-            "copyText requires a per-app link with the clipboard writer",
-        ),
-        Err(message) => contract_reason(&mut reasons, "clipboard_writer_invalid", message),
-        Ok(_) => {}
+    if let Err(message) = &writer {
+        contract_reason(&mut reasons, "clipboard_writer_invalid", message);
     }
     let plan_bytes = plan.encode();
     let plan_digest = sha256_hex(&plan_bytes);
     let packages = plan.package_extensions();
+    let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
         let unused = unused_local_packages(req.app_dir, &manifest, &packages);
+        stock_copy = writer == Ok(true)
+            && template.supports_copy_text(req.sdk)
+            && packages.is_empty()
+            && (unused || manifest.json.get("packages").is_none());
+        if writer == Ok(true) && !stock_copy {
+            contract_reason(
+                &mut reasons,
+                "clipboard_writer_unlinked",
+                "Use a host with the built-in copyText writer or a per-app link.",
+            );
+        }
         classify_manifest(
             &manifest,
             template,
             unused,
             plan.router.is_some(),
+            stock_copy,
             &mut reasons,
         );
         if req.app_dir.join("delivery.json").is_file() {
@@ -376,7 +383,8 @@ pub(crate) fn classify_and_compile(
     let custom_scheme = development
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
-    let needs_link = local || writer == Ok(true) || domains || custom_scheme;
+    let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
+    let needs_link = local || links_writer || domains || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let mut unsupported = |kind: &str, feature: &str| {
@@ -531,6 +539,7 @@ fn classify_manifest(
     template: &HostTemplate,
     unused_local_packages: bool,
     routed: bool,
+    stock_copy: bool,
     reasons: &mut Vec<NativeReason>,
 ) {
     use ManifestImpact::*;
@@ -575,6 +584,10 @@ fn classify_manifest(
             Some(NativeBinary)
                 if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
+            Some(NativeBinary)
+                if stock_copy
+                    && key == "grants"
+                    && value == &serde_json::json!(["clipboard.write"]) => {}
             Some(NativeBinary) => classify_native_key(manifest, key, value, reasons),
             Some(Scoped | MetadataOnly | StampPlist | StampEntitlements) => {}
         }
@@ -1053,7 +1066,8 @@ fn classify_plan(
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = exact_core_link::dynamic_window(column, template.has_image_reader());
+    let links = exact_core_link::dynamic_window(column, template.has_image_reader())
+        .with_clipboard_writer(template.clipboard_writer);
     // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();

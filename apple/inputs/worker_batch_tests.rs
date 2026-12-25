@@ -139,7 +139,7 @@ fn worker_session_publishes_26_replies_with_errors_kept_answers_and_followup() {
     struct PollState {
         started: Vec<*mut c_void>,
     }
-    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void) {
+    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void, _: u32) {
         unsafe { (*ctx.cast::<PollState>()).started.push(req) };
     }
     extern "C" fn on_abort(_: *mut c_void, _: u64) {}

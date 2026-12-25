@@ -46,12 +46,12 @@ Extend the route `pages=` clause on a single-parameter route (`:param`) to admit
    Also works with `pages=["intro", "layout", "routing"]`, `pages=articleSlugs()`, or `pages=articles.filter(a => a.published).map(a => a.slug)`.
 
 2. **Existing external `source(...)` form (preserved for compatibility):**
-   - `pages=posts("public", 50)` remains valid when `posts` is an external data source (not a `fn`, `data` binding, stdlib function, or shape/enum in scope) with literal scalar arguments, preserving `contract/cli/tests/it/document.rs:371` and `scope_review.rs:804`.
+   - `pages=posts("public", 50)` calls the external data source `posts` with literal scalar arguments.
 
 **Type & disambiguation rules (`P13`, `P17`):**
 - Keep `pages=` single-parameter (1 `:param` segment) and **`string[]` only** (`P17`: one canonical type; for `:id: uint`, write `items.map(i => i.id.toString())`). Multi-parameter record lists remain cleanly additive later.
 - In `scope.rs` and `contract/types/src/routes.rs`:
-  - If `pages=<expr>` is a bare `Expr::Call(name, args, _)` where `name` is **not** a declared `fn`, `data` binding, stdlib function, or shape/enum in scope, treat it as the existing external `pages=source(lit...)` form.
+  - A direct call in `pages=` names an external source unless a declared `fn`, `data` binding, shape, enum or reserved function takes the name. The five scalar calls in LLP 1172.013 §4 step 8 leave their names available here. For example, `pages=log()` asks the external source for a list of strings. A nested call such as `log(n)` in a `map` expression follows the ordinary expression rules.
   - Otherwise, typecheck `<expr>` in the **top-level pure scope** (`data` bindings, `fn`s, `shape`s, `enum`s, stdlib — **no** component `state`, `derive`, `resource`, `mutation`, `nav`, or clock) and require type `string[]` (unifying string-vocab `enum` elements cleanly with `string`). Any reference to component state/resources/`nav` fails loudly (`type-route-pages-impure`).
 
 **Compile-time evaluation via canonical `exact-core-eval` (`P11`, `P18`):**

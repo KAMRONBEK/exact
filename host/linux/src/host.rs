@@ -673,7 +673,8 @@ where
             #[cfg(feature = "loopback")]
             let single = press && turn == 0 && work.len() == 1;
             for item in work {
-                let answer = HttpAnswer::to(item.capability.clone(), &self.mailbox);
+                let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single
@@ -1083,9 +1084,10 @@ where
     }
 
     fn menu_binding(&self, node: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion.menu_binding(&self.snapshot, node, |n| {
-            self.navigation.covered(&self.snapshot, n)
-        })
+        self.companion
+            .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
+                self.navigation.covered(&self.snapshot, n)
+            })
     }
 
     fn menu_back(&mut self, repeat: bool) -> bool {

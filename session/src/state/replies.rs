@@ -149,9 +149,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
         let plan = self.engine.read_engine().plan();
-        if !plan.mutations.iter().any(|m| plan.str(m.name) == slot) {
+        let declares = |name: &str| name.split('#').next() == Some(&slot);
+        if !(plan.mutations.iter()).any(|m| declares(plan.str(m.name))) {
             return Err(format!(
-                "Unknown mutation `{slot}`. Use the slot named by `send`."
+                "No component has a mutation `{slot}`. In `send saved = save()`, the name is `saved`."
             ));
         }
         if defer {

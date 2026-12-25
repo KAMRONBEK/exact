@@ -441,6 +441,7 @@ void probe_reset(void);
 void probe_mark_freed(bool freed);
 void probe_enqueue_request(uint64_t ticket, const char *url);
 void probe_enqueue_cancel(uint64_t ticket);
+void probe_limit(uint32_t ms);
 int probe_poll_count(void);
 int probe_poll_on_freed(void);
 int probe_deliver_count(void);
@@ -462,6 +463,7 @@ typedef struct { uint16_t status; uint32_t kind; char msg[256]; bool failed; } F
 static bool g_freed = false;
 static FakeReq *g_pending_req = NULL;
 static uint64_t g_pending_cancel = 0;
+static uint32_t g_limit = 0;
 static int g_poll_count = 0, g_poll_on_freed = 0;
 static int g_deliver_count = 0, g_deliver_on_freed = 0, g_release_count = 0;
 static int g_last_status = 0;
@@ -480,6 +482,7 @@ void probe_enqueue_request(uint64_t ticket, const char *url) {
     r->ticket = ticket; strncpy(r->url, url, sizeof(r->url) - 1);
     g_pending_req = r;
 }
+void probe_limit(uint32_t ms) { g_limit = ms; }
 void probe_enqueue_cancel(uint64_t ticket) { g_pending_cancel = ticket; }
 int probe_poll_count(void) { return g_poll_count; }
 int probe_poll_on_freed(void) { return g_poll_on_freed; }
@@ -490,11 +493,11 @@ int probe_last_status(void) { return g_last_status; }
 uint32_t probe_last_failure_kind(void) { return g_last_failure_kind; }
 const char *probe_last_failure_msg(void) { return g_last_failure_msg; }
 
-void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *), void (*abort_fn)(void *, uint64_t)) {
+void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *, uint32_t), void (*abort_fn)(void *, uint64_t)) {
     (void)s; g_poll_count++;
     if (g_freed) { g_poll_on_freed++; return; }
     if (g_pending_cancel != 0) { uint64_t t = g_pending_cancel; g_pending_cancel = 0; abort_fn(ctx, t); }
-    if (g_pending_req != NULL) { FakeReq *r = g_pending_req; g_pending_req = NULL; start(ctx, r); }
+    if (g_pending_req != NULL) { FakeReq *r = g_pending_req; g_pending_req = NULL; start(ctx, r, g_limit); }
 }
 void exact_carrier_release(void *raw) { g_release_count++; free(raw); }
 uint64_t exact_carrier_ticket(const void *raw) { return ((const FakeReq *)raw)->ticket; }
@@ -630,6 +633,23 @@ do {{
     check(changed == 0, "cancelled refused URL invoked changed() \(changed)")
     check(probe_release_count() == 1, "cancelled refused URL leaked release=\(probe_release_count())")
     check(c.violations.isEmpty, "cancelled refused URL violations: \(c.violations)")
+    c.close()
+}}
+
+// 6. A source's `timeout` can only lengthen the session's 30 seconds without data.
+probe_reset()
+do {{
+    let c = URLCarrier(session: session, queue: .main, changed: {{}})
+    for (ticket, limit) in [(UInt64(51), UInt32(5_000)), (52, 45_000)] {{
+        probe_limit(limit)
+        probe_enqueue_request(ticket, "http://127.0.0.1:{port}/slow")
+        c.pump()
+    }}
+    spin(0.08)
+    let tasks = Mirror(reflecting: c).descendant("tasks") as! [UInt64: URLSessionDataTask]
+    let waits = [51, 52].map {{ tasks[$0]!.originalRequest!.timeoutInterval }}
+    let unset = URLRequest(url: URL(string: "http://127.0.0.1/")!).timeoutInterval
+    check(waits == [unset, 45], "waits: \(waits)")
     c.close()
 }}
 

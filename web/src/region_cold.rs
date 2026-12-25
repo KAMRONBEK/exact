@@ -365,7 +365,18 @@ impl Prelude {
         codec
             + OPEN_URL
             + &entry
-            + "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,''];let nav;"
+            + &format!(
+                "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,{}];let nav;",
+                fragment(plan)
+            )
+    }
+}
+
+/// The fragment in the projection of the open page, if the app reads it.
+pub(crate) fn fragment(plan: &Plan) -> &'static str {
+    match plan.facts.route_options.stack_hash {
+        true => "location.hash.slice(1)",
+        false => "''",
     }
 }
 
@@ -433,7 +444,7 @@ pub(super) fn dynamic(
                     .clone()
             };
             prelude.push_str(OPEN_URL);
-            prelude.push_str("const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];let nav;");
+            prelude.push_str(&format!("const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{}];let nav;", fragment(plan)));
             prelude
         }
     } else {

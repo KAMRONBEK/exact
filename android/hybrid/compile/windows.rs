@@ -219,7 +219,7 @@ impl Features {
             if !self.image_data {
                 sources.push(src.join("images/stubs/ImageDataStub.kt"));
             }
-            let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
+            let hybrid = contract::root::checkout().join("android/hybrid");
             sources.push(sdk::tool_path(&hybrid.join("compile/ImageResultsStub.kt"))?);
         }
         sources.sort();

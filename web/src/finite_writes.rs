@@ -72,25 +72,11 @@ impl Graph {
         if self.numbers.is_none() {
             return crate::address_check::carries(function);
         }
-        matches!(
-            function,
-            Floor
-                | Ceil
-                | Round
-                | Max
-                | Min
-                | Sin
-                | Cos
-                | Sqrt
-                | Sum
-                | First
-                | At
-                | Slice
-                | Concat
-                | Flat
-                | SortBy
-                | CalendarDiff
-        )
+        crate::expr::scalar_math(function)
+            || matches!(
+                function,
+                Sum | First | At | Slice | Concat | Flat | SortBy | CalendarDiff
+            )
     }
 
     /// The value that an instruction makes from its operands.

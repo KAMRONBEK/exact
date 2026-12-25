@@ -1370,7 +1370,7 @@ mod tests;
 fn installed_helper() -> Result<PathBuf, String> {
     helper_at(
         &std::env::current_exe().map_err(|e| e.to_string())?,
-        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &contract::root::checkout().join("session/web"),
     )
 }
 

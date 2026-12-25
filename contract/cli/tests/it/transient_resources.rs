@@ -151,6 +151,8 @@ const LAUNCH: &str = "routes nav
   notes \"/\"
     note \"/notes/:id\"
 
+fn log() -> string = performanceNow().toString()
+
 type Note = {
   title: string,
 }
@@ -184,6 +186,7 @@ component App
 fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
     for call in [
         "oneNote(\"1\")",
+        "oneNote(exp(0).toString())",
         "oneNote(open)",
         "oneNote(top(nav).params.id.trim().toLowerCase())",
         "oneNote() with open",
@@ -195,6 +198,7 @@ fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
     }
     for (call, reads) in [
         ("oneNote(performanceNow().toString())", "performanceNow"),
+        ("oneNote(log())", "performanceNow"),
         ("oneNote(clock)", "performanceNow"),
         ("oneNote(roll.toString())", "roll"),
         ("oneNote(rolled)", "roll"),

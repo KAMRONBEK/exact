@@ -32,3 +32,20 @@ function regionPrepareView(name,factory,destination){
   return regionLoads.get(name);
 }
 /*}literal*/
+let regionMoves=0;
+function regionTravel(event){
+  const moves=event.navigationType?++regionMoves:regionMoves,latest=()=>moves===regionMoves;
+  if(event.navigationType==='traverse'){
+    record=null;
+    let name;
+    try{
+      const url=routeAddress(),top=current().router?.stack?.at(-1);
+      name=top?.[2]===url?top[1]:routeURL(url,true).row.name;
+    }catch{}
+    if(name&&!regionViews.has(name)){
+      regionLoad(name).then(/*literal{*/factory=>{regionViews.set(name,factory);if(latest())regionArrive(event);}/*}else{*/()=>{if(latest())regionArrive(event);}/*}literal*/,()=>{if(latest())location.reload();});
+      return;
+    }
+  }
+  regionArrive(event);
+}

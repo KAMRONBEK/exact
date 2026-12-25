@@ -12,21 +12,23 @@ const FIX: &str = "an app's sources are answered by its data crate: a Cargo pack
 
 /// The carrier of the app at `app`, built from `<app>/data` if no build of these inputs is
 /// kept under `<app>/.exact/carrier`. Building is long work: a first build compiles the
-/// runner the crate is written against.
-pub fn built(app: &Path) -> Result<PathBuf, String> {
-    build(drawing_module(app)?, false, &app.join(".exact/carrier"))
+/// runner in `sdk`, the exact3 checkout the crate is written against.
+pub fn built(app: &Path, sdk: &Path) -> Result<PathBuf, String> {
+    let root = app.join(".exact/carrier");
+    compile(drawing_module(app)?, false, &root, sdk, false)
 }
 
 /// Build the worker selected by a plan that declares Canvas 2D surfaces.
-pub fn built_drawing(app: &Path) -> Result<PathBuf, String> {
-    build(drawing_module(app)?, true, &app.join(".exact/drawing"))
+pub fn built_drawing(app: &Path, sdk: &Path) -> Result<PathBuf, String> {
+    let root = app.join(".exact/drawing");
+    compile(drawing_module(app)?, true, &root, sdk, false)
 }
 
 /// Build a Canvas worker from the app's data, keeping its outputs under a private target.
-pub fn built_drawing_in(app: &Path, target: &Path) -> Result<PathBuf, String> {
+pub fn built_drawing_in(app: &Path, sdk: &Path, target: &Path) -> Result<PathBuf, String> {
     let module = drawing_module(app)?;
     let root = private_drawing_cache(app, &module.0, target)?;
-    build(module, true, &root)
+    compile(module, true, &root, sdk, false)
 }
 
 fn private_drawing_cache(app: &Path, data: &Path, target: &Path) -> Result<PathBuf, String> {
@@ -40,15 +42,6 @@ fn private_drawing_cache(app: &Path, data: &Path, target: &Path) -> Result<PathB
         .join("canvas-workers")
         .join(format!("{key:x}"))
         .join(".exact/drawing"))
-}
-
-fn build(
-    (data, package, source): (PathBuf, String, String),
-    drawing: bool,
-    root: &Path,
-) -> Result<PathBuf, String> {
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    compile((data, package, source), drawing, root, &tree, false)
 }
 
 /// Build the unit constructor selected by the app's declaration against

@@ -152,6 +152,7 @@ impl WorkerSession {
         let capability = WorkerCapability {
             ticket: info.ticket,
             info,
+            limit: 0,
             #[cfg(exact_mac_calls)]
             app_call: None,
             module: Some(answer),

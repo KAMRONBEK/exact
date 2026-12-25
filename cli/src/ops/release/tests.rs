@@ -101,7 +101,7 @@ component Clock
 }
 
 #[test]
-fn web_bundle_skips_size_measurement() {
+fn a_web_bundle_measures_only_its_largest_page() {
     let temp = tempfile::tempdir().unwrap();
     for development in [false, true] {
         let options = exact_static_web::Build {
@@ -114,6 +114,12 @@ fn web_bundle_skips_size_measurement() {
         let files = site.result["files"].as_array().unwrap();
         assert!(!files.is_empty());
         assert!(files.iter().all(|f| f.get("brotli").is_none()));
+        let page = &site.result["largest_page"];
+        let bytes = std::fs::read(options.out.join("index.html")).unwrap();
+        assert_eq!(page["raw"], bytes.len());
+        assert!(page["compressed"].as_u64().unwrap() < bytes.len() as u64);
+        let line = "\nLargest page: index.html, ";
+        assert!(site.text.contains(line), "{}", site.text);
     }
 }
 

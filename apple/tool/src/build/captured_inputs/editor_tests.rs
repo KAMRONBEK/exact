@@ -97,10 +97,7 @@ fn secure_edits_and_submit_share_the_post_prefix() {
         let (_, header, swift) = links(FieldEntries {
             canvas,
             companion,
-            selected: Some(CapturedInputs {
-                clock: true,
-                shown: true,
-            }),
+            selected: Some(CapturedInputs::CLOCK_SHOWN),
             shown: true,
             submit: true,
             secure: true,

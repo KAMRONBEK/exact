@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingHttp {
     pub id: u64,
+    /// The milliseconds the source allows, or 0. The session fills it in when the host asks.
+    pub limit: u32,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -41,6 +43,7 @@ impl Transport for QueueTransport {
         self.exchanges.insert(id, exchange);
         self.started.push(PendingHttp {
             id,
+            limit: 0,
             method: request.method.clone(),
             url: request.url.clone(),
             headers: request.headers.clone(),
@@ -77,7 +80,7 @@ fn push_u64(buf: &mut Vec<u8>, v: u64) {
 }
 
 /// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
-/// then per request its id, method, URL, headers and body, little-endian, strings and the
+/// then per request its id, limit, method, URL, headers and body, little-endian, strings and the
 /// body each prefixed with their byte length. A count or length past `u32` is refused by
 /// name, never truncated.
 pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
@@ -90,6 +93,7 @@ pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String>
     framed(&mut buf, "the request count", requests.len())?;
     for r in requests {
         push_u64(&mut buf, r.id);
+        push_u32(&mut buf, r.limit);
         for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
             framed(&mut buf, what, text.len())?;
             buf.extend_from_slice(text.as_bytes());

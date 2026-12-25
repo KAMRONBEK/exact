@@ -15,10 +15,11 @@ impl Command {
     }
     pub fn read(surface: &backend::Surface<'_>, node: u32) -> Option<Box<Self>> {
         let scene = surface.view.snapshot;
+        let open = surface.view.menus.map_or(&[][..], |m| &m.stack);
         let binding = surface
             .view
             .companion
-            .menu_binding(scene, node, |n| surface.nav.covered(scene, n))?;
+            .menu_binding(scene, node, open, |n| surface.nav.covered(scene, n))?;
         // An outside click can dismiss one menu and open its sibling.
         // Only an item inside a menu depends on that stack's lifetime.
         let serial = if binding.parent.is_some() {

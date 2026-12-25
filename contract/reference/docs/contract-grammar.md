@@ -44,6 +44,11 @@ others are called as functions.
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
 | `sqrt(x)` | Number. The correctly rounded square root preserves negative zero and gives NaN for negative inputs. | `sqrt(25)` is `5` |
+| `cbrt(x)` | Number. The correctly rounded real cube root keeps the sign of its input, including negative zero. | `cbrt(-8)` is `-2` |
+| `exp(x)` | Number. Raises e to the power `x`. | `exp(0)` is `1` |
+| `log(x)` | Number. Natural logarithm. Zero gives negative infinity and negative inputs give NaN. | `log(1)` is `0` |
+| `pow(x, y)` | Number. Raises `x` to the power `y`. A negative finite base with a fractional exponent gives NaN. A zero exponent gives 1. | `pow(2, 3)` is `8` |
+| `atan2(y, x)` | Number. Angle in radians from the positive x-axis to `(x, y)`, from −π to π. The signs of both zeros matter. | `atan2(0, -0)` is `3.141592653589793` |
 | `sin(rad)` | Number. Sine in radians, with the same digits on every host, including the web. | `sin(0)` is `0` |
 | `cos(rad)` | Number. Cosine in radians, computed as `sin` is. A point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`. | `cos(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
@@ -495,7 +500,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
-| `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
+| `defer send SLOT` | Keeps replies to the named mutation pending, in every component that declares one with that name. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |

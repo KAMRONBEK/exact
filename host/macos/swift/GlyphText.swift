@@ -30,22 +30,19 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   private var selectionAnchor: Int?
   private var cachedGlyphBounds: (session: UnsafeMutableRawPointer, end: CGFloat, right: CGFloat)?
   var axHidden: Bool = false
+  var pointerEventsNone = false
 
   /// Static text never enters the Tab key-view loop (`LLP 1252` D3.1).
   override var acceptsFirstResponder: Bool { false }
 
-  private var isInsidePressableControl: Bool {
-    var cur = superview
-    while let v = cur {
-      if let box = v as? SceneBoxView, box.isPressable && !box.isDisabled { return true }
-      cur = v.superview
-    }
-    return false
-  }
-
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, !sourceText.isEmpty, !isInsidePressableControl else { return nil }
-    return super.hitTest(point)
+    guard !pointerEventsNone, !isHidden, let hit = super.hitTest(point), !sourceText.isEmpty
+    else { return nil }
+    let isInsidePressableControl = sequence(first: self as NSView, next: \.superview).contains {
+      guard let box = $0 as? SceneBoxView else { return false }
+      return box.isPressable && !box.isDisabled
+    }
+    return isInsidePressableControl ? nil : hit
   }
 
   func resetForRecycle(keeping wire: String? = nil) {
@@ -59,6 +56,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       if window != nil && !isHiddenOrHasHiddenAncestor { needsDisplay = true }
     }
     axHidden = false
+    pointerEventsNone = false
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
   }

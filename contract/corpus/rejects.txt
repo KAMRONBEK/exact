@@ -163,7 +163,7 @@ component Row(title: string, sub: string = title)
     text `${title}${sub}`
 ---
 == type-prop
-# No file-level value is an action, so an `action` prop takes no default.
+# No file-level value is an action, so `noop` is the only default of an `action` prop.
 component App
   state n = 0
   action hit

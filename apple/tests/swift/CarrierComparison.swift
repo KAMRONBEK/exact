@@ -107,7 +107,7 @@ final class Compare {
   func scriptPump() {
     exact_carrier_poll(
       script, Unmanaged.passUnretained(self).toOpaque(),
-      { ctx, request in
+      { ctx, request, _ in
         let c = Unmanaged<Compare>.fromOpaque(ctx!).takeUnretainedValue()
         let r = request!
         c.scriptRequests.append(r)

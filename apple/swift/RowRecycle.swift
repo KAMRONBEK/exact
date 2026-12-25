@@ -152,7 +152,7 @@ extension SessionView {
       if let view = keptView {
         containerAccess.remove(ObjectIdentifier(view))
         resetRecycledCommon(old, view, next: new)
-        resetRecycledImage(old, view)
+        resetRecycledImage(old, view, next: new)
         resetRecycledScroll(old, view)
         resetRecycledButton(view)
         resetRecycledSelectHook(self, view)

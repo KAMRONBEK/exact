@@ -36,6 +36,23 @@ pub fn extract_applier_departing_methods(applier_swift: &str) -> String {
     )
 }
 
+/// Extracts `SessionView`'s sibling order methods (`behind`, `reordered`, `keeping`) from
+/// `Applier.swift`.
+#[allow(dead_code)]
+pub fn extract_applier_order_methods(applier_swift: &str) -> String {
+    let start = applier_swift
+        .find("  private func childPositions<")
+        .expect("childPositions in Applier.swift");
+    let rest = &applier_swift[start..];
+    let end = rest
+        .find("\n}\n")
+        .expect("end of SessionView in Applier.swift");
+    format!(
+        "import UIKit\n\nextension SessionView {{\n{}\n}}\n",
+        &rest[..end]
+    )
+}
+
 /// Extracts `SceneContent` from `apple/swift/App.swift`.
 #[allow(dead_code)]
 pub fn extract_scene_content(app_swift: &str) -> String {

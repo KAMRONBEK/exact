@@ -345,6 +345,7 @@ final class Snapshot {
 
 final class ModalState {
   var navigation: [UInt32: UINavigationController] = [:]
+  func holdsEditor(_ body: UIView, under root: UIView) -> Bool { false }
 }
 final class PlatformBox: UIView {}
 final class PlatformLabel: UILabel {}

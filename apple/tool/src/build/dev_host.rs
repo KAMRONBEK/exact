@@ -77,6 +77,7 @@ fn emit_pack(
     let simulator = target == SdkTarget::Simulator;
     let mut manifest = HostPackManifest::default_for(target);
     let host = &mut manifest.hosts[0];
+    host.clipboard_writer = true;
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
         fs::remove_dir_all(&bundle_dst)?;

@@ -170,11 +170,12 @@ pub(super) fn script(
         js.push_str(&super::literal::opening(plan));
     }
     if !urls.is_empty() {
+        let fragment = super::cold::fragment(plan);
         if literal_build {
-            js.push_str("const d=coldAddress,routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
+            js.push_str(&format!("const d=coldAddress,routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{fragment}];"));
         } else {
             js.push_str(&crate::routes::prelude(plan, true, false));
-            js.push_str("let d;try{d=routeURL(location.pathname+location.search,true);}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
+            js.push_str(&format!("let d;try{{d=routeURL(location.pathname+location.search,true);}}catch(refusal){{r.textContent=JSON.stringify(refusal);return;}}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{fragment}];"));
         }
         js.push_str(&crate::routes::href_helper(plan)?);
         for (site, value, away) in urls {

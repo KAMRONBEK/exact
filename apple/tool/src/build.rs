@@ -68,6 +68,7 @@ pub mod clipboard;
 pub mod delivery;
 pub(crate) mod haptics;
 mod motion;
+pub mod native_session;
 pub mod native_views;
 mod sdui;
 mod world;
@@ -141,7 +142,7 @@ use publication::{development_sites, launch_link, worlds};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
-pub(crate) use swift_hooks::is_gesture_commit;
+pub(crate) use swift_hooks::bridge_events;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, standalone_search_hooks,
@@ -346,6 +347,8 @@ fn build_at(
     };
     let (mut delivery_json, mut auth) = (None, None);
     let dynamic_core = own.is_dynamic_core();
+    own.config.clipboard_writer |=
+        (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
     let mut typography = is_resident || dynamic_core;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -472,8 +475,9 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "LateScroll", "SheetPicker", "ModalRaceSupport"],
+                &["Checks", "LateScroll", "ModalRaceSupport"],
             );
+            sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
@@ -565,31 +569,20 @@ fn build_at(
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
-        let main_thread_host = flags.scene_admission
-            || direct_input
-            || main_thread_paint
-            || hooks.visual_effects
-            || hooks.snap
+        let main_thread_host = hooks.reads_native_rows()
+            || own.config.list_selection
+            || flags.scene_admission
             || flags.nav_chrome
-            || hooks.viewport
             || flags.field_policy
-            || hooks.gestures
             || media
-            || hooks.select_control
-            || input_controls
-            || hooks.scroll_edge
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
-            || exact_core_link::plan_uses_button_face(&plan)
-            || hooks.padded_fields
-            || hooks.native_views
+            || hooks.needs_native_hints(&plan)
             || own.config.hatches
-            || hooks.material
-            || hooks.transform
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
@@ -657,10 +650,7 @@ fn build_at(
         selected_inputs = if canvas {
             None
         } else if reloadable {
-            Some(captured_inputs::CapturedInputs {
-                clock: true,
-                shown: true,
-            })
+            Some(CapturedInputs::CLOCK_SHOWN)
         } else {
             captured_inputs::CapturedInputs::for_plan(
                 &plan,
@@ -896,13 +886,12 @@ fn build_at(
         if images {
             images::attach_sources(&mut sources, image_events.any());
         }
+        let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
-            let measure_type = swift(text_styles, "ExactStyledMeasure", "ExactMeasure");
             header += &format!(
                 "void *{create}(const uint8_t *, size_t, uint64_t, float, float, float, {measure_type}, void *);\n"
             );
         }
-        let measure = swift(text_styles, "measureStyledText", "measureText");
         match canvas_config {
             Some(canvas) => canvas.emit_clock(&mut header, &mut registry),
             None if origin.is_some() => {
@@ -962,12 +951,6 @@ fn build_at(
         );
         if hooks.field {
             sources.swift(own.config.field_length, "controls/FieldLength");
-            if field_submit {
-                crate::swift_sources! { registry;
-                    enabled(selection::next_on_pad) => [include_str!("../../swift/FieldNext.swift")]
-                        else "let nextFieldTitle: String? = nil\n";
-                }
-            }
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,
@@ -978,6 +961,7 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    next: enabled(selection::next_on_pad),
                     prompt_return: hooks.alerts
                         && hooks.alert_default
                         && (reloadable || flags.prompt_fields),
@@ -1065,7 +1049,6 @@ fn build_at(
         hooks = swift_hooks::SwiftHooks {
             appearance,
             typography,
-            button_face: native_hints,
             field_input: flags.field_input || resident.is_some_and(|recipe| recipe.kind.draws()),
             textarea,
             markdown,
@@ -1106,19 +1089,13 @@ fn build_at(
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
-        hooks.select_chrome_extras(flags.nav_chrome, &plan, reloadable, &mut sources);
+        let chrome = flags.nav_chrome;
+        let menus = own.config.bar_menus && hooks.alerts;
+        let popover = [exact_schema::PropId::ContextPopover];
+        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover));
+        hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
-        hooks.select_menus(
-            &mut registry,
-            &mut sources,
-            flags.nav_chrome,
-            own.config.bar_menus && hooks.alerts,
-            hooks.hrefs
-                && (is_resident
-                    || dynamic_core
-                    || selection::native_property(&plan, &[exact_schema::PropId::ContextPopover])),
-            images,
-        );
+        hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         if own.packages.push_notifications() {
             let environment = swift(simulator || development, "sandbox", "production");

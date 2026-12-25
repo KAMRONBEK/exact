@@ -67,6 +67,7 @@ object HttpTransportTest {
         testManifestWorkerRefusal()
         testLaunchCleanup()
         testCancelDuringSetupSendsNoBody()
+        testSourceLimitsReachTheBackend()
         if (args.isNotEmpty()) testShopPost(args.single())
         println("HttpTransportTest: all cases passed")
     }
@@ -75,13 +76,13 @@ object HttpTransportTest {
     private val launchUrl = "https://shop.example.test/graphql"
     private val launchHeaders = listOf("Content-Type" to "application/json")
 
-    private fun launchCache(vararg urls: String): ExactPreloadCache {
+    private fun launchCache(vararg urls: String, limitMs: Int? = null): ExactPreloadCache {
         val frame = java.nio.ByteBuffer.allocate(2048).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         fun text(s: String) {
             val bytes = s.toByteArray()
             frame.putShort(bytes.size.toShort()).put(bytes)
         }
-        frame.put("EXLS".toByteArray()).putShort(1).putShort(0).putLong(0).put(urls.size.toByte())
+        frame.put("EXLS".toByteArray()).putShort(1).putShort(if (limitMs == null) 0 else 4).putLong(0).put(urls.size.toByte())
         for (url in urls) {
             text("POST")
             text(url)
@@ -89,6 +90,7 @@ object HttpTransportTest {
             text("Content-Type")
             text("application/json")
             frame.putInt(requestBody.size).put(requestBody)
+            limitMs?.let(frame::putInt)
         }
         return ExactPreloadCache { path ->
             if (path != "launch.exls") throw IOException()
@@ -103,6 +105,21 @@ object HttpTransportTest {
         var reject: String? = null
         var sentBody: ByteArray? = null
         var onStart: () -> Unit = {}
+        val limits = mutableListOf<Int>()
+
+        override fun executeWithin(
+            limitMs: Int,
+            method: String,
+            url: String,
+            headers: List<Pair<String, String>>,
+            body: ByteArray,
+            maxBytes: Int,
+            priority: Int,
+            onDone: (HttpReply) -> Unit,
+        ): HttpCallHandle {
+            limits.add(limitMs)
+            return execute(method, url, headers, body, maxBytes, priority, onDone)
+        }
 
         override fun execute(
             method: String,
@@ -125,6 +142,34 @@ object HttpTransportTest {
                 }
             }
         }
+    }
+
+    /** `timeout` on a source (LLP 1162.002), from the launch file and from the engine's frame. */
+    private fun testSourceLimitsReachTheBackend() {
+        val backend = LaunchBackend()
+        val transport = HttpTransport(backend, false)
+        val ready = launchCache(launchUrl, limitMs = 60_000).startExlsPreload(transport) { it(); true }
+        ready.get(2, TimeUnit.SECONDS)
+        launchCache("$launchUrl/plain").startExlsPreload(transport) { it(); true }.get(2, TimeUnit.SECONDS)
+        requireEquals(listOf(60_000, 0), backend.limits.toList(), "launch limits")
+
+        val frame = java.nio.ByteBuffer.allocate(256).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        frame.putInt(1).putLong(7).putInt(45_000)
+        for (text in listOf("GET", launchUrl)) frame.putInt(text.length).put(text.toByteArray())
+        frame.putInt(0).putInt(0)
+        val sent = HttpTransport.decodeRequestsFrame(frame.array().copyOf(frame.position())).single()
+        val coordinator = OwnerHttpCoordinator(transport, {}, { _, _ -> true }, { _, _, _ -> })
+        coordinator.dispatch(
+            id = sent.id,
+            method = sent.method,
+            url = sent.url,
+            headers = sent.headers,
+            body = sent.body,
+            limitMs = sent.limitMs,
+            scheduleOwner = { it() },
+            onAfterReply = {},
+        )
+        requireEquals(45_000, backend.limits.last(), "limit of a dispatched request")
     }
 
     private fun testSecondSendLeavesOtherRowsAlone() {

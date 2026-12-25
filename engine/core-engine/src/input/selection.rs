@@ -16,7 +16,9 @@ where
         raw: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        if target.revision != self.view.scene.snapshot().header.revision {
+        let scene = self.view.scene.snapshot().header.revision;
+        let current = target.revision == scene;
+        if !(1..=scene).contains(&target.revision) {
             return Verdict::Dropped;
         }
         let Some(slot) = self.live_native_slot(target, true) else {
@@ -37,6 +39,9 @@ where
             Some((Kind::Text, _)) if cfg!(exact_host_appkit) => (false, false),
             _ => return Verdict::Dropped,
         };
+        if !current && (kind != EventKind::Selectionchange || !field || secure) {
+            return Verdict::Dropped;
+        }
         let Some(sample) =
             SelectionPayload::decode(raw, kind == EventKind::Input, field, secure, |rect| {
                 geometry_record(Some(rect))
@@ -44,7 +49,18 @@ where
         else {
             return Verdict::AppRefused;
         };
-        let measurement = sample.bounds.and_then(|rect| {
+        // The host reports a change once. Its offsets survive a new scene
+        // only while the field still contains the reported text.
+        if !current {
+            let value = session
+                .reader()
+                .get(slot)
+                .and_then(|row| row.properties.string(StringProperty::Value));
+            if !sample.changed || !value.is_some_and(|text| text == sample.text) {
+                return Verdict::Dropped;
+            }
+        }
+        let measurement = sample.bounds.filter(|_| current).and_then(|rect| {
             let row = session.reader().get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok()??;
             Some((id, sample.offsets, rect))

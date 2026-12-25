@@ -1,4 +1,4 @@
-check = "bun test ./web/tests/sources-browser.test.mjs ./web/tests/sources-requests.test.mjs ./web/tests/src3-browser.test.mjs\ntest_status=$?\nchanges=$(git --no-optional-locks status --porcelain) || exit $?\nif [ -n \"$changes\" ]; then\n    printf 'Web tests left the tree dirty:\\n%s\\n' \"$changes\" >&2\n    exit 1\nfi\nexit \"$test_status\"\n"
+check = "bun test ./web/tests/sources-browser.test.mjs ./web/tests/sources-requests.test.mjs ./web/tests/src3-browser.test.mjs ./web/tests/timeouts-browser.test.mjs\ntest_status=$?\nchanges=$(git --no-optional-locks status --porcelain) || exit $?\nif [ -n \"$changes\" ]; then\n    printf 'Web tests left the tree dirty:\\n%s\\n' \"$changes\" >&2\n    exit 1\nfi\nexit \"$test_status\"\n"
 
 builds = "The script can compile generated app or oracle products through Cargo."
 
@@ -11,4 +11,4 @@ paths = ["web", "apps/web-fixture/sources", "apps/web-fixture/requests", "apps/w
 
 requires = ["command -v bun"]
 
-reason = "Every source row form compares Chrome with the hostless engine, including shape, body privacy and failed internal turn seeds. A porcelain status check after the run refuses checkout writes even when the browser tests fail. Recorded comparisons and seeds run in the existing blocking web library unit."
+reason = "Every source row form compares Chrome with the hostless engine, including shape, body privacy and failed internal turn seeds. A page also passes the engine's cases for `timeout` on a source. A porcelain status check after the run refuses checkout writes even when the browser tests fail. Recorded comparisons and seeds run in the existing blocking web library unit."

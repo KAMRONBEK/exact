@@ -580,7 +580,7 @@ impl<'a> Lowerer<'a> {
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
             let view = self.scene_view(&view);
-            self.nodes(&view, None, Some(def.arm), &scope, 0, None)?;
+            self.nodes(&view, None, Some(def.arm), &scope, 0, None);
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);
@@ -741,7 +741,7 @@ impl<'a> Lowerer<'a> {
             if let Some(inst) = host_instance {
                 self.site_slot_hosts.push(inst);
             }
-            let lowered_fill = self.nodes_ordered(
+            self.nodes_ordered(
                 children,
                 None,
                 Some(fill_arm),
@@ -753,7 +753,6 @@ impl<'a> Lowerer<'a> {
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }
-            lowered_fill?;
             Some(fill_arm)
         } else {
             None

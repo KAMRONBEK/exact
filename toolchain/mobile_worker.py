@@ -77,6 +77,10 @@ def write_module(raw, proto, dest, meta):
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(raw / "unstripped" / symbol.name, symbol)
+            debug = dest / release.debug_path(lib)
+            debug.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(raw / release.debug_path(lib), debug)
+            release.check_debug_metadata(symbol.read_bytes(), debug.read_bytes())
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")

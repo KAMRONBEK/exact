@@ -1,4 +1,4 @@
-use super::SwiftFiles;
+use super::{swift as link_or, SwiftFiles};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug)]
@@ -7,7 +7,7 @@ pub struct CapturedInputs {
     pub shown: bool,
 }
 
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub struct LinkSelection {
     pub native: bool,
     pub reports: bool,
@@ -25,6 +25,11 @@ pub struct LinkSelection {
 }
 
 impl CapturedInputs {
+    pub(super) const CLOCK_SHOWN: Self = Self {
+        clock: true,
+        shown: true,
+    };
+
     pub fn for_plan(
         plan: &exact_plan::Plan,
         clock: bool,
@@ -32,7 +37,7 @@ impl CapturedInputs {
         companion: bool,
         host_shown: bool,
     ) -> Option<Self> {
-        use exact_plan::EventKind;
+        use exact_plan::EventKind::*;
         let shown = host_shown
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
@@ -42,23 +47,10 @@ impl CapturedInputs {
                 .any(|kind| crate::selection::native(plan, kind))
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
-            || plan.handlers.iter().any(|h| {
-                super::swift_hooks::is_gesture_commit(h.event)
-                    || matches!(
-                        h.event,
-                        EventKind::Press
-                            | EventKind::Input
-                            | EventKind::Change
-                            | EventKind::Key
-                            | EventKind::Keycapture
-                            | EventKind::Hover
-                            | EventKind::Intersect
-                            | EventKind::Scrolldragstart
-                            | EventKind::Load
-                            | EventKind::Error
-                            | EventKind::Message
-                            | EventKind::Submit
-                    )
+            || plan.handlers.iter().any(|h| match h.event {
+                Press | Input | Change | Key | Keycapture | Hover | Submit => true,
+                Intersect | Scrolldragstart | Load | Error | Message => true,
+                event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
     }
@@ -91,11 +83,7 @@ impl CapturedInputs {
         let session = ("session", Self::session_prefix(Some(self), links.worker));
         let images = ("images", Self::publisher(true));
         let publishes_images = links.companion && !links.worker;
-        let publisher = if publishes_images {
-            ("session", Self::publisher(true))
-        } else {
-            session
-        };
+        let publisher = ("session", link_or(publishes_images, images.1, session.1));
         let navigation = links.navigation;
         let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
@@ -111,11 +99,8 @@ impl CapturedInputs {
         let owner = "void *, ExactContentOwnerId, const ExactOwnerSample *";
         let controller_args = format!("{owner}, ExactControllerMargins, const float *");
         let regions = format!("{controller_args}, const ExactLayoutRegions *");
-        let (create, measure) = if links.styled {
-            ("create_styled_in_app", "ExactStyledMeasure")
-        } else {
-            ("create_in_app", "ExactMeasure")
-        };
+        let create = super::swift_hooks::in_app_constructor(links.styled);
+        let (measure, _) = super::swift_hooks::measurement(links.styled);
         let create_args = format!(
             "void *, uint64_t, bool, bool, float, float, float, {measure}, void *, const uint8_t *, \
              size_t, void *, void (*)(void *), void (*)(void *)"
@@ -197,15 +182,10 @@ impl CapturedInputs {
             if !selected {
                 continue;
             }
-            let mut symbol = format!("{prefix}{name}");
-            if publishes_images && name == "take" {
-                if links.accessible {
-                    symbol += "_accessible";
-                }
-                if links.reports {
-                    symbol += "_paired";
-                }
-            }
+            let take = publishes_images && name == "take";
+            let access = link_or(take && links.accessible, "_accessible","");
+            let pair = link_or(take && links.reports, "_paired","");
+            let symbol = format!("{prefix}{name}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
         }
@@ -250,11 +230,7 @@ impl DialogEntries {
     pub fn emit(self, create: &mut String, header: &mut String, swift: &mut String) {
         let prefix = self.prefix;
         if !self.resident {
-            create.push_str(if self.commands {
-                "_dialogs"
-            } else {
-                "_back_guards"
-            });
+            create.push_str(link_or(self.commands, "_dialogs", "_back_guards"));
         }
         if self.commands {
             dialog_header(header, prefix);
@@ -269,7 +245,7 @@ impl DialogEntries {
 #[cfg(test)]
 mod editor_tests;
 
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub(super) struct FieldEntries {
     /// The view entries' prefix of an origin product, whose session is its origin's view.
     pub origin: Option<&'static str>,
@@ -277,6 +253,8 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    /// A number pad has no Next key, so its toolbar carries one.
+    pub next: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -391,21 +369,15 @@ pub(super) fn emit_field_entries(
         CapturedInputs::publisher(fields.companion)
     };
     *header += &format!("bool {prefix}field_edit_queued(void *, uint32_t, uint32_t);\n");
+    *swift += "let exact_session_field_edit_queued = ";
     if fields.image_queue_probe {
         assert!(fields.companion && !fields.canvas);
         *header += "bool exact_clock_shown_field_edit_queued(void *, uint32_t, uint32_t);\n";
-        *swift += &format!(
-            "let exact_session_field_edit_queued = argument(\"--applier-seed\") == \"image-field-engine-only\" ? exact_clock_shown_field_edit_queued : {prefix}field_edit_queued\n"
-        );
-    } else {
-        *swift += &format!("let exact_session_field_edit_queued = {prefix}field_edit_queued\n");
+        *swift += "argument(\"--applier-seed\") == \"image-field-engine-only\" ? exact_clock_shown_field_edit_queued : ";
     }
-    let post = if fields.canvas {
-        "exact_canvas_post_"
-    } else {
-        prefix
-    };
-    let capture = (fields.secure && fields.shown).then(|| format!("{post}text_with_capture"));
+    *swift += &format!("{prefix}field_edit_queued\n");
+    let post = link_or(fields.canvas, "exact_canvas_post_", prefix);
+    let capture = (fields.secure && fields.shown).then_some(post);
     emit_field_capture(header, swift, fields.shown, capture, fields.submit);
     let completion = fields.completion && !fields.canvas && !fields.companion;
     sources.swift(fields.prompt_return, "controls/PromptReturn");
@@ -423,6 +395,10 @@ pub(super) fn emit_field_entries(
     if !fields.submit {
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;
+    }
+    crate::swift_sources! { *swift;
+        fields.next => [include_str!("../../../swift/FieldNext.swift")]
+            else "let nextFieldTitle: String? = nil\n";
     }
     *header += &format!(
         "bool {post}submit(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n"
@@ -462,18 +438,15 @@ fn emit_field_capture(
     header: &mut String,
     swift: &mut String,
     shown: bool,
-    symbol: Option<String>,
+    secure_prefix: Option<&str>,
     submit: bool,
 ) {
-    let storage = if symbol.is_some() {
-        "  var capture = FieldCapture()\n"
-    } else {
-        ""
-    };
+    let secure = secure_prefix.is_some();
+    let storage = link_or(secure, "  var capture = FieldCapture()\n", "");
     *swift += &format!(
         "struct FieldComposition {{\n  var candidate: String?\n  var atAssignment: String?\n{storage}  var settlementText: String? {{ atAssignment ?? candidate }}\n}}\n"
     );
-    *swift += if symbol.is_some() {
+    *swift += if secure {
         "struct FieldCapture {
   var isSecure = false
   @inline(__always) static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self {
@@ -530,7 +503,7 @@ extension SessionView {
 }
 "
     };
-    emit_unposted_field_capture(swift, symbol.is_some() && submit);
+    emit_unposted_field_capture(swift, secure && submit);
     return_if!(!shown);
     *swift += "@inline(__always) func postFieldText(
   _ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
@@ -538,7 +511,8 @@ extension SessionView {
   _ capture: FieldCapture, _ queued: UnsafeMutablePointer<Bool>
 ) -> Bool {
 ";
-    if let Some(symbol) = symbol {
+    if let Some(prefix) = secure_prefix {
+        let symbol = format!("{prefix}text_with_capture");
         *header += &format!(
             "bool {symbol}(void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool, bool *);\n"
         );

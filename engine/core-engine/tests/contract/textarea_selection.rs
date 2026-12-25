@@ -1,4 +1,6 @@
 use super::*;
+use exact_core_engine::CoreEngine;
+use exact_scene::Target;
 
 const EDITOR: &str = r#"component App:
   state draft = "B🌊c"
@@ -17,7 +19,7 @@ const EDITOR: &str = r#"component App:
       textarea aria-label="Summary" value=draft input=edit selectionchange=mark("moved")
 "#;
 
-fn open(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
+fn open(source: &str) -> Result<CoreEngine, String> {
     let plan = contract::compile(source).unwrap();
     let mut inputs = host(VIEWPORT);
     inputs.column = if cfg!(exact_host_appkit) {
@@ -30,7 +32,7 @@ fn open(source: &str) -> Result<exact_core_engine::CoreEngine, String> {
     if !cfg!(exact_host_appkit) {
         links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
     }
-    let mut engine = exact_core_engine::CoreEngine::selected(&plan, 1, inputs, links)?;
+    let mut engine = CoreEngine::selected(&plan, 1, inputs, links)?;
     engine.open("/").unwrap();
     Ok(engine)
 }
@@ -56,9 +58,17 @@ fn show(engine: &mut impl Engine, scene: &mut Snapshot) {
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
 }
 
+fn target(scene: &Snapshot, node: u32) -> Target {
+    Target::new(
+        scene.header.revision,
+        node,
+        scene.item(node).unwrap().node.generation,
+    )
+}
+
 fn select(
     engine: &mut impl Engine,
-    target: exact_scene::Target,
+    target: Target,
     revision: u64,
     start: u32,
     end: u32,
@@ -98,11 +108,7 @@ fn check_selection(source: &str) {
         (2, field, 4, 4, "B🌊c 4 4 none"),
         (3, summary, 1, 3, "moved"),
     ] {
-        let target = exact_scene::Target::new(
-            scene.header.revision,
-            node,
-            scene.item(node).unwrap().node.generation,
-        );
+        let target = target(&scene, node);
         assert_eq!(
             select(&mut engine, target, revision, start, end),
             Verdict::Accepted
@@ -113,27 +119,117 @@ fn check_selection(source: &str) {
     }
 }
 
-#[test]
-fn malformed_or_stale_selection_produces_no_revision() {
+fn shown_editor() -> (CoreEngine, Snapshot, Target) {
     let mut engine = open(EDITOR).unwrap();
     let mut scene = Snapshot::default();
     show(&mut engine, &mut scene);
-    let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
-    let (field, other) = (kids[0], kids[1]);
-    let target = |node| {
-        exact_scene::Target::new(
-            scene.header.revision,
-            node,
-            scene.item(node).unwrap().node.generation,
-        )
-    };
-    let mut stale = target(field);
+    let field = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    let field = target(&scene, field);
+    (engine, scene, field)
+}
+
+#[test]
+fn a_caret_that_a_newer_scene_overtakes_still_reaches_the_app() {
+    use exact_scene::NativeEvent::{RangeReplacement, SelectionChange};
+    let (mut engine, mut scene, target) = shown_editor();
+    let report = scene.item(scene.tables().roots[0]).unwrap().children[2];
+    assert_eq!(select(&mut engine, target, 1, 1, 1), Verdict::Accepted);
+    show(&mut engine, &mut scene);
+    assert!(scene.header.revision > target.revision);
+    assert_eq!(scene.row::<Text>(report).unwrap().1, "B🌊c 1 1 none");
+    assert_eq!(select(&mut engine, target, 2, 3, 3), Verdict::Accepted);
+    show(&mut engine, &mut scene);
+    assert_eq!(scene.row::<Text>(report).unwrap().1, "B🌊c 3 3 none");
+    for (kind, value) in [
+        (SelectionChange, "3 3 none measure 2 4 1 12\nB🌊c"),
+        (RangeReplacement, "1\nx4 4 none measure\nB🌊xc"),
+    ] {
+        let event = Event::Native {
+            target,
+            kind,
+            request: 3,
+            value: value.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+}
+
+#[test]
+fn an_overtaken_caret_never_moves_into_text_that_replaced_its_own() {
+    for value in ["", "B🌊d"] {
+        let (mut engine, mut scene, target) = shown_editor();
+        let edit = Event::Text {
+            node: target.node,
+            text: value.into(),
+        };
+        assert_eq!(engine.post(edit), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        show(&mut engine, &mut scene);
+        assert_eq!(
+            engine.slot_by_name("draft"),
+            Some(&exact_plan::Value::str(value))
+        );
+        assert_eq!(select(&mut engine, target, 1, 3, 3), Verdict::Dropped);
+        assert!(engine.take_revision().unwrap().is_none());
+        assert_eq!(
+            engine.slot_by_name("report"),
+            Some(&exact_plan::Value::str(""))
+        );
+    }
+}
+
+#[test]
+fn an_overtaken_caret_in_a_password_field_is_dropped() {
+    let source = r#"component App:
+  state moves = 0
+  action moved:
+    moves = moves + 1
+  view:
+    column:
+      input type="password" value="" aria-label="Password" selectionchange=moved
+      text `${moves}`
+"#;
+    let mut engine = open(source).unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let field = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    let target = target(&scene, field);
+    for (request, expected) in [(1, Verdict::Accepted), (2, Verdict::Dropped)] {
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request,
+            value: "0 0 none change\n".into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), expected);
+        if expected == Verdict::Accepted {
+            show(&mut engine, &mut scene);
+            assert!(scene.header.revision > target.revision);
+        }
+    }
+}
+
+#[test]
+fn malformed_or_stale_selection_produces_no_revision() {
+    let (mut engine, scene, field) = shown_editor();
+    let node = scene.item(scene.tables().roots[0]).unwrap().children[1];
+    let other = target(&scene, node);
+    let mut stale = field;
     stale.generation += 1;
     for (start, end) in [(3, 1), (1, 5), (2, 3), (0, 2)] {
         assert_eq!(
-            select(&mut engine, target(field), 1, start, end),
+            select(&mut engine, field, 1, start, end),
             Verdict::AppRefused
         );
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+    for revision in [0, scene.header.revision + 1] {
+        let mut invalid = field;
+        invalid.revision = revision;
+        assert_eq!(select(&mut engine, invalid, 1, 1, 3), Verdict::Dropped);
         assert!(engine.take_revision().unwrap().is_none());
     }
     let unobserved = if cfg!(exact_host_appkit) {
@@ -143,8 +239,8 @@ fn malformed_or_stale_selection_produces_no_revision() {
     };
     for (t, revision, expected) in [
         (stale, 1, Verdict::Dropped),
-        (target(other), 1, unobserved),
-        (target(field), 0, Verdict::Dropped),
+        (other, 1, unobserved),
+        (field, 0, Verdict::Dropped),
     ] {
         assert_eq!(select(&mut engine, t, revision, 1, 3), expected);
         assert!(engine.take_revision().unwrap().is_none());
@@ -166,13 +262,8 @@ fn uikit_selection_requires_a_text_editor() {
 }
 
 #[cfg(not(exact_host_appkit))]
-fn editor(scene: &Snapshot) -> exact_scene::Target {
-    let node = scene.tables().roots[0];
-    exact_scene::Target::new(
-        scene.header.revision,
-        node,
-        scene.item(node).unwrap().node.generation,
-    )
+fn editor(scene: &Snapshot) -> Target {
+    target(scene, scene.tables().roots[0])
 }
 
 #[test]

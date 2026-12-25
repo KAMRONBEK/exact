@@ -8,6 +8,7 @@ mod static_web;
 mod tui;
 
 fn main() {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 1);
     if let Err(error) = parts() {
         std::process::exit(refused(error));
     }

@@ -610,6 +610,13 @@ fn package(
                 origin: Origin::Pinned(name),
             });
         }
+        let built = crate::root::checkout();
+        if crate::root::sdk_root() == built && !crate::root::is_checkout(&built) {
+            return Err((
+                "contract-use-unreadable",
+                format!("cannot read `{spec}`: there is no exact3 checkout at {}, the path recorded when this program was built; restore it or build the program again", built.display()),
+            ));
+        }
         return Err((
             "contract-use-standard-unavailable",
             format!("standard module `{spec}` is not available in this tree; remove its import and uses or restore its pinned checkout declaration and use the package's root name"),

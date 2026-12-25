@@ -21,6 +21,8 @@ use tempfile::TempDir;
 
 #[path = "stamp_tests/admission.rs"]
 mod admission;
+#[path = "stamp_tests/clipboard.rs"]
+mod clipboard;
 #[path = "stamp_tests/delivery.rs"]
 mod delivery;
 #[path = "stamp_tests/fields.rs"]
@@ -159,6 +161,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             scroll_policy: false,
             view_margins: false,
             system_bars: false,
+            clipboard_writer: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,

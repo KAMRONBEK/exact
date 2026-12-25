@@ -161,6 +161,23 @@ Keep each hash available while any document that references it can still be
 served, including from a cache. An older document otherwise points to a file
 it can no longer load.
 
+Compress HTML, scripts and styles, with `Content-Encoding: br` or `gzip`
+([RFC 9110, section 8.4](https://www.rfc-editor.org/rfc/rfc9110#section-8.4)).
+Many hosts do this by themselves; a server of your own may need a setting.
+To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
+and look for `content-encoding`. A page answers no input until its script has
+arrived, so on a slow connection the difference can be ten seconds.
+
+`exact build web` and `exact --static-web build` print the largest HTML file:
+
+```
+Largest page: index.html, 718.3 kB, 125.1 kB compressed
+```
+
+The compressed size is that of Brotli at quality 5, as a server sends it that
+compresses each reply. With `--json`, the numbers are bytes in
+`result.largest_page`. Files that the page loads are not in them.
+
 ### Results and provenance
 
 With `--json`, the build lists each file's raw and Brotli sizes in

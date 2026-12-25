@@ -98,10 +98,19 @@ extension SessionView {
     }
   }
 
-  func resetRecycledImage(_ id: UInt32, _ view: UIView) {
+  func resetRecycledImage(_ id: UInt32, _ view: UIView, next: UInt32) {
     pendingImageSizes.removeValue(forKey: id)
     resetImageLoadHook(self, id)
-    (view as? SceneImageView)?.resetRecycledImage()
+    guard let view = view as? SceneImageView else { return }
+    // The incoming snapshot is installed before paired views detach. A vector drawn in a
+    // symbol's place depends on the size of its item.
+    if view.displayedImage?.isSymbolImage == true, let snapshot,
+      (snapshot.row(next, .imagesource) as ExactSceneImageSource?)?.kind == 2,
+      view.shows(symbol: currentImageSource(snapshot, next), symbolFont(next, snapshot))
+    {
+      return view.keepRecycledSymbol()
+    }
+    view.resetRecycledImage()
   }
 
   func buttonSymbolEntry(

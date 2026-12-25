@@ -137,6 +137,7 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

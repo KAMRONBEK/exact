@@ -26,7 +26,7 @@ pub fn archive(out: &Path, sdk: &str, triple: &str, development: bool) -> Result
 /// A worker request carries a ticket in place of the loader exchange.
 pub fn carrier_bindings(prefix: &str) -> (String, String) {
     let mut declarations = format!(
-            "void {prefix}carrier_poll(void *, void *, void (*)(void *, void *), void (*)(void *, uint64_t));\n\
+            "void {prefix}carrier_poll(void *, void *, void (*)(void *, void *, uint32_t), void (*)(void *, uint64_t));\n\
              const uint8_t *{prefix}carrier_deliver(void *, const void *, void *, size_t *);\n\
              bool {prefix}carrier_open_kept(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
              const uint8_t *{prefix}carrier_take_kept(void *, size_t *);\n"

@@ -64,7 +64,8 @@ impl Lowerer<'_> {
                 ));
             }
             let Some(a) = root.actions.iter().position(|x| x.name == t.action.0) else {
-                let names: Vec<&str> = root.actions.iter().map(|x| x.name.as_str()).collect();
+                let actions = root.actions.iter().filter(|x| x.is_authored());
+                let names: Vec<&str> = actions.map(|x| x.name.as_str()).collect();
                 return Err(err_one(
                     "tool-action",
                     format!(

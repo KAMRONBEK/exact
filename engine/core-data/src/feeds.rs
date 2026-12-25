@@ -174,6 +174,7 @@ impl Feeds {
         for row in self.rows.iter_mut().filter(|_| !hidden) {
             if row.due.is_some() || !row.open && active(row.resource) {
                 row.due = Some(now);
+                row.failures = 0;
             }
         }
         true

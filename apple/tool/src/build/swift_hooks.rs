@@ -171,9 +171,9 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
-pub(crate) use gesture_hooks::is_gesture_commit;
 pub(super) use gesture_hooks::plan_uses_gesture_commits;
 pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
+pub(crate) use gesture_hooks::{bridge_events, is_gesture_commit};
 
 impl SwiftHooks {
     pub(super) fn configure_window_hosts(
@@ -249,7 +249,6 @@ impl SwiftHooks {
         chrome: bool,
         menus: bool,
         contexts: bool,
-        images: bool,
     ) {
         self.menu_interactions |= menus && contexts;
         if chrome && menus {
@@ -262,8 +261,8 @@ impl SwiftHooks {
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
             menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
             menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
-            menus && images => [include_str!("../../../swift/MenuSymbol.swift")];
-            menus && !images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
+            menus && self.images => [include_str!("../../../swift/MenuSymbol.swift")];
+            menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
             !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n@inline(__always) func refreshButtonMenus(_ host: SessionView) {}\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
         }
@@ -302,7 +301,7 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
     selection: bool,
@@ -350,7 +349,6 @@ pub(super) struct SwiftHooks {
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
-    pub button_face: bool,
     pub radio_segments: bool,
     pub field: bool,
     pub header_search: bool,
@@ -509,13 +507,20 @@ pub(super) struct SwiftHooks {
 
 // A resident session keeps its turn records inside the constructor.
 fn session_links(resident: bool) -> (&'static str, &'static str) {
-    if resident {
-        ("appLinks()", "")
+    let links = swift(resident, "appLinks()", "appLinks(openAtCreation)");
+    let keep = swift(resident, "", "if let made { keepTurnRecords(made) }; ");
+    (links, keep)
+}
+
+pub(super) fn in_app_constructor(styled: bool) -> &'static str {
+    swift(styled, "create_styled_in_app", "create_in_app")
+}
+
+pub(super) fn measurement(styled: bool) -> (&'static str, &'static str) {
+    if styled {
+        ("ExactStyledMeasure", "measureStyledText")
     } else {
-        (
-            "appLinks(openAtCreation)",
-            "if let made { keepTurnRecords(made) }; ",
-        )
+        ("ExactMeasure", "measureText")
     }
 }
 
@@ -1109,7 +1114,7 @@ struct HistoryPop {
                 else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";
-            self.button && self.button_face => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\
+            self.button && self.native_hints => ["func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {\n\
                  guard let r: ExactSceneButtonFace = s.row(id, .buttonface) else { return nil }\n\
                  return ButtonFaceOverride(style: r.style, controlSize: r.control_size, imagePlacement: r.image_placement, flags: r.flags, imagePadding: r.image_padding, insetTop: r.inset_top, insetRight: r.inset_right, insetBottom: r.inset_bottom, insetLeft: r.inset_left, cornerStyle: r.corner_style, cornerRadius: r.corner_radius, textAlign: r.text_align, lineBreak: r.line_break, tintLight: r.tint_light, tintDark: r.tint_dark)\n\
                  }\n"];
@@ -1423,7 +1428,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         methods! { out;
             self.hover, "resetRecycledHover(_ view: UIView)";
-            self.images, "resetRecycledImage(_ id: UInt32, _ view: UIView)";
+            self.images, "resetRecycledImage(_ id: UInt32, _ view: UIView, next: UInt32)";
             self.test_identifiers, "adoptRecycledTestIdentifier(_ id: UInt32, _ view: UIView)";
             self.colour_scopes, "resetRecycledColourScope(_ id: UInt32, _ view: UIView)";
             self.button, "resetRecycledButton(_ view: UIView)";

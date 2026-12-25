@@ -6,7 +6,8 @@
 //! analysis never reaches.
 
 use crate::Ty;
-use contract_syntax::Expr;
+use contract_syntax::inline::calls::shown;
+use contract_syntax::{Action, Expr, NOOP};
 
 macro_rules! handlers {
     ($($name:literal),+ $(,)?) => {
@@ -355,7 +356,8 @@ pub fn handler_arity_message(
     let params = &params[captures..];
     let args = &args[captures.min(args.len())..];
     let arg_types = &arg_types[captures.min(arg_types.len())..];
-    let name = name.split('#').next().unwrap_or(name);
+    let callback = name.starts_with(NOOP);
+    let name = shown(name);
     let quoted: Vec<String> = args
         .iter()
         .map(|a| written(a).map_or("…".into(), |w| format!("`{w}`")))
@@ -412,7 +414,12 @@ pub fn handler_arity_message(
     }
     declared.extend(appended.iter().map(|(n, ty, _)| format!("{n}: {ty}")));
     let declare = |declared: &[String]| {
-        if declared.is_empty() {
+        if callback {
+            // A prop gives the types of its callback without names.
+            let types = declared.iter().filter_map(|d| Some(d.split_once(": ")?.1));
+            let types = types.collect::<Vec<_>>().join(", ");
+            format!("`{name}: action({types})`")
+        } else if declared.is_empty() {
             format!("`action {name}`")
         } else {
             format!("`action {name}({})`", declared.join(", "))
@@ -428,10 +435,44 @@ pub fn handler_arity_message(
     }
     if event == "navigate" && control != Some("iframe") {
         return format!(
-            "`navigate={name}` passes no arguments of its own, then the location (string) when the action takes one; declare `action {name}` or `action {name}(location: string)`"
+            "`navigate={name}` passes no arguments of its own, then the location (string) when the action takes one; declare {} or {}",
+            declare(&[]),
+            declare(&["location: string".into()])
         );
     }
     format!("{calls}; declare {declaration}")
+}
+
+/// The refusal of a payload `ty` that the parameter it lands on, declared `declared`, cannot hold.
+pub(crate) fn payload_type_message(
+    event: &str,
+    control: Option<&str>,
+    action: &Action,
+    param: usize,
+    (ty, declared): (&Ty, &Ty),
+) -> String {
+    let name = shown(&action.name);
+    if !action.is_authored() {
+        return format!(
+            "`{event}=` passes a `{ty}` to `{name}`, which declares a `{declared}` there. Correct the type of `{name}`"
+        );
+    }
+    let param = &action.params[param].name;
+    let keep = match (ty, declared) {
+        (Ty::String, Ty::Number) => {
+            format!(", and read the number with `match parseNumber({param})`")
+        }
+        (Ty::String, Ty::Bool) if control == Some("radio") => format!(
+            " (it is the radio's `value`): a radio's `change` runs only when it becomes checked, so it needs no `if {param}`"
+        ),
+        (Ty::Bool, _) => format!(
+            ": whether the control is now on, so `if {param}` keeps a guard on a deselection"
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "declare `{param}: {ty}` in `{name}`{keep}: `{event}=` passes its captured arguments, then its payload, a `{ty}`, which lands on `{param}`, declared `{declared}`"
+    )
 }
 
 /// The action `event=act` calls, for `contract vocab`: what the event

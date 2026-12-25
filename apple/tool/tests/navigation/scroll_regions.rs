@@ -20,9 +20,14 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         .unwrap();
 
     let extents = &applier_src[applier_src.find("    func preGrowScrollExtents").unwrap()..];
-    let (extents, after_extents) = extents.split_once("\n  #endif\n}").unwrap();
-    let refit_end = after_extents.find("\n#endif\n").unwrap();
-    let refit = &after_extents[..refit_end + "\n#endif\n".len()];
+    let (extents, after_extents) = extents
+        .split_once("\n  #endif\n  private func childPositions<")
+        .unwrap();
+    let refit = &after_extents[after_extents
+        .find("\n@MainActor func applyKeyboardDismissal(")
+        .unwrap()..];
+    let refit_end = refit.find("\n#endif\n").unwrap();
+    let refit = &refit[..refit_end + "\n#endif\n".len()];
 
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])

@@ -459,7 +459,7 @@ fn compile_name(
             };
             asm.load_derive(id)
         }
-        Ref::Action(_) => return err("lower-action-as-value", format!("`{name}` is an action, not a value"), span),
+        Ref::Action(_) => return err("lower-action-as-value", format!("`{}` is an action, not a value", contract_syntax::inline::calls::shown(name)), span),
     };
     Ok(ty.clone())
 }

@@ -7,9 +7,11 @@
 
 functions: call -> result
 xs.at(i) -> T?  (-1 is last)
+atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
+cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
 cos(rad) -> number
@@ -20,6 +22,7 @@ encodeRouteSegment(text) -> string
 encodeURIComponent(text) -> string
 text.endsWith(suffix) -> bool
 escapeHtml(text) -> string
+exp(x) -> number
 xs.filter(x => bool) -> T[]
 first(xs) -> T?
 xs.flat() -> T[]
@@ -37,6 +40,7 @@ s.indexOf(x) -> number  (-1 for none)
 s.isEmpty() -> bool
 xs.join(sep) -> string
 s.length -> number  (text or list)
+log(x) -> number
 xs.map(x => U) -> U[]
 max(a, b) -> number
 measure("id") -> Geometry  (action)
@@ -45,6 +49,7 @@ open(router, location) -> Router
 params(router, parameterName) -> string[]
 parseNumber(text) -> option<number>  (none for "12px")
 performanceNow() -> number  (ms since launch)
+pow(x, y) -> number
 push(router, location) -> Router
 querySelectorAll(selector) -> string[]
 range(n) -> number[]
@@ -232,7 +237,7 @@ component App:
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
-- Not in Contract: abs pow sort reduce contains padStart parseInt.
+- Not in Contract: abs sort reduce contains padStart parseInt.
 idioms with code (vocab <name>): scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

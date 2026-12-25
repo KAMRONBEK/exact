@@ -1438,6 +1438,7 @@ fn exls_sizes_the_manifest_and_checks_headers_and_localhost_case_insensitively()
             url: "http://LocalHost:8080/api/data".into(),
             headers: vec![("Accept".into(), "application/json".into())],
             body: Vec::new(),
+            limit: 0,
         }],
     };
     let wire = encode(&manifest).unwrap();
@@ -1455,6 +1456,7 @@ fn exls_sizes_the_manifest_and_checks_headers_and_localhost_case_insensitively()
                 url: "https://api.example/x".into(),
                 headers: vec![(bad_hdr.into(), "v".into())],
                 body: Vec::new(),
+                limit: 0,
             }],
             ..manifest.clone()
         };

@@ -533,6 +533,7 @@ fn worker_carrier_polls_delivers_and_persists_kept_answers() {
 
 source fetchItem() -> Item:
   url "https://api.example/items"
+  timeout 45000
 
 component App:
   resource item = fetchItem() as shape Item else empty() keep
@@ -548,7 +549,8 @@ component App:
         started: Vec<*mut c_void>,
         aborted: Vec<u64>,
     }
-    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void) {
+    extern "C" fn on_start(ctx: *mut c_void, req: *mut c_void, limit: u32) {
+        assert_eq!(limit, 45_000);
         let state = unsafe { &mut *(ctx as *mut PollState) };
         state.started.push(req);
     }

@@ -104,7 +104,13 @@ report=$(mktemp)
   --exact-script 'press:playtest;wait-for:Step:2000;press:Step'
 ```
 
-`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. Supply a whole number from 1 to 60000. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+
+`script.reasons` has one entry for each step in `script.missed`, in the same order. For example, `wait-for:Step:90000` gives:
+
+```json
+[{"step": "wait-for:Step:90000", "reason": "Write wait-for:<testId>:<whole number from 1 to 60000>."}]
+```
 
 On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. Check the report for the final state. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
 
@@ -119,6 +125,29 @@ REPORT="$report" bun -e '
   }
 '
 ```
+
+### Script steps
+
+Separate the steps with `;`.
+
+| Step | What it does |
+| --- | --- |
+| `press:<testId>` | Presses a mounted, enabled button or link once. |
+| `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
+| `wait:<milliseconds>` | Waits for that long. |
+| `wait-for:<testId>:<milliseconds>` | Waits until the element is mounted, for 1 to 60000 milliseconds at most. |
+| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
+| `submit:<testId>` | Submits a field, as Enter does. |
+| `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
+| `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
+| `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
+| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
+| `tab` | Moves the focus to the next control. |
+| `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
+| `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
+| `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
+| `resize:<width>:<height>` | Sets the size of the window's content in points. |
+| `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
 
 ## Share a Swift store across Mac windows
 

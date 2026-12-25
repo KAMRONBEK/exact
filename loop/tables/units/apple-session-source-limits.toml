@@ -1,10 +1,10 @@
-check = "cargo test -p exact-apple-session --test source_contract applier_and_swift_stay_within_their_ceilings"
+check = "cargo test -p exact-apple-session --test source_contract -- applier_and_swift_stay_within_their_ceilings every_app_links_what_the_applier_calls"
 measured_ms = 157
 budget_ms = 400
 readings_ms = [157, 133, 133, 133, 134]
 
 gate = true
 
-paths = ["apple/swift", "apple/applier_scope.rs", "apple/ratchets.toml", "apple/tests/source_contract.rs", "apple/Cargo.toml"]
+paths = ["apple/swift", "apple/scene", "apple/tool/src/build.rs", "apple/tool/src/build", "apple/applier_scope.rs", "apple/ratchets.toml", "apple/tests/source_contract.rs", "apple/tests/source_contract/linked.rs", "apple/Cargo.toml"]
 
-reason = "Check both Swift line limits when the host, the applier file list or a ceiling changes."
+reason = "Check both Swift line limits when the host, the applier file list or a ceiling changes, and that every UIKit app links what the applier calls."

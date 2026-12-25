@@ -973,7 +973,7 @@ extension SessionView {
     if !(view is SceneTextView || type(of: view) == SceneBoxView.self
       || type(of: view) == AppSceneControl.self)
     {
-      if try configureMacGlyphTextView(view, id, snapshot, self, identifier)
+      if try configureMacGlyphTextView(view, id, snapshot, self, identifier, pointerNone)
         || configureMacImageView(view, id, node, snapshot, self, identifier)
         || configureMacVectorView(view, id, snapshot, self, identifier)
         || configureMacNativeView(view, self, node, disabled || inert || pointerNone)

@@ -5,6 +5,9 @@ use std::{fs, path::Path};
 #[path = "source_contract/images.rs"]
 mod images;
 
+#[path = "source_contract/linked.rs"]
+mod linked;
+
 fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();

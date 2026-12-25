@@ -133,7 +133,7 @@ fn source() -> Result<PathBuf, String> {
     let installed = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("windows-sdk");
-    let sources = [installed.clone(), checkout().into()];
+    let sources = [installed.clone(), contract::root::checkout()];
     let whole = |source: &PathBuf| {
         let files = ["Cargo.lock", "host/windows/app/Cargo.toml"];
         files.iter().all(|file| source.join(file).is_file())
@@ -144,13 +144,9 @@ fn source() -> Result<PathBuf, String> {
     ))
 }
 
-fn checkout() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
-}
-
 /// The key of the builds that used `source`. Cargo compares the files of a checkout itself.
 fn key(source: &Path) -> Result<[u8; 32], String> {
-    if source == checkout() {
+    if source == contract::root::checkout() {
         return Ok(Sha256::digest(source.as_os_str().as_encoded_bytes()).into());
     }
     sdk_identity(source).map_err(|e| format!("{}: {e}", source.display()))

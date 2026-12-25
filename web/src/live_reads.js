@@ -79,6 +79,9 @@ function feedAnswer(entry,reply){
   }
   return answer;
 }
-document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden&&[...feeds.values()].filter(f=>(f.timer||f.entry)&&feedStart(f)).length)release();
-});
+// The page or its connection is back, so earlier failures say nothing about the next ask.
+function feedWake(){
+  if(!document.hidden&&[...feeds.values()].filter(f=>(f.timer||f.entry)&&(f.failures=0,feedStart(f))).length)release();
+}
+document.addEventListener('visibilitychange',feedWake);
+addEventListener('online',feedWake);
