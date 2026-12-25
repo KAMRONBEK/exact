@@ -26,6 +26,7 @@ elementFromPoint: elementFromPoint(x, y) -> string?
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
+formatShortcut: formatShortcut(chord) -> string
 formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
@@ -72,7 +73,7 @@ dialog | closedby | cancel close
 
 ## rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers may take an `InputEvent` after the text.
+- Text `input`/`change` handlers can take an `InputEvent` after text.
 
 ```contract
 component App:

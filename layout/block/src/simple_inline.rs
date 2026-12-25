@@ -121,8 +121,10 @@ pub(crate) fn try_answer_cold_block(
         if cold.recording_obs() {
             return None;
         }
-        let sizes =
-            intrinsic::try_answer_cold_block_intrinsic(ctx.node, inp, ctx, cold, budget, 0)?;
+        let enough = cold.take_enough(inp);
+        let sizes = intrinsic::try_answer_cold_block_intrinsic(
+            ctx.node, inp, enough, ctx, cold, budget, 0,
+        )?;
         return Some(Ok(FrameAnswer::Intrinsic(sizes)));
     }
     if cold.is_declined(ctx.node) {
@@ -230,8 +232,15 @@ fn try_answer_cold_block_inner(
                 max_content_only: true,
                 ..Default::default()
             };
-            let sz =
-                intrinsic::try_answer_cold_block_intrinsic(node, &inp, ctx, cold, budget, depth)?;
+            let sz = intrinsic::try_answer_cold_block_intrinsic(
+                node,
+                &inp,
+                LayoutUnit::MAX,
+                ctx,
+                cold,
+                budget,
+                depth,
+            )?;
             metrics.size[0] = Some(sz.max_content);
             metrics.definite[0] = false;
         } else {

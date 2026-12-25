@@ -223,12 +223,14 @@ pub(super) fn init_simple_cols(
     Some((any_auto_min, any_auto))
 }
 
+/// For `enough`, see `item_widths`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn accumulate_simple_col(
     ctx: &StepContext<'_>,
     ch: NodeKey,
     cs: &BoxStyle,
     env: EnvRevision,
+    enough: LayoutUnit,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     cols: &mut [crate::tracks::Track],
@@ -245,7 +247,11 @@ pub(super) fn accumulate_simple_col(
     let m = signed_h_margin(cs, calc)?;
     let own_minimum = own_minimum(cs, calc)?;
     let sizes = if touches_auto || own_minimum.is_none() {
-        item_widths(ctx, ch, env, cold, budget)?
+        let enough = match enough {
+            LayoutUnit::MIN | LayoutUnit::MAX => enough,
+            _ => crate::unit(i64::from(enough.raw()) - i64::from(m.raw())),
+        };
+        item_widths(ctx, ch, env, enough, cold, budget)?
     } else {
         MinMaxSizes::default()
     };
@@ -275,6 +281,54 @@ pub(super) fn signed_h_margin(cs: &BoxStyle, calc: &CalcTable) -> Option<LayoutU
         let mv = resolve_signed_edges(&cs.margin, None, calc).ok()?;
         Some(mv[3] + mv[1])
     }
+}
+
+/// Whether every column fits at its limit when its content minimums were taken unwrapped, and
+/// the widest minimum of a flexible one. If each flexible column gets more than that, the
+/// exact minimums lay out the same columns.
+pub(super) fn fits_unwrapped(
+    cols: &[crate::tracks::Track],
+    gap: LayoutUnit,
+    basis: LayoutUnit,
+) -> (bool, LayoutUnit) {
+    use crate::tracks::Breadth;
+    let mut left = i64::from(basis.raw()) + i64::from(gap.raw());
+    let mut held = LayoutUnit::ZERO;
+    for col in cols {
+        let width = match col.max {
+            Breadth::Flex(_) => col.base,
+            _ => col.limit(),
+        };
+        if matches!(col.max, Breadth::Flex(_)) {
+            held = held.max(width);
+        }
+        left -= i64::from(width.raw()) + i64::from(gap.raw());
+    }
+    (left >= 0, held)
+}
+
+/// The room for the only column that is not fixed, in a grid of a given width. The column gets
+/// that room, or its content's width if that is less, whatever its minimums are within the room
+/// (CSS Grid 2 §12.5, §12.6).
+pub(super) fn room_for_only_column(
+    cols: &[crate::tracks::Track],
+    gap: LayoutUnit,
+    width: LayoutUnit,
+) -> Option<LayoutUnit> {
+    use crate::tracks::Breadth;
+    let mut room = i64::from(width.raw()) + i64::from(gap.raw());
+    let mut automatic = 0;
+    for col in cols {
+        room -= i64::from(gap.raw());
+        match (col.min, col.max) {
+            (_, Breadth::Auto) => automatic += 1,
+            (_, Breadth::Fixed(_)) if col.limit() == col.base => {
+                room -= i64::from(col.base.raw());
+            }
+            _ => return None,
+        }
+    }
+    (automatic == 1).then(|| crate::unit(room.max(0)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -307,7 +361,7 @@ pub(crate) fn check_auto_min_col(
     if k_auto > 0 {
         let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
         let allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
-        if minimum_contribution(ctx, ch, env, cold, budget)? > allowed {
+        if minimum_contribution(ctx, ch, env, allowed, cold, budget)? > allowed {
             return None;
         }
     }
@@ -719,6 +773,7 @@ fn simple_leaf_intrinsic(
     node: NodeKey,
     style: &BoxStyle,
     env: EnvRevision,
+    enough: LayoutUnit,
     leaf_memos: &mut Pages<LeafMemo>,
 ) -> Option<(LayoutUnit, LayoutUnit)> {
     if style.leaf_sizing.is_replaced()
@@ -727,18 +782,22 @@ fn simple_leaf_intrinsic(
     {
         return None;
     }
-    let src = tree.leaf_source(node).flatten()?;
-    let (min_w, max_w, _, _) =
-        measure_leaf_cached(tree, node, src.as_ref(), env, [None, None], leaf_memos)?;
+    let src = tree.leaf_source(node).flatten()?.as_ref();
+    if src.natural_block_is_final() {
+        return measure_leaf_over(tree, node, src, env, enough, leaf_memos);
+    }
+    let (min_w, max_w, _, _) = measure_leaf_cached(tree, node, src, env, [None, None], leaf_memos)?;
     Some((min_w, max_w))
 }
 
 /// An item's intrinsic border-box widths, read without a layout. A percentage in them has no
-/// basis (CSS Sizing 3 §5.2.1).
+/// basis (CSS Sizing 3 §5.2.1). A min-content width not over `enough` may be any from the
+/// exact one to `enough`.
 pub(super) fn item_widths(
     ctx: &StepContext<'_>,
     node: NodeKey,
     env: EnvRevision,
+    enough: LayoutUnit,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<MinMaxSizes> {
@@ -766,14 +825,27 @@ pub(super) fn item_widths(
         if holds_wrapping_column(tree, ctx.arena, node) {
             return None;
         }
+        let widest = enough == LayoutUnit::MAX;
         let input = IntrinsicInput {
             epoch: info.epoch,
             env,
+            max_content_only: widest,
             ..Default::default()
         };
-        return cold_child_intrinsic(ctx, node, s.display, input, cold, budget);
+        let child = ctx.cold_child(node);
+        let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
+        return Some(if widest {
+            MinMaxSizes::fixed(sizes.max_content)
+        } else {
+            sizes
+        });
     } else if info.has_leaf {
-        let (min, max) = simple_leaf_intrinsic(tree, node, s, env, cold.leaf_memos)?;
+        let enough = if max <= enough {
+            LayoutUnit::MAX
+        } else {
+            enough - edges
+        };
+        let (min, max) = simple_leaf_intrinsic(tree, node, s, env, enough, cold.leaf_memos)?;
         MinMaxSizes {
             min_content: min + edges,
             max_content: max + edges,
@@ -789,11 +861,13 @@ pub(super) fn item_widths(
     })
 }
 
-/// A grid item's minimum contribution to its columns, with its margins.
+/// A grid item's minimum contribution to its columns, with its margins. For `enough`, see
+/// `item_widths`.
 fn minimum_contribution(
     ctx: &StepContext<'_>,
     node: NodeKey,
     env: EnvRevision,
+    enough: i64,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<i64> {
@@ -801,7 +875,9 @@ fn minimum_contribution(
     let margins = i64::from(signed_h_margin(cs, calc)?.raw());
     let minimum = match own_minimum(cs, calc)? {
         Some(minimum) => minimum,
-        None => item_widths(ctx, node, env, cold, budget)?.min_content,
+        None => {
+            item_widths(ctx, node, env, crate::unit(enough - margins), cold, budget)?.min_content
+        }
     };
     Some(i64::from(minimum.raw()) + margins)
 }
@@ -937,9 +1013,17 @@ fn solve_leaf_grid_item(
         let Available::Definite(offer) = space.available[0] else {
             return None;
         };
+        let src = src.as_ref();
         let (min_w, max_w, _, _) =
-            measure_leaf_cached(tree, ch, src.as_ref(), space.env, [None, None], leaf_memos)?;
-        let fitted = (max_w + edges[0]).min(offer).max(min_w + edges[0]);
+            measure_leaf_natural(tree, ch, src, space.env, leaf_memos).ok()??;
+        let mut fitted = max_w + edges[0];
+        if fitted > offer {
+            let min_w = match min_w {
+                Some(min_w) => min_w,
+                None => measure_leaf_cached(tree, ch, src, space.env, [None; 2], leaf_memos)?.0,
+            };
+            fitted = offer.max(min_w + edges[0]);
+        }
         let [min, max] = space.border_limits(cs, 0, edges[0], calc).ok()?;
         space.fixed[0] = Some((fitted.min(max).max(min), Definite(true)));
     }

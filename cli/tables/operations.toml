@@ -2616,6 +2616,17 @@ output = '''
     "debian_package": { "type": ["string", "null"] },
     "product_path": { "type": ["string", "null"] },
     "build_record_path": { "type": ["string", "null"] },
+    "route_loading": { "type": "object" },
+    "largest_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "raw", "compressed"],
+      "properties": {
+        "file": { "type": "string" },
+        "raw": { "type": "integer" },
+        "compressed": { "type": "integer" }
+      }
+    },
     "steps": { "type": "array" }
   }
 }

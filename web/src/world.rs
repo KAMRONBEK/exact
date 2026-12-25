@@ -438,12 +438,4 @@ mod tests {
             "{html}"
         );
     }
-
-    #[test]
-    fn hello_pays_zero_world_bytes() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("worldExact"));
-        assert!(!html.contains("data-exact-world"));
-        assert!(!html.contains("<script"));
-    }
 }

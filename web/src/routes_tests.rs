@@ -597,14 +597,8 @@ Array.prototype.find = origFind;
 process.stdout.write(sized(contract, {count}));
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "O(1) tab lookup failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let source = std::str::from_utf8(&output.stdout).unwrap();
+    let output = crate::tests::run_js(&probe);
+    let source = std::str::from_utf8(&output).unwrap();
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let built = crate::build_with_cold_entries(&request, crate::ColdEntries::CompareDeferred);
@@ -697,7 +691,7 @@ fn search_param_lowering_preserves_embedded_question_and_equals() {
     let probe = format!(
         "const routeTop=()=>[0,0,'/new?next=a+b%2Bc?d=e&next=later#end'];if({emitted}!=='a b+c?d=e')throw Error('query');"
     );
-    assert!(crate::tests::bun::run(&probe).status.success());
+    crate::tests::run_js(&probe);
     let session_js = include_str!("route-session.js");
     assert!(
         session_js.contains("const routeQ=(u,k)=>{const q=u.indexOf('?');"),

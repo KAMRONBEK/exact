@@ -1,0 +1,59 @@
+type Color = { l: number, a: number, b: number, alpha: number }
+type Linear = { r: number, g: number, b: number }
+
+fn digit(s: string) -> number = max(0, "0123456789abcdef".indexOf(s))
+fn byte(s: string, at: number) -> number = digit(s.slice(at, at + 1)) * 16 + digit(s.slice(at + 1, at + 2))
+fn toLinear(v: number) -> number = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+fn toGamma(v: number) -> number = v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055
+fn clamp(v: number, low: number, high: number) -> number = max(low, min(high, v))
+
+fn fromLinear(c: Linear, alpha: number) -> Color:
+  let l = cbrt(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b)
+  let m = cbrt(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b)
+  let s = cbrt(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b)
+  Color(l=0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, a=1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, b=0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s, alpha=alpha)
+
+fn linear(c: Color) -> Linear:
+  let l = pow(c.l + 0.3963377774 * c.a + 0.2158037573 * c.b, 3)
+  let m = pow(c.l - 0.1055613458 * c.a - 0.0638541728 * c.b, 3)
+  let s = pow(c.l - 0.0894841775 * c.a - 1.291485548 * c.b, 3)
+  Linear(r=4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, g=-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, b=-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)
+
+fn parse(text: string) -> Color:
+  let s = text.trim().toLowerCase()
+  let long = s.length == 4 ? `#${s.slice(1, 2)}${s.slice(1, 2)}${s.slice(2, 3)}${s.slice(2, 3)}${s.slice(3, 4)}${s.slice(3, 4)}` : s
+  fromLinear(Linear(r=toLinear(byte(long, 1) / 255), g=toLinear(byte(long, 3) / 255), b=toLinear(byte(long, 5) / 255)), long.length == 9 ? byte(long, 7) / 255 : 1)
+
+fn chroma(c: Color) -> number = sqrt(c.a * c.a + c.b * c.b)
+fn hue(c: Color) -> number:
+  let turn = atan2(c.b, c.a) * 180 / 3.141592653589793
+  turn < 0 ? turn + 360 : turn
+fn css(c: Color) -> string = `oklch(${c.l.toFixed(4)} ${chroma(c).toFixed(4)} ${hue(c).toFixed(2)} / ${c.alpha.toFixed(3)})`
+
+fn inside(c: Linear) -> bool = min(c.r, min(c.g, c.b)) >= -0.0001 && max(c.r, max(c.g, c.b)) <= 1.0001
+fn clip(c: Linear) -> Linear = Linear(r=clamp(c.r, 0, 1), g=clamp(c.g, 0, 1), b=clamp(c.b, 0, 1))
+fn scale(c: Color, by: number) -> Color = Color(l=c.l, a=c.a * by, b=c.b * by, alpha=c.alpha)
+fn distance(a: Color, b: Color) -> number = sqrt(pow(a.l - b.l, 2) + pow(a.a - b.a, 2) + pow(a.b - b.b, 2))
+
+type Range = { low: number, high: number }
+fn narrow(c: Color, r: Range) -> Range:
+  let by = (r.low + r.high) / 2
+  let near = scale(c, by)
+  let rgb = linear(near)
+  let fits = inside(rgb) || distance(fromLinear(clip(rgb), c.alpha), near) < 0.02
+  fits ? Range(low=by, high=r.high) : Range(low=r.low, high=by)
+fn gamut(c: Color) -> Color:
+  let three = narrow(c, narrow(c, narrow(c, Range(low=0, high=1))))
+  let six = narrow(c, narrow(c, narrow(c, three)))
+  let eight = narrow(c, narrow(c, six))
+  inside(linear(c)) ? c : fromLinear(clip(linear(scale(c, eight.low))), c.alpha)
+
+fn mix(a: Color, b: Color, t: number) -> Color:
+  let u = clamp(t, 0, 1)
+  Color(l=a.l + (b.l - a.l) * u, a=a.a + (b.a - a.a) * u, b=a.b + (b.b - a.b) * u, alpha=a.alpha + (b.alpha - a.alpha) * u)
+fn pair(v: number) -> string:
+  let n = clamp(round(toGamma(clamp(v, 0, 1)) * 255), 0, 255)
+  "0123456789abcdef".slice(floor(n / 16), floor(n / 16) + 1) + "0123456789abcdef".slice(n % 16, n % 16 + 1)
+fn hex(c: Color) -> string:
+  let v = linear(c)
+  `#${pair(v.r)}${pair(v.g)}${pair(v.b)}`

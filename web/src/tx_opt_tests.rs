@@ -221,9 +221,6 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         !pricing_html.contains(WAKE_DOOR),
         "interactive `/pricing` below 16 KB floor must stay 0-RTT inline"
     );
-    // Directly exercise the tx_wake 16 KB interactive floor vs handler-free content route:
-    // on the exact same < 16 KB cold document, `has_cold_handlers = true` stays 0-RTT inline
-    // while `has_cold_handlers = false` stays dormant on tx_wake, and padding >= 16 KB wakes.
     let compiled = contract::compile(&src).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let integrity = std::collections::BTreeMap::from([(
@@ -231,62 +228,27 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         "sha256-test".to_owned(),
     )]);
     let mut files = std::collections::BTreeMap::new();
-    let doc_interactive = crate::region_tx::TxDoc {
-        url: "/pricing".into(),
-        file: "pricing/index.html".into(),
-        route_name: "pricing".into(),
-        has_inline_tabs: false,
-        moves_focus: false,
-        has_reactive_each: false,
-        has_cold_handlers: true,
+    let mut deferred = |html: &str, has_cold_handlers| {
+        let doc = crate::region_tx::TxDoc {
+            url: "/pricing".into(),
+            file: "pricing/index.html".into(),
+            route_name: "pricing".into(),
+            has_inline_tabs: false,
+            moves_focus: false,
+            has_reactive_each: false,
+            has_cold_handlers,
+        };
+        let boot = crate::tx_lazy::fixture_boot(html);
+        crate::tx_wake::maybe_defer_boot(&plan, &boot, &doc, html, &integrity, &mut files)
+            .unwrap()
+            .is_some()
     };
-    assert!(
-        crate::tx_wake::maybe_defer_boot(
-            &plan,
-            &crate::tx_lazy::fixture_boot(&pricing_html),
-            &doc_interactive,
-            &pricing_html,
-            &integrity,
-            &mut files,
-        )
-        .unwrap()
-        .is_none(),
-        "interactive route < 16 KB must stay 0-RTT inline"
-    );
-    let doc_content = crate::region_tx::TxDoc {
-        has_cold_handlers: false,
-        ..doc_interactive.clone()
-    };
-    assert!(
-        crate::tx_wake::maybe_defer_boot(
-            &plan,
-            &crate::tx_lazy::fixture_boot(&pricing_html),
-            &doc_content,
-            &pricing_html,
-            &integrity,
-            &mut files,
-        )
-        .unwrap()
-        .is_some(),
-        "handler-free content route must stay dormant on tx_wake even below 16 KB"
-    );
-    // Seeded mutation: growing the interactive route's boot script >= 16 KB enables tx_wake.
+    assert!(!deferred(&pricing_html, true), "small interactive page");
+    assert!(deferred(&pricing_html, false), "page without handlers");
     let pad_js = " ".repeat(16_500);
     let large_html =
         pricing_html.replacen("coldPatch=true", &format!("coldPatch=true;{pad_js}"), 1);
-    assert!(
-        crate::tx_wake::maybe_defer_boot(
-            &plan,
-            &crate::tx_lazy::fixture_boot(&large_html),
-            &doc_interactive,
-            &large_html,
-            &integrity,
-            &mut files,
-        )
-        .unwrap()
-        .is_some(),
-        "interactive route >= 16 KB must still extract to tx_wake"
-    );
+    assert!(deferred(&large_html, true), "interactive page above 16 KB");
 
     let keys = src
         .replace(
@@ -422,12 +384,7 @@ component App:
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), src).unwrap();
-    let built = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let loc_html = std::fs::read_to_string(out.join("locations/downtown/index.html")).unwrap();
     let loc_html = loc_html.replace(crate::native_route::RELOAD, "");
@@ -684,12 +641,7 @@ component App:
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), src).unwrap();
-    let built = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build_unmeasured(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let order_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(

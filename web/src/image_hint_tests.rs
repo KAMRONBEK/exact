@@ -25,12 +25,8 @@ fn publish(attrs: &str, stateful: bool) -> Result<String, String> {
         ),
     )
     .unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result =
+        crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
     if result.exit_code != 0 {
         return Err(format!("{:?}", result.findings));
     }
@@ -128,12 +124,8 @@ fn seeded_eager_hero_emitted_lazy_and_unsaid_priority_are_refused() {
             "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" alt=\"Hero\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
         )
         .unwrap();
-        let res = crate::build_unmeasured(&crate::Build {
-            app: dir.path().into(),
-            out: dir.path().join("site"),
-            development: false,
-            fragment: None,
-        });
+        let res =
+            crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
         assert_eq!(res.exit_code, 0, "{:?}", res.findings);
         let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
         assert!(

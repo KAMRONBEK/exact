@@ -31,6 +31,7 @@ formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"w
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
 formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatShortcut(chord) -> string
 formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
@@ -218,7 +219,7 @@ composing a screen: Use `buttonStyle="filled"` for one primary action. Put `inpu
 
 rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` handlers may take an `InputEvent` after the text.
+- Text `input`/`change` handlers can take an `InputEvent` after text.
 
 ```contract
 component App:

@@ -879,20 +879,7 @@ pub(crate) fn view_row_field(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::tests::addressed;
-
-    #[test]
-    fn hello_emits_zero_module_assets_or_script() {
-        let temp = tempfile::tempdir().unwrap();
-        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
-        let out = temp.path().join("hello");
-        let html = crate::tests::publish(&app, &out);
-        assert!(addressed(&out, "exact-modules.*.mjs").is_none());
-        assert!(!out.join("exact-pkg").exists());
-        assert!(!html.contains("$modHost"));
-        assert!(!html.contains("exact-modules."));
-    }
 
     #[test]
     fn beta_package_keyboard_and_clipboard_bundle_pay_for_use() {

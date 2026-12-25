@@ -47,6 +47,7 @@ const PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "role",
     "surface",
     "swipeLeading",

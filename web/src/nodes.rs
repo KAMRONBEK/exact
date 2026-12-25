@@ -672,7 +672,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
 }
 
 /// Element selection is fixed at build. An authored link still selects an
-/// anchor when its destination is live. A routed text editor may switch
+/// anchor when its destination is live. A text editor may switch
 /// between text and password while remaining the same element.
 pub(crate) fn plan_element(
     plan: &crate::plan::Plan,
@@ -728,12 +728,8 @@ pub(crate) fn plan_element_in(
         {
             let value = match crate::lowering::text(plan, b.expr) {
                 Ok(Some(value)) => value,
-                _ if id == PropId::Type
-                    && node.node_type == NodeType::TextInput as u8
-                    && plan.router.is_some() =>
-                {
-                    continue;
-                }
+                // Every type a text field may change to is an `input`.
+                _ if id == PropId::Type && node.node_type == NodeType::TextInput as u8 => continue,
                 other => {
                     other?;
                     return Err(format!("element selection needs constant {}", id.name()));

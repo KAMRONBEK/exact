@@ -25,5 +25,5 @@ component App:
         button "Toggle inspection" press=inspect
       text status
       row:
-        reference-page id="reference" src="http://127.0.0.1:8080/reference" width="48%" height=460
-        article-pane id="article" src="http://127.0.0.1:8080/article" onstatus=report width="48%" height=460
+        reference-page id="reference" src="http://127.0.0.1:8080/reference.html" width="35%" height=460
+        article-pane id="article" src="http://127.0.0.1:8080/article.html" onstatus=report width="63%" height=460

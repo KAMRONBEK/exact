@@ -107,6 +107,35 @@ impl CoreLeaf {
         Ok(nat)
     }
 
+    /// The unwrapped width, height and baseline of text, where they need no further question.
+    fn unwrapped_text_with(
+        &self,
+        typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        let measurer = self.measurer.borrow();
+        if self.kind != LayoutKind::Text
+            || self.extras.is_some()
+            || measurer.uses_custom_measurer()
+            || !measurer.point_geometry()
+        {
+            return Ok(None);
+        }
+        let font = MeasureFont {
+            size: self.font,
+            typography,
+            runs,
+        };
+        let m = checked(self.unwrapped(&measurer, font)?)?;
+        if self.intrinsic.get().is_none() {
+            self.intrinsic.set(Some((m, None)));
+        }
+        self.first_line.set(m.baseline);
+        Ok(Some(
+            [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
+        ))
+    }
+
     fn measure_with(
         &self,
         known: [Option<LayoutUnit>; 2],
@@ -292,13 +321,10 @@ impl CoreLeaf {
                 } else {
                     self.asked.set(self.asked.get() + 1);
                     let measurer = self.measurer.borrow();
-                    let m = measurer
+                    let (m, ..) = measurer
                         .field_receipt(multiline, font, w)
-                        .map_err(|_| LeafFailure::InvalidReply)?
-                        .0;
-                    if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
-                        return Err(LeafFailure::InvalidReply);
-                    }
+                        .map_err(|_| LeafFailure::InvalidReply)?;
+                    let m = checked(m)?;
                     match known[0] {
                         None => self.intrinsic.set(Some((m, None))),
                         Some(_) => self.at_width.set(Some((w, m))),
@@ -362,13 +388,8 @@ impl CoreLeaf {
                 min.width = min.width.max(res_w);
                 min.height = min.height.max(res_h);
             }
-            if nat.width < 0
-                || nat.height < 0
-                || nat.baseline < 0
-                || nat.baseline > nat.height
-                || min.width < 0
-                || min.height < 0
-            {
+            checked(nat)?;
+            if min.width < 0 || min.height < 0 {
                 return Err(LeafFailure::InvalidReply);
             }
             let min_w = min.width.min(nat.width);
@@ -402,38 +423,18 @@ pub(super) fn text_at_width(
     if let Some((_, height)) = reservation()? {
         m.height = m.height.max(height);
     }
-    if m.width < 0 || m.height < 0 || m.baseline < 0 || m.baseline > m.height {
-        return Err(LeafFailure::InvalidReply);
-    }
-    Ok(m)
+    checked(m)
+}
+
+/// Refuse a host's reply with a negative side or a baseline outside the text.
+fn checked(m: Measurement) -> Result<Measurement, LeafFailure> {
+    let valid = m.width >= 0 && m.baseline >= 0 && m.baseline <= m.height;
+    valid.then_some(m).ok_or(LeafFailure::InvalidReply)
 }
 
 impl MeasureLeaf for CoreLeaf {
     fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
-        let measurer = self.measurer.borrow();
-        if self.kind != LayoutKind::Text
-            || self.extras.is_some()
-            || measurer.uses_custom_measurer()
-            || !measurer.point_geometry()
-        {
-            return Ok(None);
-        }
-        let font = MeasureFont {
-            size: self.font,
-            typography: None,
-            runs: None,
-        };
-        let m = self.unwrapped(&measurer, font)?;
-        if m.width < 0 || m.baseline < 0 || m.baseline > m.height {
-            return Err(LeafFailure::InvalidReply);
-        }
-        if self.intrinsic.get().is_none() {
-            self.intrinsic.set(Some((m, None)));
-        }
-        self.first_line.set(m.baseline);
-        Ok(Some(
-            [m.width, m.height, m.baseline].map(LayoutUnit::from_raw),
-        ))
+        self.unwrapped_text_with(None, None)
     }
 
     fn text_offer(

@@ -17,14 +17,9 @@ if(sets!==2)throw Error('expected one path set and one retained entry set, got '
 if(kept.entries.size!==1||!kept.entries.has('r|1|'+sibling))throw Error('wrong entries');
 if(kept.children.size!==1||!kept.children.has('n2|'+sibling))throw Error('wrong children');
 "#;
-    let result = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         "let sets=0;class Set extends globalThis.Set {{constructor(...a){{super(...a);sets++;}}}}{runtime}{checks}"
     ));
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
 }
 
 #[test]

@@ -859,3 +859,40 @@ fn a_ratio_that_both_sizes_agree_with_declines_nothing() {
         assert_eq!(steps, 0, "{direction:?}");
     }
 }
+
+/// The general solver takes no step for an item of `max-content` or `fit-content`, which
+/// scrolls where it is wider than the container, in the first layout and in a resize.
+#[test]
+fn a_width_that_fits_the_content_declines_nothing() {
+    use LengthValue::{Auto, Keyword, Percent};
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for keyword in [SizeKeyword::MaxContent, SizeKeyword::FitContent] {
+            let build = || {
+                let mut fitted = BoxStyle {
+                    size: [Keyword(keyword), Auto],
+                    max_size: [Percent(100.), Auto],
+                    overflow: [Overflow::Auto; 2],
+                    ..plain(FlexDirection::Row)
+                };
+                fitted.margin[3] = Auto;
+                let page = BoxStyle {
+                    size: [LengthValue::Px(100.), Auto],
+                    ..plain(FlexDirection::Column)
+                };
+                let (mut tree, root) = flat(page, &[]);
+                let outer = tree.insert(Some(root), plain(direction));
+                let fitted = tree.insert(Some(outer), fitted);
+                for _ in 0..3 {
+                    tree.insert(Some(fitted), item(60.));
+                }
+                tree.insert(Some(outer), item(30.));
+                (tree, root)
+            };
+            check(build);
+            let (tree, root) = build();
+            let works = works(tree, root, &[300., 120., 500.]);
+            let steps: Vec<_> = works.iter().map(|work| work.1).collect();
+            assert_eq!(steps, [0; 4], "{direction:?} {keyword:?}");
+        }
+    }
+}

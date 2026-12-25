@@ -409,6 +409,49 @@ component App:
 const many = Array.from({length: 60}, (_, i) => i);
 // A page of this length that reads from a server starts in steps.
 const longest = Array.from({length: 1200}, (_, i) => `      text "Row ${i}"\n`).join('');
+// In the release the login page has a file of its own, so its first drawing is taken back and tried again.
+published('a part of a page is in `next` if a server refuses the page later', 'refused-file-part', `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  home "/" render=client
+  private "/private" render=client
+    when session.signedIn else redirect login
+  login "/login" ?next: string = "" render=client
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation saved as shape Session
+  action save:
+    send saved = getSession()
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        h1 "login"
+${many.slice(20).map(i => `        button "Field ${i} of the login page" press=save\n`).join('')}${many.map(i => `      text "Row ${i}"\n`).join('')}`, '/', async (page, mode) => {
+  const answer = Promise.withResolvers();
+  let files = 0;
+  await page.route('https://session.invalid/session', async route => {
+    await answer.promise;
+    await route.fulfill({json: {signedIn: false}, headers: {'access-control-allow-origin': '*'}});
+  });
+  await page.route('**/*.js', async route => {
+    const response = await route.fetch();
+    files += (await response.text()).includes('Field 20 of the login page');
+    await route.fulfill({response});
+  });
+  await page.goto(new URL('/private#part', page.url()).href);
+  answer.resolve();
+  await heading(page, 'login');
+  expect(page.url()).toEndWith('/login?next=%2Fprivate%23part');
+  expect(files).toBe(mode === 'release' ? 1 : 0);
+});
+
 for (const [what, name, render, view, read = '', types = ''] of [
   ['with many buttons', 'refused-buttons', 'client',
     '      h1 top(nav).name\n' + many.map(i => `      button "Row ${i}" press=open\n`).join('')],
@@ -568,6 +611,109 @@ component Login:
     await heading(page, 'login');
   });
 }
+
+for (const [what, name, routes, paths] of [
+  ['of a visitor', 'guard-sheet-page', `home "/" render=client Home`, ['/private']],
+  ['of an app', 'guard-sheet-first', `home "/" render=client Home:
+    when session.signedIn else redirect login`, ['/', '/private']],
+  ['of a tab', 'guard-sheet-tab', `tab home "/" render=client Home
+  tab account "/account" render=client Private:
+    when session.signedIn else redirect login
+    detail "/account/detail" render=client Private`, ['/', '/account', '/account/detail']],
+]) published(`a modal login page instead of the first page ${what} is a page`, name, `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  ${routes}
+  private "/private" render=client Private:
+    when session.signedIn else redirect login
+  login "/login" modal render=client Login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      h1 "home"
+      link "Private" href="/private"
+component Private:
+  view:
+    h1 "private"
+component Login:
+  view:
+    column:
+      h1 "login"
+`, '/', async page => {
+  await page.route('https://session.invalid/**', route => route.fulfill({
+    json: {signedIn: false}, headers: {'access-control-allow-origin': '*'},
+  }));
+  const login = async sheets => {
+    await page.getByRole('heading', {name: 'login'}).waitFor();
+    expect(page.url()).toEndWith('/login');
+    expect(await page.getByRole('dialog').count()).toBe(sheets);
+  };
+  for (const path of paths) {
+    await page.goto(new URL(path, page.url()).href);
+    await login(0);
+  }
+  if (paths.includes('/')) return;
+  // Beside a page that shows, the login page is a sheet.
+  await page.goto(new URL('/', page.url()).href);
+  await page.getByRole('link', {name: 'Private'}).click();
+  await login(1);
+  await page.locator('h1', {hasText: 'home'}).waitFor();
+});
+
+published('a modal page is a sheet only over a page that was on the screen', 'fresh-sheet', `routes nav:
+  home "/" render=client Home
+  item "/item" render=client Login
+    edit "/item/edit" modal render=client Login
+  login "/login" modal render=client Login
+component App:
+  action out:
+    nav = reset(nav, path("login"))
+  action sheet:
+    nav = push(nav, path("login"))
+  action edit:
+    nav = open(nav, path("edit"))
+  action away:
+    nav = back(nav)
+  view:
+    column:
+      outlet
+      button "Out" press=out
+      button "Sheet" press=sheet
+      button "Edit" press=edit
+      button "Away" press=away
+component Home:
+  view:
+    column:
+      h1 "home"
+component Login:
+  view:
+    column:
+      h1 "login"
+`, '/', async page => {
+  const press = name => page.getByRole('button', {name}).click({force: true});
+  for (const [name, sheets, under] of [['Sheet', 1, 'home'], ['Out', 0, 'home'], ['Edit', 0, 'login']]) {
+    await page.goto(new URL('/', page.url()).href);
+    await press(name);
+    await page.waitForURL(name === 'Edit' ? '**/item/edit' : '**/login');
+    await page.getByRole('heading', {name: 'login'}).waitFor();
+    expect(await page.getByRole('dialog').count()).toBe(sheets);
+    // Back shows the page under it, and from there the modal page is a sheet.
+    if (sheets) continue;
+    await press('Away');
+    await page.getByRole('heading', {name: under}).waitFor();
+    await press('Sheet');
+    await page.waitForURL('**/login');
+    expect(await page.getByRole('dialog').count()).toBe(1);
+  }
+});
 
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
   constructor "/" render=request

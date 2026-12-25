@@ -154,8 +154,10 @@ impl Admission {
             || s.margin[3] == LengthValue::Auto;
         let max_some = s.max_size[a] != LengthValue::Auto
             && resolve_length(s.max_size[a], basis[c.main], calc)?.is_some();
-        let min_nonzero = !s.min_size[a].is_zero_px()
-            && resolve_length(s.min_size[a], basis[c.main], calc)? != Some(ZERO);
+        // A table is as large as its rows need (CSS Tables 3 §3.9).
+        let has_minimum = s.display == Display::Table
+            || !s.min_size[a].is_zero_px()
+                && resolve_length(s.min_size[a], basis[c.main], calc)? != Some(ZERO);
         let stretch_indefinite = matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
             && s.size[1 - a] == LengthValue::Auto
             && !c.definite[1 - c.main];
@@ -178,7 +180,7 @@ impl Admission {
             || s.aspect_ratio.is_some()
             || indefinite(s.flex_basis, basis[c.main], calc)
             || max_some
-            || min_nonzero
+            || has_minimum
             || stretch_indefinite
         {
             self.item_exit_property(s, c, a, alignment, basis, calc)?
@@ -231,7 +233,9 @@ impl Admission {
             Some(name)
         } else if resolve_length(s.max_size[a], basis[c.main], calc)?.is_some() {
             Some(MAX[p])
-        } else if resolve_length(s.min_size[a], basis[c.main], calc)? != Some(ZERO) {
+        } else if s.display == Display::Table
+            || resolve_length(s.min_size[a], basis[c.main], calc)? != Some(ZERO)
+        {
             Some(MIN[p])
         } else if matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
             && s.size[1 - a] == LengthValue::Auto

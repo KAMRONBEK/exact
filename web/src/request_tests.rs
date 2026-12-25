@@ -51,6 +51,17 @@ fn server(source: &str) -> Server {
     prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
+fn open_detail(server: &Server) -> CoreEngine {
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    engine.open(DETAIL).unwrap();
+    engine
+}
+
 fn serve(
     server: &Server,
     url: &str,
@@ -201,13 +212,7 @@ fn web_entry_filters_unrelated_parameters_and_refuses_duplicate_values() {
 #[test]
 fn refused_delivery_is_a_server_error() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     engine
         .test_identifiers(None, |_, _, name| panic!("mounted {name}"))
         .unwrap();
@@ -496,13 +501,7 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
         );
     }
     assert_guard_allows_detail(&server);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let _unanswered = engine.take_work();
     let budget = &mut Budget::new(LIMITS, &Instant::now);
     assert!(
@@ -940,13 +939,7 @@ fn independent_gets_overlap() {
 #[test]
 fn changing_destinations_cannot_reset_limits() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let mut request = engine.take_work().remove(0);
     for (waves, requests, limit) in [(2, 3, "wave"), (3, 2, "request")] {
         let mut budget = Budget::new(
@@ -1106,13 +1099,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
 #[test]
 fn only_encoded_single_hop_destinations_reach_transport() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let mut work = engine.take_work();
     // A label change must leave the capability's declared origin intact.
     work[0].target = "member[a]".into();

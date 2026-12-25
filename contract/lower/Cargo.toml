@@ -15,6 +15,7 @@ name = "contract_lower"
 crate-type = ["rlib"]
 
 [dependencies]
+exact-stdlib = { path = "../../engine/stdlib" }
 cssparser = { version = "0.37.0", default-features = false }
 tzdb = { version = "0.7.4", default-features = false }
 contract-analyze = { path = "../analyze" }

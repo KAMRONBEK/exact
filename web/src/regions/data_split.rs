@@ -19,6 +19,7 @@ use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
+use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -314,7 +315,7 @@ fn capture(
             "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
             "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
             "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "for(const n of['online','pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}}}})}},",
             "go=e=>{{if(e)w=500;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -353,11 +354,7 @@ pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) ->
         return "document.currentScript.parentElement.exactLaunchScript.exactLaunch".into();
     }
     let encoder = pick(crate::routes::prelude_encodes(plan), ",urlEncode");
-    let decoder = pick(
-        crate::route_window::enabled(plan)
-            && plan.route_params.iter().any(|p| p.is_query && p.identity),
-        ",urlDecode",
-    );
+    let decoder = pick(crate::route_window::decodes(plan), ",urlDecode");
     let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}{decoder}");
     activation.push_str(&format!("const {{{names}}}=r.codec;"));
     let prelude = crate::routes::url_prelude(plan);
@@ -401,18 +398,21 @@ fn shell_boot(
     capture(&setup, open, mouse, drawings, cold, markup)
 }
 
-/// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
-/// a not-found route, as the router opens it.
+/// `route` and the routes it is declared under, up to its tab, and the first root under a not-found
+/// route. A page beside the tabs opens above the first root too (`opened_stack`).
 pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+    // A tab starts a stack, also when it is declared under a page.
+    let parent = |row: &RoutesRow| row.parent.filter(|_| !row.tab).map(|p| p.0 as usize);
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
-    let mut parent = match row.notfound {
+    let mut below = match row.notfound {
         true => crate::routes::first_root(plan),
-        false => row.parent.map(|p| p.0 as usize),
+        false => parent(row),
     };
-    while let Some(at) = parent {
-        chain.push(plan.str(plan.routes[at].name));
-        parent = plan.routes[at].parent.map(|p| p.0 as usize);
+    while let Some(at) = below {
+        let row = &plan.routes[at];
+        chain.push(plan.str(row.name));
+        below = parent(row);
     }
     chain
 }

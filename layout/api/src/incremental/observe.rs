@@ -284,6 +284,7 @@ impl Default for ObservedNode {
 const MIXED: u8 = 1;
 const GAPS: u8 = 2;
 const NAMELESS: u8 = 4;
+const WIDTHS: u8 = 8;
 
 impl ObservedNode {
     /// Whether the layouts among the answers are not all of the run `run_serial`, so that
@@ -312,6 +313,16 @@ impl ObservedNode {
     #[inline(always)]
     pub(crate) fn set_gaps(&mut self) {
         self.flags |= GAPS;
+    }
+    /// Whether a fast run answered one of the questions with widths and recorded nothing of
+    /// the boxes inside. An edit of one of those asks this box again.
+    #[inline(always)]
+    pub(crate) fn unrecorded_widths(&self) -> bool {
+        self.flags & WIDTHS != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_unrecorded_widths(&mut self) {
+        self.flags |= WIDTHS;
     }
     #[inline(always)]
     pub(crate) fn parent(&self) -> Option<NodeKey> {
@@ -775,6 +786,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         let left = kept.as_ref().map_or(0, |kept| kept.questions);
         let had =
             left > 0 && (obs.questions.as_slice()[..left].iter()).any(|e| e.layout().is_some());
+        if left == 0 {
+            obs.flags &= !WIDTHS;
+        }
         let mut mixed = had && obs.mixed();
         if let Some((id, placed)) = layout {
             let made = made.or_else(|| obs.made(id).then_some(obs.run_serial));

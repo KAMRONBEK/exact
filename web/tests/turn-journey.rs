@@ -167,10 +167,35 @@ fn delivery_startup_publications() {
     );
     let cold_input = edit(
         &inputs,
-        &[(
-            "input keydown=remember",
-            "input value=lastKey input=remember",
-        )],
+        &[
+            (
+                "input keydown=remember",
+                "input value=lastKey input=remember",
+            ),
+            (
+                "  state lastKey",
+                concat!(
+                    "  state on = false\n",
+                    "  state size = \"a\"\n",
+                    "  action check(value: bool):\n",
+                    "    on = value\n",
+                    "  action pick(value: string):\n",
+                    "    size = value\n",
+                    "  state lastKey",
+                ),
+            ),
+            (
+                other,
+                &format!(
+                    r#"      input type="checkbox" checked=on input=check testId="box" aria-label="Box"
+      select value=size change=pick testId="size" aria-label="Size":
+        option "Small" value="a"
+        option "Large" value="b"
+      text `${{on ? "on" : "off"}} ${{size}}` testId="choices"
+{other}"#
+                ),
+            ),
+        ],
     );
     // Only the always-mounted buttons record early presses.
     let cold_press = source

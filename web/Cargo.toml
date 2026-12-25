@@ -9,6 +9,7 @@ description = "Static Contract routes as documents and scoped fragments"
 packed-toolchain = ["dep:exact-toolchain"]
 
 [dependencies]
+exact-stdlib = { path = "../engine/stdlib" }
 exact-web-sdui = { path = "sdui" }
 exact-toolchain = { path = "../toolchain", optional = true }
 exact-filesystem = { path = "../filesystem" }
@@ -82,13 +83,16 @@ name = "wprops"
 path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
+brotli = "9"
+contract-difftest = { path = "../semantics/difftest" }
 exact-canvas = { path = "../canvas" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }
-brotli = "9"
 exact-engine-slice = { path = "../engine/slice" }
 exact-style-api = { path = "../engine/style/api" }
+proc-macro2 = "1"
 ring = "0.17"
+syn = "2"
 toml = "1"
 wat = "1"
 

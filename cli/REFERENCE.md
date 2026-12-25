@@ -5375,6 +5375,26 @@ Its result, when it passes:
         "null"
       ]
     },
+    "largest_page": {
+      "additionalProperties": false,
+      "properties": {
+        "compressed": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "raw",
+        "compressed"
+      ],
+      "type": "object"
+    },
     "macos_host_pack": {
       "type": [
         "string",
@@ -5416,6 +5436,9 @@ Its result, when it passes:
     },
     "release": {
       "type": "boolean"
+    },
+    "route_loading": {
+      "type": "object"
     },
     "sdk": {
       "enum": [

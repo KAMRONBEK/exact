@@ -8,7 +8,7 @@
 //! `Plan::check_code` verifies.
 
 use crate::bytes::{SmallStack, Writer};
-use crate::generated::{Opcode, Operand, Stdlib};
+use crate::generated::{Opcode, Operand, Stdlib, TypeKind};
 use crate::{ActionsId, DerivesId, MutationsId, ResourcesId, SlotsId, StrId, TypesId};
 use alloc::vec::Vec;
 
@@ -37,12 +37,30 @@ pub enum Arg {
 
 const INLINE_LABELS: usize = 4;
 
+/// The body of a function that the compiler wrote in place of a call. It is a note beside the
+/// plan for a host that writes a repeated body once; the plan's bytes do not carry it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expansion {
+    /// The offset of its first instruction.
+    pub start: u32,
+    /// The offset after its last instruction.
+    pub end: u32,
+    /// How many locals are in force where it starts. The body's own follow them.
+    pub locals: u16,
+    /// Where the body reads each parameter: a local or an action's parameter, and its type.
+    pub params: Vec<(Opcode, u16, TypeKind)>,
+    /// The type of the value it leaves.
+    pub result: TypeKind,
+}
+
 /// Assembles one code body.
 #[derive(Debug, Default)]
 pub struct Asm {
     w: Writer,
     labels: SmallStack<Option<u32>, INLINE_LABELS>,
     patches: SmallStack<(usize, usize), INLINE_LABELS>,
+    /// The functions expanded in this body, each after the ones inside it.
+    pub expansions: Vec<Expansion>,
 }
 
 macro_rules! emit_wrapped {
@@ -278,7 +296,9 @@ impl Asm {
     #[inline]
     pub fn finish(mut self) -> Vec<u8> {
         self.w.u8(Opcode::Return as u8);
-        let Asm { w, labels, patches } = self;
+        let Asm {
+            w, labels, patches, ..
+        } = self;
         let mut bytes = w.into_vec();
         for &(at, id) in patches.iter() {
             let target = labels.get(id).expect("every jumped-to label is placed");

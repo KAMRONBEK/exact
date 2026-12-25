@@ -99,9 +99,9 @@ pub(super) struct SimpleItem {
     pub(super) shrink: f32,
     pub(super) base: U,
     pub(super) min_content_main: U,
-    /// An upper bound on an automatic minimum left unmeasured, with `min_content_main`
-    /// zero: the line declines if a target would fall below it.
-    pub(super) min_bound: OptU,
+    /// While its automatic minimum is unmeasured, and `min_content_main` zero, the smallest
+    /// size its line has tried for it.
+    pub(super) tried: OptU,
     pub(super) hypothetical: U,
     pub(super) target: U,
     pub(super) cross_known: OptU,
@@ -120,7 +120,7 @@ pub(super) struct SimpleItem {
     pub(super) prebuilt_proof: HeightProof,
     pub(super) flags: u8,
     /// The sides with an automatic margin and, in bits 4 and 5 where that is recorded,
-    /// whether its layout was given its width and its height.
+    /// whether its layout was given its width and its height. Bit 6 is a flag.
     pub(super) sides: u8,
     pub(super) viol_sign: i8,
     pub(super) frozen: bool,
@@ -153,7 +153,7 @@ impl SimpleItem {
         shrink: 1.,
         base: ZERO,
         min_content_main: ZERO,
-        min_bound: OptU::NONE,
+        tried: OptU::NONE,
         hypothetical: ZERO,
         target: ZERO,
         cross_known: OptU::NONE,
@@ -207,6 +207,15 @@ impl SimpleItem {
     item_flag!(obs_flags, 6, holds_taken_answer, set_holds_taken_answer);
     // Recorded for an item its line can shrink.
     item_flag!(obs_flags, 7, shrinks, set_shrinks);
+    // The width of a container follows from its max-content width, which `nat_w` holds.
+    item_flag!(sides, 6, takes_widest, set_takes_widest);
+
+    /// Notes that the item's width follows from its max-content border-box `width` alone.
+    pub(super) fn reads_widest(&mut self, width: U) -> U {
+        self.set_takes_widest(true);
+        self.nat_w = width - self.edges[0];
+        width
+    }
 
     #[inline(always)]
     pub(super) fn clamp(&self, axis: usize, border: U) -> U {
@@ -219,6 +228,13 @@ impl SimpleItem {
     pub(super) fn content_minimum(&self, axis: usize, border: U) -> U {
         let (size, max) = (self.size[axis].get(), self.max[axis].get());
         content_minimum(border, size, max, self.edges[axis])
+    }
+
+    /// What the automatic minimum is at most: the item's own size or its maximum.
+    #[inline(always)]
+    pub(super) fn most_minimum(&self, axis: usize) -> Option<U> {
+        let (size, max) = (self.size[axis].get(), self.max[axis].get());
+        size.map_or(max, |size| Some(size.min(max.unwrap_or(size))))
     }
 
     /// Whether a content-sized container was measured held at its minimum: its flex base
@@ -243,7 +259,7 @@ impl SimpleItem {
     #[inline(always)]
     pub(super) fn set_given(&mut self, space: &ConstraintSpace) {
         let [width, height] = space.fixed.map(|size| u8::from(size.is_some()));
-        self.sides = self.sides & 15 | width << 4 | height << 5;
+        self.sides = self.sides & !(3 << 4) | width << 4 | height << 5;
     }
 
     #[inline(always)]
@@ -266,6 +282,8 @@ pub(super) struct SimpleLine {
     pub(super) grow_total: f64,
     pub(super) grow_clamped: bool,
     pub(super) any_shrink: bool,
+    /// Whether an item has `tried`.
+    pub(super) unmeasured: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
     pub(super) main_used: i64,
@@ -365,7 +383,8 @@ pub(super) fn reveal_held_bases(
             max_content_only: true,
             ..Default::default()
         };
-        let sizes = cold_child_intrinsic(ctx, it.node, info.style.display, input, cold, budget)?;
+        let child = ctx.cold_child(it.node);
+        let sizes = cold.try_widths(info.style.display, input, U::MAX, &child, 0, budget)?;
         it.base = (sizes.max_content - it.edges[0]).max(ZERO);
     }
     Some(())
@@ -397,6 +416,10 @@ pub(super) fn resolve_line_flex(
             };
         it.frozen = frozen;
         it.target = if frozen { it.hypothetical } else { it.base };
+        if it.tried.is_some() {
+            // One frozen here is at its maximum, which its minimum is not over.
+            it.tried = OptU::some(U::MAX);
+        }
         initial -= i64::from(it.target.raw());
     }
     loop {
@@ -445,17 +468,12 @@ pub(super) fn resolve_line_flex(
             };
             let raw = i64::from(it.base.raw()) + shares.next(w, it.through);
             let max_c = i64::from((it.max[a].unwrap_or(U::MAX) - it.edges[a]).raw());
-            // A target at or above the bound leaves the unmeasured minimum inactive.
-            if it
-                .min_bound
-                .get()
-                .is_some_and(|bound| raw.min(max_c) < i64::from(bound.raw()))
-            {
-                return None;
-            }
             let min_c = i64::from(it.min_content_main.raw());
             let clamped = raw.min(max_c).max(min_c).max(0);
             it.target = U::from_raw(clamped as i32);
+            if let Some(tried) = it.tried.get() {
+                it.tried = OptU::some(tried.min(it.target));
+            }
             let viol = clamped - raw;
             it.viol_sign = viol.signum() as i8;
             violations += viol;
@@ -604,7 +622,11 @@ impl SimpleBox {
             let edges = self.edges[a];
             let resolve =
                 |value, basis| resolve_border_axis(value, basis, s.box_sizing, edges, calc);
-            self.size[a] = resolve(s.size[a], basis[a])?;
+            self.size[a] = match resolve(s.size[a], basis[a]) {
+                Some(size) => size,
+                None if a == 0 && s.fits_content() => None,
+                None => return None,
+            };
             if !ignore_bounds[a] {
                 if !s.min_size[a].is_zero_px() {
                     self.min[a] = resolve(s.min_size[a], basis[a].or(Some(ZERO)))?.unwrap_or(edges);
@@ -764,8 +786,10 @@ pub(super) fn scroll_axes(s: &BoxStyle) -> [bool; 2] {
 }
 
 #[inline]
-pub(super) fn root_container_is_simple(info: &NodeInfo<'_>) -> bool {
-    info.is_simple_flex() && !info.has_text
+pub(super) fn root_container_is_simple(info: &NodeInfo<'_>, space: &ConstraintSpace) -> bool {
+    !info.has_text
+        && (info.is_simple_flex()
+            || space.fixed[0].is_some() && info.style.is_simple_flex_of_width())
 }
 
 /// Whether the height of an item's container `m` can break the lines of a wrapping column in
@@ -828,7 +852,7 @@ fn nested_child_unsolvable(
     // growing line keeps it, and a shrinking one declines.
     a == 0
         && cs.flex_grow > 0.
-        && cs.size[a] == LengthValue::Auto
+        && cs.size[a].is_auto_or_intrinsic()
         && cs.flex_basis == LengthValue::Auto
         && cs.automatic_content_minimum(a)
         && !(cs.display == Display::Block && block_has_only_abs_children(tree, kids))
@@ -891,7 +915,7 @@ fn child_is_simple(
                 non_scrolling_overflow(cs)
             })
             || (cs.flex_basis == LengthValue::Auto
-                && cs.size[a] == LengthValue::Auto
+                && cs.size[a].is_auto_or_intrinsic()
                 && cs.flex_grow == 0.
                 && a == 0
                 && !(cs.min_size[0] == LengthValue::Auto
@@ -958,7 +982,7 @@ pub(super) fn simple_childless_box(
 
 /// An item's max-content border-box width, read without a layout and held to its bounds.
 pub(super) fn held_max_content_width(
-    it: &SimpleItem,
+    it: &mut SimpleItem,
     m: &ContainerMetrics,
     env: EnvRevision,
     ctx: &StepContext<'_>,
@@ -966,7 +990,9 @@ pub(super) fn held_max_content_width(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
-    item_max_content_width(it.node, m, env, ctx, cold, budget, depth).map(|w| it.clamp(0, w))
+    let width = item_max_content_width(it.node, m, env, ctx, cold, budget, depth)?;
+    it.reads_widest(width);
+    Some(it.clamp(0, width))
 }
 
 /// An item's max-content border-box width, read without a layout. `m` is its
@@ -983,10 +1009,55 @@ pub(super) fn item_max_content_width(
     if height_sets_width(m, ctx, cold, node) {
         return None;
     }
-    simple_content_width(node, (env, m.item_basis[0]), true, ctx, cold, budget, depth)
+    content_width_over(
+        node,
+        (env, m.item_basis[0]),
+        U::MAX,
+        ctx,
+        cold,
+        budget,
+        depth,
+    )
 }
 
-pub(super) use crate::intrinsic::simple_content_width;
+/// Whether a width is `fit-content`.
+#[inline]
+pub(super) fn is_fit_content(width: LengthValue) -> bool {
+    matches!(width, LengthValue::Keyword(SizeKeyword::FitContent))
+}
+
+/// The width that a row item of automatic basis takes from its content: its max-content width,
+/// which `fit-content` holds to the row's if that is known.
+pub(super) fn row_item_content_width(
+    it: &mut SimpleItem,
+    m: &ContainerMetrics,
+    env: EnvRevision,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    depth: u8,
+) -> Option<U> {
+    let width = item_max_content_width(it.node, m, env, ctx, cold, budget, depth)?;
+    let Some(row) = m.c_inner[0].filter(|_| is_fit_content(ctx.tree.style(it.node).size[0])) else {
+        return Some(it.reads_widest(width));
+    };
+    let offer = unit(i64::from(row.raw()) - it.margin_sum(0));
+    if width <= offer {
+        return Some(it.reads_widest(width));
+    }
+    let narrowest = content_width_over(
+        it.node,
+        (env, m.item_basis[0]),
+        offer,
+        ctx,
+        cold,
+        budget,
+        depth,
+    )?;
+    Some(narrowest.max(offer))
+}
+
+pub(super) use crate::intrinsic::content_width_over;
 
 /// Whether the fast path can lay out each child of `node`, and what the solve reads of them.
 /// `again`: later runs of this tree are likely, so the answer is kept. In a first layout that
@@ -1273,39 +1344,6 @@ pub(super) fn reads_main(
 pub(super) fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
     let s = tree.style(item);
     s.flex_grow > 0. && s.display != Display::None && in_flow(s)
-}
-
-/// Fill exact automatic content minimums for shrinking row container items.
-pub(super) fn fill_container_minimums(
-    line: &mut [SimpleItem],
-    m: &ContainerMetrics,
-    env: EnvRevision,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-) -> Option<()> {
-    for it in line.iter_mut() {
-        if !it.needs_auto_min() || factor(it.shrink) == 0. || !it.is_container() {
-            continue;
-        }
-        if height_sets_width(m, ctx, cold, it.node) {
-            return None;
-        }
-        let min_w = simple_content_width(
-            it.node,
-            (env, m.item_basis[0]),
-            false,
-            ctx,
-            cold,
-            budget,
-            depth,
-        )?;
-        it.min_content_main = it.content_minimum(0, min_w);
-        it.set_needs_auto_min(false);
-        it.set_obs_content_main(true);
-    }
-    Some(())
 }
 
 #[cfg(test)]

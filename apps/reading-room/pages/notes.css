@@ -1,0 +1,20 @@
+body {
+  margin: 0;
+  padding: 8%;
+  background: #edf6f0;
+  color: #15564b;
+  font: 16px / 1.55 -apple-system, sans-serif;
+}
+.shore { background: #f9f2e6; color: #643e28; }
+.reference { background: #f1f4fb; color: #324e76; }
+header {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  border-bottom: 1px solid currentColor;
+  padding-bottom: 10px;
+}
+h1 { font: 36px Georgia, serif; margin: 24px 0 12px; }
+p { margin: 0 0 20px; }
+a { color: inherit; text-underline-offset: 4px; font-weight: 550; }

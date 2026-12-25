@@ -160,7 +160,10 @@ fn sanitize_embed_body(
             "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
             "",
         )),
-        HistoryMode::Document => {}
+        // The browser cannot target a shadow child or a prefixed light DOM id.
+        HistoryMode::Document => {
+            rules.push(("current()!==fresh", "current()!==fresh||location.hash"))
+        }
     }
 
     rewrite_code(raw_js, &rules)

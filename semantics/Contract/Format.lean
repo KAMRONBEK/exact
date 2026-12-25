@@ -19,6 +19,56 @@ namespace Contract.Format
 
 open Number
 
+/-- One ARIA chord in the keyboard notation of the hidden platform argument. -/
+def shortcut (chord host : String) : String := Id.run do
+  if !["macos", "ios", "tvos", "windows", "linux", "android"].contains host then return ""
+  let apple := ["macos", "ios", "tvos"].contains host
+  let windows := host == "windows"
+  let parts := if chord == "+" then ["Plus"] else (chord.splitOn "+").reverse
+  let (key, held) := match parts with
+    | "" :: "" :: rest => ("Plus", rest)
+    | k :: rest => (k, rest)
+    | [] => ("", [])
+  if !held.all (["Control", "Alt", "Shift", "Meta", "Mod"].contains ·) ||
+      held.contains "Mod" && (held.contains "Meta" || held.contains "Control") then return ""
+  let mods := held.map fun m => if m == "Mod" then (if apple then "Meta" else "Control") else m
+  let names := match key with
+    | "ArrowUp" => ("↑", "Up arrow", "Up")
+    | "ArrowDown" => ("↓", "Down arrow", "Down")
+    | "ArrowLeft" => ("←", "Left arrow", "Left")
+    | "ArrowRight" => ("→", "Right arrow", "Right")
+    | "Enter" => ("↩", "Enter", "Enter")
+    | "Escape" => ("⎋", "Esc", "Esc")
+    | "Space" => ("Space", "Spacebar", "Space")
+    | "Tab" => ("⇥", "Tab", "Tab")
+    | "Backspace" => ("⌫", "Backspace", "Backspace")
+    | "Delete" => ("⌦", "Delete", "Delete")
+    | "Home" => ("↖", "Home", "Home")
+    | "End" => ("↘", "End", "End")
+    | "PageUp" => ("⇞", "Page up", "Page Up")
+    | "PageDown" => ("⇟", "Page down", "Page Down")
+    | "Insert" => ("Insert", "Insert", "Insert")
+    | "PrintScreen" => ("Print Screen", "Print Screen", "Print")
+    | "Plus" => ("+", "Plus sign", "+")
+    | "," => (",", "Comma", ",")
+    | "." => (".", "Period", ".")
+    | "-" => ("-", "Minus sign", "-")
+    | k =>
+      let n := ((k.drop 1).toString.toNat?).getD 0
+      let code := (k.toList.headD ' ').toNat
+      let letter := Str.utf16Length k == 1 && !Str.isJsSpace (k.toList.headD ' ') &&
+        code >= 32 && (code < 127 || code > 159)
+      let s := if letter then k.toUpper else if 1 <= n && n <= 35 && k == "F" ++ toString n then k else ""
+      (s, s, s)
+  let label := if apple then names.1 else if windows then names.2.1 else names.2.2
+  if label == "" then return ""
+  let common := [("Control", if apple then "⌃" else "Ctrl"), ("Alt", if apple then "⌥" else "Alt"),
+                 ("Shift", if apple then "⇧" else "Shift")]
+  let metaKey := ("Meta", if apple then "⌘" else if windows then "Windows logo key" else if host == "linux" then "Super" else "Meta")
+  let order := if windows then metaKey :: common else common ++ [metaKey]
+  return String.intercalate (if apple then "" else "+") (((order.filter fun m => mods.contains m.1).map Prod.snd) ++ [label])
+
+
 /-- Rust's `{}` digits of a finite nonzero double: the shortest decimal
 that reads back as `|x|`, the nearest of them, a tie the upper (core's
 Dragon rounds up at exactly half). `Number.shortest` with that one change. -/

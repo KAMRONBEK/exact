@@ -59,6 +59,9 @@ pub struct BindingSpans {
 /// Host-dependent fields by qualified name, shared by admission and web publication.
 pub type EventFields = std::collections::BTreeMap<&'static str, EventField>;
 
+/// The functions expanded in place, by the code body that holds them.
+pub type Expansions = std::collections::BTreeMap<Vec<u8>, Vec<exact_plan::asm::Expansion>>;
+
 /// Reads of one event field.
 #[derive(Debug, Clone)]
 pub struct EventField {
@@ -125,6 +128,8 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// Reads of host-dependent fields, keyed by qualified name.
     pub event_fields: EventFields,
+    /// For the web, which writes a repeated function once.
+    pub expansions: Expansions,
     pub(crate) current_action: Option<exact_plan::ActionsId>,
     pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
     reads_saved_focus: bool,
@@ -561,6 +566,7 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             event_fields: Default::default(),
+            expansions: Default::default(),
             current_action: None,
             focus_stores: Default::default(),
             reads_saved_focus: false,

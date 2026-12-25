@@ -475,10 +475,8 @@ fn check(cases: &[Case], first: usize) -> Vec<Checked> {
         });
     let list = tempfile::NamedTempFile::new().unwrap();
     serde_json::to_writer(&list, &asked.collect::<Vec<_>>()).unwrap();
-    let output = crate::tests::bun::run(&HOST.replace("CASES", &json!(list.path()).to_string()));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    let host: Vec<Option<String>> = serde_json::from_slice(&output.stdout).unwrap();
+    let output = crate::tests::run_js(&HOST.replace("CASES", &json!(list.path()).to_string()));
+    let host: Vec<Option<String>> = serde_json::from_slice(&output).unwrap();
     let mut host = host.into_iter();
     let published = published.into_iter();
     published

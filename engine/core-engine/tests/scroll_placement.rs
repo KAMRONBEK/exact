@@ -1480,3 +1480,6 @@ fn writing_the_current_end_does_not_release_following() {
 
 #[cfg(all(target_os = "macos", not(any(exact_host_appkit, exact_android_canvas))))]
 mod shown;
+
+#[cfg(exact_host_appkit)]
+mod reveals;

@@ -47,7 +47,7 @@ fn runner_refusals_are_ordered_standard_calls() {
                     _ => Value::str(""),
                 })
                 .collect::<Vec<_>>();
-            if function.localized() {
+            if function.localized() || function.platform() {
                 args.push(Value::str(""));
             }
             let mut scope = crate::bindings::ConstantScope {
@@ -202,12 +202,7 @@ if (s0 !== 2 || nav !== '/items/1')
   throw Error('wrong branching result: ' + JSON.stringify({{ s0, nav, log }}));
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -354,12 +349,7 @@ for (const [b, expected] of [{bool_cases}]) {{
 }}
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -450,12 +440,7 @@ const ok = keptBounds([true, [1], 42]);
 if (ok[0] !== true || ok[2] !== 42) throw Error('valid scalars were dropped: ' + JSON.stringify(ok));
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -495,12 +480,7 @@ const finite = v => v;
 if (s0 !== 1048576) throw Error('expected 2^20, got ' + s0);
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -614,7 +594,7 @@ component App:
         crate::expr::lower(&plan, body, &crate::expr::Scope::default()).unwrap()
     };
     let entry = |url: &str, values: &str| format!("[1,'',{url:?},'home',{values},'']");
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         "const nav={{stack:[{},{},{}]}};\n\
          const read=[{},{}].join();\n\
          if(read!=='abc+abc,9')throw Error(read);",
@@ -624,6 +604,47 @@ component App:
         read(0),
         read(1),
     ));
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{error}");
+}
+
+#[test]
+fn shortcut_labels_match_the_page_cases() {
+    use exact_core_eval::{lower, run};
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+    let cases: Vec<Vec<String>> =
+        serde_json::from_str(include_str!("../tests/fixtures/shortcuts/labels.json")).unwrap();
+    let mut builder = PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, 1);
+    let mut asm = Asm::new();
+    asm.load_param(0)
+        .load_param(1)
+        .call(Stdlib::from_name("formatShortcut").unwrap());
+    let code = builder.code(asm);
+    let plan = builder.finish().unwrap();
+    let steps = lower(plan.code(code)).unwrap();
+    for row in cases {
+        for (host, column) in [
+            ("ios", 1),
+            ("macos", 1),
+            ("windows", 2),
+            ("linux", 3),
+            ("android", 4),
+            ("", 5),
+        ] {
+            let params = [Value::str(&row[0]), Value::str(host)];
+            let mut scope = crate::bindings::ConstantScope {
+                params: &params,
+                ..Default::default()
+            };
+            let expected = row.get(if column == 4 && row.len() == 4 {
+                3
+            } else {
+                column
+            });
+            assert_eq!(
+                run(&steps, &plan, &mut scope).unwrap(),
+                Value::str(expected.map_or("", String::as_str)),
+                "{} on {host}",
+                row[0]
+            );
+        }
+    }
 }

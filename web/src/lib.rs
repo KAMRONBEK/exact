@@ -643,6 +643,7 @@ fn prepare_inner(
     let mut plan = plan::Plan::new(&compiled);
     let standalone = options.fragment.is_none() && census.embed.is_none();
     plan.event_fields = Some(map.event_fields());
+    plan.expansions = Some(map.expansions());
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);

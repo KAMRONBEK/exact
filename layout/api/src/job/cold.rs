@@ -199,9 +199,55 @@ pub struct ColdContext<'a> {
     pub prev_holds_taken: bool,
     /// Whether `prev` was made in this run, whose observations are not yet applied.
     pub prev_of_this_run: bool,
+    /// The width that is enough for the question being asked. An answer's min-content width
+    /// over it is exact. One at or under it may be any from the exact one to `enough`, but
+    /// never raises that answer's max-content width: a solver whose minimum would raise the
+    /// maximum asks again for the exact one.
+    enough: LayoutUnit,
 }
 
 impl<'a> ColdContext<'a> {
+    /// The intrinsic widths of `node`, which `ctx` is for, from the general solver where the
+    /// node's own declines. The question is not recorded: the container that sizes an item by
+    /// them records that it reads more of the item than its layout. With the least unit for
+    /// `enough`, both widths are exact. For `used`, see `try_answer`.
+    pub fn try_widths(
+        &mut self,
+        display: Display,
+        input: IntrinsicInput,
+        enough: LayoutUnit,
+        ctx: &StepContext<'_>,
+        used: u8,
+        budget: &mut Budget,
+    ) -> Option<MinMaxSizes> {
+        self.enough = enough;
+        let (solver, q) = (display.child_solver(), QuestionKind::Intrinsic(input));
+        let answer = self.unrecorded(|cold| cold.try_answer(solver, &q, ctx, None, used, budget));
+        self.enough = LayoutUnit::MIN;
+        match answer {
+            Some(Ok(FrameAnswer::Intrinsic(sizes))) => Some(sizes),
+            Some(_) => None,
+            // Widths that read a height are asked for again when a row or a line gives one. Only
+            // the general solver of the box around does that.
+            None if self.has_builtin(solver)
+                && ctx.tree.hints(ctx.node).intrinsic_depends_on_block == 0 =>
+            {
+                self.general_widths(ctx.node, solver, input, budget)
+            }
+            None => None,
+        }
+    }
+
+    /// Takes the width that is `enough` for the question that a solver begins to answer.
+    pub fn take_enough(&mut self, input: &IntrinsicInput) -> LayoutUnit {
+        let enough = core::mem::replace(&mut self.enough, LayoutUnit::MIN);
+        if input.max_content_only {
+            LayoutUnit::MAX
+        } else {
+            enough
+        }
+    }
+
     /// Whether answers of this run can be the general solver's: the run records nothing and its
     /// budget has no end, so no answer waits for another poll.
     #[inline]
@@ -921,6 +967,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                 child_run,
                 rec.ineligible,
             );
+            if rec.intrinsic_sizes.is_some() && !self.tree.children(rec.child).is_empty() {
+                if let Some(obs) = self.state.caches.observation_mut(&rec.child) {
+                    obs.set_unrecorded_widths();
+                }
+            }
             #[cfg(debug_assertions)]
             if rec.ineligible {
                 let obs = self.state.caches.observation(&rec.child);
@@ -1072,6 +1123,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: whole.then_some(&general),
             general_held: false,
             answers_taken: 0,
+            enough: LayoutUnit::MIN,
             prev_holds_taken: !(record_tx_cold && allow_cold),
             prev_of_this_run: false,
         };

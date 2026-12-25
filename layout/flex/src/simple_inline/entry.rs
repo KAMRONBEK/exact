@@ -56,7 +56,7 @@ pub(super) fn solve_simple_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
-    if !root_container_is_simple(info)
+    if !root_container_is_simple(info, space)
         || space.block_measurement_target().is_some()
         || space.fragmentainer.is_some()
         || space.exclusions.is_some()

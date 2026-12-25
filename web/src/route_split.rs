@@ -277,6 +277,12 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+/// Whether a declared route opens as anything other than a pushed page.
+pub(crate) fn has_presentation(plan: &Plan) -> bool {
+    let push = exact_plan::RoutePresentation::Push;
+    plan.routes.iter().any(|route| route.presentation != push)
+}
+
 pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
 }
@@ -1039,11 +1045,7 @@ pub(crate) fn runtime_for(
         }
         js.push(';');
     }
-    let has_modal = has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
+    let has_modal = has_route_modal(plan) || has_presentation(plan);
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.

@@ -44,6 +44,28 @@ use std::sync::OnceLock;
 
 pub use tzdb::TZ_NAMES;
 
+impl super::Lowerer<'_> {
+    /// All calls on a web page read one keyboard, including calls inside components.
+    pub(crate) fn keyboard(&mut self) -> Result<exact_plan::ResourcesId, super::LowerError> {
+        use exact_plan::page::{KEYBOARD, SOURCE};
+        let plan = self.b.plan();
+        if let Some(i) = plan
+            .resources
+            .iter()
+            .position(|r| plan.str(r.name) == KEYBOARD)
+        {
+            return Ok(exact_plan::ResourcesId(i as u32));
+        }
+        let declared = plan.sources.iter().any(|s| plan.str(s.name) == SOURCE);
+        let text = self.ty_id(&contract_types::Ty::String)?;
+        let ty = self.b.record(KEYBOARD, &[(KEYBOARD, text)]);
+        if !declared {
+            self.b.source(SOURCE, &[], ty);
+        }
+        Ok(self.b.resource(KEYBOARD, SOURCE, &[], ty, None))
+    }
+}
+
 pub(crate) fn time_zones(
     builder: &mut exact_plan::builder::PlanBuilder,
     zone: &contract_syntax::Expr,

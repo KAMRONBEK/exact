@@ -307,14 +307,22 @@ impl Tables {
         }
     }
 
+    /// One compiled check serves both page policies. Without page rows both masks accept the
+    /// same plans, because an instruction that asks for a page needs the row of its resource.
     fn check<const ORDINARY: u128, const RESOURCES: u128>(
         input: PlanView<'_>,
         pages: bool,
     ) -> Result<&Plan, PlanError> {
-        if pages {
-            input.validated::<RESOURCES>()
-        } else {
-            input.validated::<ORDINARY>()
+        if !pages {
+            if RESOURCES != ORDINARY && !input.0.resource_pages.is_empty() {
+                let id = crate::table_id::RESOURCE_PAGES;
+                let table = crate::table_id::name(id);
+                return Err(PlanError::UnadmittedTable { id, table });
+            }
+            if input.1 == Some(ORDINARY) {
+                return Ok(input.0);
+            }
         }
+        input.validated::<RESOURCES>()
     }
 }

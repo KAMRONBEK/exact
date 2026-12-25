@@ -73,14 +73,15 @@ pub(crate) fn carries(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
         Length | IsEmpty | Depth | Includes | StartsWith | EndsWith | IndexOf => false,
-        PerformanceNow | FormatTime | ToString | Floor | Max | Min | Open | Push | Replace
-        | Back | Select | Go | Reset | Stack | Top | Params | SearchParam | EncodeURIComponent
-        | EncodeRouteSegment | Trim | First | T | Map | Filter | Join | FormatDate
-        | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | EscapeHtml | ToLowerCase
-        | Concat | Split | ElementFromPoint | ElementsFromPoint | QuerySelectorAll
-        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | ToFixed
-        | FormatDecimal | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Sum
-        | SortBy | ToUpperCase | Range | Flat | RangeFrame | SharedFiles | Fragment => true,
+        PerformanceNow | FormatShortcut | FormatTime | ToString | Floor | Max | Min | Open
+        | Push | Replace | Back | Select | Go | Reset | Stack | Top | Params | SearchParam
+        | EncodeURIComponent | EncodeRouteSegment | Trim | First | T | Map | Filter | Join
+        | FormatDate | FormatNumber | Frame | Measure | At | Slice | ReplaceAll | EscapeHtml
+        | ToLowerCase | Concat | Split | ElementFromPoint | ElementsFromPoint
+        | QuerySelectorAll | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
+        | UtcOffsetAt | ToFixed | FormatDecimal | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2
+        | Exp | Log | Pow | Sum | SortBy | ToUpperCase | Range | Flat | RangeFrame
+        | SharedFiles | Fragment => true,
     }
 }
 

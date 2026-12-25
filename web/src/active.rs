@@ -938,6 +938,13 @@ fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
             .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
 }
 
+/// The loop whose rows are the visits of the stack, when the view has exactly one.
+pub(crate) fn visit_loop(plan: &Plan) -> Option<RegionsId> {
+    let ids = (0..plan.regions.len()).map(|id| RegionsId(id as u32));
+    let mut loops = ids.filter(|&id| visit_stack(plan, id));
+    loops.next().filter(|_| loops.next().is_none())
+}
+
 // A prop can name a visit from outside a route-name guard. Resolve each
 // item in the arm that declares its expression, including in a derive.
 pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
@@ -997,6 +1004,8 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 
 #[derive(Default)]
 pub(crate) struct Reached {
+    /// Every code body that the page can evaluate.
+    pub(crate) codes: Vec<Code>,
     pub(crate) slots: Vec<u32>,
     pub(crate) top: bool,
     pub(crate) alias_top: bool,
@@ -1181,6 +1190,10 @@ fn reach(plan: &Plan) -> Reached {
         }
         pending.extend_from_slice(inputs);
     });
+    let bodies = plan.facts.bodies.take();
+    let walked = (bodies.decoded.iter()).filter(|(_, body)| body.0 == bodies.walk);
+    result.codes = walked.map(|(code, _)| *code).collect();
+    plan.facts.bodies.set(bodies);
     result.stack |= result.alias_top;
     result.slots = slots
         .into_iter()

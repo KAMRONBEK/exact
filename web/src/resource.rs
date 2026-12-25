@@ -461,7 +461,6 @@ impl<'a> NodeContext<'a> {
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps
                             ) && plan.facts.modules.admits_view(plan, &node)
-                            || prop == PropId::ListRows && node.node_type == NodeType::List as u8
                             || prop == PropId::Type && matches!(tag, "progress" | "select")
                             || is_heading
                                 && matches!(
@@ -1294,7 +1293,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census)?;
+    page.activation = crate::expr::script(plan, js, false, false, census, &[])?;
     Ok(())
 }
 

@@ -954,19 +954,31 @@ pub(crate) fn source_arguments(
         .join(","))
 }
 
-pub(crate) fn arguments(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
-    let args = row
-        .args
+pub(crate) fn request_arguments(
+    plan: &Plan,
+    row: &ResourcesRow,
+    indexed: bool,
+) -> Result<Vec<String>, String> {
+    row.args
         .iter()
-        .map(|id| {
-            let raw = crate::expr::request_expr(plan, plan.arg(id).expr)?;
-            if plan.resource_pages.is_empty() {
-                Ok(raw)
+        .enumerate()
+        .map(|(i, id)| {
+            let value = if indexed {
+                format!("args[{i}]")
             } else {
-                Ok(format!("pageArgument({raw})"))
-            }
+                crate::expr::request_expr(plan, plan.arg(id).expr)?
+            };
+            Ok(if plan.resource_pages.is_empty() {
+                value
+            } else {
+                format!("pageArgument({value})")
+            })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect()
+}
+
+pub(crate) fn arguments(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
+    let args = request_arguments(plan, row, false)?;
     source_arguments(plan, plan.str(row.source), &args)
 }
 

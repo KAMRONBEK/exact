@@ -51,6 +51,62 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 }
 ```
 
+## Lay out a window with panes and a table
+
+Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
+
+| Key | Names |
+| --- | --- |
+| `panes` | Two or more columns side by side, from left to right. |
+| `dividers` | One `input type="range"` between each pair of panes. Bind it to the state that sets the width of the pane on its left, in points. |
+| `rows` | The `scroll` that holds the list, or a `table` that is the only child of its `scroll`. |
+| `documentTitle`, `documentField` | The text fields for the title and the body of the open item. |
+| `unsavedIndicator` | Optional. An element that the view shows only while an edit is unsaved. The window then shows that it has changes and asks before it closes. |
+
+```json app.json
+{
+  "name": "Notes",
+  "app": { "name": "Notes", "id": "com.example.notes" },
+  "host": {
+    "macos": {
+      "workspace": {
+        "panes": ["list", "editor"],
+        "dividers": ["list-width"],
+        "rows": "notes",
+        "documentTitle": "title",
+        "documentField": "body"
+      }
+    }
+  }
+}
+```
+
+```contract
+component App:
+  state listWidth = 240
+  state title = "Milk"
+  state body = "Two litres"
+  action open(name: string, note: string):
+    title = name
+    body = note
+  view:
+    row width="100%" height="100%":
+      column testId="list" width=listWidth height="100%":
+        input type="range" min=160 max=400 bind=listWidth width=1 height=1 aria-label="List width" testId="list-width"
+        scroll testId="notes" flex=1 min-height=0:
+          button "Milk" press=open("Milk", "Two litres") aria-pressed=(title == "Milk" ? "true" : "false")
+          button "Bread" press=open("Bread", "Rye") aria-pressed=(title == "Bread" ? "true" : "false")
+      column testId="editor" flex=1 padding=12 gap=8:
+        input bind=title aria-label="Title" testId="title"
+        textarea bind=body aria-label="Note" flex=1 testId="body"
+```
+
+- **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`.
+- **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
+- **File → New Document from Selection** copies the title and the body into a new text document.
+
+Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
+
 ## Build the app
 
 ```sh

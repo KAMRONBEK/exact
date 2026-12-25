@@ -73,6 +73,19 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await page.getByTestId('suggestions').locator('a[href="/docs/start-site"]').waitFor();
   }));
 
+  test('an unknown path suggests pages of its own version first and names the archived version of a page', () => withPage({}, async page => {
+    for (const [path, first] of [['/docs/layout', false], ['/docs/recipes/keyboard', false], ['/docs/exact2/layout', true]]) {
+      await visit(page, path);
+      const links = page.getByTestId('suggestions').getByRole('link');
+      await links.first().waitFor();
+      const shown = await links.evaluateAll(all => all.map(a => [a.pathname.startsWith('/docs/exact2/'), a.textContent]));
+      const archived = shown.map(([old]) => old);
+      expect(archived, path).toEqual([...archived.filter(old => old === first), ...archived.filter(old => old !== first)]);
+      expect(archived[0], path).toBe(first);
+      for (const [old, title] of shown) expect(title.endsWith(' (Exact 2)'), title).toBe(old);
+    }
+  }));
+
   test('a negative vote offers the page issue link and a positive vote only thanks the reader', () => withPage({}, async page => {
     await visit(page, '/docs/start-site/');
     await page.getByTestId('helpful-yes').click();

@@ -731,10 +731,11 @@ impl<'a> Routes<'a> {
         rows: &'a [Route<'a>],
         pages: impl IntoIterator<Item = (&'a str, StaticPages)>,
     ) -> Result<Self, Refusal> {
-        let index = RouteIndex {
-            pages: pages.into_iter().collect(),
-            ..Default::default()
-        };
+        let mut index = RouteIndex::default();
+        // `collect` would compile a sort for every caller's iterator.
+        for (name, domain) in pages {
+            index.pages.insert(name, domain);
+        }
         Self::checked(rows, index)
     }
 

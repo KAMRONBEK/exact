@@ -75,6 +75,10 @@ pub(crate) fn viewport_admit(
                     }
                     (TypeKind::Number, "number or number?")
                 }
+                Some(Field::Segments) => {
+                    segment_order(plan, field.ty).map_err(|why| (row.name, why))?;
+                    continue;
+                }
                 None if name == "screenReader" => (TypeKind::String, "string"),
                 None if matches!(name, "accessibilityTextSize" | "arrangementAvailable") => {
                     (TypeKind::Bool, "bool")
@@ -137,6 +141,31 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
         || gated
 }
 
+/// A sampled frame's numbers in the order of the declared record's fields.
+fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<Vec<usize>> {
+    let list = plan.type_(ty);
+    let remedy = "Declare viewport.segments as a list of records with at least one number field named x, y, width or height.";
+    let record = list
+        .elem
+        .filter(|_| list.kind == TypeKind::List)
+        .map(|id| plan.type_(id))
+        .filter(|record| record.kind == TypeKind::Record && !record.fields.is_empty())
+        .ok_or(remedy)?;
+    record
+        .fields
+        .iter()
+        .map(|id| {
+            let field = plan.field(id);
+            let name = plan.str(field.name);
+            topology::FRAME
+                .iter()
+                .position(|&key| key == name)
+                .filter(|_| plan.type_(field.ty).kind == TypeKind::Number)
+                .ok_or_else(|| format!("Invalid viewport.segments field `{name}`. {remedy}"))
+        })
+        .collect()
+}
+
 fn constant_field(name: &str) -> bool {
     matches!(
         name,
@@ -190,6 +219,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
         let field = plan.field(id);
         let name = plan.str(field.name);
         let (sample, default) = match (name, plan.type_(field.ty).kind) {
+            (exact_plan::page::KEYBOARD, TypeKind::String) => (crate::shortcuts::KEYBOARD, "''"),
             ("platform", TypeKind::String) => ("'web'", "'web'"),
             ("visibilityState", TypeKind::String) => ("document.visibilityState", "'visible'"),
             ("navigationType", TypeKind::String) => (
@@ -283,6 +313,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         all
     };
     let baked = exact_plan_analysis::viewport::Viewport::default();
+    let mut segments = Vec::new();
     let optional_density = plan
         .type_(row.ty)
         .fields
@@ -295,12 +326,14 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let default = |name: &str| match name {
         // Browsers have no native accessibility text categories.
         "accessibilityTextSize" | "arrangementAvailable" => Ok("false".to_owned()),
+        "segments" => Ok("[]".to_owned()),
         _ if matches!(Field::named(name), Some(Field::SafeArea(..))) => Ok("0".to_owned()),
         "devicePixelRatio" if !optional_density => Ok("1".to_owned()),
         _ => value(&baked.field(name).expect("admitted viewport fact")),
     };
     for f in plan.type_(row.ty).fields.iter() {
-        let name = plan.str(plan.field(f).name);
+        let field = plan.field(f);
+        let name = plan.str(field.name);
         names.push(name);
         if constant_field(name) {
             values.push(default(name)?);
@@ -309,7 +342,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         let sample = viewport_sample(name).ok_or_else(|| {
             format!("viewport.{name} is not provided on the web yet; use width, height or pointer")
         })?;
-        let read = if projected && reads.reads(name) {
+        let mut read = if projected && reads.reads(name) {
             let index = sampled_fields(all)
                 .position(|field| field == name)
                 .expect("selected viewport fact");
@@ -319,6 +352,13 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         } else {
             sample
         };
+        if name == "segments" {
+            segments = segment_order(plan, field.ty)?;
+            if reads.reads(name) {
+                let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
+                read = format!("({read}).map(s=>[{fields}])");
+            }
+        }
         values.push(read);
     }
     let mut keys = Vec::new();
@@ -378,7 +418,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
                 "n===null||(Number.isFinite(n)&&n>0)".to_owned()
             }
             _ => match Field::named(name) {
-                Some(field) => field.valid("n"),
+                Some(field) => field.valid("n", segments.iter().copied()),
                 None => continue,
             },
         };
@@ -462,7 +502,8 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         );
     }
     let pointer = crate::viewport_pointer::subscriber(plan, read_fields);
-    let resize = read_fields.reads("width") || read_fields.reads("height");
+    let resize =
+        read_fields.reads("width") || read_fields.reads("height") || read_fields.reads("segments");
     let scalar_resize = resize && !projected && !gated;
     runtime.push_str(&platform_helpers(
         PLATFORM_RUNTIME,

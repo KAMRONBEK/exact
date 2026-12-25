@@ -2284,6 +2284,13 @@
       "params": ["number", "number"],
       "returns": "number",
       "_comment": "Raise x to y. As in libm 0.2.16, pow(1, y) and pow(x, 0) always give one."
+    },
+    {
+      "name": "formatShortcut",
+      "params": ["string"],
+      "platform": true,
+      "returns": "string",
+      "_comment": "One ARIA chord in the reader’s keyboard notation. The compiler supplies the platform after the chord. An unknown platform, an invalid chord or a list gives the empty string."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

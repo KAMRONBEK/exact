@@ -95,7 +95,7 @@ pub(super) fn adopted_row(
     js: &mut String,
     controls: &crate::control::Hooks,
     adoption_inputs: &crate::viewport_list::Adoption,
-    (shaped, offsets, focus, restore_controls, development): (bool, bool, bool, bool, bool),
+    (shaped, offsets, focus, development): (bool, bool, bool, bool),
 ) -> String {
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
@@ -120,10 +120,6 @@ pub(super) fn adopted_row(
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");
     crate::media::push_adopt_hooks(plan, &mut adopt_site);
-    adopt_site.push_if(
-        controls.ordinary && restore_controls,
-        "if(controlRestored&&row.control)controlRestored.set(node,controlRead(node));",
-    );
     adopt_site.push_str(if census.session_selection {
         concat!(
             "if(node.localName!==row.tag||node.dataset.testid!==row.attrs['data-testid'])hostAdoptionAgrees=false;",

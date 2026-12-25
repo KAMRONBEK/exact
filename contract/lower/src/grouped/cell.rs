@@ -61,6 +61,8 @@ pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bo
     lines(&texts(cx, children)) || text_stack(cx, children)
 }
 
+const SWIPED: &str = "the swipe actions put the pair in a wrapping box";
+
 /// Explain the sheet's decision at the authored child, even when
 /// `value::boxed` has inserted a wrapping row at the outer row's span.
 pub(crate) fn value_row(
@@ -80,7 +82,25 @@ pub(crate) fn value_row(
     if column_row(tag, expanded) {
         return Err((*span, "the row stacks its contents vertically"));
     }
+    let display = expanded.iter().rfind(|a| a.name == "display");
+    if let Some(Expr::Str(own, at)) = display.map(|a| &a.value) {
+        if !["flex", "none"].contains(&own.as_str()) {
+            return Err((*at, "the row has a `display` of its own"));
+        }
+    }
     let parts = texts(Some(cx), children);
+    let pair = parts.iter().find_map(|part| match part {
+        Node::Element {
+            tag,
+            span: at,
+            children,
+            ..
+        } if tag == "row" && at == span => Some(children),
+        _ => None,
+    });
+    if pair.is_some_and(|pair| matches!(text_lines(pair), Some((1 | 2, 2)))) {
+        return Err((*span, SWIPED));
+    }
     match text_lines(&parts) {
         Some((2, 2)) => return Ok("the title and value are direct text children"),
         Some((1, 2)) => {
@@ -112,7 +132,7 @@ pub(crate) fn value_row(
     if count != 2 {
         return Err((*span, "a value-row needs both a title and a value"));
     }
-    Err((*span, "the swipe actions put the pair in a wrapping box"))
+    Err((*span, SWIPED))
 }
 
 /// How many texts `nodes` show, fewest and most, an `if` or a `match`

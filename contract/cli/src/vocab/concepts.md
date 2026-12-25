@@ -1776,22 +1776,29 @@ More: docs/recipes/forma.md, docs/recipes/theme.md
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
 
-There is no `@media` rule. Most layouts by width need none, as in CSS: a grid of
+A `style` or an element takes `@media (min-width: 640px):` and `@media (max-width: 480px):` with
+the rows for that window width, bounds included. An element's own attributes win over its style's
+`@media` rows. Many layouts need none, as in CSS: a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` columns, or flex items that wrap at a basis
-(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To choose by
-width, read the viewport and branch: `viewport.width >= 640` is `@media (width >= 640px)`. A
-rendered page that compares it carries the comparison as a media query, so a page waiting for the
-reader wakes where the width differs.
+(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To show
+other elements by width, read the viewport and branch: `viewport.width >= 640` is
+`@media (width >= 640px)`. A rendered page that compares it carries the comparison as a media query,
+so a page waiting for the reader wakes where the width differs.
 
 ```contract
 type Viewport = {
   width: number,
 }
 
+style Page
+  gap=16 padding=16
+  @media (max-width: 480px)
+    padding=8
+
 component App
   resource viewport = exactViewport() as shape Viewport
   view
-    column gap=16 padding=16
+    column class=Page
       column display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))" gap=12
         for n in ["Bulbasaur", "Ivysaur", "Venusaur"] key=n
           text n testId=`card-${n}`

@@ -282,13 +282,13 @@ pub(super) fn emit(
     Ok(format!("...{got}"))
 }
 
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    // A document that reads the address uses full paths. Its shared rows need
-    // the same keys in every template the session can load.
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Census) -> bool {
+    // A path captured before the first link must also identify the row in its route template.
     if plan.facts.variable_address
         || plan.facts.tx_split && crate::url_inputs::needed(plan)
-        || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
-        || session_selection && !plan.component_uses.is_empty()
+        || plan.facts.cold_region.is_some()
+        || census.region_template && !plan.facts.tx_split
+        || census.session_selection && !plan.component_uses.is_empty()
         || crate::control::submit::repeated(plan)
     {
         return true;

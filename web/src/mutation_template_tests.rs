@@ -96,22 +96,9 @@ fn large_inspector_tables_preserve_inline_text_and_source_locations() {
     let script = inspector_sites(raw);
     assert!(script.starts_with("JSON.parse("));
     assert!(!script.contains("</script>"));
-    let mut child = std::process::Command::new("bun")
-        .arg("-")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write;
-    writeln!(
-        child.stdin.take().unwrap(),
-        "console.log(JSON.stringify({script}))"
-    )
-    .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
+    let output = crate::tests::run_js(&format!("console.log(JSON.stringify({script}))"));
     assert_eq!(
-        serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).unwrap(),
+        serde_json::from_slice::<Vec<serde_json::Value>>(&output).unwrap(),
         sites
     );
 }
@@ -202,12 +189,7 @@ fn a_deferred_publication_with_a_fetch_row_keeps_delivery_helpers() {
     plan.facts.covered_regions.set(true);
     check_fetch_only_turn(&plan);
     let site = crate::prepare_checked(
-        &crate::Build {
-            app: app_path.clone(),
-            out: app_path.join("site"),
-            development: false,
-            fragment: None,
-        },
+        &crate::tests::options(&app_path, &app_path.join("site")),
         &mut crate::census::Census::default(),
         Some(&checked),
     )
@@ -244,12 +226,7 @@ function routeCommit(){commits++}
 if(turn(()=>{})!=='Accepted')throw turn.error;
 if(commits!==1)throw Error('the first turn did not commit once');
 "#;
-    let result = crate::tests::bun::run(&format!("{runtime}{gates}{check}"));
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    crate::tests::run_js(&format!("{runtime}{gates}{check}"));
 }
 
 #[test]

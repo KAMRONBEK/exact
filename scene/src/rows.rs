@@ -369,12 +369,16 @@ impl<R> Rows<R> {
     }
 
     /// Bulk-insert strictly ascending rows, reusing existing string buffers on key collision.
+    /// `read` returns a row's key, the row without its text reference, and the text.
     #[inline(never)]
-    pub(crate) fn extend_sorted_text<'a, I>(&mut self, iter: I)
-    where
+    pub(crate) fn extend_sorted_text<'a>(
+        &mut self,
+        rows: &[R],
+        read: &dyn Fn(&R) -> (u64, R, &'a str),
+    ) where
         R: Clone,
-        I: ExactSizeIterator<Item = (u64, R, &'a str)> + Clone,
     {
+        let iter = rows.iter().map(read);
         if iter.len() == self.len() && self.keys().copied().eq(iter.clone().map(|r| r.0)) {
             for (slot, (_, row, text)) in self.values_mut().zip(iter) {
                 Self::replace_text(slot, row, text);

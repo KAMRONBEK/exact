@@ -181,6 +181,7 @@ locale last (LLP 1054.000.003 D6): `""` is `en-US`, another a table's data.
 A style the compiler would have refused is refused as unsupported. -/
 def formatting (tables : Format.Tables) (f : String) (args : List Value) : Result Value :=
   match f, args with
+  | "formatShortcut", [.str chord, .str host] => .ok (.str (Format.shortcut chord host))
   | "formatTime", [.num e, .num o, .str "short", .str ""] => .ok (.str (Format.formatTime e o))
   | "formatTime", [.num e, .num o, .str "2-digit", .str ""] => .ok (.str (Format.formatTime e o true))
   | "formatDate", [.num e, .num o, .str "month-day", .str ""] => .ok (.str (Format.formatMonthDay e o))
@@ -352,6 +353,7 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   -- Formatting and localized text (`Contract.Format`).
   | "formatTime", vs => formatting env.prog.strings "formatTime" vs
   | "formatDate", vs => formatting env.prog.strings "formatDate" vs
+  | "formatShortcut", vs => formatting env.prog.strings "formatShortcut" vs
   | "formatDay", vs => formatting env.prog.strings "formatDay" vs
   | "formatNumber", vs => formatting env.prog.strings "formatNumber" vs
   | "t", vs => text env.prog.strings vs

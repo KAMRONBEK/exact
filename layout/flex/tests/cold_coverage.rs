@@ -453,7 +453,7 @@ fn a_positioned_container_shrinks_to_fit_on_the_fast_path() {
 }
 
 #[test]
-fn a_zero_basis_item_with_room_for_its_content_takes_the_fast_path() {
+fn a_zero_basis_item_is_no_narrower_than_its_content_in_the_fast_path() {
     let sized = |w: f32| BoxStyle {
         display: Display::Flex,
         size: [LengthValue::Px(w), LengthValue::Px(10.)],
@@ -469,18 +469,8 @@ fn a_zero_basis_item_with_room_for_its_content_takes_the_fast_path() {
     // 218 px as a row of 120 + 4 + 94 px. The content-box row's width less 92 px is left
     // for it: none at 92 px, and at 224 and 308 px 2 px less than a minimum, which a
     // gap decides.
-    let cases = [
-        (400., [true; 2]),
-        (180., [false; 2]),
-        (92., [false; 2]),
-        (224., [false; 2]),
-        (308., [true, false]),
-    ];
-    for (width, fits) in cases {
-        for (direction, fits) in [FlexDirection::Column, FlexDirection::Row]
-            .into_iter()
-            .zip(fits)
-        {
+    for width in [400., 180., 92., 224., 308.] {
+        for direction in [FlexDirection::Column, FlexDirection::Row] {
             let row = BoxStyle {
                 flex_direction: FlexDirection::Row,
                 padding: [LengthValue::Px(6.); 4],
@@ -522,7 +512,7 @@ fn a_zero_basis_item_with_room_for_its_content_takes_the_fast_path() {
             let (fast, reference, took_fast) = solve(build);
             let case = format!("width {width} {direction:?}");
             assert_eq!(fast, reference, "{case}");
-            assert_eq!(took_fast, fits, "{case}");
+            assert!(took_fast, "{case}");
         }
     }
 }
@@ -531,12 +521,7 @@ fn a_zero_basis_item_with_room_for_its_content_takes_the_fast_path() {
 fn a_zero_basis_item_sharing_its_room_keeps_its_minimum() {
     // The column's 120 px minimum against its share of 300 px: 150 px at 1:1, 100 px at
     // 1:2; and alone with a factor below 1, 0.5 of it, 150 px, and 0.3, 90 px.
-    for (grow, other, fits) in [
-        (1., Some(1.), true),
-        (1., Some(2.), false),
-        (0.5, None, true),
-        (0.3, None, false),
-    ] {
+    for (grow, other) in [(1., Some(1.)), (1., Some(2.)), (0.5, None), (0.3, None)] {
         let sized = |w: f32| BoxStyle {
             display: Display::Flex,
             size: [LengthValue::Px(w), LengthValue::Px(10.)],
@@ -568,7 +553,7 @@ fn a_zero_basis_item_sharing_its_room_keeps_its_minimum() {
         let (fast, reference, took_fast) = solve(build);
         let case = format!("grow {grow} other {other:?}");
         assert_eq!(fast, reference, "{case}");
-        assert_eq!(took_fast, fits, "{case}");
+        assert!(took_fast, "{case}");
     }
 }
 

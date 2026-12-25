@@ -189,6 +189,7 @@ roster! {
         CalendarAdd => calendar_add,
         UtcOffsetAt => utc_offset_at,
         FormatDecimal => format_decimal,
+        FormatShortcut => format_shortcut,
         FormatDate => format_date,
         FormatNumber => format_number,
         FormatDay => format_day,
@@ -342,6 +343,12 @@ impl Args<'_> {
     #[inline(always)]
     fn localized_format(&self, function: Stdlib) -> Result<Value, Trap> {
         self.formatted(format::formatting(function, self.values, self.plan))
+    }
+    fn format_shortcut(&self) -> Result<Value, Trap> {
+        Ok(Value::str(&exact_stdlib::shortcut::label(
+            self.text(0)?,
+            self.text(1)?,
+        )))
     }
     fn format_date(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDate)

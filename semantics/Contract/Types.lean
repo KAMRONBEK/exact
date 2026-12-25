@@ -91,6 +91,8 @@ def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
     | _ => .none
   else if name = "toFixed" ∨ name = "formatDecimal" then
     match ts with | [.number, .number] => .some .string | _ => .none
+  else if name = "formatShortcut" then
+    match ts with | [.string, .string] => .some .string | _ => .none
   else if name = "formatDay" then
     match ts with | [.number, .number, .number, .string, .string] => .some .string | _ => .none
   else if name = "t" then

@@ -608,10 +608,14 @@ const r = {
 };
 let inertActive = false;
 const events = [];
-const control = (act, closest = () => null) => ({
+const control = (act, inert = () => false) => ({
   connected: true,
   disabled: false,
-  closest,
+  // The replay asks for both states in one selector.
+  closest(sel) {
+    const states = { "[inert]": inert(), ":disabled:not(fieldset)": this.disabled };
+    return sel.split(",").some(part => states[part]) ? {} : null;
+  },
   _press: true,
   _door() { throw new Error("Calling the action directly skips the browser's button command"); },
   click() { if (held === 0) act(); },
@@ -624,10 +628,7 @@ const btnA = control(() => {
   btnD.connected = false;
 });
 const btnB = control(() => events.push("B-LEAKED"));
-const btnC = control(
-  () => events.push("C-LEAKED"),
-  (sel) => (sel === "[inert]" && inertActive ? {} : null),
-);
+const btnC = control(() => events.push("C-LEAKED"), () => inertActive);
 const btnD = control(() => events.push("D-LEAKED"));
 const field = (type, value, checked, model) => ({
   type, value, checked, model,

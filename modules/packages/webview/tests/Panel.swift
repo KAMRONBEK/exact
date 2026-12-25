@@ -110,7 +110,11 @@ import enum ExactModules.ModuleCallError
     precondition(web.url?.path == "/next")
     _ = try await web.evaluateJavaScript("location.href = '/second'")
     try await wait("link") { web.title == "/second" && !web.isLoading }
-    for src in ["file:///refused", "http://example.org/", "https://user@example.org/"] {
+    // The last address fits before it is percent-encoded, but not after.
+    for src in [
+      "file:///refused", "http://example.org/", "https://user@example.org/",
+      "https://example.org/" + String(repeating: "\u{6587}", count: 1000),
+    ] {
       failures.removeAll()
       try a.setProps(["src": src])
       precondition(failures.count == 1 && web.url?.path == "/second", "\(src): \(failures)")

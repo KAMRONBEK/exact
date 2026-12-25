@@ -382,7 +382,8 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | Open | Push | Replace | Back | Select | Go
-        | Reset | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => true,
+        | Reset | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
+        | Pow | Fragment => true,
     }
 }
 
@@ -400,7 +401,8 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | PerformanceNow | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
         | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
-        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => false,
+        | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+        | Fragment => false,
     }
 }
 
@@ -418,8 +420,8 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatDay | Sin | Cos | Sqrt | Cbrt
-        | Atan2 | Exp | Log | Pow | Fragment => false,
+        | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatShortcut | FormatDay | Sin | Cos
+        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => false,
     }
 }
 
@@ -436,8 +438,8 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | RangeFrame | Measure | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace
         | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
-        | Trim | FormatDate | StartsWith | EndsWith | Ceil | Round | FormatDay | Sin | Cos
-        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => false,
+        | Trim | FormatDate | StartsWith | EndsWith | Ceil | Round | FormatShortcut | FormatDay
+        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | Fragment => false,
     }
 }
 

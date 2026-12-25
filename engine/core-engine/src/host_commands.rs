@@ -324,9 +324,17 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 Value::Option(None) => options(block, inline, behavior),
                 _ => return None,
             };
+            let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
             let block = block.as_str().unwrap_or("start");
             let row = session
-                .reveal_row(name.as_str()?, key, block, outer)
+                .reveal_row(
+                    name.as_str()?,
+                    key,
+                    block,
+                    outer,
+                    offset.as_number(),
+                    smooth,
+                )
                 .ok()??;
             (RevealTarget::Row(row), position)
         }

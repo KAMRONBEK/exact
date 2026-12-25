@@ -374,10 +374,15 @@ impl LayoutJob {
                             ObservedEntry::Box(*ck, solver, *space, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
-                            if new_sizes != old.sizes {
+                            let mut input = old.input();
+                            // Of a question for the maximum alone, the minimum is no answer.
+                            let mut read = new_sizes;
+                            if input.max_content_only {
+                                read.min_content = old.sizes.min_content;
+                            }
+                            if read != old.sizes {
                                 break;
                             }
-                            let mut input = old.input();
                             input.epoch = node_epoch;
                             ObservedEntry::Intrinsic(
                                 solver,

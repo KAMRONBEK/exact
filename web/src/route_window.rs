@@ -57,6 +57,11 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some() && (crate::commands::selected(plan).open_window || has_link_window(plan))
 }
 
+/// Returns `true` when a window's identity reads the query, which needs `urlDecode` in its scope.
+pub(crate) fn decodes(plan: &Plan) -> bool {
+    enabled(plan) && plan.route_params.iter().any(|p| p.is_query && p.identity)
+}
+
 /// Emits the `routeOpenWindow(raw, reuseOpt)` helper and sparse policy/identity tables.
 pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census, commands: bool) -> String {
     if !enabled(plan) {

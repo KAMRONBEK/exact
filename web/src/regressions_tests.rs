@@ -873,12 +873,7 @@ fn repeated_active_site_is_refused_with_its_range_and_fix() {
     let temp = tempfile::tempdir().unwrap();
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repeated-active");
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
-    let request = Build {
-        app,
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
+    let request = crate::tests::options(&app, &temp.path().join("site"));
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = &result.findings[0];

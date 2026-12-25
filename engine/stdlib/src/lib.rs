@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 pub mod number;
+pub mod shortcut;
 pub mod text;
 pub mod time;
 

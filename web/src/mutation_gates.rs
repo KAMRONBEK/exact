@@ -335,12 +335,7 @@ if(!head||feed.active!==head||!moduleRow.pending)throw Error('transient module g
                 crate::derive::equality()
             ));
         }
-        let output = crate::tests::bun::run(&script);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        crate::tests::run_js(&script);
     }
 
     #[test]

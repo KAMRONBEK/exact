@@ -14,6 +14,7 @@ pub(crate) fn script(
     has_equality: bool,
     encodes: bool,
     census: &crate::census::Census,
+    after: &[&str],
 ) -> Checked<String> {
     let mut definitions = crate::head::helper(plan, census);
     definitions.push_str(&plan.facts.expr_helpers.get().definitions(
@@ -50,6 +51,8 @@ pub(crate) fn script(
         )?);
     }
     definitions.push_str(crate::routes::encoder(plan, encodes));
+    let scripts = [&[script.as_str()], after].concat();
+    definitions.push_str(&super::fns::definitions(plan, &scripts));
     script.insert_str(SCRIPT_START.len(), &definitions);
     Ok(script)
 }

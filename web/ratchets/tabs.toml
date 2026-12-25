@@ -2,10 +2,10 @@
 # Each response compresses separately, with fixed letters for the module names. The document
 # includes the inline loader, which tries a failed fetch again and leaves
 # a press on a locked control alone.
-# Cold JS totals 45,373 raw / 13,770 Brotli bytes against the former inline limits of 43,871 / 12,146.
+# Cold JS totals 45,367 raw / 13,766 Brotli bytes against the former inline limits of 43,871 / 12,146.
 [tabs]
-document = { raw = 3654, brotli = 856 }
-loader = { raw = 696, brotli = 332 }
+document = { raw = 3648, brotli = 852 }
+loader = { raw = 690, brotli = 328 }
 runtime = { raw = 30694, brotli = 8658 }
 home = { raw = 13983, brotli = 4780 }
 deferred = { raw = 13232, brotli = 4366 }
