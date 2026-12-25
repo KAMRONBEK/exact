@@ -136,6 +136,11 @@ final class PressFeedbackTest {
         t.expect("0.900 153 ffffffff", t.after(5000, 0), "still held");
         check(t.overlaySyncs == 2, "views over the canvas saw " + t.overlaySyncs + " changes");
         check(t.overlayFill == WHITE, "a native view over the pressed control painted the resting fill");
+        t.overlayFill = 0;
+        t.canvas.onSceneUpdated();
+        t.expect("0.900 153 ffffffff", t.after(16, 0), "held through an update");
+        check(t.overlayFill == WHITE, "an update left a native view with the resting fill");
+        check(t.canvas.frameForTest == null, "a still press asked for frames after an update");
         t.touch(ACTION_UP, 50);
         check(t.presses == 1, "the press did not fire");
         t.expect("0.950 204 ffc0c0c0", t.after(60, 0), "halfway out");
@@ -172,17 +177,28 @@ final class PressFeedbackTest {
         ValueAnimator.enabled = true;
     }
 
-    /** Glass covers the pressed fill, so a style with nothing else leaves the ripple. */
-    private static void glass() throws ReflectiveOperationException {
+    /** Glass and an opaque gradient cover the pressed fill, so a style with nothing else leaves the ripple. */
+    private static void coveredFill() throws ReflectiveOperationException {
         for (int flags : new int[]{BACKGROUND, BACKGROUND | SCALE}) {
-            var t = new PressFeedbackTest(flags, 1f, flags == BACKGROUND ? 1f : 0.9f, WHITE);
-            t.button.setBackdrop$main(new MaterialBackdrop(10, GREY));
-            t.touch(ACTION_DOWN, 50);
-            var ripple = ExactCanvasView.class.getDeclaredField("ripple");
-            ripple.setAccessible(true);
-            boolean plays = ((PressRipple) ripple.get(t.canvas)).getTargetId() == 2;
-            check(plays == (flags == BACKGROUND), "the ripple of glass with press style " + flags);
+            for (boolean glass : new boolean[]{true, false}) {
+                var t = new PressFeedbackTest(flags, 1f, flags == BACKGROUND ? 1f : 0.9f, WHITE);
+                if (glass) t.button.setBackdrop$main(new MaterialBackdrop(10, GREY));
+                else t.scene.getGradients$main().applyTail(gradient(2), t.scene, true);
+                t.touch(ACTION_DOWN, 50);
+                var ripple = ExactCanvasView.class.getDeclaredField("ripple");
+                ripple.setAccessible(true);
+                boolean plays = ((PressRipple) ripple.get(t.canvas)).getTargetId() == 2;
+                check(plays == (flags == BACKGROUND),
+                        "the ripple of " + (glass ? "glass" : "a gradient") + " with press style " + flags);
+            }
         }
+    }
+
+    /** A whole gradient table with one opaque gradient on [id]. */
+    private static ByteBuffer gradient(int id) {
+        return ByteBuffer.allocate(50).putInt(0x45584752).put((byte) 1).putInt(0).putInt(1).putInt(id)
+                .putFloat(0f).putFloat(0f).putFloat(1f).putFloat(0f)
+                .put((byte) 2).putFloat(0f).putInt(WHITE).putFloat(1f).putInt(GREY).flip();
     }
 
     private static void slideOff() {
@@ -225,13 +241,20 @@ final class PressFeedbackTest {
     }
 
     private static void sceneChanges() {
-        for (int change = 0; change < 3; change++) {
+        for (int change = 0; change < 4; change++) {
             var t = all();
             t.touch(ACTION_DOWN, 50);
             t.after(120, 0);
             if (change == 0) t.button.setFlags(FLAG_PRESSABLE | FLAG_DISABLED);
             if (change == 1) t.button.setGeneration(9);
             if (change == 2) t.scene.readPress$main(t.button, ByteBuffer.wrap(new byte[1]));
+            if (change == 3) {
+                // A whole scene may give each control the node object that another one had.
+                t.button.setId(3);
+                t.plain.setId(2);
+                t.scene.getNodes().put(3, t.button);
+                t.scene.getNodes().put(2, t.plain);
+            }
             t.canvas.onSceneUpdated();
             t.expect(RESTING, t.paint(0), "change " + change + " kept the pressed look");
         }
@@ -345,7 +368,7 @@ final class PressFeedbackTest {
         lateFrame();
         quickTap();
         withoutAnimations();
-        glass();
+        coveredFill();
         slideOff();
         insideScroller();
         sceneChanges();

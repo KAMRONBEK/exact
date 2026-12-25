@@ -70,7 +70,7 @@ internal class PressFrames(private val host: RippleHost, private val nowMs: () -
     private var dueMs = Long.MIN_VALUE
 
     /** The last frame is not queued for the display yet, so the next one should wait. */
-    val pending get() = nowMs() < dueMs
+    fun pending(now: Long) = now < dueMs
 
     fun draw() {
         val asked = ++frame
@@ -256,8 +256,9 @@ internal class PressRipple(
      * refresh, frames behind a late one stay queued, and the app's answer to the tap waits its turn.
      */
     private fun step() {
-        if (nowMs() < heldUntilMs) return
-        if (frames.pending) postStep() else frames.draw()
+        val now = nowMs()
+        if (now < heldUntilMs) return
+        if (frames.pending(now)) postStep() else frames.draw()
     }
 
     /** Drop the feedback if the pressed node became disabled or otherwise not live. True without a target. */

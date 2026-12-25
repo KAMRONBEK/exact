@@ -79,6 +79,8 @@ internal class PressFeedback(
     private val moved: () -> Unit,
 ) {
     private inner class Track(val node: SceneNode) {
+        // A whole scene hands its node objects out again, so the object may become another control's.
+        val id = node.id
         val generation = node.generation
         val sample = GestureController.TransformState()
         var level = 0f
@@ -137,13 +139,18 @@ internal class PressFeedback(
     private val frames = PressFrames(host, nowMs)
     private val step = Runnable { step() }
 
+    /** An update has placed the views over the canvas by the resting fills. */
+    private var stale = false
+
     /** Start [node]'s press. False leaves the touch to the ripple. */
     fun press(node: SceneNode, hits: CanvasHitResult): Boolean {
         // A paragraph draws its inline controls as text, so they have no box of their own to change.
         val style = scene.pressStyle(node)
         if (style == null || scene.nodes[node.parentId]?.kind == KIND_TEXT) return false
-        // Glass paints a recorded tint in place of the fill, so a pressed fill alone would show nothing.
-        if (MATERIAL_BACKDROPS && node.backdrop != null && !style.fades && style.scale == 1f) return false
+        // Glass paints a recorded tint in place of the fill and an opaque gradient covers it, so a pressed
+        // fill alone would show nothing.
+        val covered = (MATERIAL_BACKDROPS && node.backdrop != null) || scene.gradients.isOpaque(node.id)
+        if (covered && !style.fades && style.scale == 1f) return false
         val track = tracks.find { it.node === node } ?: Track(node).also(tracks::add)
         track.press(nowMs() + if (hits.canScrollAny(scene)) ViewConfiguration.getTapTimeout() else 0)
         held = track
@@ -166,13 +173,18 @@ internal class PressFeedback(
     fun sceneUpdated() {
         if (tracks.isEmpty()) return
         val dropped = tracks.removeAll {
-            scene.pressStyle(it.node) == null || scene.nodes[it.node.id] !== it.node ||
-                !ExactCanvasView.isRippleTargetLive(scene, it.node.id, it.generation, view.renderRootOverride)
+            scene.pressStyle(it.node) == null || scene.nodes[it.id] !== it.node ||
+                !ExactCanvasView.isRippleTargetLive(scene, it.id, it.generation, view.renderRootOverride)
         }
-        if (!dropped) return
-        if (held !in tracks) held = null
-        place()
-        advance()
+        if (dropped) {
+            if (held !in tracks) held = null
+            place()
+            advance()
+        }
+        stale = tracks.any { it.level > 0f }
+        if (!stale) return
+        host.removeCallbacks(step)
+        host.postOnAnimation(step)
     }
 
     fun clear() {
@@ -182,14 +194,15 @@ internal class PressFeedback(
     }
 
     private fun step() {
-        if (frames.pending) host.postOnAnimation(step) else advance()
+        if (frames.pending(nowMs())) host.postOnAnimation(step) else advance()
     }
 
     private fun advance() {
         host.removeCallbacks(step)
         val now = nowMs()
         var wait = REST
-        var changed = false
+        var changed = stale
+        stale = false
         for (track in tracks) {
             val shown = track.level
             wait = minOf(wait, track.advance(now))
@@ -243,7 +256,7 @@ internal class PressFeedback(
     /** [base] with the press applied, for painting and for the views placed over the canvas. */
     fun visual(id: Int, base: GestureController.TransformState?): GestureController.TransformState? {
         if (tracks.isEmpty()) return base
-        val track = tracks.find { it.node.id == id && it.level > 0f } ?: return base
+        val track = tracks.find { it.id == id && it.level > 0f } ?: return base
         val style = scene.pressStyle(track.node) ?: return base
         return track.sample.apply {
             tx = base?.tx ?: 0f

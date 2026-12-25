@@ -509,9 +509,13 @@ internal class ExactNativeViewHost private constructor(
         for (id in paintOrder) {
             val spec = specs[id] ?: continue
             val node = scene.nodes[id] ?: continue
-            val projection = projectNativeViewGeometry(
-                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, canvasView::gestureTransform,
-            ) ?: continue
+            fun project(transformFor: (Int) -> GestureController.TransformState?) = projectNativeViewGeometry(
+                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, transformFor,
+            )
+            var projection = project(canvasView::gestureTransform) ?: continue
+            val ownSurface = !projection.supportsSeparateSurface() && resolveFactory(spec.tag).requiresSeparateSurface()
+            // A separate surface can neither scale nor fade, so a press leaves it at rest.
+            if (ownSurface) projection = project(canvasView::restingTransform) ?: continue
             if (scene.coveredByLaterSibling(
                     id, projection.visLeft, projection.visTop, projection.visRight, projection.visBottom,
                     canvasView::gestureTransform, viewHeightDp, rootOverride = rootOverride,
@@ -528,8 +532,7 @@ internal class ExactNativeViewHost private constructor(
             )
             val effectiveAxHidden = projection.isAxHidden || isAxOccluded
 
-            val unsupported = !projection.supportsSeparateSurface() &&
-                resolveFactory(spec.tag).requiresSeparateSurface()
+            val unsupported = ownSurface && !projection.supportsSeparateSurface()
             var binding = bindings[id]
             if (binding != null && binding.generation != node.generation) {
                 binding.generation = node.generation
@@ -568,7 +571,8 @@ internal class ExactNativeViewHost private constructor(
                 if (binding.container.visibility != View.VISIBLE) {
                     binding.container.visibility = View.VISIBLE
                 }
-                if (syncGeometryAndClip(binding, node, projection, density, hiddenReorderRowId)) {
+                val transformFor = if (ownSurface) canvasView::restingTransform else canvasView::gestureTransform
+                if (syncGeometryAndClip(binding, node, projection, density, hiddenReorderRowId, transformFor)) {
                     punchInvalidationNeeded = true
                 }
                 visibleIds.add(id)
@@ -959,6 +963,7 @@ internal class ExactNativeViewHost private constructor(
         projection: NativeViewProjection,
         density: Float,
         hiddenReorderRowId: Int,
+        transformFor: (Int) -> GestureController.TransformState?,
     ): Boolean {
         val leftPx = (projection.leftDp * density).roundToInt()
         val topPx = (projection.topDp * density).roundToInt()
@@ -1025,7 +1030,7 @@ internal class ExactNativeViewHost private constructor(
             hiddenReorderRowId = hiddenReorderRowId,
             cache = occlusionCache,
             isVideoUnderlay = canvasView.videoLiveSpecCheck ?: { true },
-            transformFor = canvasView::gestureTransform,
+            transformFor = transformFor,
         )
         binding.container.setBorder(
             btPx = node.borderTop * density,

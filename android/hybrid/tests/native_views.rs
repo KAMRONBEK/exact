@@ -939,7 +939,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var hardwareLayerAcquireCount: Int = 0
     var exposedIdsForTest: Set<Int> = emptySet()
     var samples = emptyMap<Int, GestureController.TransformState>()
-    fun gestureTransform(id: Int): GestureController.TransformState? = samples[id]
+    var pressed = emptyMap<Int, GestureController.TransformState>()
+    fun restingTransform(id: Int): GestureController.TransformState? = samples[id]
+    fun gestureTransform(id: Int): GestureController.TransformState? = pressed[id] ?: samples[id]
     fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
     fun hiddenReorderRowId(): Int = 0
     fun setNativeViewTransformListener(listener: (() -> Unit)?) {}
