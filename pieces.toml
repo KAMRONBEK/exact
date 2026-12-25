@@ -5046,6 +5046,7 @@ grow = [
   [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [25, "Move blocks out of five host files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [1, "An app with a `timeout` on a source links the code that keeps it."],
+  [172, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
@@ -5134,6 +5135,7 @@ grow = [
   [145, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [6, "Apps can describe selection, read-only state and positions in partial sets and grids on the web, omit missing values from snapshots and identify unsupported attributes on Linux and Windows."],
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
+  [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
 ]
 
 [[piece]]
