@@ -90,7 +90,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         target: SlotId,
         now: Option<f64>,
-        record: &dyn Fn() -> Value,
+        record: &dyn Fn(&Self) -> Value,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.dispatch_input(target, EventKind::Press, None, now, Some(record), false)
     }

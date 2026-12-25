@@ -368,6 +368,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/swift/Chrome.swift"),
         &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
+        &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];
     let success = "NATIVE_BAR_IDENTIFIERS_SIM_PASSED";

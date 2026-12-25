@@ -652,6 +652,34 @@ fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
 }
 
 #[test]
+fn reading_desk_requires_its_declared_access() {
+    let id = "local/reading-desk";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/reading-room");
+    let schema = load(&source, id, Target::Macos).unwrap();
+    let required = &schema.slices[0].grants;
+    apple_access(&source, id, Target::Macos, required).unwrap();
+
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
+    let approved = manifest["grants"].as_array().unwrap().clone();
+    assert_eq!(approved.len(), 4);
+    let app = App::new();
+    for index in 0..approved.len() {
+        let mut grants = approved.clone();
+        let denied = grants.remove(index);
+        manifest["grants"] = Value::Array(grants);
+        app.file("app.json", &manifest.to_string());
+        let error = apple_access(&app.0, id, Target::Macos, required)
+            .err()
+            .expect("missing approval must block access");
+        assert!(
+            error.message.contains(denied.as_str().unwrap()),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn ios_device_grants_select_only_the_approved_purpose() {
     let app = App::new();
     for (name, key) in [

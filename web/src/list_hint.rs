@@ -215,7 +215,7 @@ pub(crate) fn literal_range(plan: &Plan, code: Code) -> Option<f64> {
     (n.is_finite() && n.fract() == 0.0 && n <= f64::from(MAX_LIST_STEPS)).then_some(n)
 }
 
-fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
+pub(crate) fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
     let ops: Vec<_> = crate::plan::decode(plan, code).ok()?;
     if ops.len() < 2 || ops.last()?.op != Opcode::Return {
         return None;

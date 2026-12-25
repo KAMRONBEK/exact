@@ -54,47 +54,38 @@ impl NavigationPolicy {
     }
 
     pub fn validate_url(&self, raw: &str) -> Result<String, WebViewError> {
+        let blocked = |reason: &str| Err(WebViewError::NavigationBlocked(reason.into()));
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.len() > 4096 {
-            return Err(WebViewError::NavigationBlocked(
-                "URL must be 1..=4096 bytes".into(),
-            ));
+            return blocked("URL must be 1..=4096 bytes");
         }
-        if trimmed
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7f || b == b'\\' || b.is_ascii_whitespace())
-        {
-            return Err(WebViewError::NavigationBlocked(
-                "URL contains forbidden control characters or whitespace".into(),
-            ));
+        let forbidden = |b: u8| b.is_ascii_control() || matches!(b, b' ' | b'\\');
+        if trimmed.bytes().any(forbidden) {
+            return blocked("URL contains forbidden control characters or whitespace");
         }
         let Some((scheme, rest)) = trimmed.split_once("://") else {
-            return Err(WebViewError::NavigationBlocked(
-                "URL must include an explicit scheme".into(),
-            ));
+            return blocked("URL must include an explicit scheme");
         };
         let scheme_lc = scheme.to_ascii_lowercase();
         if self.allow_https_only && scheme_lc != "https" {
-            return Err(WebViewError::NavigationBlocked(format!(
+            return blocked(&format!(
                 "scheme `{scheme_lc}` refused; only `https` is permitted by this policy"
-            )));
+            ));
         }
         if !matches!(scheme_lc.as_str(), "https" | "http") {
-            return Err(WebViewError::NavigationBlocked(format!(
+            return blocked(&format!(
                 "scheme `{scheme_lc}` is forbidden in WebView navigation"
-            )));
+            ));
         }
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         if authority.is_empty() || authority.contains('@') {
-            return Err(WebViewError::NavigationBlocked(
-                "URL authority must be a bare host without credentials".into(),
-            ));
+            return blocked("URL authority must be a bare host without credentials");
         }
         let origin = format!("{scheme_lc}://{}", authority.to_ascii_lowercase());
         if !self.allowed_origins.contains(&origin) {
-            return Err(WebViewError::NavigationBlocked(format!(
+            return blocked(&format!(
                 "origin `{origin}` is outside the WebView navigation allowlist"
-            )));
+            ));
         }
         Ok(origin)
     }

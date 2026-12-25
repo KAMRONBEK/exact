@@ -143,7 +143,7 @@ impl Host {
         fold_env => "Use the host's fold environment.",
         clock => "Wake the view for session deadlines.",
         alerts => "Use native alerts.",
-        gestures => "Compile GestureBridge.swift. Custom haptic resources require the product builder.",
+        gestures => "Compile GestureBridge.swift. Boxes without paint receive touches through [appearance](Self::appearance). Custom haptic resources require the product builder.",
         gesture_commits => "Deliver commits through the [gesture bridge](Self::gestures).",
     }
 

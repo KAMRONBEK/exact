@@ -226,6 +226,10 @@ pub(crate) fn check_saved_host_support(
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
+    // A plan without its sources holds a padding as the number.
+    if exact_core_plan::writes_system_spacing(plan) {
+        errors.extend(system_spacing_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -233,6 +237,14 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+        span,
+    }.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -329,6 +341,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .system_spacing
+                .and_then(|span| system_spacing_error(target, span)),
+        );
         if target == "web" {
             return self.resolve_refusals(errors);
         }
@@ -432,29 +449,29 @@ impl SourceMap {
                 ));
             }
         }
-        let counts = matches!(target, "macos" | "ios" | "android");
+        let counts = matches!(target, "macos" | "ios" | "android" | "linux" | "windows");
         if let Some(read) = detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", read.first,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or use a web or native window target."),
             ));
         }
         for field in ["MouseEvent.offsetX", "MouseEvent.offsetY"] {
             let Some(read) = sites.event_fields.get(field) else {
                 continue;
             };
-            if target == "ios" {
+            if matches!(target, "ios" | "android") {
                 let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
                 if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
                     errors.push(refusal(
                         "mouse-offset-target", sites.nodes[node].span,
-                        format!("On iOS a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
+                        format!("On `{target}` a native {kind} supplies no press point. Omit `{field}` here or use an ordinary button in the page."),
                     ));
                 }
-            } else if !matches!(target, "macos" | "web") {
+            } else if !counts {
                 errors.push(refusal(
                     "mouse-offset-target", read.first,
-                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or target web, iOS or macOS."),
+                    format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
         }

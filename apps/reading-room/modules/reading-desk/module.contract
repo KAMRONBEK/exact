@@ -1,0 +1,13 @@
+module:
+  requires webview.download
+  requires webview.upload
+  requires webview.snapshot
+  requires webview.inspect
+  view article-pane:
+    prop src: string
+    command capture() once
+    command inspect() once
+    command toggle() once
+    command focus() once
+    command float() once
+    event onstatus(value: string)

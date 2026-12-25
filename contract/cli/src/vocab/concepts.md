@@ -1060,7 +1060,7 @@ component App
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
-- On web, iOS and macOS, `e.offsetX` and `e.offsetY` give the point inside the button
+- On all six hosts, `e.offsetX` and `e.offsetY` give the point inside the button
   from its padding edge, even over a child. A key or assistive press gives zero for both
   offsets and for `e.detail`, the click count.
 - To open a menu at the viewport point, the button's `press` action takes

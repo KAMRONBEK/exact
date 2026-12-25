@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
-desktop = ["exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
+desktop = ["exact-core-plan/kept-window", "exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
 
 [dependencies]
 exact-core-fetch = { path = "../core-fetch" }

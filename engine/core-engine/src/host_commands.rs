@@ -443,7 +443,7 @@ where
                     }
                     SetScheme(scheme)
                 }
-                ("focus", []) if appkit => FocusWindow,
+                ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                 (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {

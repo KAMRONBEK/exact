@@ -156,6 +156,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First request for the distances of SwiftUI, for host admission.
+    pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.
     pub block_handles: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -572,6 +574,7 @@ impl Sites {
             svg_filters: Default::default(),
             return_default: None,
             scale_pair: None,
+            system_spacing: None,
             block_handles: None,
             frame_sizing: Default::default(),
             interest: None,

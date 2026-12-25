@@ -1,7 +1,10 @@
 use exact_apple_tool::{
     build::native_views::local, build::Product, run, simulator::Simulator, strings,
 };
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const ID: &str = "dev.exact.reader";
 
@@ -183,34 +186,15 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
 fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::run_swift;
     use exact_module_schema::{local::webview, Target};
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
     let package = super::repo_root().join("modules/packages/webview");
     let app = package.join("tests/panel");
-    let contract::PortCompiled::Ordinary(mut plan, _) =
-        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
-    else {
-        panic!("expected an ordinary app")
-    };
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
-    let ctx = local::Build {
-        out,
-        cache: out,
-        resources: out,
-        sdk: &sdk,
-        sdk_name: "macosx",
-        triple: "arm64-apple-macos14",
-        has_exact_modules: false,
-    };
-    let packages = local::macos(&plan, &app)?;
-    assert!(packages.views && packages.selected());
+    let (mut host, links) = build_pages(&app, out)?;
+    let mut plan = macos_plan(&app);
     let receipt = local::inspect(&app, &plan, Target::Macos)?;
     plan.modules[0].request = plan.views[0].tag;
     assert!(local::macos(&plan, &app).is_err());
-    let mut host = vec![];
-    let links = packages.attach(&ctx, &mut host)?;
     let mounts = out.join("mounts");
     let mut args = strings(&[
         "--sdk",
@@ -260,11 +244,19 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
+    drive_pages(&[&bin, &mounts])
+}
+
+fn drive_pages(bins: &[&Path]) -> exact_apple_tool::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
     let far = TcpListener::bind("127.0.0.1:0")?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
+        let mut followed_redirect = false;
+        let mut fetched_download = false;
         let mut left = false;
         for connection in server.incoming() {
             let mut stream = connection.unwrap();
@@ -298,6 +290,21 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
                 held.push(stream);
                 continue;
             }
+            followed_redirect |= path == "/redirect-target";
+            fetched_download |= path == "/ordinary-download";
+            if path == "/redirect" {
+                let _ = stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            if matches!(path, "/receipt" | "/quoted") {
+                let disposition = if path == "/receipt" {
+                    "  \t AtTaChMeNt "
+                } else {
+                    r#""attachment""#
+                };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: {disposition}; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
+                continue;
+            }
             let icon = if path == "/next" {
                 "https://example.org/foreign"
             } else {
@@ -315,16 +322,84 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
             );
         }
+        assert!(!fetched_download, "a refused download reached the server");
+        assert!(!followed_redirect, "the download followed a redirect");
         assert!(!left, "a page left its origins");
     });
     let origins = [
         format!("http://{address}"),
         format!("http://{}", far.local_addr()?),
     ];
-    let result = [&bin, &mounts]
-        .into_iter()
+    let result = bins
+        .iter()
         .try_for_each(|bin| run(bin.to_str().unwrap(), &origins).map(drop));
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
     serve.join().unwrap();
     result
+}
+
+#[test]
+#[ignore = "links a desktop reading app to the AppKit browser provider"]
+fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
+    let root = super::repo_root();
+    let app = root.join("apps/reading-room");
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    build_pages(&app, out)?;
+    let bin = out.join("desk");
+    exact_apple_tool::run_swift(
+        &strings(&[
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "6",
+            "-I",
+            out.to_str().unwrap(),
+            "-L",
+            out.to_str().unwrap(),
+            "-lLocalReadingDesk",
+            "-lExactWebview",
+            "-lExactAppModules",
+            "-lExactModules",
+            app.join("modules/reading-desk/macos/ArticleFiles.swift")
+                .to_str()
+                .unwrap(),
+            app.join("tests/ReadingDesk.swift").to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ]),
+        out,
+    )?;
+    drive_pages(&[&bin])
+}
+
+fn macos_plan(app: &Path) -> exact_plan::Plan {
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
+    plan
+}
+
+/// Builds the Swift packages of `app`. Returns the host sources and the link arguments.
+fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<(Vec<PathBuf>, Vec<String>)> {
+    let plan = macos_plan(app);
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let ctx = local::Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    let packages = local::macos(&plan, app)?;
+    assert!(packages.views && packages.selected());
+    let mut host = vec![];
+    let links = packages.attach(&ctx, &mut host)?;
+    Ok((host, links))
 }

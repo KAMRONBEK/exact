@@ -134,9 +134,7 @@ import WebKit
       }
       switch command.commandName {
       case "navigate", "postMessage":
-        // ViewCommandEnvelope carries no typed command payload on Swift yet; refuse rather than
-        // silently succeeding as a no-op (LLP 1172.008 E7). Callers must invoke `navigate(to:)`
-        // directly until typed command payloads are carried in ViewCommandEnvelope.
+        // The legacy envelope carries no typed arguments (LLP 1172.008 E7).
         throw ModuleCallError.declaredRefusal(
           reason:
             "WebView command `\(command.commandName)` requires typed arguments; use `navigate(to:)` directly"
@@ -161,13 +159,11 @@ import WebKit
       webView?.load(URLRequest(url: url))
     }
 
-    /// Protocol-required session teardown hopping to MainActor only for WKWebView cleanup.
-    public func destroy(sessionId: UInt64) async {
+    @MainActor public func destroy(sessionId: UInt64) async {
       guard sessionId == self.sessionId else { return }
-      await destroy()
+      destroy()
     }
 
-    /// Releases the WKWebView, removes all script message handlers, and detaches delegates.
     @MainActor
     public func destroy() {
       lock.withLock {

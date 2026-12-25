@@ -111,6 +111,7 @@ fn plain(c: &Control) -> bool {
         && c.material.is_none()
         && c.port.is_none()
         && c.meta.opacity == 1.
+        && !c.meta.mouse_press
         && !c.meta.has_hover
         && !c.meta.has_gesture
         && !c.meta.has_key

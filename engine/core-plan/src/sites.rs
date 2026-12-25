@@ -689,6 +689,27 @@ pub fn needs_button_metrics(p: &Plan) -> bool {
     button_metrics_eligible_nodes(p).into_iter().any(|ok| ok)
 }
 
+/// Whether layout has to place the boxes of a column by what they are. A plan holds the word
+/// only for a gap: the compiler writes the system's padding as a number.
+pub fn needs_system_spacing(p: &Plan) -> bool {
+    // A computed gap can be any string of the plan.
+    p.strings.iter().any(|s| s == exact_schema::spacing::NAME)
+        && system_gap(p, |code| crate::result_literals(p, code).is_none())
+}
+
+/// Whether a gap has the word among the values that it is written with.
+pub fn writes_system_spacing(p: &Plan) -> bool {
+    system_gap(p, |_| false)
+}
+
+fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
+    p.bindings.iter().any(|b| {
+        matches!(b.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
+            && (crate::result_has(p, b.expr, |s| s == exact_schema::spacing::NAME)
+                || computed(b.expr))
+    })
+}
+
 /// The layout operand of a directly authored button size.
 pub fn button_size(p: &Plan, b: &BindingsRow) -> Option<u32> {
     button_size_word(p, b.direct_text(p)?)

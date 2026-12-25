@@ -61,6 +61,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
         (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
+        (
             plan.appkit_host && plan.mac_paragraph_menus,
             "exact_mac_paragraph_menus",
         ),
@@ -107,6 +111,7 @@ pub fn build_target_origin_archive_with_options(
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),
+            (plan.system_spacing || plan.development, "-spacing"),
             (plan.interest, "-interest"),
             (plan.popover_side, "-popover-side"),
             (plan.geometry_observers, "-geometry"),
@@ -214,6 +219,9 @@ pub(super) fn command(
         flags.contains(&"exact_native")
     } else if hooks.press_detail {
         catalogue == "rust-native"
+    } else if selected.system_spacing {
+        // A system gap counts on the line height of a text style, which only typography measures.
+        catalogue == "rust-typography"
     } else {
         catalogue == "rust"
     };
@@ -240,6 +248,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.system_spacing {
+        directory.as_mut_os_string().push("-spacing");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -254,6 +265,7 @@ pub(super) fn command(
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
         (selected.localized, "exact_localized"),
+        (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),
     ]));
     push_rustflags(&mut args, &flags);

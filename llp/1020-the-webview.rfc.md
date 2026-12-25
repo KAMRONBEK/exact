@@ -76,3 +76,31 @@ for two loopback tabs, isolated storage, history, page reports, zoom,
 search, focus, a new-window request, a link and a redirect to another
 origin, the origin of one tab in the other, refused and corrected addresses,
 commands sent through the module host and teardown.
+
+### App-owned controls
+
+A macOS app can compose a private tab in a native view when its plan also
+selects `Browser`. The Apple builder puts linked package providers before
+app-owned providers, in plan order within each group. An app-owned
+provider that imports `ExactWebview` compiles after it and can call
+`makeBrowser` to get the instance and its WebKit view together. The caller
+owns the instance until `destroy()`. There is no lookup by window or tag.
+
+Only a caller that supplies a download delegate receives downloads.
+A navigation must pass the tab's origin check and target the main frame.
+The app owns the destination, redirect policy, user confirmation and
+cancellation. Ordinary tabs cancel downloads. WebKit interrupts the load
+when it hands off or cancels a download. That interruption produces no
+load failure. Apps declare their providers' capabilities and approve
+them in the manifest (LLP 1172.008.003).
+
+Focusing a floating article makes the panel key so it receives keyboard
+input and can present file sheets. Reading Room validates the filename
+in the save sheet. WebKit requires a new file at the chosen URL.
+
+Run `cargo test -p exact-module-schema --lib reading_desk_requires` for
+grant refusals and `cargo test -p exact-apple-tool --lib reading_desk` for
+provider order. On a Mac with an unlocked screen, run
+`cargo test -p exact-apple-tool --test native_views reading_desk -- --ignored`
+for provider composition, focused shortcuts in both windows, snapshots,
+inspection, file sheets and redirect cancellation.

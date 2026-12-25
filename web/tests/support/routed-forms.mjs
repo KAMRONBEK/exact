@@ -52,7 +52,8 @@ export function registerRoutedForms(build, visit) {
           await link.scrollIntoViewIfNeeded();
           const before = await offset();
           expect(before).toBeGreaterThan(0);
-          await link.click();
+          // Safari gives a clicked link no focus to return to.
+          await (engine === 'webkit' ? link.press('Enter') : link.click());
           const pane = page.getByTestId('sheet');
           expect((await pane.boundingBox()).height).toBeCloseTo(411.5, 1);
           expect(await dialog.getAttribute('aria-modal')).toBe('true');

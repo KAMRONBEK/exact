@@ -969,6 +969,7 @@ fn lower_checked(
                         && id == 1
                         && plan.mutations.is_empty()
                         && plan.resource_pages.is_empty()
+                        && !plan.facts.replies.has_streams()
                     {
                         return Err("resource failure message is host-specific".into());
                     }

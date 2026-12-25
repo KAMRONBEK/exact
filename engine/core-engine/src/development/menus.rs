@@ -202,6 +202,7 @@ where
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         let input = exact_engine_api::DialogInput {
+            release: None,
             command,
             name,
             dialog: dialog.number,

@@ -80,6 +80,14 @@ impl Keyboard {
     pub fn modifiers(&self) -> u32 {
         self.1
     }
+    pub fn held(&self) -> crate::Held {
+        crate::Held {
+            shift: self.shift(),
+            control: self.1 & CONTROL != 0,
+            alt: self.1 & ALT != 0,
+            meta: self.1 & SUPER != 0,
+        }
+    }
     pub fn shift(&self) -> bool {
         self.modifiers() & SHIFT != 0
     }

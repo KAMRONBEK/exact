@@ -43,7 +43,7 @@ pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
-mod pointer;
+pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 mod stage;
@@ -345,6 +345,9 @@ pub struct Host<
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
+    /// Whether the app last asked to show its window or to hide it.
+    #[cfg(feature = "kept-window")]
+    asked_window: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -373,6 +376,7 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     #[cfg(feature = "places")]
@@ -1324,6 +1328,18 @@ where
     #[cfg(feature = "place")]
     pub fn follow_window(&mut self, focused: bool, hidden: bool) -> Result<(), String> {
         let changed = self.engine.set_window_visibility(focused, hidden);
+        self.follow_page(changed)
+    }
+
+    /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
+    #[cfg(feature = "kept-window")]
+    pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
+        let changed = self.engine.keep_window(focused, kept, restores);
+        self.follow_page(changed)
+    }
+
+    #[cfg(feature = "place")]
+    fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;
         }

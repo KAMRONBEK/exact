@@ -93,4 +93,4 @@
 # A route guard lets one page cover another, as an action does (+2 lines).
 # A link to a page whose view is left out loads its document (+1 line).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6580
+lines = 6610

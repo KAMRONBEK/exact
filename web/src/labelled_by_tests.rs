@@ -137,6 +137,27 @@ fn grouped_settings_publish_live_and_static_labels() {
     );
 }
 
+/// A browser leaves hidden text out of a label's name; a native host does the same.
+#[test]
+fn a_label_takes_its_title_from_shown_text() {
+    for title in [
+        r#"text "Daily" display=(on ? "flex" : "none")"#,
+        r#"text "Daily" aria-hidden=(!on)"#,
+        "text display=(on ? \"flex\" : \"none\")\n          text \"Daily\"",
+        "row display=(on ? \"flex\" : \"none\")\n          text \"Daily\"",
+    ] {
+        check(
+            &form(&format!(
+                "label:\n        {title}\n        text \"Reminders\"\n        input testId=\"field\"\n      button \"Show\" press=flip testId=\"flip\""
+            )),
+            &[("field", "Reminders")],
+            "flip",
+            &[("field", "Daily Reminders")],
+            Labels(&[], &[]),
+        );
+    }
+}
+
 #[test]
 fn empty_titles_and_whitespace() {
     for (body, name, labels) in [

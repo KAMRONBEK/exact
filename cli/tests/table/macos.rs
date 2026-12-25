@@ -216,10 +216,7 @@ fn frame_sizing_is_specific_to_web_previews() {
             .findings
             .iter()
             .any(|e| e.message.contains("::backdrop")));
-        assert_eq!(
-            finding(&out, "[mouse-detail-target]").is_some(),
-            host == "linux"
-        );
+        assert!(finding(&out, "[mouse-detail-target]").is_none());
     }
 }
 
@@ -348,76 +345,17 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
-fn press_detail_requires_a_host_that_counts_clicks() {
-    let app = br#"component App:
+fn press_points_and_counts_are_available_on_ordinary_buttons() {
+    let app = r#"component App:
   state count = 0
   action pick(e: MouseEvent):
-    count = e.detail
+    count = e.offsetX + e.offsetY + e.clientX + e.clientY + e.detail
   view:
     button "Talk" press=pick
 "#;
-    let files: Files = &[
-        (
-            "app.json",
-            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
-        ),
-        ("app.contract", app),
-    ];
-    for cmd in [
-        "exact check web",
-        "exact check macos",
-        "exact check ios",
-        "exact check android",
-    ] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-    let (linux, _) = run("exact check linux", files);
-    assert_eq!(linux.verdict, Verdict::Findings);
-    assert!(linux
-        .findings
-        .iter()
-        .any(|f| f.message.contains("mouse-detail-target")));
-}
-
-#[test]
-fn press_offsets_require_a_host_that_supplies_the_point() {
-    let app = br#"component App:
-  state count = 0
-  action pick(e: MouseEvent):
-    count = e.offsetX + e.offsetY
-  view:
-    button "Talk" press=pick
-"#;
-    let files: Files = &[
-        (
-            "app.json",
-            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
-        ),
-        ("app.contract", app),
-    ];
-    for cmd in ["exact check web", "exact check macos", "exact check ios"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-    for cmd in [
-        "exact check android",
-        "exact check linux",
-        "exact check windows",
-    ] {
-        let (out, _) = run(cmd, files);
-        for field in ["offsetX", "offsetY"] {
-            assert!(
-                out.findings.iter().any(|f| f.message.contains(field)),
-                "{cmd} {:?}",
-                out.findings
-            );
-        }
-        let point = std::str::from_utf8(app)
-            .unwrap()
-            .replace("e.offsetX + e.offsetY", "e.clientX");
-        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+    for host in ["web", "macos", "ios", "android", "linux", "windows"] {
+        let out = check_focus(host, app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
     let switch = br#"component App:
   state enabled = true
@@ -461,7 +399,7 @@ fn press_detail_requires_a_pointer_event_on_mobile() {
 component App:
   state count = 0
   action pick(e: MouseEvent):
-    count = e.detail
+    count = e.detail + e.offsetX
   action coordinate(e: MouseEvent):
     count = e.clientX
   view:
@@ -488,15 +426,15 @@ component App:
         ("ios", radio, "segmented radio button"),
     ] {
         let out = check(host, "auto", content);
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("mouse-detail-target")
+        for id in ["mouse-detail-target", "mouse-offset-target"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(id)
                     && f.message.contains(kind)
                     && f.message.contains("ordinary button")),
-            "{host} {content}: {:?}",
-            out.findings
-        );
+                "{host} {content}: {:?}",
+                out.findings
+            );
+        }
     }
     for (bar, content) in [
         ("none", header),

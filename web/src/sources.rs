@@ -1150,7 +1150,11 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            row.ty,
+            if plan.facts.replies.socket(row.name) {
+                plan.source(plan.fetches[source].source).ty
+            } else {
+                row.ty
+            },
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,

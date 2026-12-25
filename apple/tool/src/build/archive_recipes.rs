@@ -1,5 +1,7 @@
 // Both flavors use Cargo's release profile. Only development hosts select this fact.
 const IOS_DEVELOPMENT: &str = "exact_ios_development";
+/// Layout without the distances of SwiftUI's stacks, for a plan that asks for none.
+const NO_SYSTEM_SPACING: &str = "exact_no_system_spacing";
 
 fn rust_archive_in(target: &str, directory: &str, package: &str) -> Vec<String> {
     let mut args = strings(&["rustc", "--locked"]);
@@ -66,13 +68,14 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 }
 
 fn session_readers(
-    [field_defaults, functions, live_reads, rereads, timeouts, scalars]: [bool; 6],
+    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars]: [bool; 7],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
         (!field_defaults, "exact_no_field_defaults"),
         (!functions, "exact_no_functions"),
         (!live_reads, "exact_no_live_reads"),
+        (!system_spacing, NO_SYSTEM_SPACING),
         (!rereads, "exact_no_rereads"),
         (!timeouts, "exact_no_timeouts"),
         (!scalars, "exact_no_count_scalars"),
@@ -104,7 +107,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 6]));
+            push_rustflags(&mut args, &session_readers([false; 7]));
             push_rustflags(&mut args, release_size_flags(target, false));
             recipes.push(args);
         }

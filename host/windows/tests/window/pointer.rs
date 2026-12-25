@@ -43,7 +43,7 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
     let source = r#"component App:
   state result = ""
   action choose(id: number, e: MouseEvent):
-    result = `${id} ${e.clientX} ${e.clientY} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey}`
+    result = `${id} ${e.clientX} ${e.clientY} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey} ${e.detail} ${e.offsetX} ${e.offsetY}`
   view:
     column:
       button "Open" height=48 press=choose(9)
@@ -60,7 +60,7 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
     app.dispatch(Up(2 * x, 2 * y), show).unwrap();
     assert_eq!(
         app.host.text("result"),
-        Some(format!("9 {x} {y} false false false false"))
+        Some(format!("9 {x} {y} false false false false 1 12 18"))
     );
     let held = Held {
         shift: true,
@@ -68,6 +68,18 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
         ..Held::default()
     };
     let up = MouseUp(2 * x, 2 * y, held);
+    app.dispatch(down, show).unwrap();
+    app.dispatch(up, show).unwrap();
+    assert_eq!(
+        app.host.text("result"),
+        Some(format!("9 {x} {y} true false true false 2 12 18"))
+    );
+    app.dispatch(down, show).unwrap();
+    app.dispatch(up, show).unwrap();
+    assert_eq!(
+        app.host.text("result"),
+        Some(format!("9 {x} {y} true false true false 3 12 18"))
+    );
     let stale = app.targets().capture(up);
     app.dispatch(down, show).unwrap();
     app.dispatch(Cancel, show).unwrap();
@@ -80,19 +92,19 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
         .unwrap();
     assert_eq!(
         app.host.text("result"),
-        Some(format!("9 {x} {y} false false false false"))
+        Some(format!("9 {x} {y} true false true false 3 12 18"))
     );
     app.dispatch(down, show).unwrap();
     app.dispatch(up, show).unwrap();
     assert_eq!(
         app.host.text("result"),
-        Some(format!("9 {x} {y} true false true false"))
+        Some(format!("9 {x} {y} true false true false 1 12 18"))
     );
     app.dispatch(Stroke("Enter", Held::default(), false), show)
         .unwrap();
     assert_eq!(
         app.host.text("result").as_deref(),
-        Some("9 0 0 false false false false")
+        Some("9 0 0 false false false false 0 0 0")
     );
 
     app.dispatch(Resize((640, 480), 120), show).unwrap();
@@ -106,13 +118,13 @@ fn seeded_mouse_record_uses_the_release_in_layout_pixels_and_expires() {
     app.dispatch(MouseUp(15, 20, held), show).unwrap();
     assert_eq!(
         app.host.text("result").as_deref(),
-        Some("9 0 0 false false false false")
+        Some("9 0 0 false false false false 0 0 0")
     );
     app.dispatch(Down(10, 15), show).unwrap();
     app.dispatch(MouseUp(15, 20, held), show).unwrap();
     assert_eq!(
         app.host.text("result").as_deref(),
-        Some("9 12 16 false true false true")
+        Some("9 12 16 false true false true 1 12 16")
     );
 }
 

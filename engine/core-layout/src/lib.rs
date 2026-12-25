@@ -25,6 +25,9 @@ use exact_core::{
 use exact_layout::no_std_collections::HashMap;
 use exact_layout::*;
 
+#[macro_use]
+mod selected;
+
 mod aside;
 mod convert;
 mod drivers;
@@ -32,6 +35,7 @@ mod inline;
 mod leaf;
 pub mod math;
 mod modal;
+system_spacing! { mod spacing; }
 mod state;
 mod table;
 pub mod templates;
@@ -178,6 +182,8 @@ pub struct CoreLayoutDriver {
     env: Option<Box<exact_core::layout_seam::LayoutEnv>>,
     env_before: Option<Option<Box<exact_core::layout_seam::LayoutEnv>>>,
     covered: BTreeSet<SlotId>,
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    spacing: Option<Box<spacing::Spacing>>,
     asides: Vec<aside::Aside>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
@@ -251,6 +257,11 @@ impl CoreLayoutDriver {
         if let Some(inline) = self.inline.take() {
             arena.retire_values(inline.lines);
             arena.retire_values(inline.run_children);
+        }
+        system_spacing! {
+            if let Some(spacing) = self.spacing.take() {
+                arena.retire_values(spacing.taken);
+            }
         }
         self.meta_saved.reclaim(arena);
         self.text_saved.reclaim(arena);
@@ -415,6 +426,10 @@ impl CoreLayoutDriver {
             DriverUndo::Covered(slot, was) => {
                 set_member(&mut self.covered, slot, was);
             }
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            DriverUndo::Spaced(slot, old) => {
+                restore(&mut self.spacing.as_mut().unwrap().taken, slot, old);
+            }
             DriverUndo::Asides(old) => self.asides = old,
             DriverUndo::DirtyButton(slot, was) => {
                 set_member(&mut self.dirty_buttons, slot, was);
@@ -479,6 +494,8 @@ impl CoreLayoutDriver {
             env: None,
             env_before: None,
             covered: BTreeSet::new(),
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing: None,
             asides: Vec::new(),
             math: None,
             math_slot: None,
@@ -778,6 +795,7 @@ impl CoreLayoutDriver {
         let (Some(key), kind, style) = (meta.key, meta.kind, meta.style.clone()) else {
             return Ok(false);
         };
+        system_spacing! { let style = self.spaced(id, style); }
         let space = meta.root_space().unwrap_or_default();
         let mut solved = self.solve_uncached(id, kind, &style, space)?;
         if self.tables.is_some() && kind.is_table_part() {
@@ -1042,12 +1060,14 @@ impl LayoutDriver for CoreLayoutDriver {
                 self.mark_button_dirty(id);
             }
             self.table_on_mount(id, parent, kind);
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(true)
     }
 
     fn unmount(&mut self, id: SlotId) -> Result<bool, CoreFault> {
         text_edit_call!(self, "unmount");
+        system_spacing! { self.unmount_spacing(id); }
         self.unmount_step(id)
     }
 
@@ -1104,6 +1124,7 @@ impl LayoutDriver for CoreLayoutDriver {
         };
         if post_removal_idx != old_idx {
             self.job.txn_reparent(key, parent_key, post_removal_idx);
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(())
     }
@@ -1146,8 +1167,11 @@ impl LayoutDriver for CoreLayoutDriver {
                         && meta.style.text_transform() != style.text_transform()
                 });
         self.save_meta(id);
+        // Once for the column that the old style made, and once for the new one's.
+        system_spacing! { self.mark_spacing(id); }
         let (shared, box_style) = self.restyle_reader(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
+        system_spacing! { self.mark_spacing(id); }
         self.update_button_registration(key, kind, &box_style);
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
@@ -1270,6 +1294,7 @@ impl LayoutDriver for CoreLayoutDriver {
         meta.leaf_stale = false;
         self.releafed.push(id);
         self.table_on_kind(id, old_kind, kind);
+        system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
 
@@ -1381,6 +1406,8 @@ impl LayoutDriver for CoreLayoutDriver {
 
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     fn remeasure_text(&mut self) {
+        #[cfg(exact_host_appkit)]
+        system_spacing! { self.mark_all_spacing(); }
         self.refresh_text_leaves();
     }
 

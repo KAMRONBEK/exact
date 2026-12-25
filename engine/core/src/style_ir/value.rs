@@ -109,6 +109,9 @@ impl StyleValue {
     /// An implied declaration that wins the cascade without supplying an alignment.
     pub const UNSET_ALIGNMENT: Self = Self::Keyword(0);
 
+    /// `-exact-system` on a gap.
+    pub const SYSTEM_GAP: Self = Self::Keyword(1);
+
     pub fn math_input(self) -> Option<(u32, f64)> {
         match self {
             Self::Math(id) => Some((id, 0.)),
