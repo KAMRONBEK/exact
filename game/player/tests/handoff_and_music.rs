@@ -453,6 +453,18 @@ fn music_bridge_clamps_effects_once_after_the_master_gain() {
 #[cfg(feature = "music")]
 #[test]
 fn music_bridge_fades_and_holds_music_while_the_player_is_silent() {
+    pause_and_resume(0);
+}
+
+#[cfg(feature = "music")]
+#[test]
+fn music_bridge_continues_a_fade_where_a_pause_held_it() {
+    // The pause begins inside the fade and lasts twice as long.
+    pause_and_resume(30);
+}
+
+#[cfg(feature = "music")]
+fn pause_and_resume(fade_ticks: u32) {
     use exact_game_audio_player::MusicBridge;
 
     let exm1 = synth_exm1_track();
@@ -460,7 +472,7 @@ fn music_bridge_fades_and_holds_music_while_the_player_is_silent() {
     let play = MusicCommand::Play {
         track: 0,
         transition: Transition::Now,
-        fade_ticks: 0,
+        fade_ticks,
         gain: 1.0,
     };
     let mut alone = MusicScheduler::new(RATE, HZ);

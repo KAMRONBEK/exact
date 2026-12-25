@@ -161,9 +161,11 @@ impl MusicBridge {
         mut make_queue: impl FnMut(usize) -> exact_game_music::StreamQueue,
         out_clamped: &mut Vec<f32>,
     ) -> u64 {
-        let (sfx, music) = (&mut self.scratch_sfx, &mut self.scratch_music);
-        sfx.clear();
-        music.clear();
+        let [sfx, music] = [&mut self.scratch_sfx, &mut self.scratch_music].map(|scratch| {
+            scratch.clear();
+            scratch.reserve(frames * 2);
+            scratch
+        });
         player.unclamped = true;
         player.mix_with(frames, |level, effects| {
             sfx.extend(effects);
@@ -183,8 +185,7 @@ impl MusicBridge {
         );
         for frame in out_clamped.as_chunks_mut::<2>().0 {
             let gain = player.gain();
-            frame[0] *= gain;
-            frame[1] *= gain;
+            *frame = frame.map(|x| x * gain);
         }
         clipped
     }

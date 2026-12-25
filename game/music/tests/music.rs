@@ -390,18 +390,17 @@ fn largest_step(stereo: &[f32]) -> f32 {
 
 #[test]
 fn fades_change_the_gain_every_frame() {
-    // Tracks of one level, so that every step in the output is a step in the gain.
-    // A bar of 1000 frames ends inside a tick of 800.
-    let levels = [0.5_f32, 0.25];
-    let blobs = levels.map(|level| {
+    // A stereo and a mono track, each of one level, so that every step in the output is a
+    // step in the gain. A bar of 1000 frames ends inside a tick of 800.
+    let blobs = [(0.5_f32, 2), (0.25, 1)].map(|(level, channels)| {
         let meta = TrackMeta {
-            channels: 2,
+            channels,
             sample_rate: 48_000,
             loop_start_frame: 0,
             loop_end_frame: 4096,
             frames_per_bar: 1000,
         };
-        encode_exm1(&vec![level; 4096 * 2], meta).unwrap()
+        encode_exm1(&vec![level; 4096 * channels as usize], meta).unwrap()
     });
     let queue = |track: usize| {
         let mut q = StreamQueue::new(parse_exm1_header(&blobs[track]).unwrap(), 8);
