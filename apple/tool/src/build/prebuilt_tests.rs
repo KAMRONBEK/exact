@@ -348,6 +348,28 @@ fn build_record_reads_each_catalogue_input_once_per_identity_pass() {
 }
 
 #[test]
+fn initial_stamp_keeps_both_unreadable_inputs() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        concat!(
+            "data names: string[] from \"./names.json\"\n",
+            "data tags: string[] from \"./tags.json\"\n",
+            "component App\n  view\n    text \"Ready\"\n",
+        ),
+    )
+    .unwrap();
+    let error = stamp("initial", &app.path().join("product"), &source)
+        .err()
+        .expect("missing data");
+    let findings = error.outcome().findings;
+    assert_eq!(findings.len(), 2);
+    assert!(findings[0].message.contains("names.json"));
+    assert!(findings[1].message.contains("tags.json"));
+}
+
+#[test]
 fn resident_admission_names_both_refusals_with_source_positions() {
     let out = crate::root().join(format!("target/resident-admission-{}", std::process::id()));
     fs::create_dir_all(&out).unwrap();
@@ -356,7 +378,7 @@ fn resident_admission_names_both_refusals_with_source_positions() {
         &source,
         concat!(
             "component App\n  view\n    column\n",
-            "      text \"Text\" overflow-wrap=\"anywhere\"\n",
+            "      text \"Text\" text-wrap-style=\"balance\"\n",
             "      canvas surface=missing(1) width=12 height=12\n"
         ),
     )
@@ -367,7 +389,11 @@ fn resident_admission_names_both_refusals_with_source_positions() {
     };
     let check = |message: &str| {
         for finding in [
-            ["overflow_wrap", "plan node 1", "app.contract:4:7"],
+            [
+                "`text-wrap-style=\"balance\"`",
+                "Remove",
+                "app.contract:4:19",
+            ],
             ["missing", "plan node 2", "app.contract:5:7"],
         ] {
             assert!(

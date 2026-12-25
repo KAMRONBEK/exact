@@ -254,6 +254,8 @@ pub(super) fn populate_all_sides_for_node(
     sides.audio_playback.insert(key, (AudioPlayback::new(node, 0.5, 1.5), String::new()));
     #[cfg(exact_hatches)]
     sides.hatches.insert(key, (Hatch::new(node), "marker\0{}".into()));
+    #[cfg(exact_field_decorations)]
+    sides.field_decorations.insert(key, (FieldDecorations::new(node), String::new()));
     #[cfg(exact_native)]
     {
         sides
@@ -305,9 +307,7 @@ pub(super) fn populate_all_sides_for_node(
             .fields
             .insert(key, (FieldHints { node, ..FieldHints::default() }, format!("ph-{node}")));
         sides.dialogs.insert(key, (Dialog { node, ..Dialog::default() }, format!("dlg-{node}")));
-        sides
-            .dialogparts
-            .insert(key, (DialogPart { node, owner: outlet, part: 1, style: 0 }, String::new()));
+        sides.dialogparts.insert(key, (DialogPart::new(node, outlet, 1, 0, 0), String::new()));
         sides
             .invocations
             .insert(key, (Invocation { node, target: outlet, command: 1 }, String::new()));
@@ -336,7 +336,8 @@ pub(super) fn populate_all_sides_for_node(
         );
         sides.gestures.insert(key, (Gesture { node, ..Gesture::default() }, String::new()));
         sides.reorders.insert(key, (Reorder { node, ..Reorder::default() }, String::new()));
-        sides.videos.insert(key, (VideoMedia { node, ..VideoMedia::default() }, String::new()));
+        let video = VideoMedia { node, rate: 1.0, ..VideoMedia::default() };
+        sides.videos.insert(key, (video, String::new()));
         sides
             .native_views
             .insert(key, (NativeViewData { node, ..NativeViewData::default() }, String::new()));
@@ -778,24 +779,28 @@ fn scroll_edge_effect_outside_range_is_refused() {
 #[cfg(feature = "native_headers")]
 #[test]
 fn scroll_edge_appends_without_shifting_existing_catalogue_discriminants() {
-    let admission = crate::ADMISSION_HEADERS[0].1;
-    assert!(admission.contains("case `documenttitle` = 40"), "DocumentTitle shifted in admission");
-    assert!(admission.contains("case `colourscope` = 41"), "ColourScope shifted in admission");
-    assert!(admission.contains("case `scrolledge` = 51"), "ScrollEdge missing at 51 in admission");
-    let native_tier2 = crate::TIER2_HEADERS[2].1;
-    assert!(native_tier2.contains("case `glyphlines` = 41"), "GlyphLines shifted in native-tier2");
-    assert!(
-        native_tier2.contains("case `scrolledge` = 50"),
-        "ScrollEdge missing at 50 in native-tier2"
-    );
-    let vectors = crate::VECTORS_HEADERS[3].1;
-    assert!(vectors.contains("case `vectorpaint` = 42\n"));
-    assert!(vectors.contains("case `scrolledge` = 52\n"));
-    assert!(vectors.contains("case `keyframeanim` = 55\n"));
-    let vectors_tier2 = crate::TIER2_VECTORS_HEADERS[3].1;
-    assert!(vectors_tier2.contains("case `glyphlines` = 44\n"));
-    assert!(vectors_tier2.contains("case `scrolledge` = 53\n"));
-    assert!(vectors_tier2.contains("case `keyframeanim` = 56\n"));
+    // The images crate declares its image source and image style tables ahead of these.
+    let ahead = if env!("CARGO_PKG_NAME") == "exact-scene-images" { 2 } else { 0 };
+    for (header, tables) in [
+        (
+            crate::BASE_HEADERS[3],
+            &[("documenttitle", 40), ("colourscope", 41), ("scrolledge", 51)][..],
+        ),
+        (crate::TIER2_HEADERS[2], &[("glyphlines", 41), ("scrolledge", 50)]),
+        (
+            crate::VECTORS_HEADERS[3],
+            &[("vectorpaint", 42), ("scrolledge", 52), ("keyframeanim", 55)],
+        ),
+        (
+            crate::TIER2_VECTORS_HEADERS[3],
+            &[("glyphlines", 44), ("scrolledge", 53), ("keyframeanim", 56)],
+        ),
+    ] {
+        for (table, place) in tables {
+            let case = format!("case `{table}` = {}\n", place + ahead);
+            assert!(header.1.contains(&case), "expected {case}");
+        }
+    }
 }
 
 #[cfg(exact_native)]
@@ -1080,4 +1085,42 @@ fn an_undimmed_sheet_keeps_only_the_exposed_stack_tops_live() {
     update(5, &[(7, 5, 7, false)], &[7]);
     update(6, &[(7, 5, 7, true)], &[3, 4, 6, 7]);
     update(7, &[(5, 3, 5, false), (6, 4, 5, false), (7, 5, 7, true)], &[6, 7]);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn bottom_item_crosses_only_its_own_toolbar_cover() {
+    let route = node_item(1, 1, 0., 0, vec![2]);
+    let tools = node_item(2, 1, 0., 0, vec![3]);
+    let mut action = node_item(3, 1, 0., flag::PRESSABLE, vec![]);
+    action.node.kind = Kind::Button as u32;
+    let tool = 1 << 6;
+    for (role, flags, enabled) in [
+        (Role::Toolbar, tool, true),
+        (Role::Group, tool, false),
+        (Role::Toolbar, 0, false),
+        (Role::Toolbar, tool | 2, false),
+        (Role::Toolbar, tool | (1 << 7), false),
+    ] {
+        let mut sides = Sides::default();
+        sides.chrome.insert(1, (Chrome { node: 1, bar: 2, ..Chrome::default() }, String::new()));
+        sides.roles.insert(
+            2,
+            (Authored { node: 2, role: role as u32, ..Authored::default() }, String::new()),
+        );
+        sides.covered.insert(2, (Covered::new(2, 1), String::new()));
+        sides.chrome_items.insert(3, (ChromeItem::new(3, 1, 2, 0, flags, 0), String::new()));
+        let h = Header {
+            schema: SCHEMA,
+            session: 1,
+            generation: 1,
+            revision: 1,
+            whole: 1,
+            ..Header::default()
+        };
+        let rev = encode(h, &[1], &[&route, &tools, &action], &sides, vec![]).unwrap();
+        let mut snap = Snapshot::default();
+        snap.apply(&rev).unwrap();
+        assert_eq!(snap.accepts_target(&Target { revision: 1, node: 3, generation: 1 }), enabled);
+    }
 }

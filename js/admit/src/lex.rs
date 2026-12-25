@@ -21,6 +21,7 @@ pub(crate) enum TokKind<'a> {
     RBracket,
     Dot,
     OptDot,
+    Spread,
     /// Postfix `++` / `--` (ends an expression; following `/` is division).
     PostfixUpdate,
     /// Prefix `++` / `--` (precedes an expression; following `/` starts a regex).
@@ -311,6 +312,7 @@ fn regex_allowed_after(tokens: &[Tok<'_>]) -> bool {
         | TokKind::LBrace
         | TokKind::Dot
         | TokKind::OptDot
+        | TokKind::Spread
         | TokKind::PrefixUpdate
         | TokKind::TemplateStart
         | TokKind::TemplateExprStart
@@ -1001,16 +1003,18 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
             let kind = match b {
                 b'[' => TokKind::LBracket,
                 b']' => TokKind::RBracket,
+                b'.' if bytes[i..].starts_with(b"...") => TokKind::Spread,
                 b'.' => TokKind::Dot,
                 other => TokKind::Other(other as char),
             };
+            let end = i + if kind == TokKind::Spread { 3 } else { 1 };
             out.push(Tok {
                 kind,
                 line,
                 start: i,
-                end: i + 1,
+                end,
             });
-            i += 1;
+            i = end;
             continue;
         }
         let ch = src[i..].chars().next().unwrap();

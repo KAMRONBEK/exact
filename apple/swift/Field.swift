@@ -104,11 +104,17 @@ enum FieldCompletionBoundary {
 extension SessionView {
   @discardableResult @inline(__always)
   func fieldCompletion<T>(_ field: T, _ boundary: FieldCompletionBoundary) -> Bool { false }
+  @inline(__always) func handlePromptReturn<T>(_ field: T) -> Bool { false }
   func cancelFieldCompletion<T>(_ id: T) -> Bool { false }
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   func fieldCompletionInputSettled<T>(_ id: T) {}
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
   @inline(__always) private func permitsEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
+    true
+  }
+  @inline(__always) func settleFieldLength<T>(_ input: T) {}
+  @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
   @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
   @inline(__always) func finishTextInputChange<T>(_ id: T, _ input: TextInputView) {}
@@ -117,10 +123,17 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
+  @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
+  @inline(__always) func retireDecorations<T>(_ input: T) {}
+  @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
+  @inline(__always) func sendMarkedInput<T>(_ id: T, _ text: String, _ capture: FieldCapture)
+    -> Bool
+  { false }
   @inline(__always) func textInputFocus<T>(_ input: T, focused: Bool) {}
   @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
   @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
   @inline(__always) func recordTextInputSink<T>(_ target: T) {}
+  private func applyControlHint<T>(_ view: NSObject, _ node: T, _ scene: Snapshot) {}
   @inline(__always) func applyTextInputHints<T>(_ id: T, _ input: TextInputView) -> Bool { false }
   @inline(__always) func textInputAlignmentFor<T>(_ id: T) -> NSTextAlignment? { nil }
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
@@ -182,6 +195,7 @@ extension SessionView: UITextFieldDelegate {
       changeDrafts[id] = FieldChangeDraft(original: readTextInput(id, input), owner: nil)
     }
     func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
+      settleFieldLength(input)
       guard views[id] === input, !fieldCompletion(input, .end),
         let draft = changeDrafts.removeValue(forKey: id),
         var shown = draft.owner
@@ -251,9 +265,9 @@ extension SessionView: UITextFieldDelegate {
       textInputPermitsEdit(field)
     }
     func textField(
-      _ field: UITextField, shouldChangeCharactersIn _: NSRange, replacementString _: String
+      _ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString text: String
     ) -> Bool {
-      textInputPermitsEdit(field, continuingComposition: true)
+      textInputPermitsEdit(field, replacing: (range, text))
     }
   #endif
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
@@ -264,9 +278,12 @@ extension SessionView: UITextFieldDelegate {
     if !composing { input.textInputText = "" }
   }
   func retireField(_ id: UInt32, _ input: TextInputView) {
+    forgetMarkedRange(input)
+    retireDecorations(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
+    forgetFieldLength(input)
     clearTextInputChange(id)
     clearTextInputHeldKeys(id)
     clearTextInputPrivateCapture(id)
@@ -285,7 +302,9 @@ extension SessionView: UITextFieldDelegate {
     // An unchanged scene leaves equivalent input alone. Never normalize an undelivered edit.
     if equivalent && source == .input { return }
     if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }
+    observeMarkedRange(input, beforeWrite: live)
     worked("field-write", id)
+    forgetFieldLength(input)
     if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
@@ -318,14 +337,15 @@ extension SessionView: UITextFieldDelegate {
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
   }
-  func textInputPermitsEdit(_ input: TextInputView, continuingComposition: Bool = false) -> Bool {
+  func textInputPermitsEdit(_ input: TextInputView, replacing: (NSRange, String)? = nil) -> Bool {
     let id = UInt32(clamping: input.tag)
     guard views[id] === input, let snapshot, let node = snapshot.node(id),
       !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0,
       node.flags & SceneFlag.editable != 0
     else { return false }
-    return (continuingComposition && input.markedTextRange != nil)
-      || permitsEdit(node.flags)
+    guard let replacing else { return permitsEdit(node.flags) }
+    return input.markedTextRange != nil
+      || permitsEdit(node.flags) && acceptFieldLength(input, replacing)
   }
   func revealInputCaret(_ input: TextInputView) {
     #if SCROLL
@@ -346,6 +366,7 @@ extension SessionView: UITextFieldDelegate {
     endTextInputFocus(id, input)
   }
   private func endTextInputFocus(_ id: UInt32, _ input: TextInputView) {
+    settleFieldLength(input)
     clearTextInputHeldKeys(id)
     #if FIELD_KEYS
       if let window = input.window as? KeyWindow, window.editing === input { window.editing = nil }
@@ -389,6 +410,7 @@ extension SessionView: UITextFieldDelegate {
     selectionObserver(field)?.observe(field)
   }
   func textInputDidChangeSelection(_ field: TextInputView) {
+    observeMarkedRange(field)
     revealInputCaret(field)
     let id = UInt32(clamping: field.tag)
     fieldCompletion(field, .selection)
@@ -437,6 +459,7 @@ extension SessionView: UITextFieldDelegate {
   func fieldFace(_ id: UInt32) {
     guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
     else { return }
+    applyControlHint(input, node, snapshot)
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)
@@ -461,7 +484,9 @@ extension SessionView: UITextFieldDelegate {
   }
   func textInputDidEdit(_ input: TextInputView) {
     let id = UInt32(clamping: input.tag)
-    guard let snapshot, views[id] === input, let n = snapshot.node(id) else { return }
+    guard let snapshot, views[id] === input, let n = snapshot.node(id),
+      acceptFieldLength(input, nil)
+    else { return }
     let allowed =
       !snapshot.fieldInert(id) && n.flags & SceneFlag.disabled == 0
       && n.flags & SceneFlag.editable != 0
@@ -471,11 +496,8 @@ extension SessionView: UITextFieldDelegate {
     guard let session else {
       #if DEVELOPMENT
         if allowed {
-          if input is UITextField {
-            textSink?(target)
-          } else {
-            recordTextInputSink(target)
-          }
+          let sink = input is UITextField ? textSink : recordTextInputSink
+          sink?(target)
         }
       #endif
       return
@@ -484,6 +506,7 @@ extension SessionView: UITextFieldDelegate {
       // An edit after Reveal can contain the same draft. Only assignment or retirement clears it.
       if allowed && input.textInputIsSecure { privateFieldCaptures.insert(id) }
     #endif
+    if allowed { observeMarkedRange(input) }
     if allowed && textInputIsChangeOnly(n.flags) {
       recordTextInputChangeDraft(id, input, target, n.flags)
       return
@@ -509,6 +532,7 @@ extension SessionView: UITextFieldDelegate {
     if !marked || fieldValues[id] != nil { dirtyFields[id] = (delivered, .input) }
     guard allowed else { return settleFields() }
     recordTextInputSink(target)
+    if marked && sendMarkedInput(id, delivered, capture) { return }
     deliverFieldInput(session, target, delivered, capture)
   }
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS

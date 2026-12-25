@@ -1,6 +1,85 @@
 use super::SwiftHooks;
 
 #[test]
+fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        prebuilt::Recipe,
+        swift_link, BuildAction, ResidentKind,
+    };
+    let app = crate::root().join("apple/development");
+    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+    let pack = Recipe::LIVE;
+    let core = Recipe::new(ResidentKind::Core);
+    let calls = Recipe::new(ResidentKind::Calls);
+    let canvas = Recipe::new(ResidentKind::Canvas);
+    let canvas_calls = Recipe::new(ResidentKind::CanvasCalls);
+    for (action, resident, pan, bridge) in [
+        (BuildAction::LinkOwn(Own::DynamicCore), None, true, true),
+        (BuildAction::Compile, Some(&pack), true, true),
+        (BuildAction::Compile, Some(&core), true, false),
+        (BuildAction::Compile, Some(&calls), true, false),
+        (BuildAction::Compile, Some(&canvas), false, false),
+        (BuildAction::Compile, Some(&canvas_calls), false, false),
+        (
+            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            None,
+            true,
+            true,
+        ),
+        (BuildAction::LinkOwn(Own::Core), None, false, false),
+    ] {
+        let own = Selected::of(&action);
+        let mut sources = Vec::new();
+        let mut hooks = swift_link::select_opt_in_hosts(
+            &plan,
+            &app,
+            resident.is_some_and(|r| r.kind.draws()),
+            resident.is_some(),
+            own.is_dynamic_core(),
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        hooks.appearance = true;
+        let canvas = resident.is_some_and(|r| r.kind.draws());
+        hooks.owner = crate::build::swift_hooks::owner_policy(&plan);
+        hooks
+            .owner
+            .select_geometry(&plan, resident.is_some(), own.is_dynamic_core(), canvas);
+        hooks.select_gestures(&plan, &own, resident);
+        hooks.attach_optional_bridges(
+            &app,
+            false,
+            &plan,
+            resident.is_some() || own.is_dynamic_core(),
+            &mut String::new(),
+            &mut sources,
+        );
+        for (reader, expected) in [
+            ("LayoutPan.swift", pan),
+            ("AxisLayoutPan.swift", pan),
+            ("PanSelection.swift", pan),
+            ("GestureBridge.swift", bridge),
+            ("AppleReorder.swift", bridge),
+        ] {
+            assert_eq!(
+                sources.iter().any(|path| path.ends_with(reader)),
+                expected,
+                "{reader}"
+            );
+        }
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("return LayoutPan"), pan);
+        assert_eq!(links.contains("ExactGestureBridge.sync("), bridge);
+        assert_eq!(links.contains("func hasReorderGrips("), bridge);
+        assert_eq!(links.contains("func dispatchGestureCommit("), bridge);
+        assert_eq!(hooks.gesture_commits, bridge);
+    }
+}
+
+#[test]
 fn new_paint_inherits_a_transform_only_in_products_with_both_layers() {
     for (transform, gestures, motion) in [
         (false, false, false),
@@ -187,6 +266,22 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
 }
 
 #[test]
+fn reorder_looks_up_the_owning_modal_only_with_navigation() {
+    for (window_host, root) in [(false, "self"), (true, "modals.reorderView(layer) ?? self")] {
+        let mut links = String::new();
+        SwiftHooks {
+            gestures: true,
+            window_host,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert!(links.contains(&format!(
+            "func reorderView(_ layer: CALayer?) -> UIView {{ {root} }}"
+        )));
+    }
+}
+
+#[test]
 fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
     for (opacity, grouped) in [
         ("", false),
@@ -233,5 +328,172 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
             )),
             "{opacity}"
         );
+    }
+}
+
+#[test]
+fn a_dialog_sheet_continues_its_surface_only_in_an_app_with_dialogs_and_paint() {
+    for (alerts, appearance) in [(true, true), (true, false), (false, true)] {
+        let mut links = String::new();
+        SwiftHooks {
+            alerts,
+            appearance,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        let linked = alerts && appearance;
+        assert_eq!(links.contains("func applyFitSheetGround"), linked);
+        assert_eq!(links.contains("host.dialogues.sheetContent(id)"), linked);
+        assert!(!links.contains("host.modals.navigation"));
+    }
+}
+
+#[test]
+fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    let outer = r#"box-shadow="0 4px 12px #000000""#;
+    let inset = r#"box-shadow="inset 0 4px 12px #000000""#;
+    let conditional = r#"box-shadow=(on ? "none" : "0 4px 12px #000000")"#;
+    let sunken = "class=(on ? Sunken : Flat)";
+    let raised = "class=(on ? Raised : Flat)";
+    let motion = r#"animation="away 1s linear infinite""#;
+    let optional = "class=(on ? Still : Flat)";
+    let exit = r#"-exact-exit-animation="away 1s linear""#;
+    for (shadow, animation, reloadable, expected) in [
+        ("", motion, false, false),
+        (outer, "", false, false),
+        (inset, motion, false, false),
+        (outer, motion, false, true),
+        (conditional, motion, false, true),
+        (sunken, motion, false, false),
+        (raised, motion, false, true),
+        (outer, exit, false, false),
+        (outer, optional, false, false),
+        (
+            "box-shadow=\"0 4px 12px #000000\":\n      column width=8 height=8",
+            motion,
+            false,
+            false,
+        ),
+        ("", "", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes away:
+  0%, 100% translate="140px 0"
+style Sunken:
+  box-shadow="inset 0 4px 12px #000000"
+style Raised:
+  box-shadow="0 4px 12px #000000"
+style Still:
+  animation="none"
+style Flat:
+  opacity=1
+component App:
+  state on = false
+  view:
+    column width=80 height=80 {shadow} {animation}
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("ShadowKeyframes.swift")),
+            expected,
+            "{shadow} {animation} reloadable={reloadable}"
+        );
+    }
+}
+
+#[test]
+fn only_position_readers_project_the_lift() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let check = |plan: &exact_plan::Plan, reads: bool| {
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(plan, &own, None);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("touch.location(in: target)"), reads);
+        assert!(links.contains("func tapPositions("));
+    };
+    let photos = include_str!("../../../../contract/tests/fixtures/tap-positions.contract");
+    check(&contract::compile(photos).unwrap(), true);
+    for (handler, reads) in [("zoom(1)", false), ("zoom", true)] {
+        let action = if reads { "e: TapEvent" } else { "n: number" };
+        let value = if reads { "e.offsetX" } else { "n" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action zoom({action}):
+    x = {value}
+  view:
+    box gesture="tap(taps=2)" dblclick={handler}
+"#
+        ))
+        .unwrap();
+        check(&plan, reads);
+    }
+}
+
+#[test]
+fn only_a_press_that_reads_the_record_links_the_touch_sample() {
+    let mut plain = None;
+    for (params, value, reads) in [
+        ("", "1", false),
+        ("e: MouseEvent", "1", false),
+        ("e: MouseEvent", "e.clientX", true),
+        ("e: MouseEvent", "e.offsetY", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state y = 0\n  action pick({params}):\n    y = {value}\n  view:\n    button \"Chart\" press=pick\n"
+        )).unwrap();
+        let mut hooks = SwiftHooks {
+            button: true,
+            ..Default::default()
+        };
+        hooks.press_detail = plan.reads_mouse_record();
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("touch.location(in: control)"), reads);
+        assert_eq!(links.contains("event.touches(for: control)"), reads);
+        assert_eq!(links.contains("override func accessibilityActivate"), reads);
+        if !reads {
+            assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));
+        }
+    }
+}
+
+#[test]
+fn a_gesture_on_an_unpainted_box_links_the_views_that_receive_it() {
+    let app = |attributes: &str| {
+        format!("component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    box height=80{attributes}:\n      text `${{n}}`\n")
+    };
+    for (attributes, linked) in [
+        ("", false),
+        (r#" gesture="swipe(right)" swiperight=add"#, true),
+    ] {
+        let plan = contract::compile(&app(attributes)).unwrap();
+        assert!(!crate::selection::appearance(&plan));
+        let own = crate::build::core_product::Selected::of(&crate::build::BuildAction::LinkOwn(
+            crate::build::core_product::Own::Core,
+        ));
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &own, None);
+        let mut sources = Vec::new();
+        assert_eq!(hooks.select_appearance(&plan, false, &mut sources), linked);
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
     }
 }

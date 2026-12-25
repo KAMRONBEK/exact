@@ -102,6 +102,109 @@ fn signed_local_updates_check_the_linked_provider_and_restore_the_last_good_plan
     assert_ne!(saved, plan.encode());
 }
 
+#[test]
+fn signed_map_update_requires_the_linked_mapkit_view() {
+    use exact_module_schema::local;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = root().join("modules/packages/maps/tests/places");
+    for file in ["app.contract", "app.json"] {
+        fs::copy(source.join(file), app.join(file)).unwrap();
+    }
+    let map = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plain = contract::compile("component App:\n  view:\n    text \"Places\"\n").unwrap();
+    let candidate = check_signed_update(app, &plain, &map);
+    let view = candidate.surface.entries.first().unwrap();
+    assert_eq!(view.package_id, local::MAPS);
+    assert_eq!(view.symbol_name, "Map");
+    assert!(candidate.implementations.contains_key(local::MAPS));
+}
+
+#[test]
+fn signed_translation_update_requires_more_than_status() {
+    use exact_module_schema::local::translation::PACKAGE_ID;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let reader = root().join("modules/packages/translation/tests/reader");
+    fs::copy(reader.join("app.json"), app.join("app.json")).unwrap();
+    let compile = |source: &str| {
+        let path = app.join("app.contract");
+        fs::write(&path, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            panic!("expected an ordinary reader")
+        };
+        plan
+    };
+    let status = compile(&format!(
+        r#"use translationStatus from "{PACKAGE_ID}"
+component App:
+  mutation pair as shape string
+  action check:
+    send pair = translationStatus(source="ja", target="en")
+  view:
+    button "Check" press=check
+"#,
+    ));
+    let full = compile(&fs::read_to_string(reader.join("app.contract")).unwrap());
+    let candidate = check_signed_update(app, &status, &full);
+    let subset =
+        native_views::local::inspect(app, &status, exact_module_schema::Target::Ios).unwrap();
+    let entries = &subset.surface.entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.first().unwrap().symbol_name, "translationStatus");
+    assert_eq!(candidate.surface.entries.len(), 3);
+    assert!(subset.check(&candidate).unwrap_err().contains(PACKAGE_ID));
+    candidate.check(&subset).unwrap();
+    assert!(subset
+        .delivery_capabilities()
+        .is_subset(&candidate.delivery_capabilities()));
+}
+
+fn check_signed_update(
+    app: &Path,
+    unlinked: &exact_plan::Plan,
+    linked: &exact_plan::Plan,
+) -> exact_module_schema::local::Release {
+    use super::signed::{Fixture, SCHEMA};
+    use exact_delivery::{DeliveryBootstrap, Error};
+    use exact_module_schema::Target;
+
+    fs::write(
+        app.join("delivery.json"),
+        bootstrap(&signed_root()).to_string(),
+    )
+    .unwrap();
+    let candidate = native_views::local::inspect(app, linked, Target::Ios).unwrap();
+    let mut fixture = Fixture::new();
+    fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
+    let mut manifest = fixture.manifest(&[("hello.plan", &linked.encode())]);
+    manifest.linked_capabilities = candidate.delivery_capabilities();
+    let update = fixture.signed(1, &manifest);
+    for (plan, linked) in [(unlinked, false), (linked, true)] {
+        let packages = native_views::local::ios(plan, app).unwrap();
+        let bytes = prepare(app, &mut String::new(), &mut vec![], &packages)
+            .unwrap()
+            .unwrap();
+        let cfg: DeliveryBootstrap = serde_json::from_slice(&bytes).unwrap();
+        fixture.envelope.linked_capabilities = cfg.linked_capabilities;
+        let result = fixture.open().stage_update(update.input(), SCHEMA);
+        if linked {
+            result.unwrap();
+            assert_eq!(
+                fixture.envelope.linked_capabilities,
+                manifest.linked_capabilities
+            );
+        } else {
+            assert!(matches!(result, Err(Error::Envelope(_))), "{result:?}");
+        }
+    }
+    candidate
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -299,7 +402,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
 fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     use core_product::{Own, Selected};
     let plan =
-        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\"\n").unwrap();
+        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\" padding-top=\"env(safe-area-inset-top)\"\n").unwrap();
     let mut linked = Selected::of(&BuildAction::LinkOwn(Own::Core));
     linked
         .register(
@@ -328,9 +431,13 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     };
     let path = dir.path().join(EXPRESSION_RECORD);
     fs::hard_link(&product.executable, &path).unwrap();
-    record_expressions(&product, Some(b"bootstrap"), linked.bodies.as_deref()).unwrap();
-    let record: LinkedExpressions = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert!(!record.bodies.is_empty());
+    record_links(&product, Some(b"bootstrap"), linked.delivery.as_ref()).unwrap();
+    let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(!record.links.bodies.is_empty());
+    assert!(!record.links.styles.is_empty());
+    record
+        .each_missing_style(&plan, |name, _| panic!("missing {name}"))
+        .unwrap();
     assert_eq!(
         record.executable_sha256,
         format!("{:x}", Sha256::digest(b"release"))
@@ -341,7 +448,7 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     );
     assert_eq!(fs::read(&product.executable).unwrap(), b"release");
     assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
-    record_expressions(&product, None, None).unwrap();
+    record_links(&product, None, None).unwrap();
     assert!(!path.exists());
 }
 
@@ -383,7 +490,7 @@ fn world_archive_does_not_claim_the_generated_body_table() {
             &mut String::new(),
         )
         .unwrap();
-    assert!(world.bodies.is_none());
+    assert!(world.delivery.is_none());
 }
 
 #[test]
@@ -408,8 +515,9 @@ fn expression_records_match_the_apple_builder_fixtures() {
             let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
                 continue;
             };
-            let keys = linked_bodies(&plan, true).unwrap();
-            launch_link_tests::check_expression_record(&links, &keys);
+            let keys = LinkedValues::collect(&plan, true).unwrap();
+            launch_link_tests::check_expression_record(&links, &keys.bodies);
+            check_style_record(&links, &keys);
             checked += 1;
         }
     }
@@ -435,4 +543,83 @@ fn expression_record_matches_generated_links_with_an_empty_row() {
         keys.insert(key.to_vec());
     });
     launch_link_tests::check_expression_record(&links, &keys.into_iter().collect::<Vec<_>>());
+}
+
+fn check_style_record(links: &str, keys: &LinkedValues) {
+    for arm in links.lines().map(str::trim).filter(|s| {
+        (s.contains(" if b.written") || s.contains(" if !b.written"))
+            && !s.contains("grid_template_id")
+            && !s.contains("Some(Set(Math(")
+    }) {
+        let hash = format!("{:x}", Sha256::digest(arm.as_bytes()));
+        assert!(
+            keys.styles.binary_search(&hash).is_ok(),
+            "unrecorded arm {arm}"
+        );
+    }
+}
+
+#[test]
+fn style_record_follows_generated_cases_across_math_table_order() {
+    let source = r#"style Cards:
+  listStyle="inset-grouped"
+component App:
+  state active = true
+  state n = 1
+  state ink = "red"
+  action change:
+    ink = "blue"
+    n = n + 1
+    active = !active
+  view:
+    column:
+      text "Value" padding-top="calc(10vw + 1px)"
+      text "Other" padding-bottom="calc(20vw + 1px)"
+      text "Live" padding-top=`calc(env(safe-area-inset-top) + ${n}px)`
+      view display="grid" grid-template-columns=(active ? "1fr" : "2fr")
+      text "Open" line-height=`${n}px` color=(active ? ink : "AccentColor")
+      text "Closed" padding-left=(active ? "env(safe-area-inset-left)" : "env(safe-area-inset-right)")
+      list class=Cards cardInset=8:
+        section:
+          header:
+            text "Card"
+          row:
+            text "Amount"
+"#;
+    let build = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let links = exact_core_link::emit_uikit(&plan, false, true, true, false).unwrap();
+        let keys = LinkedValues::collect(&plan, false).unwrap();
+        check_style_record(&links, &keys);
+        (links, keys.styles)
+    };
+    let (links, keys) = build(source);
+    for marker in [
+        "LineHeights::PLAIN",
+        "AccentColor",
+        "grid_template_id::<true>",
+        "Ios) if !b.written",
+        "-exact-grouped-row-inset+8",
+        "inset-right",
+    ] {
+        assert!(links.contains(marker), "missing {marker}");
+    }
+    let mut swapped = source.lines().collect::<Vec<_>>();
+    let first = swapped.iter().position(|s| s.contains("10vw")).unwrap();
+    swapped.swap(first, first + 1);
+    let (other, reordered) = build(&swapped.join("\n"));
+    assert!(links.contains(r#""calc(10vw + 1px)") => Some(Set(Math(1)))"#));
+    assert!(other.contains(r#""calc(10vw + 1px)") => Some(Set(Math(2)))"#));
+    assert_eq!(keys, reordered);
+    for (from, to) in [
+        ("cardInset=8", "cardInset=4"),
+        ("2fr", "3fr"),
+        ("20vw", "30vw"),
+        (" + ${n}px)", " + ${n}px + 8px)"),
+        ("AccentColor", "CanvasText"),
+        ("inset-right", "inset-bottom"),
+        ("line-height=`${n}px`", "line-height=1"),
+    ] {
+        assert_ne!(keys, build(&source.replace(from, to)).1, "{from}");
+    }
 }

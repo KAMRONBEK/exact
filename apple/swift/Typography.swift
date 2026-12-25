@@ -1,13 +1,17 @@
 import CoreText
 import UIKit
 
-// Size an explicit line in CSS pixels. Round the two font metrics separately,
+// Size a line in CSS pixels. Round the two font metrics separately,
 // then put the smaller half of the leading above the baseline. The line itself
 // keeps its fractional height, including when the leading is negative.
 func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
   guard let height else { return font.ascender }
   return floor((height + font.ascender.rounded() + font.descender.rounded()) / 2)
 }
+
+// The system fonts have no line gap. Apps with other fonts link the concrete overloads.
+@inline(__always) func normalLineHeight(_: @autoclosure () -> some UIFont) -> CGFloat? { nil }
+@inline(__always) func normalLineHeight(_: some NSAttributedString) -> CGFloat? { nil }
 
 func lineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment,
@@ -34,13 +38,21 @@ func lineAttributes(
 }
 
 @MainActor
-func applyEditorLineMetrics(_ editor: UITextView, _ font: UIFont, _ height: CGFloat?) {
-  let attributes = lineAttributes(font, height, editor.textAlignment)
+func applyEditorLineMetrics(
+  _ editor: UITextView, _ font: UIFont, _ height: CGFloat?, _ spacing: CGFloat
+) {
+  let attributes = lineAttributes(font, height, editor.textAlignment, .byWordWrapping, spacing)
   let range = NSRange(location: 0, length: editor.textStorage.length)
   if let paragraph = attributes[.paragraphStyle] {
     editor.textStorage.addAttribute(.paragraphStyle, value: paragraph, range: range)
     editor.typingAttributes[.paragraphStyle] = paragraph
   }
+  if let kern = attributes[.kern] {
+    editor.textStorage.addAttribute(.kern, value: kern, range: range)
+  } else {
+    editor.textStorage.removeAttribute(.kern, range: range)
+  }
+  editor.typingAttributes[.kern] = attributes[.kern]
   // A baseline offset shortens TextKit's editor line fragment even with a fixed paragraph height.
   editor.textStorage.removeAttribute(.baselineOffset, range: range)
   editor.typingAttributes.removeValue(forKey: .baselineOffset)
@@ -315,15 +327,21 @@ extension SessionView {
     )
     let hyphenate = row?.hyphens == SceneKernelHyphens.auto.rawValue
     let prewrap = white == SceneKernelWhiteSpace.prewrap.rawValue
-    if let paragraph = inlineParagraph(self, id, label, height, dir, hyphenate, white)
-      ?? markdownText(self, id, text, label, height, dir, hyphenate, spacing, [:])
-      .map({ paragraphText($0, white) })
-    {
+    func styled(_ height: CGFloat?) -> NSAttributedString? {
+      inlineParagraph(self, id, label, height, dir, hyphenate, white)
+        ?? markdownText(self, id, text, label, height, dir, hyphenate, spacing, [:])
+        .map { paragraphText($0, white) }
+    }
+    if var paragraph = styled(height) {
+      if height == nil, let line = normalLineHeight(paragraph) {
+        paragraph = styled(line) ?? paragraph
+      }
       typo?.wrapHints = prewrap && needsPrewrapHints(paragraph.string)
       cached?.applied = nil
       if label.attributedText?.isEqual(to: paragraph) != true { label.attributedText = paragraph }
       return
     }
+    let line = height ?? normalLineHeight(label.font)
     let packed =
       UInt64(label.textAlignment.rawValue & 0xff) | (UInt64(mode.rawValue & 0xff) << 8)
       | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)
@@ -340,7 +358,7 @@ extension SessionView {
     if spacing != 0 { typo?.hadTracking = true }
     typo?.skipKernScan = true
     defer { typo?.skipKernScan = false }
-    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural
+    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
     {
@@ -351,7 +369,7 @@ extension SessionView {
     var attributes = cache.attrs[key]
     if attributes == nil {
       attributes = lineAttributes(
-        label.font, height, label.textAlignment, mode, spacing, dir, hyphenate: hyphenate)
+        label.font, line, label.textAlignment, mode, spacing, dir, hyphenate: hyphenate)
       attributes?.merge(textDecoration(dec)) { _, new in new }
       if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
       cache.attrs[key] = attributes

@@ -1119,7 +1119,7 @@ impl<P: Into<Motion> + 'static> Session<P> {
         if let Some(attempt) = &mut self.attempt {
             attempt.drawn |= !frame.drawings.is_empty();
         }
-        self.nav = Navigation::read(&self.scene, &self.display, None, Default::default());
+        self.nav = Navigation::read(&self.scene, &self.display, Default::default());
         self.ack = Some(frame.acknowledgement);
         self.dirty = true;
         Ok(())
@@ -1340,9 +1340,8 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Press(t) => {
-                self.post(t, Event::Press { node: t.node });
-            }
+            Action::Click(t, release) => self.post(t, release.press(t.node)),
+            Action::Press(t) => self.post(t, Event::Press { node: t.node }),
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
                     node: t.node,

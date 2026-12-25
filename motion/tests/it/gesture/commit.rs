@@ -469,13 +469,14 @@ fn seeded_compound_recognizer_commits_doubletap_longpress_and_sequence_pan() {
     .unwrap();
     let two_tap = commits(
         &rt.step(
-            PointerSample::new(2, PointerPhase::Up, 51.0, 50.0, 1.16),
+            PointerSample::new(2, PointerPhase::Up, 52.5, 49.0, 1.16),
             &mut engine,
         )
         .unwrap(),
     );
     assert_eq!(two_tap.len(), 1);
-    assert_eq!(two_tap[0].kind, GestureCommitKind::DoubleTap);
+    assert_eq!(two_tap[0].node, 5);
+    assert_eq!(two_tap[0].format_payload(), "52.5,49");
 
     // 2. sequence(long-press(duration=0.35), pan) -> early release emits 0 commits;
     //    holding 0.36s emits LongPress + Medium haptic; dragging + Up emits PanRelease(vx, vy).
@@ -706,5 +707,98 @@ fn photo_paging_only_commits_a_one_finger_pan() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn seeded_photo_tap_keeps_the_final_local_point_until_recognition() {
+    use PointerPhase::{Cancel, Down, LostCapture, Up};
+    let paging = "pan(x); photo-transform(cx=100,cy=50); pinch(min-delta=0); tap(taps=2);
+        simultaneous(0,1); simultaneous(1,2); exclusive(2,0); simultaneous(1,3)";
+    let delayed = "tap(taps=2); tap(taps=3); require-failure(0,1)";
+    for (dsl, x) in [(paging, 100_f64), (delayed, 300.)] {
+        for (phase, replace) in [
+            (Cancel, false),
+            (LostCapture, false),
+            (Up, true),
+            (Up, false),
+        ] {
+            let mut engine = Engine::new();
+            let mut rt = GestureRuntime::new();
+            seed_all(&mut engine, 5, None);
+            rt.register_dsl(5, dsl).unwrap();
+            let mut got = Vec::new();
+            for (id, end, time, local) in [(1, Up, 0., x - 1.), (2, phase, 0.1, x)] {
+                if id == 2 && replace {
+                    rt.detach_node(5, &mut engine);
+                    rt.register_dsl(5, dsl).unwrap();
+                }
+                let down = PointerSample::new(id, Down, -30., 2., time);
+                let up = PointerSample::new(id, end, -29., 2., time + 0.03);
+                let positions = [7, 0, 0, 5, local.to_bits(), 42.5_f64.to_bits()];
+                got.extend(commits(&rt.step_down(down, &[7, 5], &mut engine).unwrap()));
+                got.extend(commits(&rt.step_host(up, &positions, &mut engine).unwrap()));
+                if id == 1 || dsl == delayed {
+                    assert!(got.is_empty());
+                }
+            }
+            got.extend(commits(&rt.advance(1., &mut engine).unwrap()));
+            if phase == Up && !replace {
+                assert_eq!(
+                    got,
+                    [GestureCommit {
+                        node: 5,
+                        kind: GestureCommitKind::DoubleTap { x, y: 42.5 }
+                    }]
+                );
+            } else {
+                assert!(got.is_empty(), "{phase:?} replace={replace}");
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_double_tap_ignores_a_third_lift_while_waiting_for_four() {
+    use PointerPhase::{Down, Up};
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(5, "tap(taps=2); tap(taps=4); require-failure(0,1)")
+        .unwrap();
+    for i in 0..3 {
+        let x = 100. + i as f64;
+        let time = i as f64 * 0.1;
+        let down = PointerSample::new(1, Down, x, 20., time);
+        let up = PointerSample::new(1, Up, x, 20., time + 0.03);
+        assert!(commits(&rt.step_down(down, &[5], &mut engine).unwrap()).is_empty());
+        assert!(commits(&rt.step(up, &mut engine).unwrap()).is_empty());
+    }
+    assert_eq!(
+        commits(&rt.advance(1., &mut engine).unwrap()),
+        [GestureCommit {
+            node: 5,
+            kind: GestureCommitKind::DoubleTap { x: 101., y: 20. }
+        }]
+    );
+}
+
+#[test]
+fn mobile_double_tap_still_recognizes_without_lift_rows() {
+    use PointerPhase::{Down, Up};
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(5, "tap(taps=2)").unwrap();
+    for (time, count) in [(0., 0), (0.1, 1)] {
+        rt.step_down(
+            PointerSample::new(1, Down, 10., 20., time),
+            &[5],
+            &mut engine,
+        )
+        .unwrap();
+        let up = PointerSample::new(1, Up, 10., 20., time + 0.03);
+        assert_eq!(
+            commits(&rt.step_host(up, &[], &mut engine).unwrap()).len(),
+            count
+        );
     }
 }

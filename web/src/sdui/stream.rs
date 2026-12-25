@@ -11,10 +11,9 @@
 pub use crate::chunk_api::inline_digest as sha256_b64;
 use crate::chunk_api::{build_document_csp_v2, ChunkCapabilities, CspError, DocumentCspPolicy};
 use crate::sdui::{brotli_size, emit_module_js};
+pub use exact_web_sdui::EXACT_STREAM_MJS;
 use std::collections::BTreeMap;
 
-/// External streaming slot-swapper & early-island bootstrap (`<= 512 B Br`).
-pub const EXACT_STREAM_MJS: &str = include_str!("exact-stream.mjs");
 pub const EXACT_STREAM_MAX_BROTLI: usize = 512;
 
 /// Build-closed configuration for a strict-CSP streaming `FirstParty` HTML route.
@@ -192,89 +191,6 @@ mod tests {
         )
         .unwrap();
         assert!(tpl.starts_with("<template data-exact-swap=\"s1\">"));
-    }
-
-    #[test]
-    fn seeded_exact_stream_handles_null_body_early_swap_cold_doors_and_island_import() {
-        let script = r#"
-import { startStream } from "./web/src/sdui/exact-stream.mjs";
-
-// Simulate cached <head> async module execution while document.body === null!
-const templates = [];
-const slots = new Map();
-const islands = [];
-let observerCb = null;
-let disconnected = false;
-let domReadyCb = null;
-
-class MockObserver {
-  constructor(cb) { observerCb = cb; }
-  observe(target, opts) {
-    if (target !== doc.documentElement) throw new Error("Must observe document.documentElement!");
-    if (!opts.childList || !opts.subtree) throw new Error("Must observe childList+subtree!");
-  }
-  disconnect() { disconnected = true; }
-}
-
-const doc = {
-  body: null,
-  readyState: "loading",
-  defaultView: { MutationObserver: MockObserver },
-  documentElement: {
-    querySelectorAll(sel) {
-      if (sel === "template[data-exact-swap]") return templates.slice();
-      if (sel === "[data-exact-island]") return islands.slice();
-      return [];
-    },
-    querySelector(sel) {
-      const m = /^exact-slot\[data-exact-slot="(.+)"\]$/.exec(sel);
-      return m ? (slots.get(m[1]) || null) : null;
-    },
-  },
-  addEventListener(ev, fn) { if (ev === "DOMContentLoaded") domReadyCb = fn; },
-};
-
-const mountedIslands = [];
-const ctl = startStream(doc, async (spec) => ({
-  mount(el, coldLog) { mountedIslands.push({ spec, coldLog }); }
-}));
-
-// Stream arrives while HTTP stream is STILL open (readyState === "loading")!
-const slot = {
-  _log: [["click", "early-tap"]],
-  replaced: null,
-  replaceChildren(frag) { this.replaced = frag; },
-};
-slots.set("feed", slot);
-const tpl = {
-  getAttribute: () => "feed",
-  content: { cloneNode: () => ({ nodeType: "fragment", text: "Live feed items" }) },
-  remove() { const i = templates.indexOf(this); if (i >= 0) templates.splice(i, 1); },
-};
-templates.push(tpl);
-const islandEl = {
-  dataset: {},
-  _coldLog: [["input", "typed-before-hydrate"]],
-  getAttribute: () => "exact-island/composer",
-};
-islands.push(islandEl);
-
-// MutationObserver fires while HTTP stream is still open.
-observerCb();
-await new Promise((r) => setTimeout(r, 10));
-
-if (!slot.replaced || slot.replaced.text !== "Live feed items") throw new Error("Slot did not swap while streaming");
-if (templates.length !== 0) throw new Error("Template not removed after swap");
-if (!slot._coldLog || slot._coldLog.length !== 1 || slot._log !== null) throw new Error("cold_doors handoff failed");
-if (mountedIslands.length !== 1 || mountedIslands[0].spec !== "exact-island/composer") throw new Error("Early island did not mount");
-if (mountedIslands[0].coldLog.length !== 1) throw new Error("Island did not receive cold_doors log");
-if (disconnected) throw new Error("Observer disconnected before DOMContentLoaded");
-
-domReadyCb();
-if (!disconnected) throw new Error("Observer did not disconnect on DOMContentLoaded");
-console.log("OK");
-"#;
-        crate::sdui::tests::run(script);
     }
 
     #[test]

@@ -254,6 +254,45 @@ fn an_adaptive_list_keeps_focus_when_a_detail_opens() {
         );
     let (_, site) = build_site("adaptive-list", &source);
     assert!(site.contains("[data-route-top=false]:not([data-route-list]) *"));
+    let release = "current=new Set(stack.map";
+    assert!(
+        !site.contains(release),
+        "one stack has no other list to release"
+    );
+
+    let tabs = r#"
+routes nav
+  tab one "/" split List width=240 minWidth=600 empty=Nothing
+    item "/item" List
+  tab two "/two" split List width=240 minWidth=600 empty=Nothing
+    thing "/thing" List
+  notfound NotFound
+component App
+  action two
+    nav = select(nav, "two")
+  view
+    main position="relative"
+      button "Two" press=two
+      outlet
+component List
+  view
+    text "List"
+component Nothing
+  view
+    text "Nothing"
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let (_, site) = build_site("empty-tabs", tabs);
+    assert!(site.contains(release));
+    assert!(
+        !site.contains("routeSplitAuthored"),
+        "a panel's own inertness covers no visit"
+    );
+    assert!(!site.contains("row.attrs.inert"));
 }
 
 #[test]
@@ -338,11 +377,13 @@ component NotFound
     assert!(out.contains("routeSplits="));
     assert!(out.contains("routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')"));
     assert!(out.contains("routeSplitDeclCommit"));
+    assert!(!out.contains("routeSplitOpen"));
     assert!(out.contains(":not([data-route-list])"));
     // P9 (LLP 1212.002 D2): fixed split emits 0 B splitter code.
     assert!(!out.contains("routeSplitSyncRail"));
     assert!(!out.contains("data-route-split-rail"));
     assert!(!out.contains("routeSplitKeyPrefix"));
+    assert!(!out.contains("routeSplitRestore"));
 
     // Opt-in resizable split (`minPane=`/`maxPane=`) emits accessible patch()-safe splitter.
     let resizable_app = split_app.replace(
@@ -351,6 +392,7 @@ component NotFound
     );
     let (_d_res, out_res) = build_site("resizable-split", &resizable_app);
     assert!(out_res.contains("routeSplitSyncRail"));
+    assert!(out_res.contains("routeSplitRestore(node);if(row.text"));
     assert!(out_res.contains("routeSplitKeyPrefix='exact:pane:"));
     assert!(out_res.contains("role','separator'"));
     assert!(out_res.contains("setPointerCapture"));
@@ -516,6 +558,7 @@ component Folders
     goFolder: action
   view
     column
+      text (splitCollapsed(nav, "folders") ? "List" : "Shortcuts")
       link href="/folders/7"
         text "Folder 7"
       button press=goFolder
@@ -585,6 +628,7 @@ component NotFound
     assert!(mem_js.contains("export function mount(host,opts={})"));
     assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
+    assert!(mem_js.contains("routeSplitOpen"));
     assert!(mem_js.contains("@scope ([data-exact-app="));
     assert!(mem_js.contains("const doc=r.getRootNode()"));
     assert!(mem_js.contains("a&&r.contains(a)"));
@@ -755,6 +799,7 @@ component NotFound
               for (const fn of [...(listeners.get(type) || [])]) fn(ev);
             }},
             appendChild(child) {{
+              child.remove();
               child.parentElement = this;
               this.children.push(child);
               return child;
@@ -765,13 +810,13 @@ component NotFound
               if (idx >= 0) this.parentElement.children.splice(idx, 1);
               this.parentElement = null;
             }},
-            querySelector() {{ return null; }},
+            matches() {{ return false; }},
             contains() {{ return false; }},
           }};
           return el;
         }};
         globalThis.document = {{ createElement: makeEl, activeElement: null }};
-        const host = makeEl('div');
+        let host = makeEl('div');
         const r = host;
         const routeRows = [
           {{ name: 'folders', anc: [] }},
@@ -785,16 +830,16 @@ component NotFound
             [3, 'note', '/folders/1/notes/2'],
           ],
         }};
-        const fNode = makeEl('div'); fNode.dataset.k = '[[0,"1:0"]]'; fNode.dataset.routeTop = 'false'; host.appendChild(fNode);
-        const nNode = makeEl('div'); nNode.dataset.k = '[[0,"2:0"]]'; nNode.dataset.routeTop = 'false'; host.appendChild(nNode);
-        const dNode = makeEl('div'); dNode.dataset.k = '[[0,"3:0"]]'; dNode.dataset.routeTop = 'true'; host.appendChild(dNode);
-
         const api = new Function('r', 'nav', 'routeRows', {rt} + `
-          return {{ routeSplitKeyPrefix, routeSplitNodes, routeSplitDeclCommit, routeSplitSaveW }};
+          return {{ routeSplitKeyPrefix, routeSplitRemember, routeSplitDeclCommit }};
         `)(r, nav, routeRows);
-        api.routeSplitNodes.set(fNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
-        api.routeSplitNodes.set(nNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
-        api.routeSplitNodes.set(dNode, {{ attrs: {{ 'data-route-top': 'true' }} }});
+        const [fNode, nNode, dNode] = nav.stack.map(([id]) => {{
+          const node = makeEl('div');
+          node.dataset.routeTop = String(id === nav.stack.at(-1)[0]);
+          host.appendChild(node);
+          api.routeSplitRemember(node, {{ attrs: {{ 'data-exact-visit': String(id) }} }});
+          return node;
+        }});
 
         store.set(api.routeSplitKeyPrefix + 'folders', '500');
         store.set(api.routeSplitKeyPrefix + 'notes', '500');
@@ -817,9 +862,10 @@ component NotFound
         if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
         if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
 
-        // 2. Container shrinks to 920 px: detail retains 240 px without overwriting saved preferences.
-        host.clientWidth = 920;
-        roCallback([{{ contentBoxSize: [{{ inlineSize: 920 }}] }}]);
+        // 2. The last measurement excludes 40 px of padding from the host width.
+        host.clientWidth = 960;
+        const measurement = inlineSize => ({{ target: host, contentBoxSize: [{{ inlineSize }}] }});
+        roCallback([measurement(1000), measurement(920)]);
         w0 = px(fNode, '--exact-col-width');
         w1 = px(nNode, '--exact-col-width');
         detailOffset = px(dNode, '--exact-detail-offset');
@@ -829,39 +875,42 @@ component NotFound
         if (store.get(api.routeSplitKeyPrefix + 'folders') !== '500' || store.get(api.routeSplitKeyPrefix + 'notes') !== '500') {{
           throw Error('container shrink overwrote persisted preferences');
         }}
+        sepFor('notes').dispatch('dblclick', {{}});
+        if (store.get(api.routeSplitKeyPrefix + 'notes') !== '200') throw Error('reset saved a width outside the separator range');
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;
-        roCallback([{{ contentBoxSize: [{{ inlineSize: 1200 }}] }}]);
-        const sep1 = sepFor('notes');
-        const w0BeforeDrag = px(fNode, '--exact-col-width');
-        const w1BeforeDrag = px(nNode, '--exact-col-width');
-        sep1.dispatch('pointerdown', {{ button: 0, pointerId: 1, clientX: w0BeforeDrag + w1BeforeDrag, preventDefault() {{}} }});
-        sep1.dispatch('pointermove', {{ pointerId: 1, clientX: 2000 }});
-        sep1.dispatch('pointerup', {{ pointerId: 1 }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`drag of sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
-        const sep0 = sepFor('folders');
-        sep0.dispatch('pointerdown', {{ button: 0, pointerId: 2, clientX: w0, preventDefault() {{}} }});
-        sep0.dispatch('pointermove', {{ pointerId: 2, clientX: 2000 }});
-        sep0.dispatch('pointerup', {{ pointerId: 2 }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`drag of sep0 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
-        sep1.dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`keyboard End on sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
+        roCallback([]);
+        if (px(fNode, '--exact-col-width') !== 500) throw Error('empty delivery missed the host width');
+        roCallback([measurement(1200)]);
+        const checkDetail = action => {{
+          const width = host.clientWidth - px(dNode, '--exact-detail-offset');
+          if (!(width >= 240)) throw Error(`${{action}} left only ${{width}}px for detail`);
+        }};
+        const gripX = sep => parseFloat(sep.style.insetInlineStart);
+        const dragRight = (name, pointerId) => {{
+          const sep = sepFor(name);
+          sep.dispatch('pointerdown', {{ button: 0, pointerId, clientX: gripX(sep), preventDefault() {{}} }});
+          sep.dispatch('pointermove', {{ pointerId, clientX: 2000, buttons: 1 }});
+          checkDetail(`drag ${{name}}`);
+        }};
+        dragRight('notes', 1);
+        sepFor('notes').dispatch('pointerup', {{ pointerId: 1 }});
+        dragRight('folders', 2);
+
+        // Replace the panel mid-drag, release over the note, then hover on the new divider.
+        host = makeEl('div');
+        host.clientWidth = 1200;
+        for (const pane of [fNode, nNode, dNode]) host.appendChild(pane);
+        api.routeSplitDeclCommit();
+        dNode.dispatch('pointerup', {{ pointerId: 2, buttons: 0 }});
+        const key = api.routeSplitKeyPrefix + 'folders';
+        const released = store.get(key);
+        const next = sepFor('folders');
+        next.dispatch('pointermove', {{ pointerId: 2, buttons: 0, clientX: gripX(next) - 1 }});
+        if (store.get(key) !== released) throw Error(`Hover resized folders from ${{released}} to ${{store.get(key)}}`);
+        sepFor('notes').dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
+        checkDetail('End on notes');
         "#,
         rt = serde_json::to_string(split_runtime).unwrap(),
     );

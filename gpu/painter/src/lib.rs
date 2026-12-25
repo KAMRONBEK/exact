@@ -1,6 +1,9 @@
 //! Canvas draw lists and sparse analytic coverage (LLP 1187 D5).
 #![forbid(unsafe_code)]
 mod blur;
+#[cfg(test)]
+#[path = "../tests/support/build.rs"]
+mod build;
 mod clip;
 mod destination;
 mod encode;
@@ -38,6 +41,17 @@ pub struct Color {
     pub g: u8,
     pub b: u8,
     pub a: u8,
+}
+impl Color {
+    fn premultiplied(self, alpha: f32) -> [f32; 4] {
+        let a = f32::from(self.a) / 255. * alpha.clamp(0., 1.);
+        [
+            f32::from(self.r) / 255. * a,
+            f32::from(self.g) / 255. * a,
+            f32::from(self.b) / 255. * a,
+            a,
+        ]
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillRule {

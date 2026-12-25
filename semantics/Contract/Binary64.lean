@@ -147,6 +147,41 @@ def div (a b : F64) : F64 :=
   else if a.mag = 0 then make s 0 0
   else round s (a.mag * 2 ^ 1074) b.mag
 
+/-- The positive root of a nonzero finite binary64 is normal. Scale its
+significand to 53 bits before rounding. The squared significand is an integer
+(`x.sig` has at most 53 bits), so it cannot equal the midpoint squared,
+`m² + m + 1/4`. -/
+def sqrt (x : F64) : F64 :=
+  if x.isNaN then nan
+  else if x.isFinite && x.sig == 0 then x
+  else if x.sign then nan
+  else if x.isInf then x
+  else
+    let e := x.uexp + 1074
+    let p := (x.sig.log2 + e) / 2 - 52
+    let a := x.sig <<< (e - 2 * p)
+    let m := a.sqrt
+    round false ((if m*m + m < a then m+1 else m) <<< p) 1
+
+/-- A nonzero finite cube root is normal. Find its 53 significand bits
+by comparing cubes, then compare the exact cube of the midpoint. The
+scaled input is integral, so no odd midpoint numerator can tie. -/
+def cbrt (x : F64) : F64 :=
+  if !x.isFinite || x.sig == 0 then x
+  else
+    let e := x.uexp + 2148
+    let p := (x.sig.log2 + e) / 3 - 52
+    let a := x.sig <<< (e - 3 * p)
+    let m := (List.range 53).foldl (fun m i =>
+      let n := m + 2 ^ (52 - i)
+      if n ^ 3 ≤ a then n else m) 0
+    round x.sign ((if (2*m + 1)^3 < 8*a then m+1 else m) <<< p) 1
+
+/-- Multiply a finite value by a power of two, rounding once. -/
+def scale (x : F64) (n : Int) : F64 :=
+  if n ≥ 0 then round x.sign (x.mag * 2 ^ n.toNat) 1
+  else round x.sign x.mag (2 ^ (-n).toNat)
+
 /-- `a % b` as C's `fmod` (Rust's `%` on `f64`): exact, the sign of `a`.
 Both are integers on one grid, so it is the integer remainder. -/
 def fmod (a b : F64) : F64 :=

@@ -1,0 +1,44 @@
+use translationStatus, prepareTranslation, translate, TranslatedText from "@exact/translation"
+
+component App:
+  state current = ""
+  state sentence = ""
+  state translation = ""
+  state status = ""
+  mutation pair as shape string then checked
+  mutation setup as shape string then prepared
+  mutation result as shape TranslatedText then translated
+
+  action openCard(id: string, original: string):
+    current = id
+    sentence = original
+    translation = ""
+    status = ""
+    send pair = translationStatus(source="ja", target="en")
+  action checked:
+    match pair:
+      some(value):
+        status = value
+        if value == "installed":
+          send result = translate(source="ja", target="en", text=sentence, id=current)
+      none:
+        status = ""
+  action prepare:
+    send setup = prepareTranslation(source="ja", target="en")
+  action prepared:
+    send pair = translationStatus(source="ja", target="en")
+  action translated:
+    match result:
+      some(value):
+        if value.id == current:
+          translation = value.text
+      none:
+        translation = ""
+  view:
+    column:
+      button "Tea" press=openCard("tea", "お茶を飲む") testId="tea"
+      button "Book" press=openCard("book", "本を読む") testId="book"
+      text sentence testId="original"
+      if status == "supported":
+        button "Set up" press=prepare testId="setup"
+      text translation testId="translation"

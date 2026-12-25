@@ -1,0 +1,12 @@
+check = "cargo test -p exact-web-sdui"
+measured_ms = 273
+budget_ms = 600
+readings_ms = [273, 242, 265, 222, 262]
+
+gate = true
+
+package = "exact-web-sdui"
+
+paths = ["web/sdui"]
+
+reason = "Node exercises early stream swaps, island imports and the webview message limits in the browser modules."

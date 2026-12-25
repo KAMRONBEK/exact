@@ -25,6 +25,7 @@ default = ["ts-imports"]
 # Scan TypeScript data modules for package imports; disabled on runtime products (P9).
 ts-imports = [
     "dep:exact-js-admit",
+    "dep:exact-js-api",
     "dep:oxc_allocator",
     "dep:oxc_ast",
     "dep:oxc_ast_visit",
@@ -55,6 +56,7 @@ exact-core-route = { path = "../../engine/core-route" }
 exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
 exact-js-admit = { path = "../../js/admit", optional = true }
+exact-js-api = { path = "../../js/api", optional = true }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
@@ -85,6 +87,8 @@ libc = "0.2"
 # The account framing check counts the encoder's write-site work.
 exact-plan = { path = "../../plan", features = ["account-work"] }
 serde = { version = "1.0", features = ["derive"] }
+# The diagnostic page reads each id's messages from the compiler's sources.
+syn = { version = "2", features = ["full", "visit"] }
 toml = "1"
 # Pure SHA-2 and UUID helpers for Rust source entropy tests (LLP 1069.005 D5).
 exact-data-crypto = { path = "../../data/crypto" }

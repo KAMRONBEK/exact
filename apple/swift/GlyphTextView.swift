@@ -15,7 +15,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   private var highlights: [Highlight] = []
   private var wireString: String = ""
   private var inkColor: UIColor = .label
-  private var document = ExglWire.DecodedDocument.empty
+  private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [DecodedLine] { document.lines }
   private var sourceText: String { document.sourceText }
 
@@ -87,7 +87,8 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       var offset = 0
       var stack = Array(snapshot.children(id).reversed())
       while let child = stack.popLast() {
-        guard snapshot.node(child)?.kind == SceneKind.text.rawValue else { continue }
+        guard snapshot.node(child)?.kind == SceneKind.text.rawValue, !snapshot.displayNone(child)
+        else { continue }
         let nested = snapshot.children(child)
         if !nested.isEmpty {
           stack.append(contentsOf: nested.reversed())

@@ -4,20 +4,21 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct NameGuards {
     pub(super) by_name: BTreeMap<String, Vec<u32>>,
-    pub(super) indexed: BTreeSet<u32>,
     pub(super) other: Vec<u32>,
     pub(super) short_circuit: BTreeSet<u32>,
-    /// Each site's regions, without the indexed guards whose false arm is empty.
-    pub(super) kept: BTreeMap<Site, Vec<usize>>,
-    /// Those guards, by route name and site: only their own route's selection emits them.
-    pub(super) quiet: BTreeMap<(String, Site), Vec<usize>>,
+    /// At sites with indexed guards, the children every route must consider.
+    kept: BTreeMap<Site, Vec<usize>>,
+    /// Guards with an empty false arm are needed only on the named route.
+    quiet: BTreeMap<(String, Site), Vec<usize>>,
     pub(super) names: BTreeMap<u32, String>,
+    /// The guards that only one route name passes, with that name. They may read the current
+    /// one through a derive.
+    one_page: BTreeMap<u32, String>,
 }
 
-pub(super) type Site = (Option<u32>, Option<u32>);
+type Site = (Option<exact_plan::NodesId>, Option<ArmsId>);
 
-/// The regions at a site that a sparse route selection can emit, in plan order, or None
-/// when the plan has no sparse selection and every region is a candidate.
+/// The selected regions in plan order, or None to walk the site's ordinary children.
 pub(crate) fn route_candidates(
     plan: &Plan,
     parent: Option<exact_plan::NodesId>,
@@ -32,8 +33,8 @@ pub(crate) fn route_candidates(
         return None;
     }
     let guards = name_guards(plan);
-    let site = (parent.map(|p| p.0), arm.map(|a| a.0));
-    let kept = guards.kept.get(&site).map_or(&[][..], Vec::as_slice);
+    let site = (parent, arm);
+    let kept = guards.kept.get(&site)?;
     // Each indexed guard a selection names explicitly reads this route's name.
     let name = arms.keys().find_map(|id| guards.names.get(id));
     let quiet = name
@@ -63,10 +64,13 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 continue;
             }
             let id = id as u32;
+            if let Some(name) = guarded_name(plan, &written_out(plan, region.subject)) {
+                guards.one_page.insert(id, name.into());
+            }
             if let Some(name) = direct_name_guard(plan, region.subject) {
-                guards.indexed.insert(id);
                 guards.by_name.entry(name.into()).or_default().push(id);
                 guards.names.insert(id, name.into());
+                guards.kept.entry((region.parent, region.arm)).or_default();
             } else if let Some(short_circuit) = route_name_guard(plan, region.subject, false) {
                 guards.other.push(id);
                 if short_circuit {
@@ -74,35 +78,84 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 }
             }
         }
-        for (id, region) in plan.regions.iter().enumerate() {
-            let site = (region.parent.map(|p| p.0), region.arm.map(|a| a.0));
-            let quiet = guards.names.get(&(id as u32)).filter(|_| {
-                region
-                    .arms
-                    .iter()
-                    .nth(1)
-                    .is_none_or(|arm| plan.empty_arm(arm))
-            });
-            match quiet {
-                Some(name) => guards
-                    .quiet
-                    .entry((name.clone(), site))
-                    .or_default()
-                    .push(id),
-                None => guards.kept.entry(site).or_default().push(id),
+        // Component bodies and slot fills are reached through calls. The plan's
+        // child index keeps their synthetic regions out of the document root.
+        for (&site, kept) in &mut guards.kept {
+            for (id, region) in plan.regions_at(site.0, site.1) {
+                let quiet = guards.names.get(&(id as u32)).filter(|_| {
+                    region
+                        .arms
+                        .iter()
+                        .nth(1)
+                        .is_none_or(|arm| plan.empty_arm(arm))
+                });
+                if let Some(name) = quiet {
+                    guards
+                        .quiet
+                        .entry((name.clone(), site))
+                        .or_default()
+                        .push(id);
+                } else {
+                    kept.push(id);
+                }
             }
         }
         guards
     })
 }
 
+/// The only route that can show this arm, if a guard identifies one.
+pub(crate) fn one_page<'a>(plan: &'a Plan, arm: Option<exact_plan::ArmsId>) -> Option<&'a str> {
+    let guards = &name_guards(plan).one_page;
+    plan.lexical_arms(arm)
+        .into_iter()
+        .find_map(|(arm, region)| {
+            let name = guards.get(&region.0)?;
+            (plan.region(region).arms.iter().next() == Some(arm)).then_some(name.as_str())
+        })
+}
+
+/// Whether every route shows a list. A guard on the route that `one_page` does not know counts
+/// as showing neither of its arms.
+pub(crate) fn every_page_lists(plan: &Plan) -> bool {
+    *plan.facts.view.every_page_lists.get_or_init(|| {
+        let guards = name_guards(plan);
+        let mut names = plan.routes.iter().map(|route| plan.str(route.name));
+        names.all(|name| {
+            let arm = |id| match guards.one_page.get(id) {
+                Some(own) => usize::from(own != name),
+                None => usize::MAX,
+            };
+            let on_route = guards.names.keys().chain(&guards.other);
+            let mut view = plan.selection();
+            view.facts.route_arms = Some(on_route.map(|id| (*id, arm(id))).collect());
+            crate::bindings::retained_each(&view)
+        })
+    })
+}
+
+/// The operations of an expression, with each derive it names replaced by its body.
+fn written_out(plan: &Plan, code: Code) -> Vec<(Opcode, u64)> {
+    let ops = |code| exact_plan::bytecode::instructions(plan.code(code)).flatten();
+    ops(code)
+        .flat_map(|op| match op.op {
+            Opcode::LoadDerive => ops(plan.derives[op.args[0] as usize].body)
+                .filter(|op| op.op != Opcode::Return)
+                .collect(),
+            _ => vec![op],
+        })
+        .map(|op| (op.op, op.args[0]))
+        .collect()
+}
+
 pub(super) fn direct_name_guard<'a>(plan: &'a Plan<'_>, code: Code) -> Option<&'a str> {
+    guarded_name(plan, &crate::plan::guard_ops(plan, code)?)
+}
+
+/// The route name that a guard compares with the current one.
+pub(super) fn guarded_name<'a>(plan: &'a Plan<'_>, ops: &[(Opcode, u64)]) -> Option<&'a str> {
     use Opcode::{Call, Eq, Field, LoadSlot, Return, Str};
-    let ops = exact_plan::bytecode::instructions(plan.code(code))
-        .map(|op| op.map(|op| (op.op, op.args[0])))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let name = match ops.as_slice() {
+    let name = match ops {
         [(LoadSlot, slot), (Call, top), (Field, 1), (Str, name), (Eq, _), (Return, _)]
         | [(Str, name), (LoadSlot, slot), (Call, top), (Field, 1), (Eq, _), (Return, _)]
             if *top == Stdlib::Top as u64
@@ -119,7 +172,7 @@ pub(crate) fn unmatched_name_guard(plan: &Plan, id: u32) -> bool {
     plan.facts.route_arms.as_ref().is_some_and(|arms| {
         arms.contains_key(&SPARSE_NAME_GUARDS)
             && !arms.contains_key(&id)
-            && name_guards(plan).indexed.contains(&id)
+            && name_guards(plan).names.contains_key(&id)
     })
 }
 
@@ -146,15 +199,13 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
             Opcode::LoadSlot if i.args[0] == router => reads_router = true,
             Opcode::BindLocal => short_circuit = true,
             Opcode::Field if i.args[0] == 1 => {}
-            Opcode::Call if i.args[0] == Stdlib::Top as u64 => {}
+            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::Top | Stdlib::StartsWith | Stdlib::EndsWith) => {}
+                Some(Stdlib::Slice) if split => {}
+                _ => return None,
+            },
             Opcode::LoadDerive if !split || plan.derives[i.args[0] as usize].owner.is_none() => {}
             Opcode::LoadSlot | Opcode::Number | Opcode::Neg if split => {}
-            Opcode::Call
-                if split
-                    && matches!(
-                        Stdlib::from_wire(i.args[0] as u8),
-                        Some(Stdlib::Slice | Stdlib::StartsWith | Stdlib::EndsWith)
-                    ) => {}
             Opcode::Str
             | Opcode::Bool
             | Opcode::Eq
@@ -171,9 +222,121 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
     (reads_router && (!split || only_route_names(plan, code, router))).then_some(short_circuit)
 }
 
+/// The arms that a live page draws, and the names of the routes whose views it leaves out.
+pub(crate) type LiveViews = (BTreeMap<u32, usize>, BTreeSet<String>);
+
+/// The view of a page's own route alone. Another route has the same view if each guard in it decides
+/// the same there. `documents` has the address of each document.
+pub(crate) fn own_view(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    documents: &[(String, String)],
+) -> LiveViews {
+    let arms = selection(plan, runner);
+    let guards = name_guards(plan);
+    let arm = |arms: &BTreeMap<u32, usize>, id: u32| {
+        let named = guards.names.contains_key(&id).then_some(1);
+        arms.get(&id).copied().or(named)
+    };
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    let mut reached: Vec<_> = guards.names.keys().chain(&guards.other).copied().collect();
+    reached.retain(|&id| {
+        let region = &plan.regions[id as usize];
+        included(&view, region.parent, region.arm)
+    });
+    let others = (plan.routes.iter().zip(route_selections(plan, documents)))
+        .filter(|(_, other)| {
+            (other.as_ref())
+                .is_some_and(|other| reached.iter().any(|&id| arm(other, id) != arm(&arms, id)))
+        })
+        .map(|(route, _)| plan.str(route.name).to_owned())
+        .collect();
+    (arms, others)
+}
+
+/// The arms that each route selects. A route without a document has none.
+fn route_selections<'a>(
+    plan: &'a Plan,
+    documents: &[(String, String)],
+) -> &'a [Option<BTreeMap<u32, usize>>] {
+    plan.facts.route_selections.get_or_init(|| {
+        let mut selections = vec![None; plan.routes.len()];
+        for (url, _) in documents {
+            let route = plan
+                .route_pattern(url)
+                .or_else(|| plan.route_index().fallback());
+            let Some(selected) = route.map(|route| &mut selections[route]) else {
+                continue;
+            };
+            if selected.is_none() {
+                *selected = plan.boot(url).ok().map(|page| selection(plan, &page));
+            }
+        }
+        selections
+    })
+}
+
+/// What a page does about a route whose view is left out: its links leave the route to the browser, and
+/// after a guard has opened it, the commit loads its document.
+pub(crate) fn skip_undrawn(plan: &Plan) -> [String; 2] {
+    let names = &plan.facts.undrawn_routes;
+    if names.is_empty() {
+        return Default::default();
+    }
+    let names = serde_json::json!(names);
+    let link = format!("if({names}.includes(routeURL(destination).row.name))return;");
+    let commit = if plan.route_guards.is_empty() {
+        String::new()
+    } else {
+        format!("if({names}.includes(top[1]))location.reload();")
+    };
+    [link, commit]
+}
+
+/// The arms of a guarded live page beside documents whose Markdown differs, which no live view can
+/// draw. It leaves out the views of the other `pages=` routes. If such Markdown is still there, it
+/// keeps the view of its own route alone.
+pub(crate) fn beside_documents(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    documents: &[(String, String)],
+) -> LiveViews {
+    let own = route_name(runner).ok();
+    let published: BTreeSet<_> = (plan.routes.iter())
+        .filter(|route| crate::static_pages::is_static_pages_route(plan, route))
+        .map(|route| plan.str(route.name))
+        .filter(|&name| own.as_deref() != Some(name))
+        .collect();
+    let names = &name_guards(plan).names;
+    let arms: BTreeMap<_, _> = names
+        .iter()
+        .filter(|(_, name)| published.contains(name.as_str()))
+        .map(|(&id, _)| (id, 1))
+        .collect();
+    if draws_markdown(plan, &arms) {
+        let others = arms.keys().map(|id| names[id].clone()).collect();
+        (arms, others)
+    } else {
+        own_view(plan, runner, documents)
+    }
+}
+
+/// Whether a live view of the page can draw all of its Markdown.
+pub(crate) fn has_live_view(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    draws_markdown(plan, &selection(plan, runner))
+}
+
+fn draws_markdown(plan: &Plan, arms: &BTreeMap<u32, usize>) -> bool {
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    plan.view_nodes()
+        .all(|(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok())
+}
+
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
     let guards = name_guards(plan);
-    if guards.indexed.is_empty() && guards.other.is_empty() {
+    if guards.names.is_empty() && guards.other.is_empty() {
         return BTreeMap::new();
     }
     let name = route_name(runner).ok();
@@ -186,7 +349,7 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
         .chain(indexed.into_iter().flatten())
         .chain(
             name.is_none()
-                .then_some(&guards.indexed)
+                .then_some(guards.names.keys())
                 .into_iter()
                 .flatten(),
         )
@@ -209,7 +372,7 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
             Some((id, usize::from(!value)))
         })
         .collect();
-    if name.is_some() && !guards.indexed.is_empty() {
+    if name.is_some() && !guards.names.is_empty() {
         selected.insert(SPARSE_NAME_GUARDS, 0);
     }
     #[cfg(test)]

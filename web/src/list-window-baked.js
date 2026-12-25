@@ -1,14 +1,14 @@
 function windowShape(node,row){
   if(!node||node.localName!==row.tag||row.ns&&node.namespaceURI!==row.ns)return false;
-  if(row.windowPitch!==undefined)return true;
+  if(row.windowPitch!==undefined/*artwork{*/||row.attrs['data-symbol']/*}else{*//*}artwork*/)return true;
   const rows=row.children||[];
   return node.children.length===rows.length&&rows.every((child,i)=>windowShape(node.children[i],child));
 }
 function windowAdopt(state,rows){
   for(const slot of [...state.rail.children]){
-    const i=Number(slot.getAttribute('aria-posinset'))-1,raw=rows[i],baked=slot.dataset.windowItem;
+    const i=Number(/*sections{*/slot.dataset.sectionPos??/*}else{*//*}sections*/slot.getAttribute('aria-posinset'))-1,raw=rows[i],baked=slot.dataset.windowItem;
     const suffix=baked?.lastIndexOf(':')??-1;
-    const key=suffix<0?undefined:JSON.stringify(JSON.parse(baked.slice(0,suffix)))+baked.slice(suffix);
+    const key=/*continued{*/slot.dataset.k?windowItemKey(slot.dataset.k.slice(2)):/*}else{*//*}continued*/suffix<0?undefined:JSON.stringify(JSON.parse(baked.slice(0,suffix)))+baked.slice(suffix);
     const row=raw&&(typeof windowResolve==='function'?windowResolve(null,raw):raw);
     if(!row||key===undefined||key!==windowItemKey(row.key)||
       slot.children.length!==1||!windowShape(slot.firstElementChild,row)){

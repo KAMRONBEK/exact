@@ -1,6 +1,6 @@
 routes nav:
-  home "/" render=build
-  away "/away" render=build
+  tab home "/" render=build
+  tab away "/away" render=build
   notfound render=build
 component Routes:
   state count = 0

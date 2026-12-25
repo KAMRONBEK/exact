@@ -6,8 +6,16 @@ import {tool} from '../../../tools/browser/paths.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
+let publisher;
+/** The publisher of this checkout. Cargo looks for changes only once, because that takes seconds. */
 export function webPublisher(configured) {
-  return configured ?? tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']);
+  return configured ?? (publisher ??= tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']));
+}
+
+/** The published file that `pattern` names, where `*` stands for the digest of its contents. */
+export function scriptIn(site, pattern) {
+  const [file] = new Bun.Glob(pattern).scanSync(site);
+  return file && join(site, file);
 }
 
 export function publishGestures() {
@@ -23,8 +31,8 @@ export function publishGestures() {
       throw new Error(build.stdout.toString() + build.stderr.toString());
     }
     return {
-      wasmBytes: readFileSync(join(out, 'motion.wasm')),
-      moduleText: readFileSync(join(out, 'exact-motion.mjs'), 'utf8'),
+      wasmBytes: readFileSync(scriptIn(out, 'motion.*.wasm')),
+      moduleText: readFileSync(scriptIn(out, 'exact-motion.*.mjs'), 'utf8'),
       html: readFileSync(join(out, 'index.html'), 'utf8'),
     };
   } finally {

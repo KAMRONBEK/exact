@@ -58,6 +58,7 @@ impl StyleSite {
             style.text.presence &= !8;
             style.direction = p.direction;
             style.font_size = p.font_size;
+            style.system_line = p.system_line;
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
@@ -111,6 +112,36 @@ impl StyleSite {
                     style.inherits |= INHERITS_INSET_VISIBILITY;
                 }
                 style.inset_hidden = hidden_here || parent.is_some_and(|p| p.inset_hidden);
+            }
+            // Resolve before recording written edges or deferring em lengths. An
+            // authored logical side overrides the box's implied physical default.
+            if cfg!(exact_inline_sides) {
+                use StylePropId as P;
+                let mut logical = declared & P::INLINE_MASK;
+                if logical != 0 {
+                    let direction = match winners[usize::from(P::DIRECTION.0 - 1)]
+                        .and_then(|op| resolve(&style, op))
+                    {
+                        Some(StyleValue::Direction(d)) => d,
+                        _ => style.direction,
+                    };
+                    declared &= !logical;
+                    while logical != 0 {
+                        let i = logical.trailing_zeros() as usize;
+                        logical &= logical - 1;
+                        let edge = P(i as u16 + 1).physical(direction);
+                        let target = usize::from(edge.0 - 1);
+                        // Lowering refuses both kinds of side on one element, so an explicit
+                        // left or right is the place the engine gives a native pane.
+                        if matches!(edge, P::LEFT | P::RIGHT)
+                            && matches!(winners[target], Some(StyleOperand::Value(_)))
+                        {
+                            continue;
+                        }
+                        winners[target] = winners[i];
+                        declared |= 1 << target;
+                    }
+                }
             }
             let mut named = None;
             let mut shorthand = false;
@@ -247,7 +278,7 @@ impl StyleSite {
             if insets_read != 0 {
                 style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;
             }
-            if style.grid_columns().is_some() {
+            if style.grid_columns().is_some() || style.grid_rows().is_some() {
                 style.named |= column.tracks_body();
                 style.set_extension(GRID_REM, StyleValue::Points(body.points().to_bits()))?;
             }
@@ -279,7 +310,36 @@ impl StyleSite {
             style.color = p.color;
             style.dark = p.dark;
         }
+        if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
+            let definite = style
+                .height
+                .definite_image_height(!matches!(style.position, 2 | 4))
+                .unwrap_or_else(|| {
+                    style.inherits |= super::INHERITS_IMAGE_HEIGHT;
+                    parent.is_none_or(ComputedStyle::has_image_height)
+                });
+            if definite {
+                style.inherits |= super::DEFINITE_IMAGE_HEIGHT;
+            }
+        }
         Ok(style)
+    }
+}
+
+impl StyleValue {
+    /// `None` means an in-flow percentage depends on its parent's height.
+    pub fn definite_image_height(self, in_flow: bool) -> Option<bool> {
+        match self {
+            Self::Length(_) | Self::Points(_) => Some(true),
+            Self::Percent(_) if in_flow => None,
+            _ => Some(false),
+        }
+    }
+}
+
+impl ComputedStyle {
+    pub(super) fn has_image_height(&self) -> bool {
+        self.inherits & super::DEFINITE_IMAGE_HEIGHT != 0
     }
 }
 
@@ -288,6 +348,11 @@ impl StyleSite {
 mod tests;
 
 impl ComputedStyle {
+    /// Whether each two boxes of this column have the distance that SwiftUI gives them.
+    pub fn system_gap(&self) -> bool {
+        super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
+    }
+
     /// A single scrolling axis takes precedence over the layout of the children.
     pub fn horizontal_scroll(&self) -> bool {
         // Layout computes visible (0) opposite hidden (1) as auto (3).
@@ -307,8 +372,21 @@ impl ComputedStyle {
     }
 
     pub fn grid_columns(&self) -> Option<u32> {
-        match self.extension(StylePropId::GRID_COLUMNS) {
-            Some(StyleValue::GridColumns(id)) => Some(id),
+        self.grid_tracks(StylePropId::GRID_COLUMNS)
+    }
+
+    #[inline]
+    pub fn grid_rows(&self) -> Option<u32> {
+        if cfg!(exact_grid_rows) {
+            self.grid_tracks(StylePropId::GRID_ROWS)
+        } else {
+            None
+        }
+    }
+
+    fn grid_tracks(&self, axis: StylePropId) -> Option<u32> {
+        match self.extension(axis) {
+            Some(StyleValue::GridTracks(id)) => Some(id),
             _ => None,
         }
     }

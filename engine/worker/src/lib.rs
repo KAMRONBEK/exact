@@ -53,6 +53,7 @@ impl<C> Default for Published<C> {
 pub enum WindowEvent {
     Page {
         focused: bool,
+        hidden: bool,
         kept: bool,
         restores: u16,
     },
@@ -66,6 +67,8 @@ pub enum WindowEvent {
     Sheet(ContentOwnerId, OwnerSample, Box<SheetGeometry>),
     #[cfg(any(exact_host_appkit, test))]
     Inspector(u64, ContentOwnerId, bool),
+    #[cfg(exact_mac_split_resize)]
+    SplitWidth(u32, u32),
     #[cfg(any(exact_host_appkit, test))]
     Column(
         ContentOwnerId,
@@ -918,9 +921,16 @@ where
         }
         Ok(())
     }
-    pub fn set_window_page(&self, focused: bool, kept: bool, restores: u16) -> Enqueued {
+    pub fn set_window_page(
+        &self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Enqueued {
         let page = WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         };
@@ -971,6 +981,14 @@ where
         self.window(event, Admission::ReserveOrWake)
     }
 
+    #[cfg(exact_mac_split_resize)]
+    pub fn set_split_width(&self, route: u32, width: u32) -> Enqueued {
+        self.window(
+            WindowEvent::SplitWidth(route, width),
+            Admission::ReserveOrWake,
+        )
+    }
+
     #[cfg(any(exact_host_appkit, test))]
     pub fn attach_inspector(&self, visit: u64, owner: ContentOwnerId, attached: bool) -> Enqueued {
         let event = WindowEvent::Inspector(visit, owner, attached);
@@ -1013,6 +1031,11 @@ where
     }
     pub fn open(&self, url: impl Into<String>) -> Enqueued {
         self.enqueue(Call::Open(url.into()), Admission::Ordinary)
+    }
+    /// A protocol open can wait for input capacity. Leave room for frame settlement
+    /// and wake the presenter when it can retry, even after a quiet turn.
+    pub fn open_or_wake(&self, url: &str) -> Enqueued {
+        self.enqueue(Call::Open(url.into()), Admission::ReserveOrWake)
     }
     /// Waits behind all earlier calls. Presenters must not call this on a thread that must stay live.
     pub fn sync(&self, question: Question) -> Result<Answered, Verdict> {

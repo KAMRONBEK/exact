@@ -1,7 +1,7 @@
 //! Later documents of a shared publication: each is projected for its own route only when
 //! the split replaces its activation, and its handler census counts its own records.
 use crate::census::{Census, PublicationWork};
-use crate::{build_for, drawing, Build, ColdEntries, Envelope};
+use crate::{build_for, drawing, ColdEntries, Envelope};
 
 /// Nine parameter shells share one URL module; `item` holds `body` beside its link to `about`.
 fn shared(common: &str, body: &str) -> String {
@@ -37,24 +37,10 @@ component App
 }
 
 fn publish(source: &str, cold: ColdEntries, work: PublicationWork) -> (Envelope, String) {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("app");
-    let out = temp.path().join("site");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Shared","app":{"id":"dev.exact.shared","name":"Shared"}}"#,
-    )
-    .unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
+    let (_temp, mut build) = crate::regressions_tests::fixture(source);
+    build.development = false;
     let mut census = Census::default();
     census.publication_work = std::rc::Rc::new(work);
-    let build = Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    };
     let result = build_for(
         &build,
         None,
@@ -63,7 +49,7 @@ fn publish(source: &str, cold: ColdEntries, work: PublicationWork) -> (Envelope,
         crate::Measure::ExactBrotli,
         &mut census,
     );
-    let shell = std::fs::read_to_string(out.join("routes/1.html")).unwrap_or_default();
+    let shell = std::fs::read_to_string(build.out.join("routes/1.html")).unwrap_or_default();
     (result, shell)
 }
 
@@ -130,4 +116,30 @@ fn a_shared_document_counts_its_own_handlers() {
         "{message}"
     );
     println!("seed refused: {message}");
+}
+
+#[test]
+fn shared_routes_emit_component_buttons_and_slot_fills_only_at_their_calls() {
+    let calls = r#"        Pair(hit=increment):
+          button "A" press=increment
+        Pair(hit=increment):
+          button "B" press=increment
+"#;
+    let source = shared("", calls)
+        + r#"component Pair:
+  props:
+    hit: action()
+  slot
+  view:
+    column:
+      button "Shared" press=hit
+      children
+"#;
+    let (result, shell) = publish(&source, ColdEntries::Automatic, Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let regions = &result.result["regions"];
+    assert!(regions["shared_url"].is_string());
+    let templates = &regions["templates"];
+    assert_ne!(templates["item"], templates["extra0"]);
+    assert_eq!(shell.matches("<button").count(), 4);
 }

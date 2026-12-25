@@ -10,6 +10,8 @@
 /// The `libm` release whose software kernels define the profile.
 pub const LIBM_PINNED_VERSION: &str = "0.2.16";
 
+pub use libm::{atan2, cbrt, log, pow};
+
 /// Deterministic software exponential.
 #[inline]
 pub fn exp(x: f64) -> f64 {
@@ -38,7 +40,7 @@ pub fn cos(x: f64) -> f64 {
 /// §7): UIKit spring conversions solve with it.
 #[inline]
 pub fn ln(x: f64) -> f64 {
-    libm::log(x)
+    log(x)
 }
 
 /// IEEE 754 binary64 square root — correctly rounded by the standard, so the

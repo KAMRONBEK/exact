@@ -344,7 +344,7 @@ fn persistent_chunks_and_bounded_release_protect_shared_children() {
     a.release(second);
     assert_eq!(q.drain(1), 1);
     assert!(a.contains(child));
-    while q.drain(RELEASE_PER_CHARGE) > 0 {}
+    while q.drain(usize::MAX) > 0 {}
     assert!(!a.contains(child));
 }
 

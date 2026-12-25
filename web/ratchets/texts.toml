@@ -1,6 +1,8 @@
 # Standalone localized counter in the release test document.
+# A page removes the elements that have no row before it places the others, so that no element
+# that stays is moved.
 [texts]
-raw = 5497
-brotli = 2131
-script = 4963
-script_brotli = 1966
+raw = 5550
+brotli = 2152
+script = 5016
+script_brotli = 1989

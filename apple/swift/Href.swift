@@ -3,6 +3,7 @@ import UIKit
 extension SessionView {
   @discardableResult func followHref(_ id: UInt32) -> Bool {
     guard let s = snapshot, let r: ExactSceneHref = s.row(id, .href) else { return false }
+    if selectingListRow(self, id) { return false }
     let destination = s.hrefValue(id)
     if r.external == 0 {
       if let target = s.nativeTarget(id) { nativeInput(target, .navigate, value: destination) }
@@ -32,3 +33,5 @@ extension Snapshot {
     stringBytes { exact_snapshot_side_text(raw, SceneTable.href.rawValue, UInt64(id), $0) }
   }
 }
+
+private func selectingListRow(_: some UIView, _: UInt32) -> Bool { false }

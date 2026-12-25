@@ -14,158 +14,6 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-struct SimulatorLease {
-    udid: String,
-    name: String,
-    runtime: String,
-    booted_by_us: bool,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_duo_or_ios_simulator() -> Option<SimulatorLease> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    // Prefer newest iOS runtime first.
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-
-    let mut booted_duo: Option<(String, String, String)> = None;
-    let mut shutdown_duo: Option<(String, String, String)> = None;
-    let mut booted_any: Option<(String, String, String)> = None;
-    let mut fallback_iphone: Option<(String, String, String)> = None;
-
-    for (rt, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let is_duo = name.contains("Duo");
-            if state == "Booted" {
-                if is_duo && booted_duo.is_none() {
-                    booted_duo = Some((udid.to_owned(), name.to_owned(), rt.clone()));
-                } else if booted_any.is_none() {
-                    booted_any = Some((udid.to_owned(), name.to_owned(), rt.clone()));
-                }
-            } else if is_duo && shutdown_duo.is_none() {
-                shutdown_duo = Some((udid.to_owned(), name.to_owned(), rt.clone()));
-            } else if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some((udid.to_owned(), name.to_owned(), rt.clone()));
-            }
-        }
-    }
-
-    if let Some((udid, name, runtime)) = booted_duo {
-        return Some(SimulatorLease {
-            udid,
-            name,
-            runtime,
-            booted_by_us: false,
-            _guard: guard,
-        });
-    }
-    if let Some((udid, name, runtime)) = shutdown_duo {
-        let boot = Command::new("xcrun")
-            .args(["simctl", "boot", &udid])
-            .output()
-            .ok();
-        let ok = boot.as_ref().is_some_and(|b| {
-            b.status.success()
-                || String::from_utf8_lossy(&b.stderr)
-                    .contains("Unable to boot device in current state: Booted")
-        });
-        if ok {
-            let ready = Command::new("xcrun")
-                .args(["simctl", "bootstatus", &udid, "-b"])
-                .output()
-                .ok();
-            if ready.as_ref().is_some_and(|r| r.status.success()) {
-                return Some(SimulatorLease {
-                    udid,
-                    name,
-                    runtime,
-                    booted_by_us: true,
-                    _guard: guard,
-                });
-            }
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &udid])
-                .output();
-        }
-    }
-    if let Some((udid, name, runtime)) = booted_any {
-        return Some(SimulatorLease {
-            udid,
-            name,
-            runtime,
-            booted_by_us: false,
-            _guard: guard,
-        });
-    }
-    let (udid, name, runtime) = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success()
-        && !String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted")
-    {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        name,
-        runtime,
-        booted_by_us: true,
-        _guard: guard,
-    })
-}
-
 fn sim_sdk() -> String {
     let out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
@@ -232,7 +80,7 @@ import Foundation
 import UIKit
 
 typealias LaunchAppDelegate = UIResponder
-typealias LaunchScreen = UIViewController
+typealias WindowScreen = UIViewController
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 func observeLaunchForeground(_ screen: ScreenController) {}
@@ -655,14 +503,14 @@ struct FoldHostProbeMain {
     view.frame.size.height = 441
     view.scheduleViewportUpdate()
     view.applyingFieldRevision = true
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(view.viewportUpdatePending, "resize lost during an edit")
     view.applyingFieldRevision = false
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().height == 441 && !view.viewportUpdatePending, "delayed keyboard viewport")
     view.frame.size = CGSize(width: 950, height: 486)
     view.scheduleViewportUpdate()
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().width == 951 && view.viewportUpdatePending, "published a transient width")
     view.frame = original
     view.publishPendingViewport()
@@ -1180,6 +1028,7 @@ struct FoldHostProbeMain {
     check(view.scrollInsets.applied.isEmpty && view.scrollInsets.routes.isEmpty,
       "outgoing list left a contribution on a reusable id")
     rotatingOwner()
+    keyboardPages()
     unchangedPlacement()
     movingScrollGroup()
     movingUnreportedGroup()
@@ -1195,6 +1044,9 @@ struct FoldHostProbeMain {
 
 #[path = "navigation/fold_seeds.rs"]
 mod fold_seeds;
+#[path = "support/own_simulator.rs"]
+mod own_simulator;
+use own_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
 
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
@@ -1206,9 +1058,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "final class AppDelegate",
             1,
         );
-    let fold_src = fs::read_to_string(root.join("apple/swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(root.join("apple/fold/FoldHost.swift")).unwrap();
     let vp_src = fs::read_to_string(root.join("apple/swift/Viewport.swift")).unwrap();
-    let search = include_str!("../../swift/HeaderSearch.swift")
+    let search = include_str!("../../search/HeaderSearch.swift")
         .split_once("\n#if SCROLL && VIEWPORT\n")
         .unwrap()
         .1
@@ -1230,8 +1082,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             .find("extension SessionView: UIScrollViewDelegate")
             .unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
-    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()
-        ..hooks.find("@MainActor func scrollPaddingHook").unwrap()];
+    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()..];
+    let clip = clip.split_once("\n\"#").unwrap().0;
     let completion = &reports[..reports.find("struct ScrollReport").unwrap()];
     let axis =
         format!("typealias ReportingScrollBase = UIScrollView\n\n{completion}\n{clip}\n{axis}");
@@ -1242,12 +1094,12 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let chain = concat!(
         include_str!("navigation/BackTransition.swift"),
         include_str!("navigation/NativeChain.swift"),
-        include_str!("../../swift/KeyboardEdges.swift"),
+        include_str!("../../keyboard/KeyboardEdges.swift"),
         include_str!("../../swift/ScrollGeometry.swift"),
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
     let (geometry, _) = include_str!("../../motion/ReorderGesture.swift")
-        .split_once("@MainActor\nprivate func reorderLiftRect")
+        .split_once("@MainActor\nclass ReorderGrip")
         .unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1270,7 +1122,10 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let source = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let hinge = source.ends_with("FoldHinge.swift");
     let sidebar = if hinge {
-        include_str!("../../swift/TabSidebar.swift")
+        concat!(
+            include_str!("../../panes/TabSidebar.swift"),
+            include_str!("../../swift/ControllerBar.swift")
+        )
     } else {
         ""
     };
@@ -1291,7 +1146,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &owner_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
-                &root.join("apple/swift/AdjacentBar.swift"),
+                &root.join("apple/panes/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),
@@ -1335,7 +1190,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     );
     let clipped_bin = viewport_seed(
         "clipped_strip",
-        "let sides = stripSides(port, lists)",
+        "let sides = stripSides(port, lists, page)",
         "let sides = UIEdgeInsets.zero",
     );
     let late_bin = viewport_seed("late_strip", "rememberStripReader(.init(self))", "");
@@ -1419,10 +1274,6 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         eprintln!("no iOS Simulator runtime available; verified compilation only");
         return;
     };
-    eprintln!(
-        "Running S1 FoldHost probe on simulator: {} ({}) [{}]",
-        sim.name, sim.runtime, sim.udid
-    );
 
     let check = |path: &Path, markers: &[&str]| {
         let result = run_on_sim(&sim, path);
@@ -1467,7 +1318,7 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
     let triple = sim_target();
     let tmp = tempfile::tempdir().unwrap();
     let _stubs_o = fold_seeds::prepare_fold_bridge(tmp.path(), &root, &sdk, &triple);
-    let fold_path = root.join("apple/swift/FoldHost.swift");
+    let fold_path = root.join("apple/fold/FoldHost.swift");
     let (probe_bin, seeds) =
         fold_seeds::compile_button_hatch_fold_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
 

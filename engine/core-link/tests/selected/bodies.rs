@@ -30,6 +30,46 @@ fn development_links_do_not_embed_app_operands_or_change_other_selections() {
     assert!(!android(&plain).contains("lower: exact_core_eval::lower"));
 }
 
+#[test]
+fn an_edited_style_value_leaves_apple_development_links_as_they_were() {
+    use exact_core_link::{
+        emit_appkit, emit_appkit_development, emit_uikit, emit_uikit_development,
+    };
+    let app = |[length, opacity, colour, height, tracks]: [&str; 5]| {
+        contract::compile(&format!(
+            r#"component App:
+  state short = false
+  action flip:
+    short = !short
+  view:
+    column background-color="{colour}" padding={length}:
+      button "Book" width=(short ? {length} : 54) opacity=(short ? {opacity} : 1) color=(short ? "{colour}" : "white") press=flip
+      box height="{height}" box-shadow="0 {length}px 4px {colour}"
+      box display="grid" grid-template-columns="{tracks}":
+        text "One"
+"#
+        ))
+        .unwrap()
+    };
+    let first = app(["14", "0.5", "#102030", "calc(100% - 8px)", "1fr 40px"]);
+    let second = app(["17", "0.6", "#405060", "calc(100% - 9px)", "1fr 48px"]);
+    type Emit = fn(&Plan, bool, bool, bool, bool) -> Result<String, String>;
+    let hosts: [(Emit, Emit); 2] = [
+        (emit_uikit, emit_uikit_development),
+        (emit_appkit, emit_appkit_development),
+    ];
+    for (release, development) in hosts {
+        for (images, tier2) in [(false, false), (true, false), (false, true)] {
+            let same = |emit: Emit| {
+                let links = |plan| emit(plan, images, tier2, true, false).unwrap();
+                links(&first) == links(&second)
+            };
+            assert!(!same(release));
+            assert!(same(development));
+        }
+    }
+}
+
 fn plan_with_literal_bodies(total_bodies: usize) -> Plan {
     let base = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
     let mut existing = std::collections::BTreeSet::new();
@@ -151,4 +191,51 @@ fn medium_and_small_plans_keep_static_body_tables() {
     let hello_links = exact_core_link::emit(&hello).unwrap();
     assert!(!hello_links.contains("exact_core_eval::lower"));
     assert!(!hello_links.contains("static BODIES:"));
+}
+
+#[test]
+fn only_a_named_zone_lookup_links_time_zone_rules() {
+    let source = r#"component App:
+  state at = 1772944200000
+  view:
+    text formatDate(at, utcOffsetAt(at, "America/New_York") ?? 0, "iso")
+"#;
+    let lookup = r#"utcOffsetAt(at, "America/New_York") ?? 0"#;
+    let plan = contract::compile(source).unwrap();
+    let fixed = contract::compile(&source.replace(lookup, "-300")).unwrap();
+    assert!(fixed.time_zones.is_empty());
+    assert_eq!(plan.time_zones.len(), 1);
+    assert!(plan.bytes(plan.time_zones[0].rules).starts_with(b"TZif"));
+    let dynamic = source
+        .replace("\"America/New_York\"", "time.timeZone")
+        .replace("  view:", "  resource time = exactTime()\n  view:");
+    let encoded = contract::compile(&dynamic).unwrap().encode();
+    let decoded = Plan::decode(&encoded).unwrap();
+    let rules = |name: &str| {
+        decoded
+            .time_zones
+            .iter()
+            .find(|row| decoded.str(row.name) == name)
+            .unwrap()
+            .rules
+    };
+    assert_eq!(rules("america/new_york"), rules("us/eastern"));
+    assert_ne!(rules("america/new_york"), rules("utc"));
+    for (p, needed) in [(&plan, true), (&fixed, false)] {
+        for links in [
+            exact_core_link::emit_android(p),
+            exact_core_link::emit(p),
+            exact_core_link::emit_appkit(p, false, false, true, false),
+            exact_core_link::emit_uikit(p, false, false, true, false),
+        ] {
+            assert_eq!(links.unwrap().contains("calls::utc_offset_at"), needed);
+        }
+    }
+    for bad in [
+        "utcOffsetAt(at)",
+        "utcOffsetAt(at, 0)",
+        r#"utcOffsetAt("0", "UTC")"#,
+    ] {
+        assert!(contract::compile(&source.replace(lookup, &format!("{bad} ?? 0"))).is_err());
+    }
 }

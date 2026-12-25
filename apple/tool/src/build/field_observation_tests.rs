@@ -27,6 +27,30 @@ fn check_ordinary(header: &str, swift: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+const FIELD_APP: &str = r#"component App
+  state text = ""
+  action edit(value: string)
+    text = value
+  action focused
+    text = "focus"
+  action blurred
+    text = "blur"
+  view
+    column
+"#;
+
+#[test]
+fn maxlength_selects_the_uikit_edit_policy() {
+    for (attribute, limited) in [("", false), ("maxlength=4", true)] {
+        let plan = contract::compile(&format!(
+            r#"{FIELD_APP}      input value=text input=edit {attribute} aria-label="Draft""#
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::field_length(&plan), limited);
+        assert_eq!(crate::selection::native_hints(&plan), limited);
+    }
+}
+
 #[test]
 fn uikit_field_listeners_use_the_shared_native_input_entry() {
     use exact_plan::EventKind::{Blur, Focus};
@@ -40,17 +64,12 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
     assert!(FIELD_SWIFT.contains("endTextInputFocus(UInt32(clamping: field.tag), field)"));
     assert!(FIELD_SWIFT.contains("endTextInputFocus(id, input)"));
     assert!(FIELD_SWIFT.contains("textInputFocus(input, focused: false)"));
-    let plan_source = r#"component App
-  state text = ""
-  action edit(value: string)
-    text = value
-  action focused
-    text = "focus"
-  action blurred
-    text = "blur"
-  view
-    column
-"#;
+    let marked =
+        contract::compile(include_str!("../../tests/fields/composition.contract")).unwrap();
+    let mut sources = Vec::new();
+    assert!(add_composition_sources(&mut sources, &marked, false));
+    assert!(sources.iter().any(|p| p.ends_with("MarkedInput.swift")));
+    assert!(sources.iter().any(|p| p.ends_with("CompositionEnd.swift")));
     let mut count = 0;
     for (handlers, focus) in [
         ("input=edit", false),
@@ -65,7 +84,7 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
     ] {
         for image in [false, true] {
             let mut source =
-                format!("{plan_source}      input value=text {handlers} aria-label=\"Field\"\n");
+                format!("{FIELD_APP}      input value=text {handlers} aria-label=\"Field\"\n");
             if image {
                 source.push_str("      image \"assets/sample.png\" aria-label=\"Picture\"\n");
             }
@@ -73,6 +92,8 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
             let field = crate::selection::native(&plan, "Field");
             let companion = crate::selection::native(&plan, "Image");
             assert!(field);
+            assert!(!crate::selection::marked_input(&plan));
+            assert!(!crate::selection::composition_end(&plan));
             assert_eq!(companion, image);
             assert_eq!(crate::selection::field_handles(&plan, Focus), focus);
             assert_eq!(crate::selection::field_handles(&plan, Blur), focus);
@@ -158,7 +179,7 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
     for field in ["input", "textarea"] {
         for handler in ["focus=focused", "blur=blurred"] {
             let plan = contract::compile(&format!(
-                "{plan_source}      {field} {handler} aria-label=\"Field\"\n"
+                "{FIELD_APP}      {field} {handler} aria-label=\"Field\"\n"
             ))
             .unwrap();
             let mut sources = Vec::new();
@@ -177,4 +198,31 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
     let refused = Err("an ordinary field selects the Canvas focus entry");
     assert_eq!(check_ordinary(CANVAS_HEADER, ""), refused);
     assert_eq!(check_ordinary("", canvas), refused);
+}
+
+#[test]
+fn composition_links_only_for_an_input_record_on_the_editor() {
+    for (handler, expected) in [("edit", false), ("read", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state text = ""
+  action edit(value: string):
+    text = value
+  action read(value: string, e: InputEvent):
+    text = value
+  action moved(e: InputEvent):
+    text = e.value
+  view:
+    input value=text input={handler} selectionchange=moved aria-label="Word"
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        assert_eq!(
+            add_composition_sources(&mut sources, &plan, false),
+            expected
+        );
+        assert_eq!(sources.len(), usize::from(expected));
+        assert!(sources.iter().all(|p| p.ends_with("MarkedInput.swift")));
+    }
 }

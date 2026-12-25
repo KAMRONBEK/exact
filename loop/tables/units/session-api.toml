@@ -1,7 +1,7 @@
 check = "cargo test -p exact-session-api"
-measured_ms = 181
-budget_ms = 400
-readings_ms = [147, 124, 181, 129, 132]
+measured_ms = 443
+budget_ms = 900
+readings_ms = [433, 443, 374, 380, 372]
 
 gate = true
 

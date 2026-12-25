@@ -1,0 +1,27 @@
+type VideoSize = { width: int, height: int }
+
+type VideoInput = {
+  kind: string,
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  code: int,
+  text: string,
+  modifiers: int,
+  repeated: boolean,
+}
+
+module:
+  view live-video:
+    prop source: string
+    prop format: string
+    prop description: string
+    prop paused: boolean = false
+    prop rotation: int = 0
+    prop interactive: boolean = false
+    prop relay: boolean = false
+    event unavailable(reason: string)
+    event interaction(value: VideoInput)
+    event playing(size: VideoSize)
+    event stalled(reason: string)

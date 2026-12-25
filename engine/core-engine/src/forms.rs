@@ -1,6 +1,5 @@
 //! Shared form controls for desktop presenters (LLP 1258.001 D1, LLP 1231.000 D22).
 use super::*;
-use exact_plan::Value;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -31,6 +30,13 @@ mod desktop {
         pub multiple: bool,
     }
 
+    impl FileInput {
+        /// Each file has four fields.
+        pub(crate) fn admits(&self, wire: &str) -> bool {
+            self.multiple || wire.split('\0').nth(4).is_none()
+        }
+    }
+
     /// The binding and constraints that must survive while a desktop picker is open.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Picker {
@@ -47,7 +53,6 @@ mod desktop {
     impl Picker {
         pub fn accepts(&self, text: &str) -> bool {
             use crate::input::controls::{accepts_time, time_units};
-            use exact_core_plan::vocab::PropId;
             accepts_time(self.kind, text, |id| {
                 let limit = if id == PropId::Min {
                     &self.min
@@ -66,8 +71,7 @@ mod desktop {
     {
         pub fn picker(&self, node: u32) -> Option<Picker> {
             use crate::input::controls::time_units;
-            use exact_core::scene_delta::{columns::Value, StringProperty};
-            use exact_core_plan::vocab::PropId;
+            use exact_core::scene_delta::columns::Value;
             let target = self.form_target(node)?;
             let session = self.session.as_ref()?;
             let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
@@ -179,7 +183,6 @@ mod desktop {
             };
             // The engine retains topology. The displayed text lives in
             // the presenter's scene, so compare it to the live option.
-            use exact_core::scene_delta::StringProperty;
             let reader = self.session.as_ref().unwrap().reader();
             let Some(row) = reader.get(slot) else {
                 return Ok(None);
@@ -190,9 +193,13 @@ mod desktop {
                     .map_err(|e| format!("option value: {e:?}"))
             };
             let value = prop(StringProperty::Label)?.or(prop(StringProperty::Value)?);
-            if row.text != choice.title.as_str()
-                || value.as_deref().unwrap_or(&choice.title) != choice.value
-            {
+            let transform = (self.session.as_ref().unwrap().core())
+                .computed_style(slot)
+                .map_or(0, |style| style.text_transform());
+            let shown = row.text.with_str(|text| {
+                exact_core::style_ir::apply_text_transform(text, transform) == choice.title
+            });
+            if !shown || value.as_deref().unwrap_or(&choice.title) != choice.value {
                 return Ok(None);
             }
             Ok(Some(Target::new(
@@ -210,7 +217,7 @@ mod desktop {
             };
             if !self
                 .picker(node)
-                .is_some_and(|p| p.kind == Kind::File && !p.read_only)
+                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.admits(value)))
             {
                 return Ok(false);
             }
@@ -222,13 +229,6 @@ mod desktop {
                 .live_native_slot(target, true)
                 .is_some_and(|slot| self.control_value(slot, value).is_some()))
         }
-
-        pub fn choose(&mut self, node: u32, choice: &Choice) -> Result<bool, String> {
-            let Some(target) = self.choice_target(node, choice)? else {
-                return Ok(false);
-            };
-            self.change_control(target, &choice.value, true)
-        }
     }
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -236,6 +236,13 @@ mod desktop {
     where
         Self: DataPath,
     {
+        pub fn choose(&mut self, node: u32, choice: &Choice) -> Result<bool, String> {
+            let Some(target) = self.choice_target(node, choice)? else {
+                return Ok(false);
+            };
+            self.change_control(target, &choice.value, true)
+        }
+
         pub(super) fn change_control(
             &mut self,
             target: Target,
@@ -268,6 +275,13 @@ mod desktop {
                     .unwrap()
                     .dispatch_at_args(id, kind, &[payload, record], sample)
                     .map_err(|e| format!("control dispatch failed: {e:?}"))?;
+                // Nothing on Android commits window requests and resets after this.
+                #[cfg(exact_native)]
+                {
+                    let windows = self.project_changes(&changed, false);
+                    self.apply_changes(windows);
+                }
+                #[cfg(not(exact_native))]
                 self.after_companion_event(&changed);
                 delivered = true;
             }
@@ -347,8 +361,7 @@ impl FormState {
         kind: Kind,
         properties: &exact_core::scene_delta::Properties,
     ) -> Option<Self> {
-        use exact_core::scene_delta::{columns::Value, StringProperty};
-        use exact_core_plan::vocab::PropId;
+        use exact_core::scene_delta::columns::Value;
         match kind {
             exact_scene::Kind::Checkbox | exact_scene::Kind::Switch => {
                 let set = properties.carried();
@@ -367,14 +380,13 @@ impl FormState {
             }
             exact_scene::Kind::Range => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
-                let raw_val = properties
-                    .owned(StringProperty::Value)
-                    .ok()
-                    .flatten()
-                    .and_then(|t| t.trim().parse::<f64>().ok())
-                    .filter(|n| n.is_finite())
-                    .unwrap_or(min + (max - min) / 2.0);
-                let shown = crate::carried::sanitize_range_value(min, max, step, raw_val);
+                let text = properties.owned(StringProperty::Value).ok().flatten();
+                let shown = crate::carried::shown_range_value(
+                    min,
+                    max,
+                    step,
+                    text.as_deref().unwrap_or_default(),
+                );
 
                 Some(Self::Range {
                     value: shown,

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+build = "../../plan/build/field_defaults.rs"
 
 [features]
 app-modules = ["dep:exact-js-value", "dep:serde_json"]

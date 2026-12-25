@@ -1,0 +1,45 @@
+style Faded:
+  :disabled:
+    opacity=0.4
+
+component Edit:
+  state saving = true
+  state draft = ""
+  state saves = 0
+  state choice = "a"
+  action choose(value: string):
+    choice = value
+  action edit(v: string):
+    draft = v
+  action toggle:
+    saving = !saving
+  action save:
+    saves = saves + 1
+  view:
+    column:
+      fieldset disabled=saving:
+        legend:
+          button "Toggle saving" press=toggle testId="toggle"
+        input value=draft input=edit submit=save aria-label="Title" testId="title"
+        button "Save" disabled=(draft == "") press=save testId="save" appearance="none" class=Faded
+        select aria-label="Choice" value=choice change=choose testId="choice":
+          option "Alpha" value="a"
+          option "Beta" value="b"
+        select input=choose aria-label="Default":
+          option "Alpha" value="a"
+        legend:
+          button "Other" press=save testId="other" appearance="none":
+            :disabled:
+              opacity=0.5
+        fieldset disabled=true:
+          legend:
+            button "Nested" press=save testId="nested"
+          button "Locked" press=save testId="locked"
+        link "Help" href="https://example.com/"
+      row role="tablist":
+        fieldset disabled=saving:
+          legend:
+            button "Always" role="tab" testId="always"
+          button "Editor" role="tab" press=toggle testId="tab"
+        button "Preview" role="tab" testId="preview"
+      text saves.toString() testId="saves"

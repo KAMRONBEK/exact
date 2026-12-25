@@ -1,0 +1,19 @@
+component App:
+  state hot = false
+  action change:
+    hot = !hot
+  view:
+    column:
+      svg width=32 height=24 viewBox="0 0 32 24" testId="drawing":
+        g transform="translate(2 2)" clip-path="url(#window)":
+          g transform="scale(2)":
+            rect width=12 height=10 fill=(hot ? "red" : "blue")
+            rect x=5 width=9 height=9 fill="lime" clip-path="url(#slot)"
+        defs:
+          clipPath id="window" transform="translate(2 0)" clip-rule="evenodd":
+            path transform="scale(2)" d="M0 0H12V9H0Z M2 2H9V7H2Z"
+          clipPath id="slot" clipPathUnits="userSpaceOnUse":
+            rect x=8 y=1 width=4 height=6
+            rect x=10 y=1 width=4 height=6
+      button testId="change" press=change:
+        text "Change"

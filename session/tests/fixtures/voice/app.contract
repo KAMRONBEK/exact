@@ -1,0 +1,33 @@
+use Point, test-sensor as voice-control from "local/sensor"
+
+component App:
+  state active = false
+  state trace = ""
+  state movedAt = 0
+  state releasedAt = 0
+  action activate(value: bool):
+    active = value
+  action raw(text: string):
+    trace = text
+  action start:
+    trace = "started"
+  action move(point: Point):
+    movedAt = performanceNow()
+    trace = trace + (point.y < 0 && point.x == 5 ? " cancelled" : " moved")
+  action finish:
+    releasedAt = performanceNow()
+    trace = trace + " released"
+  view:
+    column:
+      voice-control(label="Record", message=raw, activated=activate, started=start, moved=move, finished=finish, width=80, height=48, testId="open")
+      voice-control(label="Record", activated=activate, aria-hidden=true)
+      text trace testId="trace"
+      Switch(id="first")
+      Switch(id="second")
+
+component Switch(id: string):
+  state enabled = false
+  action set(value: bool):
+    enabled = value
+  view:
+    voice-control(label=(enabled ? "Stop" : "Start"), activated=set, width=80, height=48, testId=id)

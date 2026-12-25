@@ -1,11 +1,12 @@
 check = "cargo test -p exact-apple-session --test roles"
-measured_ms = 112
-budget_ms = 300
+measured_ms = 332
+budget_ms = 700
+readings_ms = [306, 284, 290, 294, 332]
 
 gate = true
 
 package = "exact-apple-session"
 
-paths = ["layout/api/tests/support/allocations.rs", "apps/product-tabs", "apps/web-fixture/routes/app.contract", "engine", "scene", "apple/account-origin/swift/AccountOriginHost.swift", "apple/tool/tests/accessibility/radio.contract", "apple/transport/Carrier.swift", "apple/vectors/Host.swift", "host/macos/tests/words/app.contract"]
+paths = ["layout/api/tests/support/allocations.rs", "apps/product-tabs", "apps/web-fixture/routes/app.contract", "engine", "scene", "apple/account-origin/swift/AccountOriginHost.swift", "apple/tool/tests/accessibility/radio.contract", "apple/transport/Carrier.swift", "apple/vectors/Host.swift", "host/macos/tests/words/app.contract", "host/linux/tests/split.contract"]
 
 reason = "The product screen's roles and states reach the Apple consumer and change in place, through the walk and receipt publishers; without the selection no state is read."

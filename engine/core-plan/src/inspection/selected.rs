@@ -2,6 +2,20 @@
 use super::*;
 use exact_core::layout_seam::eligibility::{BoxKind, BoxSummary};
 
+/// A dynamic mount cannot prove a fixed child count, even when its arm is empty.
+pub(super) const VARIABLE_CHILDREN: usize = usize::MAX;
+
+pub(super) fn child_counts(p: &Plan) -> Vec<usize> {
+    let mut counts = alloc::vec![0; p.nodes.len()];
+    for id in p.nodes.iter().filter_map(|n| n.parent) {
+        counts[id.0 as usize] += 1;
+    }
+    for id in crate::mount_parents(p) {
+        counts[id.0 as usize] = VARIABLE_CHILDREN;
+    }
+    counts
+}
+
 #[derive(Default, PartialEq)]
 pub(super) struct CheckedBinding {
     pub(super) rule_idx: u32,
@@ -87,6 +101,18 @@ impl BoxCache {
     }
 }
 
+/// A bound choice cannot replay another declaration when the guard changes.
+pub(super) fn single_writer(style: Option<exact_core::style_ir::StylePropId>) -> Option<usize> {
+    use exact_core::style_ir::StylePropId as P;
+    match style? {
+        P::DISPLAY => Some(0),
+        P::GRID_COLUMNS => Some(1),
+        #[cfg(exact_grid_rows)]
+        P::GRID_ROWS => Some(2),
+        _ => None,
+    }
+}
+
 pub(super) fn needs_node_check<const SELECT: u32>(
     b: &exact_plan::BindingsRow,
     rule: Option<Lower>,
@@ -99,11 +125,17 @@ pub(super) fn needs_node_check<const SELECT: u32>(
     match vocab::StyleId::from_bit(u32::from(b.id)) {
         #[cfg(any(not(exact_core_product), exact_vectors))]
         Some(Transform) => rule.is_some(),
+        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        Some(ClipPath | SvgMask) => rule.is_some(),
         Some(
-            ControlSize | ClipRule | FieldSizing | Resize | BackgroundImage | TransformOrigin
-            | SymbolRendering | SymbolPalette | Rotate | RotateAxis | LayoutTransition,
+            ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
+            | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
+            | LayoutTransition,
         ) => true,
-        Some(OverflowX | GridTemplateColumns | Display) => SELECT & BOUND_STYLE != 0 && computed,
+        Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,
+        _ if single_writer(rule.and_then(Lower::style)).is_some() => {
+            SELECT & BOUND_STYLE != 0 && computed
+        }
         _ => {
             (const { SELECT & support::PLAIN_TEXT_NONE != 0 }
                 && rule.is_some()
@@ -111,4 +143,57 @@ pub(super) fn needs_node_check<const SELECT: u32>(
                 || (SELECT & HIDDEN_TEXT != 0 && visibility::declaration(b))
         }
     }
+}
+
+pub(super) fn style_refusal<const SELECT: u32>(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+    supported: bool,
+) -> Option<&'static str> {
+    use crate::sites::BindingKey;
+    use vocab::{NodeType, StyleId};
+    if b.is_style(StyleId::ControlSize) && supported && !sites::control_sizing::<SELECT>(p, n, b) {
+        return Some("value.style.control_size");
+    }
+    if b.is_style(StyleId::ScrollBehavior)
+        && supported
+        && (n.node_type != NodeType::ScrollView as u8
+            || !matches!(b.direct_text(p), Some("auto" | "smooth")))
+    {
+        return Some("value.style.scroll_behavior");
+    }
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if b.is_style(StyleId::Transform) {
+        let clip = cfg!(any(not(exact_core_product), exact_vector_clips))
+            && n.node_type == NodeType::SvgClipPath as u8;
+        if !(clip || sites::svg_part(n)) || b.direct_text(p).is_none() {
+            return Some("value.style.transform");
+        }
+    }
+    #[cfg(any(not(exact_core_product), exact_vector_clips))]
+    if (b.is_style(StyleId::ClipPath) || b.is_style(StyleId::SvgMask))
+        && (!sites::svg_part(n) || b.direct_text(p).is_none())
+    {
+        return Some(if b.is_style(StyleId::ClipPath) {
+            "value.style.clip_path"
+        } else {
+            "value.style.svg_mask"
+        });
+    }
+    if b.is_style(StyleId::ClipRule) {
+        let svg = n.node_type == NodeType::Svg as u8
+            || sites::svg_part(n)
+            || (cfg!(any(not(exact_core_product), exact_vector_clips))
+                && matches!(
+                    NodeType::from_wire(n.node_type),
+                    Some(NodeType::SvgDefs | NodeType::SvgClipPath)
+                ));
+        let valid =
+            literal_value(p, b).is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")));
+        if !svg || !valid {
+            return Some("value.style.clip_rule");
+        }
+    }
+    None
 }

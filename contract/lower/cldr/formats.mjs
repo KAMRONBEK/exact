@@ -6,7 +6,7 @@
 //
 //   bun contract/lower/cldr/formats.mjs           formats.json
 //   bun contract/lower/cldr/formats.mjs --oracle  the oracle rows of
-//                                                 runner/tests/it/format_locales.json
+//                                                 engine/core-eval/tests/format_locales.json
 //
 // The record's fields, in `record`'s order, are `contract/lower/src/formats.rs`'s `FIELDS`. Dates
 // are the Gregorian calendar's (`-u-ca-gregory`) in every locale; digits are
@@ -216,7 +216,16 @@ function record(l) {
     }
     return [out, periods];
   };
-  const wf = dtf({ weekday: "long" });
+  const weekdays = (weekday) => {
+    const f = dtf({ weekday });
+    return [0, 1, 2, 3, 4, 5, 6].map((i) => literal(f.format(UTC(2026, 10, 4 + i))));
+  };
+  // A month beside a day can have a different grammatical case.
+  const months = (month) => {
+    const f = dtf({ month });
+    return Array.from({ length: 12 }, (_, i) => literal(f.format(UTC(2026, i + 1, 1))));
+  };
+  const long = weekdays("long");
   const at = UTC(2026, 9, 5, 13, 2);
   const both = dtf({ dateStyle: "medium", timeStyle: "short" }).format(at);
   const [d, t] = [dtf({ dateStyle: "medium" }).format(at), dtf({ timeStyle: "short" }).format(at)];
@@ -261,7 +270,7 @@ function record(l) {
     medium: medium[0], mediumNames: medium[1],
     monthYear: monthYear[0], monthYearNames: monthYear[1],
     short: short[0], shortNames: short[1],
-    weekdays: [0, 1, 2, 3, 4, 5, 6].map((i) => literal(wf.format(UTC(2026, 10, 4 + i)))),
+    weekdays: long,
     time: plainTime[0], timePeriods: plainTime[1],
     time12: h12[0], time12Periods: h12[1],
     time23: h23[0], time23Periods: h23[1],
@@ -269,11 +278,15 @@ function record(l) {
     days: [0, -1, 1].map((n) => literal(title(rtf.format(n, "day")))),
     weekdayDate: weekdayDate[0], weekdayDateNames: weekdayDate[1],
     weekdayYear: weekdayYear[0], weekdayYearNames: weekdayYear[1],
-    weekdayLabels: [0, 1, 2, 3, 4, 5, 6].map((i) => literal(upper(wf.format(UTC(2026, 10, 4 + i))))),
+    weekdayLabels: long.map(upper),
     monthDay: monthDay[0], monthDayNames: monthDay[1],
     time2Digit: plain2[0], time2DigitPeriods: plain2[1],
     time2Digit12: h12_2[0], time2Digit12Periods: h12_2[1],
     time2Digit23: h23_2[0], time2Digit23Periods: h23_2[1],
+    weekdaysNarrow: weekdays("narrow"),
+    months: months("long"),
+    monthsShort: months("short"),
+    weekdaysShort: weekdays("short"),
   };
 }
 
@@ -390,6 +403,10 @@ function oracle() {
     }
     const nf = (o) => new Intl.NumberFormat(l, o);
     const z = (n) => (Object.is(n, -0) ? "-0" : n);
+    if (["en", "de", "fr", "ar-EG"].includes(l)) {
+      const percent = nf({ style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      for (const n of [0.996, 1, -0.0005, 1.2345]) rows.push([l, "formatNumber", [n, "percent", 1], percent.format(n)]);
+    }
     for (const n of NUMBERS) {
       rows.push([l, "formatNumber", [z(n), "decimal", ""], nf({}).format(n)]);
       for (const digits of [0, 1, 2, 4]) rows.push([l, "formatNumber", [z(n), "decimal", digits], nf({ minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n)]);
@@ -398,6 +415,20 @@ function oracle() {
     }
     for (const code of Object.keys(CODES)) rows.push([l, "formatNumber", [-1234.5, "currency", code], nf({ style: "currency", currency: code }).format(-1234.5)]);
     for (const n of COMPACT) rows.push([l, "formatNumber", [z(n), "compact", ""], nf({ notation: "compact", roundingMode: "trunc", signDisplay: "negative" }).format(n)]);
+  }
+  const labels = [...LOCALES, "cs", "en-AU", "ht", "ht-HT"];
+  for (const l of labels) {
+    for (const [style, options] of [
+      ["month", { month: "long" }], ["month-short", { month: "short" }],
+      ["weekday", { weekday: "long" }], ["weekday-short", { weekday: "short" }],
+      ["weekday-narrow", { weekday: "narrow" }],
+    ]) {
+      const f = new Intl.DateTimeFormat(l, { ...options, calendar: "gregory", timeZone: "UTC" });
+      for (let i = 1; i <= (options.month ? 12 : 7); i++) {
+        const d = options.month ? UTC(2026, i, 1) : UTC(2026, 12, 20 + i);
+        rows.push([l, "formatDate", [d.toISOString().slice(0, 10), 0, style], f.format(d)]);
+      }
+    }
   }
   // Each locale's record as the compiler bakes it (contract/lower/src/formats.rs `record`), which the JS target's
   // test reads and the runner's test holds to the compiler's.
@@ -413,7 +444,7 @@ function oracle() {
   };
   const join = (v, depth) => (Array.isArray(v) ? v.map((x) => join(x, depth + 1)).join(depth ? "\u001d" : "\u001f") : v);
   const order = Object.keys(record("en"));
-  const records = Object.fromEntries(LOCALES.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
+  const records = Object.fromEntries(labels.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
   const out = resolve(dirname(OUT), "../../../engine/core-eval/tests/format_locales.json");
   writeFileSync(out, `{"_about":"Written by contract/lower/cldr/formats.mjs --oracle from Bun 1.4.2's Intl (ICU 78.1); do not edit. Each row: the format locale, the entry, its arguments, Intl's string. Each record: a table's format data as the compiler bakes it.",\n"records":${JSON.stringify(records)},\n"rows":[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
   console.error(`${rows.length} rows`);

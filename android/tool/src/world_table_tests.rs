@@ -8,7 +8,8 @@ use std::path::Path;
 use std::process::Command;
 
 fn declare(app: &Path, package: &str) {
-    let json = serde_json::json!({"app":{"id":"org.example.cup"},"worlds":{"world":package}});
+    let json =
+        serde_json::json!({"app":{"id":"org.example.cup","name":"Cup"},"worlds":{"world":package}});
     fs::write(app.join("app.json"), json.to_string()).unwrap();
 }
 

@@ -1,12 +1,19 @@
 routes nav:
   home "/":
-    form "/form" modal detents="fit-content large":
-      options "/form/options" modal detents="50%,large"
+    form "/form" modal sizing="form" width=640 detents="fit-content large":
+      detail "/form/detail"
+      options "/form/options" modal sizing="form" detents="50%,large"
 component App:
   state rows = range(80)
   state tall = false
   state covered = false
   state shifted = false
+  state edge = false
+  state caption = false
+  action toggleCaption:
+    caption = !caption
+  action toggleEdge:
+    edge = !edge
   action shift:
     shifted = !shifted
   action cover:
@@ -15,6 +22,8 @@ component App:
     nav = push(nav, "/form")
   action resize:
     tall = !tall
+  action detail:
+    nav = push(nav, "/form/detail")
   action options:
     nav = push(nav, "/form/options")
   action close:
@@ -31,7 +40,7 @@ component App:
                 row height=40:
                   text `Message ${i}`
         if e.name == "form":
-          column navigationKey=`${e.id}` position="absolute" left=0 top=0 margin-top=(shifted ? 22 : 0) width="100%" testId="form":
+          column navigationKey=`${e.id}` position="absolute" left=0 top=0 margin-top=(shifted ? 22 : 0) width="100%" -exact-safe-area-ignore=(edge ? "container bottom" : "none") testId="form":
             column height=(tall ? 288 : 240):
               button press=resize testId="grow":
                 text "Change height"
@@ -39,10 +48,22 @@ component App:
                 text "Toggle cover"
               button press=shift testId="shift":
                 text "Move form"
+              button press=toggleEdge testId="edge":
+                text "Toggle bottom edge"
+              button press=detail testId="push":
+                text "Details"
               button press=options testId="choose":
                 text "Options"
+              button press=toggleCaption testId="caption":
+                text "Caption"
               button press=close position="absolute" bottom=0 testId="finish":
                 text "Finish"
+            if caption:
+              text "Weekly results show the number of journeys for each day, Monday through Sunday." font-size=16 testId="days"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="detail":
+            button press=close testId="pop":
+              text "Back"
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="options":
             button press=close testId="done":

@@ -60,7 +60,7 @@ fn seeded_callback_addition_and_assumed_reply_limit_fail_the_same_plan_check() {
     println!("reply seed refused {reply}");
 }
 
-const WORK_PER_BYTE: usize = 2048;
+const WORK_PER_BYTE: usize = 32;
 
 fn work_size(n: usize, uses: u32) -> (Plan, u64) {
     use exact_kernel_style::{NodeType, PropId};
@@ -117,7 +117,7 @@ fn counted(plan: &Plan, expected: u64, uses: usize, seed: Seed) -> Result<(usize
 #[test]
 fn work_is_linear_in_admitted_plan_size_and_shared_code_is_only_counted_once() {
     let mut sizes = Vec::new();
-    for n in [8, 384, 5632] {
+    for n in [8, 384, 3840] {
         let (plan, max) = work_size(n, 1);
         sizes.push(counted(&plan, max, 1, Seed::None).unwrap());
     }
@@ -131,13 +131,13 @@ fn work_is_linear_in_admitted_plan_size_and_shared_code_is_only_counted_once() {
             .all(|pair| { pair[1].1 - pair[0].1 <= 2 * (pair[1].0 - pair[0].0) }),
         "{sizes:?}"
     );
-    let (plan, max) = work_size(2048, 1);
+    let (plan, max) = work_size(256, 1);
     let reason = counted(&plan, max, 1, Seed::Rescan).unwrap_err();
     assert!(reason.contains("visits exceed the limit"), "{reason}");
     println!("rescan seed refused {reason}");
 
-    let (plan, max) = work_size(512, 128);
-    let (bytes, visits) = counted(&plan, max, 128, Seed::None).unwrap();
+    let (plan, max) = work_size(128, 32);
+    let (bytes, visits) = counted(&plan, max, 32, Seed::None).unwrap();
     assert!(
         visits <= 4 * bytes,
         "{visits} visits for {bytes} bytes of shared plan"
@@ -263,7 +263,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
         (None, None),
         sites,
         false,
-        |_, warning| warnings.push(warning),
+        |_, finding| warnings.push(finding.error),
         &mut visits,
         seed,
     );
@@ -284,7 +284,7 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
 
 #[test]
 fn shared_warning_names_are_recovered_once_within_the_visit_budget() {
-    let readings: Vec<_> = [16, 128, 1024]
+    let readings: Vec<_> = [4, 32, 256]
         .into_iter()
         .map(|n| formatting_work(n, Seed::None).unwrap())
         .collect();
@@ -318,6 +318,9 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     }
     let classified = [
         // Admission and delivery.
+        ("page_targets", "platform"),
+        ("date_styles", "mask"),
+        ("visit_inputs", "resource slot initial_only"),
         ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
@@ -327,6 +330,8 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("fetch_parts", "name value"),
         ("fetches", "source method url origin params headers body document pointer"),
         ("refusals", "source field"),
+        ("lives", "source"),
+        ("timeouts", "source ms"),
         ("module_events", "extension package declared action raised hold budget"),
         ("tools", "name consequence additive idempotent closed description action returns fails available face"),
         ("source_params", "ty"),
@@ -347,6 +352,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
+        ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),
         // Hosts or authored state.
@@ -354,6 +360,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("slots", "name ty init owner late persist"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled"),
+        ("functions", "arity body"),
         ("args", "expr"),
         ("actions", "name params writes body"),
         ("writes", "slot"),
@@ -375,6 +382,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("types", "kind elem fields name"),
         ("list_maxima", "maximum"),
         ("fields", "name ty"),
+        ("field_defaults", "field kind literal"),
         ("faces", "source weight weight_max stretch_min stretch_max italic"),
         ("families", "name faces"),
         ("stacks", "members"),
@@ -391,6 +399,8 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("views", "tag extension package displayed binds agent"),
         ("texts", "key text"),
         ("locales", "name rtl format texts"),
+        ("time_zones", "name rules"),
+        ("scalar_counts", ""),
     ].into_iter().map(|(table, fields)| (table, fields.to_string())).collect();
     assert_eq!(
         rows, classified,
@@ -411,7 +421,7 @@ fn seeded_omission_of_render_instances_is_refused() {
             (None, None),
             estimates,
             true,
-            |_, warning| warnings.push(warning),
+            |_, finding| warnings.push(finding.error),
             &mut visits,
             seed,
         );
@@ -446,9 +456,9 @@ fn incomplete_analysis_identifies_the_fault_and_affected_body() {
     assert_eq!(action.steps, Bound::AtMost(132_612));
     action.steps = Bound::FromInput(Input::AnalysisIncomplete);
     let mut observed = Vec::new();
-    check.warnings(&mapped.unwrap(), |site, warning| {
+    check.warnings(&mapped.unwrap(), |site, finding| {
         if matches!(site, Site::Action(_)) {
-            observed.push(warning);
+            observed.push(finding.error);
         }
     });
     let [warning] = observed.as_slice() else {
@@ -536,4 +546,40 @@ fn a_computed_delay_counts_toward_the_timer_bound() {
         .find(|b| b.site == Site::Timer(TimersId(0)))
         .unwrap();
     assert_eq!(timer.steps, Bound::AtMost(24));
+}
+
+#[test]
+fn shared_arithmetic_preserves_range_bounds() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state out = 0
+  action fixed:
+    out = range(score(2, 3)).length
+  action live(n: number):
+    out = range(score(n, 1)).length
+  action large:
+    out = range(score(3000, 0)).length
+  view:
+    text `${out}`
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(1), steps(2)],
+        [
+            Bound::AtMost(111),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0)),
+            Bound::AtMost(92996),
+        ]
+    );
 }

@@ -98,7 +98,7 @@ pub(super) type RefusedStyle = core::cell::Cell<Option<BindingsId>>;
 #[cold]
 pub fn style_refusal(plan: &Plan, binding: u32) -> String {
     let b = plan.binding(BindingsId(binding));
-    let name = crate::catalog::name(crate::catalog::STYLES, b.id)
+    let name = crate::support::style_name(b.id)
         .unwrap_or("style")
         .replace('_', "-");
     let target = plan
@@ -116,6 +116,7 @@ pub(super) fn repeated<'a, const SELECT: u32>(
     plan: &'a Plan,
     columns: Option<&'static crate::ColumnLink>,
     styles: Option<&'a dyn crate::baked::Operands>,
+    theme: Option<&'a crate::theme::SessionTheme>,
     descriptions: Option<&'static crate::regions::DescriptionMargins>,
     refused: &'a RefusedStyle,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
@@ -142,6 +143,9 @@ pub(super) fn repeated<'a, const SELECT: u32>(
                 b.kind == exact_plan::BindingKind::Style && b.id == ordinal
             }));
         };
+        // Keep token names in the row so a later design can resolve the same choice.
+        let resolved = theme.and_then(|t| t.resolve(plan, field, value?));
+        let value = resolved.as_ref().or(value);
         if let Field::HostStyle(style_id) = field {
             let none = Value::Option(None);
             let val = value.unwrap_or(&none);

@@ -28,7 +28,7 @@ fn bytes_from_source(id: &str, text: &str, dev: bool, source: &str) -> Vec<u8> {
     std::fs::write(&entry, source).unwrap();
     let plan = contract::compile_path(&entry).unwrap();
     let app = api::describe(path, &plan, dev).unwrap();
-    api::encode(&app, &plan).unwrap()
+    api::encode_update(&app, &plan).unwrap()
 }
 
 pub(super) fn bootstrap(f: &Fixture) -> Vec<u8> {
@@ -207,7 +207,7 @@ component App:
         build_number: Some(build),
     };
     let app = api::delivery::product(root, &plan, false, Some(release)).unwrap();
-    api::encode(&app, &plan).unwrap()
+    api::encode_update(&app, &plan).unwrap()
 }
 
 #[test]

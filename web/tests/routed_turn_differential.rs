@@ -1,8 +1,9 @@
 //! The browser supplies host inputs. The runner owns accepted turns and projections.
 
-use exact_data_seam::{Outcome, Response};
 use exact_core_engine::SsrNode as NodeRef;
+use exact_data_seam::{Outcome, Response};
 use exact_kernel_style::{ControlKind, NodeType, PropId};
+use exact_plan::Value as PlanValue;
 use exact_plan_analysis::viewport::Viewport;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -331,8 +332,8 @@ fn replay(
 
 fn scalar(value: &exact_plan::Value) -> Value {
     match value {
-        exact_plan::Value::Bool(value) => json!(value),
-        exact_plan::Value::Number(value) => json!(value),
+        PlanValue::Bool(value) => json!(value),
+        PlanValue::Number(value) => json!(value),
         value => json!(value.as_str().expect("fixture state is scalar")),
     }
 }
@@ -354,6 +355,10 @@ fn snapshot(runner: &Runner<()>, router: &exact_route::Router) -> Value {
             json!(value["text"].as_str().unwrap().parse::<u64>().unwrap()),
         );
     }
+    // Once delivered, an answer stays when its gate closes. Before that the read is settled
+    // on an empty stand-in.
+    let answered = matches!(runner.resource("answers"), Some(PlanValue::Record(fields))
+        if matches!(&fields[0], PlanValue::List(names) if !names.is_empty()));
     let top = exact_route::top(router).unwrap();
     let stacks: Vec<_> = router
         .tabs
@@ -384,7 +389,7 @@ fn snapshot(runner: &Runner<()>, router: &exact_route::Router) -> Value {
         "url":top.location(), "router": {"tab":router.tab,"tabs":stacks,"next":router.next},
         "nodes":dom.nodes, "state":state,"lists":dom.lists,"sections":dom.sections,"mounted":dom.mounted,
         "visibleVisits":dom.visible_visits,
-        "answerReady": runner.resource_ready("answers"),
+        "answerReady": answered && runner.resource_ready("answers"),
     })
 }
 
@@ -433,7 +438,8 @@ impl Projection {
             if let Some(text) = props.str(PropId::Text) {
                 facts.insert("text", json!(text));
             } else if node.node_type == NodeType::Pressable
-                || exact_kernel_style::control::control_kind(node.node_type, props) == Some(ControlKind::Button)
+                || exact_kernel_style::control::control_kind(node.node_type, props)
+                    == Some(ControlKind::Button)
             {
                 let label: String = node
                     .child_nodes()

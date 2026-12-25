@@ -1,0 +1,35 @@
+type Item = { title: string }
+
+source chat(seq: string) -> Item:
+  url "https://items.example/chat"
+  timeout 20000
+
+routes nav:
+  home "/" render=build Away
+  talk "/talk" ?seq: string = "" render=build Talk
+  notfound render=build Away
+
+component App:
+  action openChat:
+    nav = push(nav, "/talk")
+  action hearEvent:
+    nav = replace(nav, "/talk?seq=1")
+  view:
+    column:
+      button "Chat" press=openChat testId="chat"
+      button "Event" press=hearEvent testId="event"
+      outlet
+
+component Away:
+  view:
+    text "Away"
+
+component Talk:
+  props:
+    seq: string
+  resource talk = chat() with seq as shape Item else empty(title="none")
+  view:
+    column:
+      text talk.title testId="talk"
+      text (failed(talk) ? "failed" : pending(talk) ? "pending" : "still") testId="talk-state"
+      text (match failure(talk) { case some(f) => f.code, case none => "" }) testId="talk-code"

@@ -1,0 +1,4 @@
+{
+  "app": { "id": "dev.exact.translationcard", "name": "Reader" },
+  "packages": ["@exact/translation"]
+}

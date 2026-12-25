@@ -444,7 +444,9 @@ if(pathname==='/notes/1'){{
   return;
 }}
 if(routeTop()[1]!=='notes')throw Error('a guarded detail prevented opening the root');
-if(routeMove('open',nav,'/notes/1').stack.at(-1)[1]!=='login')throw Error('signed-out visit admitted');
+const allowed=nav;nav=routeMove('open',nav,'/notes/1');routeGuardEnforce();
+if(routeTop()[1]!=='login')throw Error('signed-out visit admitted');
+nav=allowed;
 s{signed_in_var} = true;
 let st = routeMove('open', nav, '/notes/1?edit=false&rev=a#h1');
 const v1 = st.stack.at(-1)[0];

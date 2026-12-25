@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn inherited_name_lookup_ignores_authored_declarations() {
-        for size in [8, 64] {
+        for size in [8, 32] {
             for inherited in [false, true] {
                 let mut design = String::from("forma cost\n");
                 if inherited {

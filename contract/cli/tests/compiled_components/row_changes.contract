@@ -1,0 +1,31 @@
+component App:
+  state names = ["a", "b"]
+  state selected = "a"
+  state ran = ""
+  action pick:
+    selected = "b"
+  action swap:
+    names = ["b", "a"]
+  action leave:
+    selected = "c"
+    names = ["b"]
+  action log(name: string):
+    ran = ran + name
+  view:
+    column:
+      button "Pick" press=pick testId="pick"
+      button "Swap" press=swap testId="swap"
+      button "Leave" press=leave testId="leave"
+      text ran testId="log"
+      for name in names key=name:
+        Item(id=name, selected=selected, report=log)
+
+component Item(id: string, selected: string, report: action(string)):
+  state tabStop = false
+  action sync:
+    tabStop = selected == id
+    report(id)
+  task follow key=selected:
+    change(sync)
+  view:
+    text (tabStop ? "stop" : "-") testId=id

@@ -547,11 +547,15 @@ component NotFound
             route: 0,
             width: 240,
             min_width: 600,
+            min_pane: 0,
+            max_pane: 0,
         },
         SplitSpec {
             route: 1,
             width: 300,
             min_width: 960,
+            min_pane: 0,
+            max_pane: 0,
         },
     ];
     let wide_3pane = ViewportGeometry::new(1280, false);
@@ -665,10 +669,15 @@ component NotFound
     let rich_guards_block = {
         let start = rich_js.find("const routeGuards=").expect("routeGuards");
         let rest = &rich_js[start..];
-        let end = rest
-            .find("routeGuardEnforce();")
+        let last = rest
+            .find("function routeGuardEnforce(")
             .expect("end of routeGuards");
-        &rest[..end]
+        let mut depth = 0;
+        let end = rest[last..].char_indices().find_map(|(at, letter)| {
+            depth += i32::from(letter == '{') - i32::from(letter == '}');
+            (letter == '}' && depth == 0).then_some(last + at + 1)
+        });
+        &rest[..end.expect("the body of routeGuardEnforce")]
     };
     let split_codec_and_session =
         extract_between(&split_js, "const {routeRows,", "function routeFocus()");
@@ -848,10 +857,14 @@ function makeRichEnv(extra = {}) {
     let st = routeMove('open', nav, '/browse/secret');
     st = routeMove('open', st, '/');
     s0 = false; s1 = false; s2 = false;
-    const afterSelect = routeMove('select', st, 'browse');
-    return { tab: afterSelect.tab, topUrl: afterSelect.stack.at(-1)[2] };
+    const before = nav;
+    nav = routeMove('select', st, 'browse');
+    routeGuardEnforce();
+    const topUrl = routeTop()[2];
+    nav = before;
+    return { topUrl };
   })()`, ctx);
-  eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'select enforces routeAdmit on target tab top');
+  eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'the turn that selects a tab asks the guard of its top');
 
   const visits = vm.runInContext(`(() => {
     s0 = true; s1 = true; s2 = true;
@@ -943,9 +956,10 @@ function makeRichEnv(extra = {}) {
     isConnected: true,
     inert: false,
     parentElement: host,
-    dataset: { k: `n1[[0,"${visitId}:0"]]`, routeTop: 'false' },
+    dataset: { exactVisit: String(visitId), routeTop: 'false' },
     style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
     contains: () => false,
+    matches: () => false,
   });
   function runSplitProj(code, containerWidth, stackVisits, viewportWidth = 1400) {
     const ctx = makeRichEnv({ pathname: '/' });
@@ -954,7 +968,6 @@ function makeRichEnv(extra = {}) {
     const host = {
       clientWidth: containerWidth,
       style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
-      querySelector: () => null,
     };
     evalSession(cfg.splitCodecAndSession, ctx);
     vm.runInContext(code, ctx);
@@ -963,7 +976,7 @@ function makeRichEnv(extra = {}) {
     vm.runInContext(`
       nav = { stack: __stack, next: 99 };
       routeSplitNodes.clear();
-      for (const n of __nodes) routeSplitNodes.set(n, { attrs: { 'data-route-top': 'false' }, key: n.dataset.k });
+      for (const n of __nodes) routeSplitRemember(n, { attrs: { 'data-exact-visit': n.dataset.exactVisit } });
       routeSplitDeclCommit();
     `, ctx);
     return {

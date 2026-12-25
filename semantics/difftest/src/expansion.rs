@@ -129,7 +129,7 @@ fn module(cases: &[(usize, Prepared)]) -> String {
     s.push_str("def main : IO Unit := do\n");
     for (i, _) in cases {
         s.push_str(&format!(
-            "  IO.println \"#case {i}\"\n  for l in ExpandCheck.report c{i} p{i} o{i} e{i} do IO.println l\n"
+            "  IO.println \"#case {i}\"\n  for l in ExpandCheck.report c{i} p{i}Expanded p{i} o{i} e{i} do IO.println l\n"
         ));
     }
     if cases.is_empty() {
@@ -189,7 +189,8 @@ fn verdict(lines: &[String], rust: Option<&[String]>) -> (Verdict, Option<String
         .position(|(a, b)| a != b)
         .or((flat.len() != comp.len()).then(|| flat.len().min(comp.len())));
     let runner_diff = rust.and_then(|r| {
-        let r = comparable(r, false);
+        // A shared item can still have an inline parent with lifted slots.
+        let r = comparable(r, true);
         r.iter()
             .zip(&comp)
             .position(|(a, b)| a != b)
@@ -422,7 +423,13 @@ mod tests {
             "slot count n3ff0000000000000",
         ]
         .map(str::to_string);
-        assert!(matches!(verdict(&lines, None).0, Verdict::Agree));
+        let mut runner = lines[2..9].to_vec();
+        assert!(matches!(verdict(&lines, Some(&runner)).0, Verdict::Agree));
+        runner[5] = "slot count n4000000000000000".into();
+        assert!(matches!(
+            verdict(&lines, Some(&runner)).0,
+            Verdict::Diverge { .. }
+        ));
     }
 
     #[test]

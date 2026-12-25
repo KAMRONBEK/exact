@@ -1,14 +1,24 @@
 package exact.android
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Outline
+import android.graphics.Path
 import android.graphics.Rect
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import java.util.IdentityHashMap
+import kotlin.math.roundToInt
+
+private val OUTSIDE = object : ViewOutlineProvider() {
+    override fun getOutline(view: View, outline: Outline) = outline.setRect(-2, -2, -1, -1)
+}
 
 // ViewRootImpl draws the focus outline of a real view using its ancestors' layout
 // bounds. A canvas clip or a smaller AccessibilityNodeInfo alone leaves the outline
@@ -18,6 +28,19 @@ internal class NativeViewport(val container: ExactNativeContainer) : FrameLayout
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(container, LayoutParams(1, 1))
     }
+
+    /**
+     * Whether a stretched scroller draws the view with its rows, so that it does not show behind the
+     * canvas too. An outline beside the box hides it in the same frame, and leaves the view visible to
+     * accessibility services.
+     */
+    var inRow = false
+        set(value) {
+            if (field == value) return
+            field = value
+            outlineProvider = if (value) OUTSIDE else ViewOutlineProvider.BACKGROUND
+            clipToOutline = value
+        }
 
     fun place(x: Int, y: Int, width: Int, height: Int, clip: Rect?) {
         val dx = clip?.left ?: 0
@@ -41,6 +64,81 @@ internal class NativeViewport(val container: ExactNativeContainer) : FrameLayout
     }
 }
 
+// Keep identities, never references to pooled nodes. A newly eligible ancestor
+// cannot inherit a pointer that went down before it joined the route.
+internal class NativeHandoff(private val scene: SceneState, private val canvas: ExactCanvasView, private val id: Int) {
+    private class Mount(node: SceneNode) {
+        private val target = HandoffTarget(node)
+        val id get() = target.id
+        private val horizontal = node.canScrollX
+        private val vertical = node.canScrollY
+
+        fun matches(node: SceneNode) =
+            target.matches(node) && node.canScrollX == horizontal && node.canScrollY == vertical
+    }
+
+    private val canvasOrigin = IntArray(2)
+    private val path = ArrayList<Mount>(4)
+    private var document = 0
+    private var root = 0
+
+    fun cancel() = path.clear()
+
+    fun begin() {
+        canvas.getLocationOnScreen(canvasOrigin)
+        path.clear()
+        document = scene.generation
+        root = canvas.renderRootOverride
+        var next = id
+        while (next != 0 && path.size < MAX_SCENE_DEPTH) {
+            val node = scene.nodes[next] ?: break
+            if (node.isCovered || node.opacity <= 0f) break
+            path.add(Mount(node))
+            if (next == root) return
+            if (node.isDialogRoot) break
+            if (node.parentId == 0) {
+                if (root == 0 && node.id in scene.roots) return
+                break
+            }
+            next = node.parentId
+        }
+        path.clear()
+    }
+
+    fun forward(ev: MotionEvent): Boolean {
+        // Hit-test the original canvas point even if the sheet moved before handoff.
+        if (ev.actionMasked != MotionEvent.ACTION_DOWN) canvas.getLocationOnScreen(canvasOrigin)
+        val mapped = MotionEvent.obtain(ev)
+        return try {
+            mapped.setLocation(ev.rawX - canvasOrigin[0], ev.rawY - canvasOrigin[1])
+            canvas.dispatchNativeViewHandoffTouch(id, mapped)
+        } finally {
+            mapped.recycle()
+        }
+    }
+
+    fun current(): Boolean {
+        if (path.isEmpty() || scene.generation != document || canvas.renderRootOverride != root) return false
+        var next = id
+        for (mount in path) {
+            val node = scene.nodes[next] ?: return false
+            if (!mount.matches(node) || node.isCovered || node.opacity <= 0f) return false
+            if (node.id != root && node.isDialogRoot) return false
+            next = if (node.id == root) 0 else node.parentId
+        }
+        return next == 0 && (root != 0 || path.last().id in scene.roots)
+    }
+
+    fun axes(dx: Float, dy: Float): Int {
+        if (!current()) {
+            path.clear()
+            return 0
+        }
+        if (LAYOUT_PANS && hasLayoutPan(scene, id, root, dx, dy)) return HANDOFF_PAN
+        return scrollableAncestorAxes(scene, id, root)
+    }
+}
+
 internal class NativeBinding(
     val nodeId: Int,
     val container: ExactNativeContainer,
@@ -55,6 +153,7 @@ internal class NativeBinding(
     var instance: ExactNativeInstance? = null
     var mountedView: View? = null
     var nonce: Long = 0L
+    var shown: NativeViewProjection? = null
     var leftPx: Int = Int.MIN_VALUE
     var topPx: Int = Int.MIN_VALUE
     var widthPx: Int = -1
@@ -91,6 +190,31 @@ internal class NativeBinding(
             commandId = id
             commandToken = id?.let { Any() }
         }
+    }
+
+    /** Whether [over] shows through the canvas above a visible part of this view. */
+    fun liesUnder(over: NativeBinding): Boolean {
+        val own = shown ?: return false
+        val other = over.shown ?: return false
+        return viewport.z < over.viewport.z &&
+            own.visLeft < other.visRight && other.visLeft < own.visRight &&
+            own.visTop < other.visBottom && other.visTop < own.visBottom
+    }
+
+    /** Draw the view in its scroller's recording, which already holds what lies behind it. */
+    fun drawInRow(canvas: Canvas, opacity: Float) {
+        val w = widthPx.toFloat()
+        val h = heightPx.toFloat()
+        val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+        val save = if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
+        if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
+            val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
+            canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })
+        } else {
+            canvas.clipRect(0f, 0f, w, h)
+        }
+        container.drawContent(canvas)
+        canvas.restoreToCount(save)
     }
 
     // The platform reports the child's entire box even when a scrolling parent clips it.

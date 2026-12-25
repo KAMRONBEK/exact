@@ -1,5 +1,9 @@
-use super::{handles, literal_string, native};
+use super::{
+    handles, is_header, literal_string, names_role, native, node_props, projects_bar,
+    ComponentCache, Mounts, NodesId,
+};
 use exact_core_plan::{node_bindings, BindingKey};
+use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 
@@ -31,10 +35,8 @@ pub(crate) fn field_insets(plan: &Plan) -> bool {
 }
 
 pub(super) fn content_insets(plan: &Plan, kind: NodeType) -> bool {
-    use exact_schema::StyleId::*;
-    let padding = [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft];
     bindings_for(plan, kind)
-        .any(|b| super::border_width(&b) || padding.iter().any(|&edge| b.is_style(edge)))
+        .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
 }
 
 fn bindings_for(plan: &Plan, kind: NodeType) -> impl Iterator<Item = BindingsRow> + '_ {
@@ -48,20 +50,30 @@ fn field_property(plan: &Plan, prop: PropId, matches: impl Fn(&BindingsRow) -> b
     bindings_for(plan, NodeType::TextInput).any(|b| b.is_prop(prop) && matches(&b))
 }
 
-pub fn textarea(plan: &Plan) -> bool {
-    field_property(plan, PropId::SemanticTag, |b| {
-        literal_string(plan, b.expr).is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
+pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    inputs(plan).filter(|node| {
+        node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::SemanticTag)
+                && literal_string(plan, b.expr)
+                    .is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
+        })
     })
 }
 
+pub fn textarea(plan: &Plan) -> bool {
+    textareas(plan).next().is_some()
+}
+
 pub fn search_field(plan: &Plan) -> bool {
-    field_property(plan, PropId::Type, |b| {
-        let mut search = false;
-        let closed = exact_core_plan::closed_words(plan, b, |ty| {
-            search |= ty.eq_ignore_ascii_case("search");
-        });
-        search || !closed
-    })
+    field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
+}
+
+fn can_have_type(plan: &Plan, b: &BindingsRow, wanted: &str) -> bool {
+    let mut found = false;
+    let closed = exact_core_plan::closed_words(plan, b, |ty| {
+        found |= ty.eq_ignore_ascii_case(wanted);
+    });
+    found || !closed
 }
 
 fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
@@ -90,6 +102,7 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
         }
         handles(plan, &node, EventKind::Input)
             || handles(plan, &node, EventKind::Change)
+            || handles(plan, &node, EventKind::Compositionend)
             || prop(PropId::Value)
                 .is_none_or(|b| exact_plan::is_literal(plan, &plan.code_at(b.expr)))
     })
@@ -106,6 +119,11 @@ pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     plan.nodes
         .iter()
         .filter(|node| node.node_type == NodeType::TextInput as u8)
+}
+
+/// Whether a field has no value of the page, so its text belongs to the editor.
+pub fn field_without_value(plan: &Plan) -> bool {
+    inputs(plan).any(|node| !super::has_prop(plan, &node, PropId::Value))
 }
 
 /// A field with a value and only an input handler already uses the ordinary editor.
@@ -126,6 +144,35 @@ pub(crate) fn field_policy(plan: &Plan) -> bool {
 
 fn field_type_may_be_secure(plan: &Plan, expr: exact_plan::Code) -> bool {
     literal_string(plan, expr).is_none_or(|value| value.eq_ignore_ascii_case("password"))
+}
+
+fn line_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    inputs(plan).filter(|node| {
+        !node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("textarea")
+        })
+    })
+}
+
+/// Whether a field of one line has neither a bezel nor a focus ring.
+pub fn bare_field(plan: &Plan) -> bool {
+    let bare = |b: BindingsRow| {
+        b.is_style(exact_schema::StyleId::Appearance)
+            && literal_string(plan, b.expr) == Some("none")
+    };
+    exact_core_plan::uses_focus_ring_override(plan)
+        && line_fields(plan).any(|node| {
+            exact_core_plan::suppress_focus_ring::<{ u32::MAX }>(plan, &node)
+                && node_bindings(plan, &node).any(bare)
+        })
+}
+
+/// Whether a field of one line can be a password field.
+pub fn password_field(plan: &Plan) -> bool {
+    line_fields(plan).any(|node| {
+        node_bindings(plan, &node)
+            .any(|b| b.is_prop(PropId::Type) && can_have_type(plan, &b, "password"))
+    })
 }
 
 pub(crate) fn secure_field_text(plan: &Plan) -> bool {
@@ -156,4 +203,49 @@ pub fn field_submit(plan: &Plan) -> bool {
 pub(crate) fn field_completion(plan: &Plan) -> bool {
     use EventKind::{Change, Input};
     inputs(plan).any(|node| handles(plan, &node, Input) && handles(plan, &node, Change))
+}
+
+fn in_alert(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+
+    plan.nodes.iter().enumerate().any(|(index, field)| {
+        selected(&field)
+            && std::iter::once(NodesId(index as u32))
+                .chain(mounts.ancestors(&field))
+                .any(|id| {
+                    node_props(plan, &plan.node(id)).any(|row| {
+                        row.id == PropId::AccessibilityRole as u16
+                            && names_role(plan, row.expr, &["alertdialog"])
+                    })
+                })
+    })
+}
+
+pub fn prompt_fields(plan: &Plan) -> bool {
+    in_alert(plan, |node| node.node_type == NodeType::TextInput as u8)
+}
+
+fn is_default(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node)
+        .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
+}
+
+pub fn alert_default(plan: &Plan) -> bool {
+    in_alert(plan, |node| is_default(plan, node))
+}
+
+pub fn header_default(plan: &Plan) -> bool {
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut cache = ComponentCache::default();
+    let mut selected = false;
+    Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, _| {
+        if !selected && is_default(plan, &plan.node(child)) {
+            let header = plan.node(parent);
+            selected = is_header(plan, &header) && projects_bar(plan, &header);
+        }
+    });
+    selected
 }

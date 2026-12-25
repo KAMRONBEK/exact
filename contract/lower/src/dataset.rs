@@ -154,6 +154,107 @@ pub fn word(name: &str) -> Option<&str> {
     name.strip_prefix("data-")
 }
 
+/// A declaration on a built-in element, excluding registered style rows.
+pub fn custom(tag: &str, name: &str) -> bool {
+    name.starts_with("--") && !crate::tags::style(name) && !crate::native::is_module_tag(tag)
+}
+
+pub(crate) fn authored(tag: &str, name: &str) -> bool {
+    word(name).is_some() || custom(tag, name)
+}
+
+/// The web publisher also checks keys before writing a declaration into HTML.
+pub fn custom_name(name: &str) -> Result<(), String> {
+    if name.starts_with("--exact-")
+        || name.starts_with("--x-")
+        || matches!(
+            name,
+            "--route-width"
+                | "--sheet-width"
+                | "--sheet-height"
+                | "--sheet-side"
+                | "--sheet-end"
+                | "--sheet-clear"
+        )
+    {
+        return Err(format!(
+            "`{name}` is reserved for Exact. Choose a different name, such as `--slider-progress`"
+        ));
+    }
+    if !name.strip_prefix("--").is_some_and(|tail| {
+        !tail.is_empty()
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    }) {
+        return Err(format!(
+            "Use `--` followed by lowercase letters, digits or hyphens for `{name}`"
+        ));
+    }
+    Ok(())
+}
+
+/// The appended semicolon must be the first top-level terminator. An open
+/// string, block, escape or comment would consume it, including at EOF.
+pub fn custom_value(text: &str) -> bool {
+    use cssparser::{Parser, ParserInput, Token::*};
+    if text.contains(['<', '\0']) {
+        return false;
+    }
+    let terminated = format!("{text};");
+    let mut input = ParserInput::new(&terminated);
+    // Read one token at a time so the parser cannot skip an entire block
+    // and hide a mismatched delimiter inside it.
+    let mut closes = Vec::new();
+    loop {
+        let mut parser = Parser::new(&mut input);
+        let Ok(token) = parser.next_including_whitespace_and_comments() else {
+            return false;
+        };
+        match token {
+            Function(_) | ParenthesisBlock => closes.push(')'),
+            SquareBracketBlock => closes.push(']'),
+            CurlyBracketBlock => closes.push('}'),
+            CloseParenthesis if closes.pop() == Some(')') => {}
+            CloseSquareBracket if closes.pop() == Some(']') => {}
+            CloseCurlyBracket if closes.pop() == Some('}') => {}
+            Semicolon if closes.is_empty() => {
+                return parser.position().byte_index() == terminated.len();
+            }
+            Delim('!') if closes.is_empty() => return false,
+            t if t.is_parse_error() => return false,
+            _ => {}
+        }
+        if closes.len() > 64 {
+            return false;
+        }
+    }
+}
+
+fn custom_type_error(name: &str) -> String {
+    format!(
+        "`{name}` takes a string, number or option of either. Convert a bool with `value ? 1 : 0`"
+    )
+}
+
+fn check_custom_literals(name: &str, value: &Expr) -> Result<(), String> {
+    match value {
+        Expr::Ternary(_, a, b, _) | Expr::Match { some: a, none: b, .. } => {
+            check_custom_literals(name, a)?;
+            check_custom_literals(name, b)
+        }
+        Expr::EnumMatch { arms, .. } => arms.iter().try_for_each(|arm| check_custom_literals(name, &arm.body)),
+        Expr::Let { body, .. } | Expr::Some(body, _) | Expr::Typed(body, ..) => {
+            check_custom_literals(name, body)
+        }
+        Expr::Bool(..) => Err(custom_type_error(name)),
+        _ if crate::values::constant_text(value).is_some_and(|text| !custom_value(&text)) => {
+            Err(format!("Give `{name}` one CSS value. Close quotes and brackets, nest at most 64 levels, omit `<` and keep `;`, `}}` and `!` out of the top level"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// HTML's lowercase spelling of a custom data attribute's name:
 /// `[a-z][a-z0-9]*` words joined by `-` (the lexer joins a `-` only to a
 /// following letter).
@@ -173,9 +274,19 @@ pub fn reserved(word: &str) -> bool {
     HOST_WORDS.contains(&word) || under("exact") || under("bitmap") || under("symbol")
 }
 
-/// A `data-` attribute's refusal: a word HTML does not spell, or one a
-/// host already writes. `None` when it is a word the app may use.
+/// Check names and literal values even in an unused component.
 pub(crate) fn refused(a: &Attr) -> Option<LowerError> {
+    if a.name.starts_with("--") {
+        let name = &a.name;
+        let message = custom_name(name)
+            .and_then(|()| check_custom_literals(name, &a.value))
+            .err()?;
+        return Some(LowerError {
+            id: "lower-attr-value",
+            message,
+            span: a.span,
+        });
+    }
     let w = word(&a.name)?;
     let message = if !is_word(w) {
         format!(
@@ -184,7 +295,7 @@ pub(crate) fn refused(a: &Attr) -> Option<LowerError> {
         )
     } else if reserved(w) {
         format!(
-            "`{}` is written by the web host on its own elements; give the app's word another name (LLP 1075.003 §3.3)",
+            "`{}` is written by the web host on its own elements; give the app's word another name",
             a.name
         )
     } else {
@@ -288,8 +399,19 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
     None
 }
 
-/// Reserved dataset keys carry literal part paint without adding layout nodes.
+/// CSS sizing of an embedded document (LLP 1241).
+pub const FRAME_SIZING: &str = "frame-sizing";
+/// Reserved dataset key for frames that request the document's height.
+pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
+/// Opt into the web Markdown editor's block menu.
+pub const BLOCK_HANDLES: &str = "-exact-block-handles";
+/// Reserved dataset key for the editor upgrade.
+pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
+
+/// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
+    (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
+    (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
     (
         "::slider-track height",
         "exact-slider-track-height",
@@ -360,6 +482,8 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        BLOCK_HANDLES => value == "true",
+        FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
             !value.contains(['"', '\\', '<', '>'])
@@ -396,7 +520,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
 
 pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
-        || name == "scrollbar-color"
+        || matches!(name, "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES)
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
         || name.starts_with("::slider-")
@@ -405,6 +529,28 @@ pub(crate) fn paint_part(name: &str) -> bool {
 }
 
 impl Lowerer<'_> {
+    fn check_custom(&self, attr: &Attr, scope: &Scope) -> Result<(), LowerError> {
+        if let Some(error) = refused(attr) {
+            return Err(error);
+        }
+        let name = &attr.name;
+        let ty = contract_types::infer(&attr.value, scope, &self.types.shapes).map_err(|e| {
+            LowerError {
+                id: e.id,
+                message: e.message,
+                span: e.span,
+            }
+        })?;
+        let scalar = match &ty {
+            Ty::Option(inner) => inner.as_ref(),
+            t => t,
+        };
+        if !matches!(scalar, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Unknown) {
+            return err("lower-attr-value", custom_type_error(name), attr.span);
+        }
+        Ok(())
+    }
+
     /// An element's `data-` words (and declarative `gesture` attribute, `LLP 1215.002` D1),
     /// lowered beside its other bindings (a refusal joins the run's errors); `head` takes none.
     pub(crate) fn data_row(
@@ -432,8 +578,72 @@ impl Lowerer<'_> {
                 gesture_ok = true;
             }
         }
+        if !gesture_attr.is_some_and(|g| matches!(g.value, Expr::Str(..))) {
+            if let Some(a) = attrs.iter().find(|a| {
+                a.name == "dblclick"
+                    && self
+                        .handler_target(a)
+                        .is_ok_and(|(_, args, _, params)| params.len() > args.len())
+            }) {
+                self.errors.push(LowerError {
+                    id: "lower-gesture-handler",
+                    message: r#"`dblclick` with a `TapEvent` needs a literal tap declaration. Use `gesture="tap(taps=2)"` on this element."#.into(),
+                    span: a.span,
+                });
+            }
+        }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
+            match self.check_custom(a, scope) {
+                Err(error) => self.errors.push(error),
+                Ok(()) if self.cx.web_target || tag == "head" => words.push(a),
+                Ok(()) => {}
+            }
+        }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            if a.name == BLOCK_HANDLES {
+                let markdown = tag == "textarea"
+                    && attrs.iter().any(|a| {
+                        a.name == "markup" && matches!(&a.value, Expr::Str(s, _) if s == "markdown")
+                    });
+                if !markdown || !matches!(a.value, Expr::Bool(..)) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Use `-exact-block-handles=true` or `false` on a `textarea` with `markup="markdown"`."#.into(),
+                        span: a.span,
+                    });
+                } else if matches!(a.value, Expr::Bool(true, _)) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.block_handles.get_or_insert(a.span);
+                    }
+                    words.push(a);
+                }
+                continue;
+            }
+            if a.name == FRAME_SIZING {
+                match (tag, &a.value) {
+                    ("iframe", Expr::Str(value, _)) if part_value(FRAME_SIZING, value) => {
+                        if let Some(sites) = &mut self.sites {
+                            sites.frame_sizing.insert(a.span);
+                        }
+                        if value != "auto" {
+                            words.push(a);
+                        }
+                    }
+                    ("iframe", _) => self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "Set `frame-sizing` to the literal `auto` or `content-height`."
+                            .into(),
+                        span: a.span,
+                    }),
+                    _ => self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "Use `frame-sizing` only on an `iframe`.".into(),
+                        span: a.span,
+                    }),
+                }
+                continue;
+            }
             if a.name.starts_with("::backdrop ") {
                 if tag != "dialog" {
                     self.errors.push(LowerError {
@@ -545,7 +755,7 @@ impl Lowerer<'_> {
             if let Some(e) = refused(a) {
                 return Err(e);
             }
-            keyed.insert(word(&a.name).expect("a data attribute"), a);
+            keyed.insert(word(&a.name).unwrap_or(&a.name), a);
         }
         let mut asm = Asm::new();
         let mut depth = locals;
@@ -692,6 +902,42 @@ mod tests {
     }
 
     #[test]
+    fn tap_event_only_belongs_to_a_position_handler() {
+        let own = r#"type TapEvent = { x: number, y: number }
+component App:
+  state point = TapEvent(x=3, y=7)
+  action zoom:
+    point = TapEvent(x=4, y=9)
+  view:
+    column gesture="tap(taps=2)" dblclick=zoom:
+      text point.x.toString()
+"#;
+        let check = |src: &str| {
+            let file = contract_syntax::parse(src).unwrap();
+            contract_types::check(&file, crate::tags::style).map(|_| ())
+        };
+        check(own).unwrap();
+        check(
+            r#"component App:
+  action zoom(e: TapEvent):
+    let x = e.offsetX
+  view:
+    Photo(onZoom=zoom)
+component Photo(onZoom: action(TapEvent)):
+  view:
+    box gesture="tap(taps=2)" dblclick=onZoom
+"#,
+        )
+        .unwrap();
+        let conflict = own.replace("action zoom:", "action zoom(e: TapEvent):");
+        let error = check(&conflict).unwrap_err();
+        assert_eq!(error.id, "type-handler-payload");
+        assert!(error.message.contains("rename") && error.message.contains("TapEvent"));
+        let unrelated = "component App:\n  state point: TapEvent = 3\n  view:\n    text \"Hi\"\n";
+        assert_eq!(check(unrelated).unwrap_err().id, "type-unknown");
+    }
+
+    #[test]
     fn gesture_commit_pairing_and_refusals() {
         let lower_src = |src: &str| {
             let file = contract_syntax::parse(src).expect("parse");
@@ -717,8 +963,12 @@ mod tests {
     h = height
   action onTransform(x: number, y: number, s: number, vx: number, vy: number, vs: number)
     scale = s
+  action zoom(e: TapEvent)
+    scale = e.offsetX + e.offsetY
   view
     column
+      column gesture="tap(taps=2)" dblclick=zoom
+        text "Zoom"
       column gesture="swipe(both, knee=64, commit=110)" swiperight=onRight swipeleft=onLeft
         text "Swipe"
       column gesture="detents(translate, -220, -110, 0)" detentrelease=onDetent
@@ -728,6 +978,13 @@ mod tests {
       column gesture="photo-transform(min-scale=0.6, max-scale=3.0)" transformrelease=onTransform
         text "Photo"
 "#;
+        for gesture in [
+            "",
+            r#"gesture=(count == 0 ? "tap(taps=2)" : "swipe(left)")"#,
+        ] {
+            let bad = ok.replace(r#"gesture="tap(taps=2)""#, gesture);
+            assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
+        }
         let plan = lower_src(ok).expect("valid gesture commit pairings must lower");
         assert!(plan
             .handlers

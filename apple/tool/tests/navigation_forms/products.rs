@@ -72,18 +72,24 @@ pub fn counted_source(source: &Path, out: &Path) -> Result<()> {
     )?;
     let variant = replace_once(
         &variant,
-        "  action save\n",
-        "  action submitQuantity\n    submitInvocations = submitInvocations + 1\n    save()\n  action save\n",
+        "  action save:\n",
+        "  action submitQuantity:\n    submitInvocations = submitInvocations + 1\n    save()\n  action save:\n",
     )?;
+    let variant = replace_once(&variant, "submit=save", "submit=submitQuantity")?;
+    // The accessory check taps Done twice during one held save. Keep Quantity
+    // in the first legend so both taps reach the counter while Save is disabled.
+    let start = variant
+        .find("text \"Quantity\"")
+        .ok_or("missing Quantity label")?;
+    let field = variant[start..]
+        .split_once("\n                        if loaded && editing && quantityInvalid:")
+        .ok_or("missing Quantity validation")?
+        .0;
+    let legend = field.replace('\n', "\n  ");
     let variant = replace_once(
         &variant,
-        "input=editQuantity submit=save ",
-        "input=editQuantity submit=submitQuantity ",
-    )?;
-    let variant = replace_once(
-        &variant,
-        "                      text \"Quantity\"",
-        "                      text `Submits: ${submitInvocations}`\n                      text \"Quantity\"",
+        field,
+        &format!("text `Submits: ${{submitInvocations}}`\n                        legend:\n                          {legend}"),
     )?;
     fs::write(out.join("app.contract"), variant).map_err(|error| error.to_string())?;
     Ok(())
@@ -118,18 +124,18 @@ pub fn seeded_source(source: &Path, out: &Path) -> Result<()> {
     )?;
     let variant = replace_once(
         &with_echo,
-        "  action leave\n",
-        "  action echoSave\n    send echo = updateItem(itemId, \"Duplicate\", 0)\n  action leave\n",
+        "  action leave:\n",
+        "  action echoSave:\n    send echo = updateItem(itemId, \"Duplicate\", 0)\n  action leave:\n",
     )?;
     let variant = replace_once(
         &variant,
-        "  action leave\n    if dirty\n      showModal(\"discard\")\n    else\n      discard()",
-        "  action leave\n    discard()",
+        "  action leave:\n    if dirty:\n      showModal(\"discard\")\n    else:\n      discard()",
+        "  action leave:\n    discard()",
     )?;
     let variant = replace_once(
         &variant,
-        "input=editTitle readonly=",
-        "input=editTitle submit=save enterkeyhint=\"done\" readonly=",
+        "input=editTitle\n",
+        "input=editTitle\n                          submit=save\n                          enterkeyhint=\"done\"\n",
     )?;
     let variant = replace_once(
         &variant,
@@ -148,8 +154,8 @@ pub fn without_submit_source(source: &Path, out: &Path) -> Result<()> {
         fs::read_to_string(source.join("app.contract")).map_err(|error| error.to_string())?;
     let variant = replace_once(
         &original,
-        "input=editQuantity submit=submitQuantity ",
-        "input=editQuantity ",
+        "\n                            submit=submitQuantity",
+        "",
     )?;
     let variant = replace_once(
         &variant,

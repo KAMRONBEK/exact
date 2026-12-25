@@ -440,7 +440,7 @@ pub(crate) fn layout_property_refusal(property: &str, supported: &str) -> Option
         | "padding" | "flex-basis" | "gap" => format!("on each box whose size or place the change moves: `box width=(small ? 88 : 358) height=44 {ROW}` contracts a capsule to a pill, its background, border and radius taking the shown size while its children take the final layout at once"),
         _ => return None,
     };
-    Some(format!("`{property}` is a CSS layout property, which `transition` cannot interpolate (that would need layout per frame, which exact3 does not run). Write `-exact-layout-transition` instead, which animates a box's laid-out size and place when a state change moves them (LLP 1063 D6): {example}. `transition` animates {supported}"))
+    Some(format!("`{property}` is a CSS layout property, which `transition` cannot interpolate (that would need layout per frame, which exact3 does not run). Write `-exact-layout-transition` instead, which animates a box's laid-out size and place when a state change moves them: {example}. `transition` animates {supported}"))
 }
 
 #[cfg(test)]

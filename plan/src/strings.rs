@@ -141,6 +141,16 @@ pub fn hour_cycle(extension: &str) -> Option<&str> {
     None
 }
 
+/// Literal and computed `setLocale` arguments share this bound and tag shape.
+/// The empty string restores the host language.
+pub fn valid_preference(tag: &str) -> bool {
+    tag.is_empty()
+        || (tag.len() <= 64
+            && tag
+                .split('-')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric())))
+}
+
 /// The hour cycle `tag`'s Unicode extension forces (`en-US-u-hc-h23`).
 fn tag_hour_cycle(tag: &str) -> Option<&str> {
     hour_cycle(tag.find("-u-").map_or("", |at| &tag[at + 3..]))
@@ -164,21 +174,33 @@ impl Plan {
     /// (RFC 4647 lookup: `zh-Hant-TW`, `zh-Hant`, `zh`), else the base.
     /// `None` when the plan has no strings.
     pub fn resolve_locale(&self, requested: &str) -> Option<&str> {
+        self.resolve_languages(&[requested]).map(|id| self.str(id))
+    }
+
+    /// Try every subtag prefix of each preferred language before moving to
+    /// the next. A match for the base language also ends the search.
+    pub fn resolve_languages(&self, languages: &[impl AsRef<str>]) -> Option<crate::StrId> {
         let base = self.locales.first()?;
-        let mut tag = requested;
-        loop {
-            if let Some(row) = self
-                .locales
-                .iter()
-                .find(|row| self.str(row.name).eq_ignore_ascii_case(tag))
-            {
-                return Some(self.str(row.name));
+        for language in languages {
+            let mut tag = language.as_ref();
+            if !valid_preference(tag) {
+                continue;
             }
-            match tag.rfind('-') {
-                Some(end) => tag = &tag[..end],
-                None => return Some(self.str(base.name)),
+            loop {
+                if let Some(row) = self
+                    .locales
+                    .iter()
+                    .find(|row| self.str(row.name).eq_ignore_ascii_case(tag))
+                {
+                    return Some(row.name);
+                }
+                let Some((prefix, _)) = tag.rsplit_once('-') else {
+                    break;
+                };
+                tag = prefix;
             }
         }
+        Some(base.name)
     }
 
     /// `key`'s text in the table named `locale`, or in the base when that
@@ -224,6 +246,12 @@ impl Plan {
             row: row as u32,
             field,
         };
+        #[cfg(exact_date_styles)]
+        if !self.date_styles.is_empty()
+            && !matches!(&self.date_styles[..], [row] if row.mask > 0 && row.mask < 1 << crate::DATE_STYLES.len())
+        {
+            return Err(bad("date_styles", 0, "mask"));
+        }
         match self.locale {
             Some(id) => {
                 let slot = self.slot(id);

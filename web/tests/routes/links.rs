@@ -192,7 +192,7 @@ fn browser(apps: &[(&str, &str)]) {
                 // parameters. The map hangs off the hoisted wrapper: the first view runs before
                 // the declaration's line, where a `const` would still be uninitialised.
                 ("stale-href", "function routeHref(", "function routeHref(raw){const seen=routeHref.seen??=new Map(),key=raw.slice(0,-1);raw=seen.get(key)||raw;seen.set(key,raw);return seedRouteHref(raw);}function seedRouteHref("),
-                ("document-reload", "event.intercept({focusReset:'manual',handler()", "return;event.intercept({focusReset:'manual',handler()"),
+                ("document-reload", "event.intercept({focusReset:'manual',", "return;event.intercept({focusReset:'manual',"),
                 ("modified-intercepted", "navigation.addEventListener('navigate',event=>{\n  if(publishing", "r.addEventListener('click',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();navigation.navigate(e.target.closest('a').href);}});navigation.addEventListener('navigate',event=>{\n  if(publishing"),
                 ("noncanonical-href", "href:\"/items/a\"", "href:\"/items/%61\"")
             ],
@@ -261,27 +261,6 @@ fn browser(apps: &[(&str, &str)]) {
 #[test]
 fn routed_state_bytes() {
     super::check_split_cost(generate::GATES, &recorded::ratchets()["routed_state"]);
-}
-
-#[test]
-#[ignore = "Explicit release-byte capture for all baseline apps"]
-fn routes_capture_release_artifacts() {
-    let baseline = recorded::json("events-baseline");
-    let dir = tempfile::tempdir().unwrap();
-    let mut hashes = json!({});
-    let mut sizes = json!({});
-    for app in baseline.as_object().unwrap().keys() {
-        let site = dir.path().join(app.replace('/', "-"));
-        let result = super::publish(app, &site, false);
-        hashes[app] = json!(result
-            .artifacts
-            .iter()
-            .map(|a| (&a.path[site.to_str().unwrap().len() + 1..], &a.revision))
-            .collect::<std::collections::BTreeMap<_, _>>());
-        sizes[app] = result.result["files"].clone();
-    }
-    super::save("route-release-artifact-hashes", &hashes);
-    super::save("route-release-artifact-sizes", &sizes);
 }
 
 #[test]

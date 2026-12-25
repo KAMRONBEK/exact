@@ -1,64 +1,9 @@
 import Foundation
 
-// A control that also fires on setDate catches feedback from scene application.
-struct UIAction {
-  let run: (UIAction) -> Void
-  init(_ run: @escaping (UIAction) -> Void) { self.run = run }
-}
-class UIDatePicker {
-  enum Mode { case time }
-  enum Style { case compact }
-  enum Event { case valueChanged }
-  var datePickerMode: Mode?
-  var preferredDatePickerStyle: Style?
-  var calendar = Calendar.current
-  var timeZone: TimeZone?
-  var minimumDate: Date?
-  var maximumDate: Date?
-  var date = Date()
-  var isEnabled = true
-  var accessibilityLabel: String?
-  var accessibilityValue: String?
-  var tag = 7
-  var actions = [UIAction]()
-  func addAction(_ action: UIAction, for event: Event) { actions.append(action) }
-  func setDate(_ day: Date, animated: Bool) {
-    date = day
-    for action in actions { action.run(action) }
-  }
-}
-
-enum Table { case formcontrol }
 struct ExactSceneFormControl {
   let flags: UInt32
   let min: Float
   let max: Float
-}
-struct Input {
-  struct Target { let generation: UInt32 = 42 }
-  let target = Target()
-}
-final class Snapshot {
-  var day = "2024-02-29"
-  var blocked = false
-  var limits: ExactSceneFormControl?
-  func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
-  func inert(_ id: UInt32) -> Bool { blocked }
-  func text(_ id: UInt32) -> String { day }
-  func name(_ id: UInt32) -> String { "Sample date" }
-  func nativeTarget(_ id: UInt32) -> Input? { id == 7 ? Input() : nil }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { generation == 42 }
-}
-
-final class SessionView {
-  enum Kind { case controlinput, controlchange }
-  var snapshot: Snapshot?
-  var views = [UInt32: UIDatePicker]()
-  var events = [String]()
-  @discardableResult func nativeInput(_ input: Input, _ kind: Kind, value: String) -> Bool {
-    events.append("\(kind) \(value)")
-    return true
-  }
 }
 
 let local = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
@@ -79,6 +24,11 @@ for value in ["2024-03-10", "2024-11-03", "2018-11-04", "1969-12-31", "2019-12-3
   precondition(day.valid && local.format(day.chosen) == value)
   precondition(PickerValue.display(day.chosen, isTime: false) == value)
 }
+// In São Paulo the last allowed day started at 01:00.
+let limit = ExactSceneFormControl(flags: 16, min: 0, max: 17839)
+let bounded = PickerValue(isTime: false, text: "2018-11-04", bounds: limit)
+precondition(bounded.selectedDay(.init(year: 2018, month: 11, day: 4)) == "2018-11-04")
+precondition(bounded.selectedDay(.init(year: 2018, month: 11, day: 5)) == nil)
 for bad in ["2023-02-29", "2024-1-2", "0000-01-01", "2024-03-10T00:00:00Z", ""] {
   let before = Date()
   let day = PickerValue(isTime: false, text: bad, bounds: nil)
@@ -87,48 +37,32 @@ for bad in ["2023-02-29", "2024-1-2", "0000-01-01", "2024-03-10T00:00:00Z", ""] 
   precondition(day.chosen == day.calendar.startOfDay(for: day.chosen))
 }
 
-let view = SessionView()
-let scene = Snapshot()
-view.snapshot = scene
-let picker = SceneTimePicker()
-view.views[7] = picker
-scene.limits = ExactSceneFormControl(flags: 24, min: 0, max: 1439)
+let limits = ExactSceneFormControl(flags: 24, min: 0, max: 1439)
 for (value, minutes) in [("12:30", 750), ("00:00", 0), ("23:59", 1439), ("02:30", 150)] {
-  scene.day = value
-  picker.apply(view, 7)
-  precondition(picker.calendar.timeZone == .gmt && picker.timeZone == .gmt)
-  precondition(picker.datePickerMode == .time && picker.accessibilityValue == value)
-  precondition(picker.date.timeIntervalSince1970 == Double(minutes * 60))
+  let time = PickerValue(isTime: true, text: value, bounds: limits)
+  precondition(time.calendar.timeZone == .gmt && time.timeTitle != nil)
+  precondition(PickerValue.display(time.chosen, isTime: true) == value)
+  precondition(time.chosen.timeIntervalSince1970 == Double(minutes * 60))
+  precondition(time.lower?.timeIntervalSince1970 == 0)
+  precondition(time.upper?.timeIntervalSince1970 == 86340)
 }
-precondition(picker.minimumDate?.timeIntervalSince1970 == 0)
-precondition(picker.maximumDate?.timeIntervalSince1970 == 86340)
+let single = ExactSceneFormControl(flags: 24, min: 75, max: 75)
 for invalid in ["", "1:00", "24:00", "00:60", "12:30:20", "11.30"] {
-  scene.day = invalid
-  picker.apply(view, 7)
-  precondition(picker.accessibilityValue == nil)
+  let time = PickerValue(isTime: true, text: invalid, bounds: single)
+  precondition(!time.valid && time.timeTitle == nil)
+  precondition(PickerValue.display(time.chosen, isTime: true) == "01:15")
 }
-scene.limits = ExactSceneFormControl(flags: 24, min: 60, max: 90)
-scene.day = "09:30"
-picker.apply(view, 7)
-precondition(picker.accessibilityValue == "01:30" && view.events.isEmpty)
-picker.setDate(Date(timeIntervalSince1970: 3660), animated: false)
-precondition(view.events == ["controlinput 01:01", "controlchange 01:01"])
-precondition(picker.preferredDatePickerStyle == .compact && picker.actions.count == 1)
-precondition(picker.accessibilityLabel == "Sample date")
-scene.limits = nil
-scene.blocked = true
-picker.setDate(Date(), animated: false)
-scene.blocked = false
-picker.isEnabled = false
-picker.apply(view, 7)
-precondition(!picker.isEnabled && picker.minimumDate == nil && picker.maximumDate == nil)
-picker.setDate(Date(), animated: false)
-picker.isEnabled = true
-picker.apply(view, 7)
-precondition(picker.isEnabled)
-view.views.removeAll()
-picker.setDate(Date(), animated: false)
-precondition(view.events.count == 2)
+// An overnight range is one span that ends on the next day.
+let overnight = ExactSceneFormControl(flags: 24, min: 1380, max: 120)
+for (value, shown) in [
+  ("01:30", "01:30"), ("23:00", "23:00"), ("02:00", "02:00"), ("12:00", "23:00"), ("", nil),
+] {
+  let time = PickerValue(isTime: true, text: value, bounds: overnight)
+  precondition(shown == nil || PickerValue.display(time.chosen, isTime: true) == shown)
+  precondition(time.lower?.timeIntervalSince1970 == 82800)
+  precondition(time.upper?.timeIntervalSince1970 == 93600)
+  precondition(time.lower! <= time.chosen && time.chosen <= time.upper!)
+}
 
 // Epoch days use the Gregorian leap rule even before Apple's calendar cutover.
 let historical = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)

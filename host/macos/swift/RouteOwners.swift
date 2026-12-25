@@ -31,9 +31,25 @@ struct AppRouteOwners {
   var mounts: [UInt32: Mount] = [:]
   var hasMounts: Bool { !mounts.isEmpty }
 
+  mutating func mount(_ pane: AppRoutePane, for id: ExactContentOwnerId) {
+    mounts[id.node] = Mount(generation: id.generation, pane: pane)
+    pending[id.node] = nil
+  }
+
   func pane(_ id: UInt32, _ generation: UInt32) -> NSView? {
     guard let mount = mounts[id], mount.generation == generation else { return nil }
     return mount.pane
+  }
+
+  // A new split can already have a scene waiting at the measured width.
+  func needsFirstFit(since previous: Self, views: [UInt32: NSView]) -> Bool {
+    mounts.contains { node, mount in
+      guard let pane = mount.pane, pane.splitOwner != nil,
+        previous.pane(node, mount.generation) !== pane,
+        let page = views[node], page.superview === pane
+      else { return false }
+      return abs(page.frame.width - pane.bounds.width) > 0.5
+    }
   }
 
   // A document change can leave every sheet's own bounds and insets unchanged.
@@ -48,16 +64,12 @@ struct AppRouteOwners {
 
   // Before the first sheet sample the scene still carries document coordinates.
   func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint {
-    admitted[id]?.generation == generation ? origin : .zero
-  }
-
-  private struct Retry {
-    let id: ExactContentOwnerId
-    let source: Mount?
+    guard let (owner, sample) = admitted[id], owner == generation else { return .zero }
+    return mounts[id]?.pane?.room == nil ? origin : CGPoint(x: origin.x, y: max(0, sample.safe.top))
   }
 
   private var admitted: [UInt32: (generation: UInt32, allocation: Allocation)] = [:]
-  private var pending: [UInt32: Retry] = [:]
+  private var pending: [UInt32: (id: ExactContentOwnerId, source: Mount?)] = [:]
   var clearing: Bool { pending.values.contains { $0.source == nil } }
 
   mutating func retainMounted(_ snapshot: Snapshot) {
@@ -80,17 +92,18 @@ struct AppRouteOwners {
     var allocation: Allocation?
     if let content {
       guard let window = host.window, content.belongs(to: window, owner: id) else { return nil }
-      let size = content.bounds.size
+      var bounds = content.bounds
+      guard !bounds.intersection(content.safeAreaRect).isEmpty else { return nil }
       let safe = content.safeAreaInsets
-      guard size.width > safe.left + safe.right, size.height > safe.top + safe.bottom else {
-        return nil
+      if let room = content.room {
+        bounds.size.height = room + max(0, safe.top) + max(0, safe.bottom)
       }
       let cover =
         content.dialog
         ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
       guard let hierarchy = content.source.sample(content, host, safe: safe) else { return nil }
       allocation = Allocation(
-        size: size, safe: safe, cover: cover, hierarchy: hierarchy)
+        size: bounds.size, safe: safe, cover: cover, hierarchy: hierarchy)
     }
     let previous = admitted[id.node]
     let last = previous?.generation == id.generation ? previous?.allocation : nil
@@ -105,7 +118,7 @@ struct AppRouteOwners {
     }
     if result == -2 {
       let source = content.map { Mount(generation: id.generation, pane: $0) }
-      pending[id.node] = Retry(id: id, source: source)
+      pending[id.node] = (id, source)
     } else if result >= 0 {
       admitted[id.node] = allocation.map { (id.generation, $0) }
       if let content { content.source.changed(content, host) }
@@ -141,9 +154,13 @@ struct AppRouteOwners {
 final class AppRoutePane: NSView {
   override var isFlipped: Bool { true }
   fileprivate let source = SheetSource()
+  var routeAdjustment = NSEdgeInsets()
   var onLayout: (() -> Void)?
 
   var dialog = false
+  // The height to report for a sheet that follows its content. A percentage of the
+  // sheet's own height would shrink on every pass.
+  var room: CGFloat?
   var splitOwner: ExactContentOwnerId?
   weak var split: NSSplitView?
 

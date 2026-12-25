@@ -1201,7 +1201,10 @@ fn check_prepared_mounts(prepend: bool) {
                 format!("row{at}"),
                 1,
                 40,
-                vec![node("inner".into(), 2, height(at), vec![])],
+                vec![
+                    node("inner".into(), 2, height(at), vec![]),
+                    node("tail".into(), 3, 9, vec![]),
+                ],
             ),
         })
         .collect();
@@ -1227,16 +1230,19 @@ fn check_prepared_mounts(prepend: bool) {
         .unwrap();
     assert_eq!(ids.len(), 24);
     for (i, &id) in ids.iter().enumerate() {
-        let child = s.collection(id).unwrap().iter().next().unwrap();
+        let mut children = s.collection(id).unwrap().iter();
+        let child = children.next().unwrap();
+        let tail = children.next().unwrap();
+        assert_eq!(s.layout.row(tail).unwrap().rect.height, 9 * 64);
         assert_eq!(s.layout.row(id).unwrap().rect.height, 40 * 64);
         assert_eq!(
             s.layout.row(child).unwrap().rect.height,
             height(i as u32) * 64
         );
     }
-    // One wrapper, the first child, the different height and its reversal.
-    assert_eq!(s.layout.mount_cascades - before, 4);
-    assert_eq!(reads.get(), 4);
+    // One wrapper, two children, the different height and its reversal.
+    assert_eq!(s.layout.mount_cascades - before, 5);
+    assert_eq!(reads.get(), 5);
 
     let first = rows(&s, ids[0])[0];
     let second = rows(&s, ids[1])[0];
@@ -1435,4 +1441,48 @@ fn text_settlement_keeps_the_accepted_box_until_a_layout_write() {
     assert_ne!(held.get(id).unwrap().layout, last.layout);
     session.acknowledge(flight.epoch).unwrap();
     assert!(session.take_revision().is_some());
+}
+
+/// A refused turn is undone in parts, and can be dropped between any two of them.
+#[test]
+fn a_refused_turn_dropped_at_any_poll_is_undone() {
+    use core::{future::Future, task};
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let [one, two] = [1, 2].map(|px: i32| {
+        let rule = StyleRule {
+            selector: Default::default(),
+            specificity: 1,
+            order: 0,
+            property: StylePropId::PAD_TOP,
+            operand: StyleOperand::Value(StyleValue::Length(px * 64)),
+        };
+        StyleSite::new(StyleIr::compile(&[rule]).unwrap())
+    });
+    let nodes = session.turn(|t| {
+        let (kind, space) = (LayoutKind::Container, Constraints::new(64, 64));
+        let node = |_| t.layout_node("", None, kind, space, one.clone());
+        (0..100).map(node).collect::<Result<Vec<_>, _>>()
+    });
+    let nodes = nodes.unwrap();
+    for polls in 1.. {
+        let ended = {
+            let mut turn = core::pin::pin!(session.turn_async::<(), _>(async |t| {
+                for &node in &nodes {
+                    t.set_layout_style(node, two.clone())?;
+                }
+                Err(CoreFault::InvalidPlan)
+            }));
+            let mut cx = task::Context::from_waker(task::Waker::noop());
+            (0..polls).any(|_| turn.as_mut().poll(&mut cx).is_ready())
+        };
+        for &node in &nodes {
+            let padding = session.computed_style(node).unwrap().padding[0];
+            assert_eq!(padding, StyleValue::Length(64), "after {polls} polls");
+        }
+        if ended {
+            assert!(polls > 2, "undone in one part");
+            return;
+        }
+    }
 }

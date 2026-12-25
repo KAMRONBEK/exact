@@ -1,6 +1,26 @@
 use crate::admit::*;
 
 #[test]
+fn macos_refuses_a_dblclick_position_after_bound_arguments() {
+    let src = r#"component App:
+  state x = 0
+  action zoom(n: number, e: TapEvent):
+    x = n + e.offsetX
+  view:
+    box gesture="tap(taps=2)" dblclick=zoom(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let photos = include_str!("../../../contract/tests/fixtures/tap-positions.contract");
+    for source in [src, photos] {
+        let errors = check(source).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains("dblclick")
+            && e.guidance.as_deref().is_some_and(|g| g.contains("press"))));
+    }
+    check(&src.replace(", e: TapEvent", "").replace(" + e.offsetX", "")).unwrap();
+}
+
+#[test]
 fn macos_presents_refresh_with_and_without_other_native_hints() {
     let source = r#"component App
   state count = 0
@@ -121,4 +141,19 @@ fn seeded_text_export_needs_a_document_grant_and_a_standalone_window() {
             "{refusals:?}"
         );
     }
+}
+
+#[test]
+fn a_keyed_loop_of_paths_offers_one_drawing_for_each_series() {
+    let chart = "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        path d=\"M0 0L10 10\" stroke=\"red\"\n";
+    let plan = contract::compile(chart).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let refusals = admit_plan(&plan, dir.path(), false).unwrap_err();
+    let hint = exact_vector::lower::SERIES_HINT;
+    assert!(
+        refusals
+            .iter()
+            .any(|r| r.guidance.as_deref() == Some(hint) && r.message.contains(hint)),
+        "{refusals:?}"
+    );
 }

@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact.cards", "name": "Cards" },
+  "host": { "ios": { "deviceFamily": ["iphone", "ipad"] } }
+}

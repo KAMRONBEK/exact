@@ -70,8 +70,10 @@ private fun addNode(
 object VideoCanvasTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        check(EXACT_HOLES_ENABLED) { "a video alone keeps its list from stretching" }
         testAuthoredInertVsCoveredPaintAndVideo()
-        testTranslucentAncestorVideoCutoutAndSiblings()
+        testTranslucentAncestorVideoCutoutAndSiblings(KIND_VIDEO)
+        if (WEB_FRAMES) testTranslucentAncestorVideoCutoutAndSiblings(KIND_FRAME)
         testOffCenterVideoParentScaleRotationAndNested()
         testGestureHeight()
         testDeepVideoDiscoveryGeometryAndClipping()
@@ -126,7 +128,7 @@ object VideoCanvasTest {
 
     // Translucent ancestor saveLayerAlpha must punch video hole through red root while
     // keeping internal overlays at ancestor opacity and later siblings above the video.
-    private fun testTranslucentAncestorVideoCutoutAndSiblings() {
+    private fun testTranslucentAncestorVideoCutoutAndSiblings(kind: Int) {
         val scene = SceneState()
         // Root (200x200 opaque red) -> [
         //   TranslucentCol (opacity=0.5, bg=opaque green, 160x160 at (20,20)) -> [
@@ -137,7 +139,7 @@ object VideoCanvasTest {
         // ]
         val root = addNode(scene, 1, w = 200f, h = 200f, bgColor = 0xFFFF0000.toInt(), children = intArrayOf(2, 5))
         addNode(scene, 2, parentId = 1, x = 20f, y = 20f, w = 160f, h = 160f, bgColor = 0xFF00FF00.toInt(), opacity = 0.5f, children = intArrayOf(3, 4))
-        addNode(scene, 3, parentId = 2, kind = KIND_VIDEO, x = 10f, y = 10f, w = 60f, h = 60f)
+        addNode(scene, 3, parentId = 2, kind = kind, x = 10f, y = 10f, w = 60f, h = 60f)
         addNode(scene, 4, parentId = 2, x = 50f, y = 10f, w = 20f, h = 60f, bgColor = 0xFF0000FF.toInt())
         addNode(scene, 5, parentId = 1, x = 30f, y = 30f, w = 20f, h = 20f, bgColor = 0xFFFFFFFF.toInt())
         scene.roots = intArrayOf(1)
@@ -151,9 +153,9 @@ object VideoCanvasTest {
             val save = canvas.save()
             canvas.translate(node.x, node.y)
             val hasVideoDesc = videoAncestors.contains(node.id)
-            val alphaSave = if (node.opacity < 0.999f && node.kind != KIND_VIDEO) {
+            val alphaSave = if (node.opacity < 0.999f && node.kind != kind) {
                 if (punchBeforeAlpha && hasVideoDesc) {
-                    ExactVideoHost.punchVideoDescendants(
+                    punchMediaDescendants(
                         canvas = canvas,
                         scene = scene,
                         container = node,
@@ -171,7 +173,7 @@ object VideoCanvasTest {
             } else {
                 -1
             }
-            if (node.kind == KIND_VIDEO) {
+            if (node.kind == kind) {
                 canvas.drawRect(0f, 0f, node.width, node.height, clearPaint)
             } else if (node.bgColor != 0) {
                 fillPaint.color = node.bgColor
@@ -219,22 +221,22 @@ object VideoCanvasTest {
         val nRoot = addNode(nestedScene, 1, w = 100f, h = 100f, bgColor = 0xFFFF0000.toInt(), children = intArrayOf(2))
         addNode(nestedScene, 2, parentId = 1, w = 100f, h = 100f, opacity = 0.5f, children = intArrayOf(3))
         addNode(nestedScene, 3, parentId = 2, w = 100f, h = 100f, opacity = 0.5f, children = intArrayOf(4))
-        addNode(nestedScene, 4, parentId = 3, kind = KIND_VIDEO, x = 20f, y = 20f, w = 40f, h = 40f)
+        addNode(nestedScene, 4, parentId = 3, kind = kind, x = 20f, y = 20f, w = 40f, h = 40f)
         nestedScene.roots = intArrayOf(1)
         val nestedAnc = ExactVideoHost.computeVideoAncestors(nestedScene, setOf(4))
         fun paintNested(canvas: Canvas, node: SceneNode) {
             val save = canvas.save()
             canvas.translate(node.x, node.y)
-            val alphaSave = if (node.opacity < 0.999f && node.kind != KIND_VIDEO) {
+            val alphaSave = if (node.opacity < 0.999f && node.kind != kind) {
                 if (nestedAnc.contains(node.id)) {
-                    ExactVideoHost.punchVideoDescendants(
+                    punchMediaDescendants(
                         canvas, nestedScene, node, node.width, node.height, 1f, 100f, 0, { null }, { nestedAnc.contains(it) },
                         { c, _, w, h -> c.drawRect(0f, 0f, w, h, clearPaint) },
                     )
                 }
                 canvas.saveLayerAlpha(0f, 0f, node.width, node.height, Math.round(node.opacity * 255f))
             } else -1
-            if (node.kind == KIND_VIDEO) canvas.drawRect(0f, 0f, node.width, node.height, clearPaint)
+            if (node.kind == kind) canvas.drawRect(0f, 0f, node.width, node.height, clearPaint)
             else if (node.bgColor != 0) { fillPaint.color = node.bgColor; canvas.drawRect(0f, 0f, node.width, node.height, fillPaint) }
             for (cid in node.children) nestedScene.nodes[cid]?.let { paintNested(canvas, it) }
             if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
@@ -437,6 +439,24 @@ object VideoCanvasTest {
         )
         requireTrue(!donePlan.shouldStart) { "completed non-looping video must not restart on scroll-back" }
         requireTrue(donePlan.completed) { "completed flag preserved" }
+
+        // A new `currentTime` replaces the saved position. The same one, or none, keeps it.
+        fun asks(second: Float) = ExactVideoHost.VideoSpec(1 or (1 shl 4), 0, srcA, position = second)
+        store.save(nodeId, gen, srcA, bundled = true, positionMs = 30_000, completed = true, authoredPosition = 4f)
+        store.reconcileSpec(nodeId, asks(4f))
+        store.reconcileSpec(nodeId, asks(-1f))
+        requireEquals(30_000, store.peek(nodeId, gen, srcA, bundled = true)!!.positionMs, "no new currentTime")
+        store.reconcileSpec(nodeId, asks(12.5f))
+        val moved = store.consume(nodeId, gen, srcA, bundled = true)!!
+        requireEquals(12_500, moved.positionMs, "the new currentTime replaces the saved position")
+        requireTrue(!moved.completed) { "a new currentTime leaves the end" }
+        // One update can change `currentTime` and take the video off screen.
+        store.save(
+            nodeId, gen, srcA, bundled = true, positionMs = 5_000, completed = false,
+            authoredPosition = 0f, current = asks(30f),
+        )
+        val leaving = store.consume(nodeId, gen, srcA, bundled = true)!!
+        requireEquals(30_000, leaving.positionMs, "the update that hides the video moves it")
 
         // 5. Changing src or generation discards saved position.
         store.save(nodeId, gen, srcA, bundled = true, positionMs = 12_000, completed = false)

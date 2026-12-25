@@ -246,19 +246,20 @@ fn a_navigation_key_that_never_meets_its_route_is_named_with_its_repair() {
     let m = &messages(&src)[0];
     assert!(
         m.contains("the navigation root's `navigationKey` is the literal \"rooms\"")
-            && m.contains("its routes are keyed by their entry's id (`${e.id}`)")
-            && m.contains("navigationKey=`${top(nav).id}`"),
+            && m.contains("a route uses its visit ID (`${e.id}`)")
+            && m.contains("navigationKey=`${top(nav).id}`")
+            && m.contains("https://exact.expo.dev/docs/recipes/navigation-stack"),
         "{m}"
     );
-    // The same app's final wiring: a root of the visit's id over a route keyed by a
-    // word, which the root never names ("0" at the stack's root; agent-pitfalls).
+    // A word cannot match a numeric visit ID.
     let src = stack("`${top(nav).id}`", "\"rooms\"", "`${e.id}`");
     assert_eq!(warned(&src), [(KEY.to_string(), 9)]);
     let m = &messages(&src)[0];
     assert!(
         m.contains("this route's `navigationKey` is the literal \"rooms\"")
             && m.contains("`navigationKey \"0\" matches no route`")
-            && m.contains("Key every route `navigationKey=`${e.id}``"),
+            && m.contains("navigationKey=`${e.id}`")
+            && m.contains("https://exact.expo.dev/docs/reference/pitfalls/native-presentation-and-navigation-ios"),
         "{m}"
     );
 }
@@ -391,6 +392,13 @@ fn beside(extra: &str) -> String {
     first_screen(LEAVE, WELCOME).replace(BUTTON, &format!("{BUTTON}{extra}"))
 }
 
+/// The welcome at `/` drawn by an `outlet`, with `guard` under its route.
+fn outlet(guard: &str) -> String {
+    format!(
+        "routes nav\n  welcome \"/\" Welcome{guard}\n  habits \"/habits\" Habits\ncomponent App\n  state ready = true\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      outlet\ncomponent Welcome\n  action begin\n{LEAVE}  view\n    column\n      button press=begin testId=\"continue\"\n        text \"Continue\"\ncomponent Habits\n  view\n    text \"Habits\"\n"
+    )
+}
+
 #[test]
 fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
     // The welcome app: Continue replaced the root with the main list, which the router
@@ -428,6 +436,8 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         // A list, which a wide window shows beside a pushed screen: none is
         // pushed before the press.
         ("a split", beside("            list\n              text \"Rows\"\n")),
+        ("an outlet", outlet("")),
+        ("an outlet with a guarded launch screen", outlet("\n    when ready else redirect habits")),
         ("a task that is refused", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, resume)\n  action resume\n    if welcomed\n      nav = replace(nav, path(\"habits\"))\n  action begin\n")),
     ] {
         let named = warned(&src).into_iter().filter(|(id, _)| id == ROOT).count();

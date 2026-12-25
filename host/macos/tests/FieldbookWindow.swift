@@ -446,6 +446,58 @@ extension ExactMacAppDelegate {
     precondition(editor.performKeyEquivalent(with: key("z", 6)), "format undo")
     precondition(editor.string == saved, "format undo lost source")
     until { host.snapshot?.text(id) == saved }
+    func enabledFormats() -> [String] {
+      let menu = editor.delegate!.textView!(editor, menu: NSMenu(), for: NSEvent(), at: 0)!
+      return menu.items.last!.submenu!.items.filter(\.isEnabled).map(\.title)
+    }
+    func checkSplitBold() {
+      func ranges() -> [NSRange] { editor.selectedRanges.map(\.rangeValue) }
+      let end = saved.utf16.count
+      let split = [NSRange(0..<5), NSRange(end - 2..<end)]
+      let formatted = "**Bring**" + saved.dropFirst(5).dropLast(2) + "**\(saved.suffix(2))**"
+      let after = [NSRange(2..<7), NSRange(end + 4..<end + 6)]
+      editor.setSelectedRanges(
+        split.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+      precondition(ranges() == split, "selection did not split")
+      let enabled = enabledFormats()
+      precondition(
+        enabled == ["Bold", "Italic", "Strikethrough", "Inline Code"], "split menu \(enabled)")
+      precondition(!editor.performKeyEquivalent(with: key("k", 40)), "split link was handled")
+      precondition(editor.string == saved, "split link changed the source")
+      precondition(editor.performKeyEquivalent(with: key("b", 11)), "split bold was refused")
+      guard editor.string == formatted else { fatalError("split bold: \(editor.string)") }
+      guard ranges() == after else { fatalError("split bold selected \(ranges())") }
+      until { host.snapshot?.text(id) == formatted }
+      for _ in 0..<2 {
+        precondition(editor.performKeyEquivalent(with: key("z", 6)), "split undo")
+        precondition(editor.string == saved, "one undo must remove every delimiter")
+        guard ranges() == split else { fatalError("undo selected \(ranges())") }
+        until { host.snapshot?.text(id) == saved }
+        precondition(ranges() == split, "the app's reply joined the selection")
+        precondition(
+          editor.performKeyEquivalent(with: key("Z", 6, [.command, .shift])), "split redo")
+        guard editor.string == formatted, ranges() == after else {
+          fatalError("redo selected \(ranges()) in \(editor.string)")
+        }
+        until { host.snapshot?.text(id) == formatted }
+      }
+      precondition(editor.performKeyEquivalent(with: key("z", 6)), "split undo")
+      until { host.snapshot?.text(id) == saved }
+    }
+    checkSplitBold()
+    func checkCodeBlockMenu() {
+      let end = saved.utf16.count
+      editor.breakUndoCoalescing()
+      editor.insertText("\n\n```\ncode\n```", replacementRange: NSRange(end..<end))
+      editor.setSelectedRange(NSRange(end + 6..<end + 10))
+      let enabled = enabledFormats()
+      guard enabled == ["Code Block", "Indent", "Outdent"] else {
+        fatalError("menu in a code block \(enabled)")
+      }
+      precondition(editor.performKeyEquivalent(with: key("z", 6)), "code block undo")
+      until { host.snapshot?.text(id) == saved }
+    }
+    checkCodeBlockMenu()
     for (event, lineBreak) in [(enter, "\n\n"), (key("\r", 36, .shift), "\n")] {
       editor.setSelectedRange(NSRange(location: 5, length: 0))
       mode(true)
@@ -668,7 +720,7 @@ extension ExactMacAppDelegate {
     let inserted = NSAttributedString(attributedString: plain.textStorage!)
     MacMarkdownEditor.configure(plain, face, .labelColor, enabled: false)
     precondition(inserted.isEqual(to: plain.textStorage!), "plain style replaced inserted runs")
-    scratch.applyPlaceholder("Title", colour: nil)
+    scratch.applyPlaceholder("Title", colour: nil, dark: true)
     precondition(scratch.placeholderField?.superview == nil, "nonempty text attached its prompt")
     scratch.applyControlledValue("")
     precondition(
@@ -767,6 +819,12 @@ extension ExactMacAppDelegate {
         html.contains("<strong>Bring</strong>")
           && html.contains("<img alt=\"Shore\" src=\"data:image/png;base64,"))
       precondition(!html.contains("**") && board.string(forType: .string) == annotated)
+      let service = NSPasteboard.PasteboardType("NSStringPboardType")
+      board.clearContents()
+      precondition(
+        editor.validRequestor(forSendType: service, returnType: service) != nil
+          && editor.writeSelection(to: board, types: [service])
+          && board.string(forType: .string) == annotated, "a service lost the Markdown source")
       board.clearContents()
       precondition(board.setData(bytes, forType: .png))
       editor.setSelectedRange(NSRange(location: compact.utf16.count, length: 0))
@@ -813,10 +871,19 @@ extension ExactMacAppDelegate {
       let frame = host.convert(view.bounds, from: view)
       precondition(host.bounds.contains(frame), "clipped \(name): \(frame)")
     }
-    window.appearance = NSAppearance(named: .darkAqua)
-    host.appearance = window.appearance
-    host.refreshAllAppearances()
+    let draftSelection = editor.selectedRange()
+    let lightPrompt = editor.placeholderField!.textColor!
+    let owner: any NSAppearanceCustomization = macCoreOffMain ? NSApplication.shared : window
+    owner.appearance = NSAppearance(named: .darkAqua)
+    until { macAppearanceIsDark(editor.effectiveAppearance) }
     capture("dark")
+    precondition(window.firstResponder === editor && editor.selectedRange() == draftSelection)
+    let ink =
+      editor.textStorage!.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor
+    precondition(ink == packedNSColor(0xE2E4_EAFF), "stale editor appearance")
+    precondition(editor.placeholderField!.textColor! != lightPrompt, "stale draft prompt")
+    let search = host.views[find("search-input")!]!
+    precondition(search.layer?.backgroundColor == packedCGColor(0x2225_2CFF), "stale search fill")
     checkGlass(false)
     precondition(folders() === picker && picker.frame.width <= picker.superview!.bounds.width)
     guard let timerGroup = timer.superview, timer.frame.maxX <= timerGroup.bounds.maxX,
@@ -825,9 +892,6 @@ extension ExactMacAppDelegate {
       fatalError("Timer \(timer.frame) outside \(String(describing: timer.superview?.bounds))")
     }
     checkPicture(editor)
-    let ink =
-      editor.textStorage!.attribute(.foregroundColor, at: 2, effectiveRange: nil) as! NSColor
-    precondition(ink.usingColorSpace(.deviceRGB)!.redComponent > 0.75, "stale editor appearance")
     precondition(range.slider.doubleValue < 252, "pane failed to shrink")
     window.setContentSize(NSSize(width: 1160, height: 760))
     window.layoutIfNeeded()

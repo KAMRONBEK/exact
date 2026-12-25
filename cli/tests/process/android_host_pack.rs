@@ -74,6 +74,9 @@ fn installed_android(plain: bool) {
     assert_eq!(plan(), "blocked");
     build(false);
     let counter = include_str!("../../../toolchain/android/counter.contract");
+    let editor = include_str!("../../../toolchain/android/editor.contract");
+    fs::write(&source, editor).unwrap();
+    assert_eq!(plan(), if plain { "prepared" } else { "blocked" });
     if plain {
         fs::write(&source, counter.replace("Add one", "Increment")).unwrap();
         assert_eq!(plan(), "prepared");
@@ -117,6 +120,14 @@ fn installed_android(plain: bool) {
         assert_eq!(plan(), "blocked");
         build(false);
         assert_eq!(fs::read(&apk).unwrap(), counter_apk);
+        fs::write(&source, editor.replace("Editing", "Typing")).unwrap();
+        assert_eq!(build(true)["result"]["signing"], "local-test");
+        let edited = fs::read(&apk).unwrap();
+        assert!(edited.windows(6).any(|b| b == b"Typing"));
+        fs::write(&source, editor.replace("draft = value", "draft = draft")).unwrap();
+        assert_eq!(plan(), "blocked");
+        build(false);
+        assert_eq!(fs::read(&apk).unwrap(), edited);
         write_card(&app);
         assert_eq!(plan(), "prepared");
         build(true);
@@ -231,9 +242,9 @@ fn refuses_unsupported_inputs_before_packaging() {
     for option in ["--store-input", "--expect"] {
         refuse(&[option, "input"], "store exports");
     }
+    refuse(&["--profile", "app-drop"], "--profile direct");
+    refuse(&["--release"], "omit --release");
     if cfg!(windows) {
-        refuse(&["--profile", "app-drop"], "direct profile");
-        refuse(&["--release"], "development build");
         std::fs::write(
             app.path().join("app.contract"),
             include_str!("../../../apps/hello/app.contract"),
@@ -251,7 +262,7 @@ fn refuses_unsupported_inputs_before_packaging() {
         std::fs::write(app.path().join("app.ts"), "").unwrap();
         refuse(&[], "TypeScript");
     } else {
-        refuse(&[], "Windows development build");
+        refuse(&[], "only on Windows");
     }
 }
 
@@ -269,8 +280,17 @@ fn windows_preserves_last_apk_on_stale_plan() {
     )
     .unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
-    let build = |args: &[&str], exit| {
-        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+    let run = |args: &[&str], exit, versioned| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .env_remove("EXACT_VERSION")
+            .env_remove("EXACT_BUILD_NUMBER");
+        if versioned {
+            command
+                .env("EXACT_VERSION", "2.4")
+                .env("EXACT_BUILD_NUMBER", "17");
+        }
+        let output = command
             .current_dir(app)
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .env(
@@ -287,6 +307,7 @@ fn windows_preserves_last_apk_on_stale_plan() {
         assert_eq!(output.status.code(), Some(exit), "{json}");
         json
     };
+    let build = |args: &[&str], exit| run(args, exit, false);
     let out = app.join("APK output");
     assert_eq!(build(&["--plan"], 0)["result"]["state"], "prepared");
     assert!(!out.exists());
@@ -298,6 +319,15 @@ fn windows_preserves_last_apk_on_stale_plan() {
         exact_toolchain::digest(&apk)
     );
     assert_eq!(result["result"]["signing"], "local-test");
+    let stale = run(&[], 1, true);
+    assert!(
+        stale["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("versionCode 17 and versionName 2.4"),
+        "{stale}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), apk);
     std::fs::write(
         app.join("app.contract"),
         source.replace("Hello world", "Changed"),
@@ -314,7 +344,7 @@ fn windows_preserves_last_apk_on_stale_plan() {
         build(&["--plan", "--link-resources"], 0)["result"]["state"],
         "prepared"
     );
-    build(&["--link-resources"], 0);
+    run(&["--link-resources"], 0, true);
     let rebuilt = std::fs::read(&path).unwrap();
     assert!(rebuilt.windows(7).any(|bytes| bytes == b"Changed"));
     std::fs::write(
@@ -656,4 +686,48 @@ pub(super) fn check_source_build(
     assert!(reason.contains("android29-clang"), "{reason}");
     super::assert_android_blocked(run, reason);
     assert!(!root.join(".exact").exists());
+}
+
+#[test]
+fn android_checks_and_build_plans_apply_the_direct_apk_version_rules() {
+    use std::fs;
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let source = include_str!("../../../apps/hello/app.contract");
+    fs::write(root.join("app.contract"), source).unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello","buildNumber":"2.3"},"host":{"android":{}}}"#,
+    ).unwrap();
+    for args in [
+        &["check", "android"][..],
+        &["build", "android", "--plan"],
+        &["verify"],
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .current_dir(root)
+            .args(args)
+            .env_remove("EXACT_VERSION")
+            .env_remove("EXACT_BUILD_NUMBER");
+        let refused = |cmd: &mut Command, reason: &str| {
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{out:?}"
+            );
+        };
+        refused(&mut command, "app.buildNumber");
+        let valid = command.env("EXACT_BUILD_NUMBER", "23").output().unwrap();
+        assert!(valid.status.success(), "{valid:?}");
+        refused(command.env("EXACT_VERSION", "bad"), "EXACT_VERSION");
+        if args[0] != "verify" {
+            let play = command
+                .args(["--release", "--profile", "play"])
+                .output()
+                .unwrap();
+            assert!(play.status.success(), "{play:?}");
+        }
+    }
 }

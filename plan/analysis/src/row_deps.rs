@@ -1,7 +1,8 @@
-//! Pure static row-body dependency scanner (`Input` and `RowDependencies`)
-//! shared by the JavaScript list emitter and native row invalidation.
+//! Static dependencies of row expressions and their executable derives.
 
-use exact_plan::{bytecode::instructions, Code, Opcode, Plan, RegionsId, Stdlib};
+use exact_plan::{
+    bytecode::instructions_of, ArmsId, Code, Opcode, Plan, RegionKind, RegionsId, Stdlib,
+};
 use std::collections::BTreeSet;
 
 /// One input a settlement body reads.
@@ -26,157 +27,129 @@ pub enum Input {
 /// A region body's dependencies outside its own row item and position.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RowDependencies {
-    /// Plan inputs read anywhere in the row's subtree.
+    /// Plan inputs read by the expressions that [`row_dependencies`] visits.
     pub inputs: Vec<Input>,
     /// Enclosing frames, excluding the row itself (bit 63 includes every greater depth).
     pub outer_frames: u64,
-    /// Reads whose inputs cannot be represented by the dependency table.
+    /// A read failed to decode, lacked a frame or depended on page status.
     pub opaque: bool,
 }
 
-fn out_of(mask: u64, shift: u32) -> u64 {
-    if shift == 0 {
-        return mask;
+// Resolve the read in the expression's own frame before counting from the
+// row's parent. Frames within the row contribute no external dependency.
+fn outer_bit(
+    plan: &Plan,
+    parent: Option<ArmsId>,
+    reader: Option<ArmsId>,
+    depth: usize,
+) -> Option<u64> {
+    let mut target = reader?;
+    for _ in 0..depth {
+        target = plan.region(plan.arm(target).region).arm?;
     }
-    let far = (mask >> 63) != 0;
-    let shifted = if shift >= 64 { 0 } else { mask >> shift };
-    if far {
-        let top = 63u32.saturating_sub(shift);
-        shifted | (!0u64 << top)
-    } else {
-        shifted
-    }
+    Some(
+        plan.frame_cut(parent, Some(target))
+            .map_or(0, |d| 1 << d.min(63)),
+    )
 }
 
-/// Scan every expression inside `region`'s first arm (its row subtree) and
-/// return all external inputs and enclosing frame depths read.
+/// Collect reads in row bindings, surface arguments, nested region subjects
+/// and nested row keys. Follow executable derives in their declaring frames.
+/// The scan stops at compiled component calls and skips state initializers
+/// and event handler arguments.
 pub fn row_dependencies(plan: &Plan, region: RegionsId) -> RowDependencies {
+    let row = plan.region(region);
     let mut inputs = BTreeSet::new();
-    let mut frames: u64 = 0;
+    let mut outer_frames = 0;
     let mut opaque = false;
-
-    let mut scan_code = |code: Code, depth: u32| {
-        let mut bodies = vec![code];
-        let mut seen_derives = BTreeSet::new();
-        while let Some(c) = bodies.pop() {
-            for inst in instructions(plan.read_code(plan.code(c)).0) {
+    let mut seen = BTreeSet::new();
+    let mut bodies = Vec::new();
+    let mut scan = |code: Code, arm: Option<ArmsId>| {
+        bodies.push((code, arm));
+        while let Some((code, arm)) = bodies.pop() {
+            for inst in instructions_of(plan.code_at(code)) {
                 let Ok(inst) = inst else {
                     opaque = true;
                     continue;
                 };
                 let idx = inst.args[0] as usize;
-                match inst.op {
-                    Opcode::LoadSlot => {
-                        inputs.insert(Input::Slot(idx));
-                    }
+                let input = match inst.op {
+                    Opcode::LoadSlot => Input::Slot(idx),
                     Opcode::LoadDerive => {
-                        if plan.unsettled_body(idx as u32).is_some() {
-                            if seen_derives.insert(idx) {
-                                bodies.push(plan.derives[idx].body);
+                        if let Some(derive) = plan.unsettled_body(idx as u32) {
+                            if plan.frame_cut(arm, derive.owner).is_none() {
+                                opaque = true;
+                            } else if seen.insert(idx) {
+                                bodies.push((derive.body, derive.owner));
                             }
-                        } else {
-                            inputs.insert(Input::Derive(idx));
+                            continue;
                         }
+                        Input::Derive(idx)
                     }
-                    Opcode::LoadResource | Opcode::CurrentResource => {
-                        inputs.insert(Input::Resource(idx));
-                    }
-                    Opcode::PendingResource => {
-                        inputs.insert(Input::PendingResource(idx));
-                    }
-                    Opcode::FailedResource | Opcode::FailureResource => {
-                        inputs.insert(Input::FailedResource(idx));
+                    Opcode::LoadResource | Opcode::CurrentResource => Input::Resource(idx),
+                    Opcode::PendingResource => Input::PendingResource(idx),
+                    Opcode::FailedResource | Opcode::FailureResource => Input::FailedResource(idx),
+                    Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                        Input::PendingMutation(idx)
                     }
                     // A tail can change without changing the head or the page list.
                     Opcode::HasMoreResource
                     | Opcode::CappedResource
                     | Opcode::PendingMoreResource
                     | Opcode::FailedMoreResource
-                    | Opcode::FailureMoreResource => opaque = true,
-                    Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                        inputs.insert(Input::PendingMutation(idx));
+                    | Opcode::FailureMoreResource => {
+                        opaque = true;
+                        continue;
                     }
                     Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
-                        let bit = (idx as u32).min(63);
-                        frames |= out_of(1u64 << bit, depth);
-                    }
-                    Opcode::Call => {
-                        if matches!(Stdlib::from_wire(idx as u8), Some(Stdlib::PerformanceNow)) {
-                            inputs.insert(Input::Clock);
+                        match outer_bit(plan, row.arm, arm, idx) {
+                            Some(bit) => outer_frames |= bit,
+                            None => opaque = true,
                         }
+                        continue;
                     }
-                    _ => {}
-                }
+                    Opcode::Call
+                        if Stdlib::from_wire(idx as u8) == Some(Stdlib::PerformanceNow) =>
+                    {
+                        Input::Clock
+                    }
+                    _ => continue,
+                };
+                inputs.insert(input);
             }
         }
     };
 
-    let row = plan.region(region);
-    let mut arm_queue: Vec<(exact_plan::ArmsId, u32)> =
-        row.arms.iter().map(|arm| (arm, 0)).collect();
-    let mut node_queue: Vec<(exact_plan::NodesId, u32)> = Vec::new();
-
-    while !arm_queue.is_empty() || !node_queue.is_empty() {
-        while let Some((arm, depth)) = arm_queue.pop() {
-            for (i, n) in plan.nodes.iter().enumerate() {
-                if n.arm == Some(arm) && n.parent.is_none() {
-                    node_queue.push((exact_plan::NodesId(i as u32), depth));
-                }
-            }
-            for r in plan.regions.iter() {
-                if r.arm == Some(arm) && r.parent.is_none() {
-                    scan_code(r.subject, depth);
-                    if r.key.len > 0 {
-                        scan_code(r.key, depth);
-                    }
-                    let next_depth = depth
-                        + u32::from(matches!(
-                            r.kind,
-                            exact_plan::RegionKind::Each | exact_plan::RegionKind::Match
-                        ));
-                    for sub_arm in r.arms.iter() {
-                        arm_queue.push((sub_arm, next_depth));
-                    }
-                }
+    // Every child has its parent's arm. Walking arms also counts branches
+    // that introduce a frame without binding a value.
+    let inside = |arm| {
+        row.arms
+            .iter()
+            .any(|root| plan.frame_cut(arm, Some(root)).is_some())
+    };
+    for node in plan.nodes.iter().filter(|n| inside(n.arm)) {
+        for binding in node.bindings.iter() {
+            scan(plan.binding(binding).expr, node.arm);
+        }
+        if let Some(surface) = node.surface {
+            for arg in plan.surface(surface).args.iter() {
+                scan(plan.surface_arg(arg).expr, node.arm);
             }
         }
-        while let Some((node_id, depth)) = node_queue.pop() {
-            let node = plan.node(node_id);
-            for b in node.bindings.iter() {
-                scan_code(plan.binding(b).expr, depth);
-            }
-            if let Some(surface) = node.surface {
-                for a in plan.surface(surface).args.iter() {
-                    scan_code(plan.surface_arg(a).expr, depth);
-                }
-            }
-            for (i, child) in plan.nodes.iter().enumerate() {
-                if child.parent == Some(node_id) {
-                    node_queue.push((exact_plan::NodesId(i as u32), depth));
-                }
-            }
-            for r in plan.regions.iter() {
-                if r.parent == Some(node_id) {
-                    scan_code(r.subject, depth);
-                    if r.key.len > 0 {
-                        scan_code(r.key, depth);
-                    }
-                    let next_depth = depth
-                        + u32::from(matches!(
-                            r.kind,
-                            exact_plan::RegionKind::Each | exact_plan::RegionKind::Match
-                        ));
-                    for sub_arm in r.arms.iter() {
-                        arm_queue.push((sub_arm, next_depth));
-                    }
-                }
-            }
+    }
+    for nested in plan.regions.iter().filter(|r| inside(r.arm)) {
+        scan(nested.subject, nested.arm);
+        if nested.kind == RegionKind::Each {
+            scan(nested.key, nested.arms.iter().next());
         }
     }
 
     RowDependencies {
         inputs: inputs.into_iter().collect(),
-        outer_frames: out_of(frames, 1),
+        outer_frames,
         opaque,
     }
 }
+
+#[cfg(test)]
+mod tests;

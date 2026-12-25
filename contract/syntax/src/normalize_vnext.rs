@@ -9,6 +9,7 @@
 //! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
 //! - Binds applied media queries to a shared root viewport and folds rows in source order.
+//! - Replaces `style: sizing?` props, and the styles that calls pass for them, by numbers.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
 //!   drops `Node::Empty`, and performs lexically hygienic `Outcome` rewriting + gated `when` hoisting.
@@ -16,22 +17,30 @@
 //! `chrome`, `a11y-merge=true`, `Node::Let`, `Node::WithStyle`, and `Node::MatchArms` stay
 //! first-class through `inline::expand` and lower cleanly in `contract/lower`.
 
-use crate::ast::vnext::{FragmentDecl, MatchPattern, VNextSyntax, STYLE_LIST_ATTR};
+use crate::ast::vnext::{FragmentDecl, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Attr, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl, TypeExpr,
+    Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt,
+    StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bind;
 mod outcome;
+pub(crate) mod sizing;
 mod view;
+use bind::{desugar_binds, ComponentPairs};
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
+pub use view::STYLE_SHORTHANDS;
 
 /// Synthesized root viewport resource that `@media` rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
 /// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_SHAPE: &str = "@ExactRM";
+
+/// Begins the name of the prop that carries a computed size from a call's style.
+pub const COMPUTED_SIZE: &str = "@size:";
 
 /// Marks a guarded width row until its owner's base rows are known.
 pub(crate) const WIDTH_PREFIX: &str = "@width ";
@@ -46,7 +55,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
         crate::inline::routes::normalize_stack_splits(file);
-        return Ok(());
+        return crate::scope::local_ids::expand(file);
     }
 
     // 1. Explicit `app RootComponent uses [...]` reorders the root to index 0.
@@ -112,8 +121,6 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
 
     fold_media(file)?;
 
-    let empty = VNextSyntax::default();
-    let vnext = file.names.vnext().unwrap_or(&empty);
     let route_comps: BTreeSet<String> = file
         .routes
         .as_ref()
@@ -129,6 +136,26 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         .iter()
         .map(|s| (s.name.clone(), s.clone()))
         .collect();
+    sizing::apply(file, &styles_map)?;
+    let empty = VNextSyntax::default();
+    let vnext = file.names.vnext().unwrap_or(&empty);
+
+    // Resolve the payload after module scoping and enum resolution, before any use is shared.
+    let mut pairs = ComponentPairs::new();
+    for c in &file.components {
+        if let Some(pair) = &c.binding {
+            let read = &c.props[pair.value];
+            let write = &c.props[pair.edit];
+            pairs.insert(
+                c.name.clone(),
+                (
+                    read.name.clone(),
+                    write.name.clone(),
+                    read.ty.clone().expect("binding has a typed value prop"),
+                ),
+            );
+        }
+    }
 
     // 6. Normalize each component: `TypeExpr::Infer`,
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
@@ -139,13 +166,21 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
             comp,
             vnext,
             &styles_map,
+            &pairs,
             &file.shapes,
             route_comps.contains(&comp.name),
         )?;
     }
 
+    crate::scope::fill_shape_field_defaults(file);
+    declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
-    Ok(())
+    crate::scope::local_ids::expand(file)
+}
+
+/// `style=[...]`, whose name differs between an element and a call.
+fn is_style_list(attr: &Attr) -> bool {
+    attr.name == STYLE_LIST_ATTR || attr.name == "style"
 }
 
 fn style_needs_normalization(s: &StyleDecl) -> bool {
@@ -170,7 +205,9 @@ fn component_needs_normalization(c: &Component) -> bool {
         || c.mutations
             .iter()
             .any(|m| matches!(m.shape, TypeExpr::Infer(_)));
-    has_vnext_node
+    c.binding.is_some()
+        || has_vnext_node
+        || c.props.iter().any(sizing::is_sizing)
         || has_vnext_stmt
         || has_infer
         || !c.resources.is_empty()
@@ -565,7 +602,7 @@ fn resolve_one_style(
     Ok(depth)
 }
 
-/// Styles and components with element queries reachable through the expanded outlet.
+/// Styles and components with element queries that the app draws.
 fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     fn from_expr(e: &Expr, out: &mut BTreeSet<String>) {
         match e {
@@ -589,35 +626,53 @@ fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     }
     let mut styles = BTreeSet::new();
     let mut elements = BTreeSet::new();
+    let sized: BTreeSet<_> = sizing::sized_components(file).map(|c| &c.name).collect();
+    reached(file, &mut |component, node| match node {
+        Node::Use { name, args, .. } if sized.contains(name) => {
+            for a in args.iter().filter(|a| is_style_list(a)) {
+                from_expr(&a.value, &mut styles);
+            }
+        }
+        Node::Element { attrs, .. } => {
+            for a in attrs {
+                if a.name == "class" || a.name == STYLE_LIST_ATTR {
+                    from_expr(&a.value, &mut styles);
+                } else if a.name.starts_with(WIDTH_PREFIX) {
+                    elements.insert(component.to_owned());
+                }
+            }
+        }
+        _ => {}
+    });
+    (styles, elements)
+}
+
+/// Visit the nodes that the app draws, with the component of each, and name the components.
+fn reached(file: &File, visit: &mut dyn FnMut(&str, &Node)) -> BTreeSet<String> {
     let Some(root) = file.components.first() else {
-        return (styles, elements);
+        return BTreeSet::new();
     };
     // Outlet expansion includes pending components only when a guard reads a resource.
     let expanded = crate::inline::routes::expand_outlets(file, &root.view);
     let mut worklist = vec![(&root.name, expanded.as_deref().unwrap_or(&root.view))];
-    let mut seen = BTreeSet::from([root.name.as_str()]);
+    let mut seen = BTreeSet::from([root.name.clone()]);
     while let Some((component, view)) = worklist.pop() {
         for node in Node::walk(view) {
-            match node {
-                Node::Use { name, .. } if seen.insert(name.as_str()) => {
-                    if let Some(c) = file.components.iter().find(|c| c.name == *name) {
-                        worklist.push((&c.name, &c.view));
-                    }
+            visit(component, node);
+            if let Node::Use { name, .. } = node {
+                if !seen.contains(name) {
+                    seen.insert(name.clone());
+                    worklist.extend(
+                        file.components
+                            .iter()
+                            .find(|c| c.name == *name)
+                            .map(|c| (&c.name, c.view.as_slice())),
+                    );
                 }
-                Node::Element { attrs, .. } => {
-                    for a in attrs {
-                        if a.name == "class" || a.name == STYLE_LIST_ATTR {
-                            from_expr(&a.value, &mut styles);
-                        } else if a.name.starts_with(WIDTH_PREFIX) {
-                            elements.insert(component.clone());
-                        }
-                    }
-                }
-                _ => {}
             }
         }
     }
-    (styles, elements)
+    seen
 }
 
 /// Reuse a viewport only if it answers every query even when the app's gates are closed.
@@ -670,6 +725,7 @@ fn ensure_media_resource(file: &mut File, needed: &[(&str, &str)]) {
             transient: false,
             keep: false,
             gate: None,
+            tests_idle: false,
             span,
         });
     }
@@ -782,6 +838,7 @@ fn normalize_component(
     c: &mut Component,
     vnext: &VNextSyntax,
     styles: &BTreeMap<String, StyleDecl>,
+    pairs: &ComponentPairs,
     shapes: &[crate::ast::ShapeDecl],
     is_route: bool,
 ) -> Result<(), SyntaxError> {
@@ -810,8 +867,7 @@ fn normalize_component(
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
 
-    // 2a. Desugar `bind=<state_slot>` on `input`, `textarea`, and `select` (`LLP 1259.003`).
-    desugar_control_binds(c)?;
+    desugar_binds(c, pairs)?;
 
     // 2b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and
@@ -1186,185 +1242,82 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
     out
 }
 
-/// Desugar `bind=<state_slot>` on `input`, `textarea`, and `select` into `value`/`checked` +
-/// `input`/`change` + a synthetic 1-line setter action (`LLP 1259.003`).
-fn desugar_control_binds(c: &mut Component) -> Result<(), SyntaxError> {
-    let state_names: BTreeSet<String> = c.states.iter().map(|s| s.name.clone()).collect();
-    let mut synthesized: BTreeMap<(String, &'static str), (String, crate::Span)> = BTreeMap::new();
-    desugar_binds_in_nodes(&mut c.view, &state_names, &mut synthesized)?;
-    for ((slot, param_ty), (action_name, span)) in synthesized {
-        if c.actions.iter().any(|a| a.name == action_name) {
+/// Mark the `noop` that is the default of an `action` prop. Do it as the file is parsed: scoping
+/// gives a value of another file its own name, which can be `noop`.
+pub(crate) fn mark_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let owner = file.components.iter().find(|c| c.name == *owner);
+        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == *prop));
+        let ty = prop.and_then(|p| p.ty.as_ref());
+        if let Expr::Ident(name, _) = default {
+            if name == "noop" && ty.is_some_and(|ty| crate::inline::is_callback(ty, &file.shapes)) {
+                *name = NOOP.into();
+            }
+        }
+    }
+}
+
+/// `prop: action = noop` lets a use omit a callback. Declare an empty action in each component
+/// that omits one. This step can run again when a file gains a component.
+fn declare_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    let mut noops = Vec::new();
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let Expr::Ident(marked, span) = default else {
+            continue;
+        };
+        let owned = file.components.iter_mut().find(|c| c.name == *owner);
+        let declared = owned.and_then(|c| c.props.iter_mut().find(|p| p.name == *prop));
+        let Some(ty) = declared.and_then(|p| p.ty.as_mut()) else {
+            continue;
+        };
+        if !marked.starts_with(NOOP) {
             continue;
         }
-        c.actions.push(crate::Action {
-            name: action_name,
-            params: vec![crate::Param {
-                name: "v".into(),
-                ty: Some(TypeExpr::Named(param_ty.into(), span)),
-                span,
-            }],
-            requires: Vec::new(),
-            body: vec![Stmt::Assign {
-                target: slot,
-                expr: Expr::Ident("v".into(), span),
-                span,
-            }],
-            span,
+        let types = match ty {
+            TypeExpr::Action(Some(types), _) => types.clone(),
+            // A bare `action` leaves its arguments open. The empty action takes none.
+            _ => {
+                *ty = TypeExpr::Action(Some(Vec::new()), ty.span());
+                Vec::new()
+            }
+        };
+        let params = types.into_iter().enumerate().map(|(i, ty)| Param {
+            name: format!("_p{i}"),
+            ty: Some(ty),
+            span: *span,
         });
+        *marked = format!("{NOOP}{prop}:{owner}");
+        let action = Action {
+            name: marked.clone(),
+            params: params.collect(),
+            requires: Vec::new(),
+            body: Vec::new(),
+            span: *span,
+        };
+        noops.push((owner.clone(), prop.clone(), action));
     }
-    Ok(())
-}
-
-fn desugar_binds_in_nodes(
-    nodes: &mut [Node],
-    state_names: &BTreeSet<String>,
-    synthesized: &mut BTreeMap<(String, &'static str), (String, crate::Span)>,
-) -> Result<(), SyntaxError> {
-    for node in nodes.iter_mut() {
-        match node {
-            Node::Element {
-                tag,
-                attrs,
-                children,
-                ..
-            } => {
-                if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
-                    let bind_attr = attrs.remove(pos);
-                    if !matches!(tag.as_str(), "input" | "textarea" | "select") {
-                        return Err(SyntaxError {
-                            id: "syntax-expected",
-                            message: format!(
-                                "`bind=` is only supported on `input`, `textarea`, and `select`, not `{tag}`"
-                            ),
-                            span: bind_attr.span,
-                        });
-                    }
-                    let slot = match &bind_attr.value {
-                        Expr::Ident(name, _) if state_names.contains(name) => name.clone(),
-                        Expr::Ident(name, _) => {
-                            return Err(SyntaxError {
-                                id: "syntax-expected",
-                                message: format!(
-                                    "`bind={name}` must target a `state` declaration on this component"
-                                ),
-                                span: bind_attr.span,
-                            });
-                        }
-                        _ => {
-                            return Err(SyntaxError {
-                                id: "syntax-expected",
-                                message: "`bind=` requires a component `state` identifier".into(),
-                                span: bind_attr.span,
-                            });
-                        }
-                    };
-                    if let Some(conflict) = attrs.iter().find(|a| {
-                        matches!(a.name.as_str(), "value" | "checked" | "input" | "change")
-                    }) {
-                        return Err(SyntaxError {
-                            id: "syntax-expected",
-                            message: format!(
-                                "`bind={slot}` cannot be combined with explicit `{}` on `{tag}`",
-                                conflict.name
-                            ),
-                            span: bind_attr.span,
-                        });
-                    }
-                    let (prop_name, event_name, param_ty) = match tag.as_str() {
-                        "textarea" => ("value", "input", "string"),
-                        "select" => ("value", "change", "string"),
-                        "input" => {
-                            match attrs.iter().find(|a| a.name == "type") {
-                                None => ("value", "input", "string"),
-                                Some(t) => match &t.value {
-                                    Expr::Str(s, _) => match s.to_ascii_lowercase().as_str() {
-                                        "checkbox" => ("checked", "change", "bool"),
-                                        "range" => ("value", "input", "number"),
-                                        "date" | "time" | "datetime-local" => {
-                                            ("value", "change", "string")
-                                        }
-                                        "text" | "search" | "email" | "url" | "tel"
-                                        | "password" => ("value", "input", "string"),
-                                        _ => {
-                                            return Err(SyntaxError {
-                                            id: "syntax-expected",
-                                            message: format!(
-                                                "`bind=` does not support `input type=\"{s}\"`; bind `value`/`checked` and an explicit action instead"
-                                            ),
-                                            span: bind_attr.span,
-                                        });
-                                        }
-                                    },
-                                    _ => {
-                                        return Err(SyntaxError {
-                                        id: "syntax-expected",
-                                        message: "`bind=` on `input` requires a literal `type` attribute"
-                                            .into(),
-                                        span: bind_attr.span,
-                                    });
-                                    }
-                                },
-                            }
-                        }
-                        _ => unreachable!(),
-                    };
-                    let action_name = format!("@__bind_{slot}_{param_ty}");
-                    synthesized
-                        .entry((slot.clone(), param_ty))
-                        .or_insert_with(|| (action_name.clone(), bind_attr.span));
-                    attrs.insert(
-                        pos,
-                        Attr {
-                            name: prop_name.into(),
-                            value: Expr::Ident(slot, bind_attr.span),
-                            span: bind_attr.span,
-                            written: true,
-                        },
-                    );
-                    attrs.insert(
-                        pos + 1,
-                        Attr {
-                            name: event_name.into(),
-                            value: Expr::Ident(action_name, bind_attr.span),
-                            span: bind_attr.span,
-                            written: true,
-                        },
-                    );
-                }
-                desugar_binds_in_nodes(children, state_names, synthesized)?;
+    if noops.is_empty() {
+        return;
+    }
+    // The root's outlet uses the components of the routes.
+    let root = file.components.first();
+    let routed = root.and_then(|c| crate::inline::routes::expand_outlets(file, &c.view));
+    for (owner, prop, action) in noops {
+        let omits = |n: &Node| {
+            matches!(n, Node::Use { name, args, .. }
+                if *name == owner && !args.iter().any(|a| a.name == prop))
+        };
+        for (i, c) in file.components.iter_mut().enumerate() {
+            let view = routed.as_ref().filter(|_| i == 0).unwrap_or(&c.view);
+            if Node::walk(view).any(omits) && !c.actions.iter().any(|a| a.name == action.name) {
+                c.actions.push(action.clone());
             }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                desugar_binds_in_nodes(then, state_names, synthesized)?;
-                desugar_binds_in_nodes(otherwise, state_names, synthesized)?;
-            }
-            Node::Use { children, .. } => {
-                desugar_binds_in_nodes(children, state_names, synthesized)?;
-            }
-            Node::Each { body, .. }
-            | Node::Let { body, .. }
-            | Node::WithStyle { body, .. }
-            | Node::Section { body, .. } => {
-                desugar_binds_in_nodes(body, state_names, synthesized)?;
-            }
-            Node::Match { some, none, .. } => {
-                desugar_binds_in_nodes(&mut some.1, state_names, synthesized)?;
-                desugar_binds_in_nodes(none, state_names, synthesized)?;
-            }
-            Node::MatchArms { arms, .. } => {
-                for arm in arms {
-                    desugar_binds_in_nodes(&mut arm.body, state_names, synthesized)?;
-                }
-            }
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
-    Ok(())
-}
-
-/// Ensure `MatchPattern` is imported cleanly even if only referenced via methods.
-#[allow(dead_code)]
-fn _pattern_check(p: &MatchPattern) -> usize {
-    p.bindings().len()
 }

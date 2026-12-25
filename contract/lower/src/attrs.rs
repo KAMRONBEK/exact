@@ -77,27 +77,30 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
-// Only result arms name sizes. A guard can compare arbitrary strings, including "regular".
-fn canonical_control_size(value: &mut Expr) {
+// A condition or match subject can use the same string for a different purpose.
+fn result_arms(
+    value: &mut Expr,
+    rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
+) -> Result<(), LowerError> {
     match value {
-        Expr::Str(word, _) if word == "regular" => *word = "medium".into(),
         Expr::Ternary(_, yes, no, _)
         | Expr::Match {
             some: yes,
             none: no,
             ..
         } => {
-            canonical_control_size(yes);
-            canonical_control_size(no);
+            result_arms(yes, rewrite)?;
+            result_arms(no, rewrite)?;
         }
         Expr::EnumMatch { arms, .. } => {
             for arm in arms {
-                canonical_control_size(&mut arm.body);
+                result_arms(&mut arm.body, rewrite)?;
             }
         }
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => canonical_control_size(body),
-        _ => {}
+        Expr::Let { body, .. } | Expr::Typed(body, _, _) => result_arms(body, rewrite)?,
+        _ => rewrite(value)?,
     }
+    Ok(())
 }
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
@@ -220,7 +223,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         control: Option<&str>,
-        a: &Attr,
+        (a, siblings): (&Attr, &[Attr]),
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -231,9 +234,24 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "markup"
+                if tag == "textarea"
+                    && siblings.iter().any(|a| a.name == "atoms")
+                    && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
+            {
+                return Ok(())
+            }
             "atoms" => return self.bind_atoms(a, scope, locals, bindings),
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
+            "bind" if tag == "list" => {
+                handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
+                return Ok(());
+            }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
+            "-exact-sizing-titles" => {
+                self.sizing_titles = Some((a.clone(), false));
+                return Ok(());
+            }
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
                 // `ToolbarPlacement` string prop (`"tab-accessory"` vs `""`) without altering the
@@ -484,15 +502,36 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        if !tags::paragraph(tag)
+        if a.name == "selectionchange"
+            && !tags::paragraph(tag)
             && !matches!(tag, "input" | "textarea")
-            && a.name == "selectionchange"
         {
-            return err(
-                "lower-attr-tag",
-                format!("`selectionchange` belongs to `text`: it reports the part of the reader's text selection inside one paragraph, not `{tag}`"),
-                a.span,
-            );
+            let Some(source) = siblings
+                .iter()
+                .rev()
+                .find(|attr| tag == "column" && attr.name == "data-markdown-source")
+            else {
+                return err(
+                    "lower-attr-tag",
+                    format!("For `selectionchange` on `{tag}`, use a text field, a `text` paragraph or a web preview `column` with `data-markdown-source`"),
+                    a.span,
+                );
+            };
+            if !self.cx.web_target || self.profile == crate::Profile::Terminal {
+                return err(
+                    "lower-attr-tag",
+                    "Only the web reports `selectionchange` across a `column` with `data-markdown-source`. Remove the column handler or use a web entry for this preview.",
+                    source.span,
+                );
+            }
+            let ty = contract_types::infer(&source.value, scope, &self.types.shapes);
+            if !matches!(ty, Ok(Ty::String | Ty::Enum(_))) {
+                return err(
+                    "lower-attr-type",
+                    "Give `data-markdown-source` the full Markdown string for `selectionchange`",
+                    source.span,
+                );
+            }
         }
         // @ref LLP 1045 D3 — `none` or `markdown`, styling a `text`'s or a
         // `textarea`'s own string; another word did nothing.
@@ -557,13 +596,39 @@ impl Lowerer<'_> {
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
                     _ if *rows == [StyleId::ControlSize] => {
                         let mut attr = a.clone();
-                        canonical_control_size(&mut attr.value);
+                        result_arms(&mut attr.value, &mut |value| {
+                            if let Expr::Str(word, _) = value {
+                                if word == "regular" {
+                                    *word = "medium".into();
+                                }
+                            }
+                            Ok(())
+                        })?;
                         Some(vec![attr])
                     }
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
-                let code = if a.name == "-exact-safe-area-ignore" {
+                let code = if a.name == "-exact-additional-safe-area" {
+                    let waiver = siblings
+                        .iter()
+                        .find(|b| b.name == "-exact-safe-area-ignore")
+                        .map(|b| values::safe_area_ignore(&b.value))
+                        .transpose()?;
+                    let controller = siblings.iter().any(|b| b.name == "navigationKey");
+                    let wire =
+                        values::additional(&a.value, waiver.as_ref().map(|w| &w.0), controller)?;
+                    self.typed_code(&wire, scope, locals)?.0
+                } else if a.name == "-exact-safe-area-padding" {
+                    self.typed_code(&values::safe_area_padding(&a.value)?, scope, locals)?
+                        .0
+                } else if a.name == "-exact-safe-area-ignore" {
+                    if siblings
+                        .iter()
+                        .any(|b| b.name == "-exact-additional-safe-area")
+                    {
+                        return Ok(());
+                    }
                     let (wire, _) = values::safe_area_ignore(&a.value)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
@@ -602,6 +667,16 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Prop(prop) => {
                 use exact_kernel_style::PropId;
+                if tag == "textarea" && prop == PropId::KeyboardDismissMode {
+                    if let Some(sites) = &mut self.sites {
+                        sites.textarea_dismissal.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilityDefaultFocus {
+                    if let Some(sites) = &mut self.sites {
+                        sites.default_focus.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::LiftInset {
                     let Some((inset, radius)) = lift_geometry(a) else {
                         return err(
@@ -641,7 +716,24 @@ impl Lowerer<'_> {
                         a.span,
                     );
                 }
+                let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
+                    _ if prop == PropId::AccessibilityKeyShortcuts => {
+                        let mut value = a.value.clone();
+                        result_arms(&mut value, &mut |v| {
+                            if !matches!(v, Expr::Str(..) | Expr::None(_)) {
+                                computed_keys = self.cx.shortcut_modifier;
+                            }
+                            crate::menus::shortcut(v, self.cx.shortcut_modifier)
+                        })?;
+                        Some(value)
+                    }
+                    _ if prop == PropId::MenuKeys => match (&a.value, self.cx.shortcut_modifier) {
+                        (Expr::Str(text, span), Some(key)) if text.contains("Mod+") => {
+                            Some(Expr::Str(text.replace("Mod+", &format!("{key}+")), *span))
+                        }
+                        _ => None,
+                    },
                     PropSyntax::GlassGroup => Some(values::glass_group(&a.value)?),
                     PropSyntax::IntersectMargin => {
                         Some(crate::intersect::margin(&a.value, a.span)?)
@@ -667,6 +759,9 @@ impl Lowerer<'_> {
                     ty = Ty::String;
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                if let Some(key) = computed_keys {
+                    self.computed_shortcuts(&mut asm, value, scope, depth, key)?;
+                }
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
                 if (values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool)
@@ -710,6 +805,40 @@ impl Lowerer<'_> {
 }
 
 pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError> {
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == "-exact-additional-safe-area")
+    {
+        if expanded.iter().any(|b| {
+            matches!(
+                b.name.as_str(),
+                "navigationBack" | "-exact-safe-area" | "-exact-safe-area-padding"
+            ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
+        }) {
+            return err(
+                "lower-attr-value",
+                "Use additional safe area on a route or descendant without safe-area padding",
+                a.span,
+            );
+        }
+    }
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == "-exact-safe-area-padding")
+    {
+        if expanded.iter().any(|b| {
+            matches!(
+                b.name.as_str(),
+                "navigationKey" | "navigationBack" | "-exact-safe-area" | "-exact-safe-area-ignore"
+            ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
+        }) {
+            return err(
+                "lower-attr-value",
+                "Reserve space on a descendant box and put the edge opt-out on its child",
+                a.span,
+            );
+        }
+    }
     if let Some(a) = expanded
         .iter()
         .find(|a| a.name == "-exact-directional-layout-margins")

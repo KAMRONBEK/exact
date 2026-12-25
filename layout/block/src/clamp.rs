@@ -209,19 +209,19 @@ impl Search {
         let Some(id) = level.fragment.lines else {
             return true;
         };
-        ctx.arena.with_lines(id, |lines| loop {
-            if !budget.charge(1) {
-                return false;
-            }
-            for _ in 0..LINES_PER_UNIT {
-                let Some(line) = lines.get(level.at) else {
-                    return true;
-                };
+        // Finding no line costs nothing: a poll of one unit then still enters the child.
+        let mut read = 0;
+        ctx.arena.with_lines(id, |lines| {
+            while let Some(line) = lines.get(level.at) {
                 let (top, height) = (line.origin.y, line.height);
                 let atomic = !line.glyphs.is_empty() && !line.atomics.is_empty();
                 if limit.is_some_and(|limit| top >= limit) {
                     return true;
                 }
+                if read % LINES_PER_UNIT == 0 && !budget.charge(1) {
+                    return false;
+                }
+                read += 1;
                 level.at += 1;
                 level.past |= level.in_run;
                 *remaining -= 1;
@@ -239,6 +239,7 @@ impl Search {
                     }
                 }
             }
+            true
         })
     }
 

@@ -5,9 +5,9 @@
 //! on the route or on what sits between the header and the list, wins.
 //! Any other scroll leaves the page's.
 
+use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel_style::style::roles::role;
-use crate::exact_runner::Kernel;
 use exact_kernel_style::ColorValue;
 
 struct NoData;
@@ -187,4 +187,38 @@ fn a_sheet_route_is_given_it_too() {
         LIST,
     ));
     assert_eq!(fill(&r, "route"), grouped());
+}
+
+#[test]
+fn inline_padding_replaces_automatic_sides_under_cover() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::{NodeType, StyleId::*};
+    for (tag, kind) in [
+        (LIST, NodeType::List),
+        (r#"scroll id="l" height=120"#, NodeType::ScrollView),
+    ] {
+        for side in [
+            "padding-inline",
+            "padding-inline-start",
+            "padding-inline-end",
+        ] {
+            let body = format!("{tag} width=120 {side}=16");
+            let source = screen(r#"navigationScroll="l""#, "", "", &body).replace(
+                "main navigationKey",
+                r#"main viewport-fit="cover" navigationKey"#,
+            );
+            let plan = contract::compile(&source).unwrap();
+            let port = plan
+                .nodes
+                .iter()
+                .find(|n| n.node_type == kind as u8)
+                .unwrap();
+            let styles: Vec<_> = node_bindings(&plan, &port)
+                .filter_map(|b| b.style_id())
+                .collect();
+            for key in [BoxSizing, PaddingLeft, PaddingRight] {
+                assert!(!styles.contains(&key), "{body} {styles:?}");
+            }
+        }
+    }
 }

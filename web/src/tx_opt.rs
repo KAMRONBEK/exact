@@ -1,9 +1,10 @@
 //! Specialize initial documents and sibling modules for a shared route session.
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
-use crate::{active, plan::Plan};
-use exact_plan::{bytecode::Instruction, Opcode, Operand, Stdlib};
+use crate::{active, plan::Plan, route_scroll};
+use exact_plan::{bytecode::Instruction, Opcode, Stdlib};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 /// Drawing arguments participate in binding dependencies. The delivery and
 /// cold patch predicates below still keep the drawing hooks in the runtime.
@@ -22,7 +23,6 @@ pub(crate) fn release_single_session(
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
         && (tx_split || large() || shared_columns(plan, census))
 }
@@ -45,6 +45,8 @@ pub(crate) fn fast_scopes(plan: &Plan) -> bool {
 pub(crate) fn newest_only_no_resources(plan: &Plan, development: bool) -> bool {
     no_resources(plan, development)
         && !plan.mutations.is_empty()
+        && plan.mutation_failures.is_empty()
+        && plan.conditional_mutations().is_empty()
         && plan
             .mutations
             .iter()
@@ -68,31 +70,47 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
         && plan.timers.is_empty()
         && !crate::commands::enabled(plan)
         && !plan.facts.drawings.enabled()
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
 }
 
 /// True when the cold view of `plan` (under `plan.facts.route_arms`) carries at least one
 /// non-navigation interactive handler (press, input, change, submit, etc.).
 pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
-    plan.view_nodes().any(|(_, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
-            && plan
-                .events(&node)
-                .any(|event| event != exact_plan::EventKind::Navigate)
+    plan.nodes.iter().any(|node| {
+        plan.events(&node)
+            .any(|event| event != exact_plan::EventKind::Navigate)
+            && crate::regions::included(plan, node.parent, node.arm)
     })
+}
+
+// Use the complete alternative so pruning leaves specialized definitions intact.
+fn definition(signature: &str) -> &'static str {
+    let source = include_str!("mutation.js");
+    let start = source.find(signature).expect("mutation helper");
+    source[start..]
+        .split_once("/*}else{*/")
+        .expect("end of mutation helper")
+        .0
+}
+
+fn decoders(plan: &Plan) -> [(&'static str, bool); 2] {
+    [
+        ("scalar", plan.facts.scalar_decoder.get()),
+        ("array", plan.facts.array_decoder.get()),
+    ]
 }
 
 /// Prune dead empty-resource loops and unused queue/parallel mutation branches inside the
 /// single transactional runtime (matching LLP 1172.011 E16).
-pub(crate) fn prune_dead_mutation_runtime(
+pub(crate) fn prune_runtime(
     plan: &Plan,
     development: bool,
     delivery: bool,
     cold_patch: bool,
     mut runtime: String,
 ) -> String {
-    if cold_patch {
+    // The guards of a page read and note in `saved` what waits for the commit, also in its first turn.
+    if cold_patch && plan.route_guards.is_empty() {
         // Skip expensive `snapshot()` (structuredClone of large state tables) during settled
         // cold boot (`coldPatch === true`) where `body` is a no-op and rollback is unreachable.
         runtime = runtime.replace(
@@ -101,27 +119,11 @@ pub(crate) fn prune_dead_mutation_runtime(
         );
         runtime = runtime.replace("putBack(saved);", "if(saved)putBack(saved);");
     }
-    if !development && fast_scopes(plan) {
-        runtime = runtime.replace(
-            "function each(rows,key,emit,site){const counts=new Map();return rows.flatMap(v=>{const id=JSON.stringify(key(v,site)),ordinal=counts.get(id)||0;counts.set(id,ordinal+1);return emit(v,id+':'+ordinal,site);});}",
-            "function each(rows,key,emit,site){const counts=new Map(),out=[];for(let i=0;i<rows.length;i++){const v=rows[i],id=JSON.stringify(key(v,site)),o=counts.get(id)||0;counts.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++)out.push(r[j]);}return out;}",
-        );
-    }
     if !delivery || !no_resources(plan, development) {
         return runtime;
     }
     let newest_only = newest_only_no_resources(plan, development);
 
-    // Remove whole functions before their call sites. Use the complete alternative
-    // from the template so a specialized definition in the runtime stays intact.
-    let definition = |signature: &str| {
-        let source = include_str!("mutation.js");
-        let start = source.find(signature).expect("mutation helper");
-        source[start..]
-            .split_once("/*}else{*/")
-            .expect("end of mutation helper")
-            .0
-    };
     for dead in [
         definition("function reconcile("),
         "function gates(){const before=resources.map(r=>r.enabled);let changed;do{changed=false;for(const r of resources){const enabled=r.gate();if(enabled!==r.enabled){r.enabled=enabled;r.pending=enabled;r.failed=false;r.failure=null;changed=true;}}}while(changed);resources.forEach((r,index)=>{if(!r.enabled){r.pending=false;r.failed=false;r.failure=null;r.active=null;}else if(r.enabled!==before[index]||forced.has(index)){r.pending=true;r.failed=false;r.failure=null;r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};}});forced.clear();}",
@@ -158,6 +160,7 @@ pub(crate) fn prune_dead_mutation_runtime(
         (",ended=new Set()", ""),
         ("ended=new Set();", ""),
         ("for(const m of ended)reconcile(m);", ""),
+        ("if(mutation.active.length)ended.add(index);", ""),
         ("if(!success)reconcile(entry.mutation);", ""),
         (
             "if(success){for(const r of mutation.refresh)forced.add(r);}",
@@ -217,25 +220,45 @@ pub(crate) fn prune_dead_mutation_runtime(
         }
     }
 
-    // Drop decoders with no calls outside their own declaration.
-    for (call, signature) in [
-        ("scalar(", "function scalar("),
-        ("array(", "function array("),
-    ] {
-        if runtime.matches(call).nth(1).is_none() {
-            runtime = runtime.replace(definition(signature), "");
+    // The mutation table can be a decoder's only caller.
+    for (name, used) in decoders(plan) {
+        if !used {
+            runtime = runtime.replace(definition(&format!("function {name}(")), "");
         }
     }
     runtime
+}
+
+/// Whether an action assigns a newest mutation that the page sends and that refreshes a
+/// resource, as cancelling its pending send does.
+fn cancellation_refreshes(plan: &Plan) -> bool {
+    let has = |code: Opcode, row: u32| {
+        plan.actions
+            .iter()
+            .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)).flatten())
+            .any(|op| op.op == code && op.args[0] as u32 == row)
+    };
+    plan.mutations.iter().enumerate().any(|(index, m)| {
+        m.mode == exact_plan::MutationMode::Newest
+            && m.refreshes.len > 0
+            && has(Opcode::StoreSlot, m.slot.0)
+            && has(Opcode::Send, index as u32)
+    })
 }
 
 /// Slot writes invalidate pending work only when the plan declares mutations.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+    } else if !plan.conditional_mutations().is_empty() {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
-    } else if no_resources(plan, development) {
+    } else if no_resources(plan, development)
+        || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
+    {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
@@ -248,12 +271,12 @@ fn mutation_row(
     development: bool,
     row: &exact_plan::MutationsRow,
     slot: usize,
-    then_fn: &str,
+    handlers: &str,
     dec: &str,
 ) -> String {
     if newest_only_no_resources(plan, development) {
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],then:{then_fn},due:Infinity,decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],{handlers},due:Infinity,decode:v=>{dec}}},",
         )
     } else {
         let refresh = &plan.mutation_refreshes
@@ -264,9 +287,23 @@ fn mutation_row(
             _ => "parallel",
         });
         let refs = crate::resource::comma(refresh.iter().map(|r| r.resource.0));
+        let retired = pick(
+            plan.conditional_mutations().contains_key(&row.slot.0),
+            "retired:0,",
+        );
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},pending:false,failure:null,active:[],waiting:[],then:{then_fn},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},{retired}pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
         )
+    }
+}
+
+/// How a start sets `keptBoot` and `coldPatch`. After a refusal (`r._refused`) nothing published is
+/// adopted, and only the turn draws, because it can wait for a view.
+pub(crate) fn cold_values(guards: bool) -> (&'static str, &'static str) {
+    if guards {
+        ("!r._refused&&keptHasAny()", "!r._refused")
+    } else {
+        ("keptHasAny()", "true")
     }
 }
 
@@ -275,12 +312,18 @@ pub(crate) fn emit_cold_boot(
     js: &mut String,
     controls: &crate::control::Hooks,
     presses: bool,
-    keep_hydration: bool,
+    first: &crate::tx_patch::First,
 ) {
-    if keep_hydration {
-        js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");
+    let (kept, cold) = cold_values(first.guards);
+    if first.begin(js, "") {
+        js.push_str("turn(()=>{});}finally{coldPatch=false;}");
+    } else if first.kept {
+        let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
     } else {
-        js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");
+        let _ = write!(
+            js,
+            "coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}"
+        );
     }
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
@@ -299,6 +342,7 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
 /// Both cold paths require a complete document with the ordinary row lifecycle.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
+        && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
         && !census.mode_children
@@ -317,6 +361,8 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
         && !crate::leaf_updates::enabled(plan)
+        // Adoption moves the window to the page's bound offset.
+        && !crate::page_scroll::offset(plan)
 }
 
 /// Whether a cold `tx_split` document can leave out the rows of its static subtrees.
@@ -358,7 +404,7 @@ pub(crate) fn is_unconditional_static_keep(plan: &Plan, id: usize) -> bool {
 pub(crate) fn needs_live_input(ins: &Instruction) -> bool {
     ins.op == Opcode::LoadSlot
         || active::reads_mutation(ins.op)
-        || ins.op.operands().contains(&Operand::Idx("resources"))
+        || active::uses_resource(ins.op)
         || (ins.op == Opcode::Call
             && Stdlib::from_wire(ins.args[0] as u8).is_some_and(active::reads_host_or_url))
 }
@@ -420,9 +466,11 @@ fn children_static_pure(
     arm: Option<exact_plan::ArmsId>,
     allow_local_item: bool,
 ) -> bool {
-    // The proof also covers synthetic component regions omitted by regions_at.
+    // The proof also covers synthetic component regions omitted by regions_at. A component
+    // compiled once is not proved: its arguments can change, and its boxes need their row keys.
     plan.nodes_at(parent, arm)
         .all(|(id, _)| subtree_static_pure(plan, id, allow_local_item))
+        && plan.uses_at(parent, arm).next().is_none()
         && plan
             .regions
             .iter()
@@ -438,7 +486,9 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
     let node = plan.node(node_id);
     let kind = NodeType::from_wire(node.node_type);
     if matches!(kind, Some(Head | Canvas | Control | Video | NativeView))
-        || node.handlers.len > 0
+        // Repeated boxes need the row key that adoption adds to the static site key.
+        || (allow_local_item && route_scroll::is_scroller(plan, id, &node))
+        || !node.handlers.is_empty()
         || crate::control::row_kind(plan, id, &node) != 0
         || crate::list_window::pitch(plan, node_id).is_some()
         || crate::mode::has_pin(plan, node_id)
@@ -465,7 +515,7 @@ fn needs_boot_url_parse(plan: &Plan) -> bool {
     }
     let mut codes = crate::regions::codes(plan);
     codes.extend(plan.derives.iter().map(|d| d.body));
-    active::walk(plan, codes).iter().any(|i| {
+    plan.any_instruction(codes, |i| {
         i.op == Opcode::Call
             && matches!(
                 Stdlib::from_wire(i.args[0] as u8),
@@ -492,6 +542,10 @@ pub(crate) fn defer_nav_eligible(
         && plan.route_guards.is_empty()
         && plan.redirects.is_empty()
         && plan.query_params.is_empty()
+        // A link that changes on the page needs the codec to tell whether a route matches it.
+        && !crate::routes::opens_unmatched(plan)
+        // The scroll boxes of the pages it keeps register with the router as they mount.
+        && !route_scroll::enabled(plan)
         // A measured band retries restoration before the first navigation.
         && !matches!(crate::list_window::kept_ports(plan, true), Some((true, _)))
         && !needs_boot_url_parse(plan)
@@ -502,39 +556,38 @@ pub(crate) fn defer_nav_eligible(
         })
 }
 
-/// Extract the exact `const scopeKey="...";` literal from the canonical `routes::session`.
-fn extract_scope_key(full_session: &str) -> Result<&str, String> {
-    let start = full_session
-        .find("const scopeKey=")
-        .ok_or("defer_nav: missing scopeKey")?;
-    let end = full_session[start..]
-        .find(';')
-        .map(|off| start + off + 1)
-        .ok_or("defer_nav: unterminated scopeKey")?;
-    Ok(&full_session[start..end])
+const URL_ENCODE: &str = include_str!("route-url-encode.js");
+
+/// Whether the cold part of a deferred router defines the encoder.
+pub(crate) fn encodes_paths(plan: &Plan) -> bool {
+    let mut routes = plan.routes.iter();
+    routes.any(|r| plan.str(r.pattern).contains(':'))
+}
+
+/// The cold session owns the key. The deferred router needs the privacy rules after it.
+fn split_scope(session: &str) -> Result<(&str, &str), String> {
+    session
+        .split_once("const scopeKey=")
+        .and_then(|(_, scope)| scope.split_once(';'))
+        .ok_or_else(|| "defer_nav: expected a complete scopeKey declaration".into())
 }
 
 /// Emit the minimal inline cold route-session core (~1.1 KB raw / ~530 B br) that preserves
 /// startup history restoration, `routeScope`, `routeTop()`, and cold `routeCommit()` while
 /// deferring `routeURL`, `routeMove`, `route-scroll`, and `route-focus` to `regions/nav-<hash>.js`.
 pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, String> {
-    let scope_key = extract_scope_key(full_session)?;
+    let (scope_key, _) = split_scope(full_session)?;
     let external = crate::routes::external_return(plan).unwrap_or_default();
     // Timers read this binding before navigation loads. The module increments it
     // through the same session context as the router.
-    let revision = pick(
-        full_session.contains(",routeRevision=0"),
-        ",routeRevision=0",
-    );
+    let revision = ",routeRevision=0";
+    let revision = pick(full_session.contains(revision), revision);
     let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
-        let idx_entries: Vec<_> = plan
-            .routes
-            .iter()
-            .filter(|r| !r.notfound && r.parent.is_none())
+        let idx_entries: Vec<_> = crate::routes::roots(plan)
             .enumerate()
-            .map(|(i, r)| format!("{}:{i}", crate::resource::quote(plan.str(r.name))))
+            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name))))
             .collect();
         format!(
             "const routeTabIndex={{{}}};\
@@ -546,20 +599,12 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         String::new()
     };
     let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
-    let url_encode = if plan
-        .routes
-        .iter()
-        .any(|r| plan.str(r.pattern).contains(':'))
-    {
-        include_str!("route-url-encode.js").trim()
-    } else {
-        ""
-    };
+    let url_encode = pick(encodes_paths(plan), URL_ENCODE.trim_end());
     Ok(format!(
-        "{scope_key}{url_encode}{tabs_helpers}\
+        "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
 const historyEntry=()=>navigation.currentEntry;\
-let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn,routeScrollRestore;\
+let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn;\
 let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.replace(/^ +| +$/g,''),/^[/\\\\]{{2}}|^(?!(?:https?|mailto|tel):)[^/?#\\\\:]*:/i.test(r)))throw Error('Unsafe href');return /^[/\\\\]/.test(r)?r.replace(/^[^?]*/,p=>p.replace(/\\\\/g,'/')):r;}};\
 const current=()=>record??=readRecord();\
 function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}}=s;return host;}}\
@@ -608,27 +653,18 @@ pub(crate) fn cold_nav_init(
     let param_names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
     let empty_params = serde_json::to_string(&vec![""; param_names.len()]).unwrap();
     let target_params = cold_visit_params(plan, url, &param_names);
-    let first_root = plan
-        .routes
-        .iter()
-        .position(|r| !r.notfound && r.parent.is_none())
-        .ok_or("defer_nav: missing root route")?;
+    let tabs = crate::routes::roots(plan);
+    let (first_root, _) = tabs.clone().next().ok_or("defer_nav: missing root route")?;
     let mut chain = vec![target_idx];
-    let mut cur = &plan.routes[target_idx];
-    if cur.notfound {
+    if plan.routes[target_idx].notfound {
         chain.push(first_root);
     } else {
-        while let Some(parent_id) = cur.parent {
-            let p = parent_id.0 as usize;
-            chain.push(p);
-            cur = &plan.routes[p];
-        }
+        chain.extend(crate::routes::declared_ancestors(plan, target_idx));
     }
     chain.reverse();
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
 
-    use std::fmt::Write;
     boot.wrapped_shape = crate::routes::expanded(plan);
     let mut visit = |js: &mut String, id: usize, index: usize, root: &str| {
         let row = &plan.routes[index];
@@ -646,17 +682,10 @@ pub(crate) fn cold_nav_init(
     let mut js = String::new();
     if boot.wrapped_shape {
         // Root visits own the first IDs, before the selected tab's descendants.
-        let tabs = plan
-            .routes
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| !r.notfound && r.parent.is_none());
         let mut next = tabs.clone().count();
         js.push_str("routeShape({tabs:[");
         for (id, (idx, row)) in tabs.enumerate() {
-            if id > 0 {
-                js.push(',');
-            }
+            js.push_if(id > 0, ",");
             let name = plan.str(row.name);
             write!(js, "[{},[", q(name)).unwrap();
             visit(&mut js, id, idx, name);
@@ -673,14 +702,20 @@ pub(crate) fn cold_nav_init(
     } else {
         js.push_str("{stack:[");
         for (id, &idx) in chain.iter().enumerate() {
-            if id > 0 {
-                js.push(',');
-            }
+            js.push_if(id > 0, ",");
             visit(&mut js, id, idx, root_name);
         }
         write!(js, "],next:{}}}", chain.len()).unwrap();
     }
     Ok(js)
+}
+
+/// Another link can interrupt the first while its page is still visible. Update the
+/// capture only if Back has returned to the source entry. Replacing it or handing
+/// the capture to the router disables this listener’s capture for good.
+pub(crate) fn leave(event: &str) -> String {
+    format!("const key=navigation.currentEntry.key;\
+if(r._left===undefined||r._left.key===key)r._left={event}.navigationType==='push'&&{{key,node:document.activeElement}};")
 }
 
 /// Emit the tiny inline synchronous `intercept()` + `currententrychange` shim for deferred
@@ -694,14 +729,22 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
+    let leave = leave("event");
+    let scroll = route_scroll::link_scroll(plan, "url");
+    // Only the accepted link owns the turn. A superseded handler can finish while the
+    // next link is loading, or after Back has restored the source. When a file is missing, the
+    // address is in place already. Assigning it would come back to this listener without end.
     Ok(format!(
-        "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
-function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
-function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
+        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;}}}}\
+async function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
+try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
+catch(error){{if(!event.signal.aborted)location.reload();}}}}\
+function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;\
+const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
-event.intercept({{focusReset:'manual',scroll:'manual',handler:()=>regionRunLink(event,url,a)}});\
+{leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
 navigation.addEventListener('currententrychange',regionEntryChange);"
     ))
@@ -711,7 +754,6 @@ navigation.addEventListener('currententrychange',regionEntryChange);"
 /// the canonical `routes::prelude` + `routes::session` output, stripping only declarations
 /// already owned by `cold_nav_core` and assigning live router hooks back into the session context.
 pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
-    let prelude = crate::routes::prelude(plan, true, false);
     let full = crate::routes::session(
         plan,
         crate::routes::Session {
@@ -733,8 +775,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     };
     // The codec prelude supplies routeURL, routeRows, urlDecode and urlEncode.
     // Preserve any prefix before scopeKey and keep routeAncestor with routeMove.
-    let prefix = take(&["const scopeKey="], "scopeKey")?;
-    let codec_part = format!("{prelude}{prefix}");
+    let codec_part =
+        crate::routes::prelude(plan, true, false) + take(&["const scopeKey="], "scopeKey")?;
+    // In an app with a password, the rules that keep private rows out of history come next.
+    let scope_part = take(&["function routeShape(", "const routeTop="], "routeTop")?;
+    let (_, private_rules) = split_scope(scope_part)?;
     take(&["function routeMove("], "routeMove")?;
     let move_part =
         take(&["let nav="], "let nav")?.replacen("function routeMove(", "function _routeMove(", 1);
@@ -742,14 +787,15 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Keep native-pop and scroll locals without redeclaring the cold session's bindings.
     let mid_decls = take(&["function writeRecord("], "writeRecord")?;
     let mut local_decls = String::new();
-    local_decls.push_if(
-        mid_decls.contains("const requests=new Map();"),
-        "let entry,pending;const requests=new Map();",
-    );
-    local_decls.push_if(
-        mid_decls.contains("foreign,fresh={}"),
-        "let foreign,fresh={};",
-    );
+    for (declared, locals) in [
+        (
+            "const requests=new Map();",
+            "let entry,pending;const requests=new Map();",
+        ),
+        ("foreign,fresh={}", "let foreign,fresh={};"),
+    ] {
+        local_decls.push_if(mid_decls.contains(declared), locals);
+    }
 
     let write_record_part = take(
         &["const start=current(),", "const routeAddress="],
@@ -779,13 +825,61 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Use local `_routeMove` inside `onEntryChange` and elsewhere in nav module.
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
-    let scroll_assign = pick(
-        tail_part.contains("function routeScrollRestore("),
-        "routeScrollRestore=_routeScrollRestore;",
+    // The cold page saved no router in its own entry. The one it started with finds that visit,
+    // also at an address that the codec would write in another way. An interrupted link leaves
+    // an entry without a router too, sometimes at the same address. The page's own entry is the
+    // first one of this document.
+    tail_part.patch(
+        "txFrom=current().router,",
+        "txFrom=current().router??(txRaw===launch.stack.at(-1)[2]&&navigation.entries().find(e=>e.sameDocument)===historyEntry()?launch:void 0),",
+    )?;
+
+    // Adoption skips the children of a kept block. Their markup can omit keys
+    // or repeat one site key for several rows. Only the block itself has a row key.
+    tail_part.after(
+        "for(let key of path||[]){",
+        "if(typeof key==='number'){node=node?.children[key];continue;}",
+    )?;
+    tail_part.push_script(
+        "let left=r._left;
+        r._left=false;
+        if(left){
+          left.visit=routeTop()[0];
+          left.focus=[];
+          function trace(node){
+            if(node===r)return;
+            const parent=node.parentElement,kept=trace(parent);
+            left.focus.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
+            return kept||node._row?.keep;
+          }
+          if(r.contains(left.node))trace(left.node);
+          left.node=null;",
     );
-    if !scroll_assign.is_empty() {
-        tail_part = tail_part.replace("routeScrollRestore(", "_routeScrollRestore(");
+
+    let boxes = route_scroll::scroll_kinds(plan);
+    let mut save_scroll = String::new();
+    if !boxes.is_empty() {
+        // Back can recreate a visit with a new ID. Its frame identifies which key to update.
+        let frames = tail_part.contains("routeOwner(n)");
+        let node =
+            crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
+        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
+        tail_part +=
+            &format!("left.scroll={{visit:left.visit,window:[scrollX,scrollY],nodes:{nodes}}};");
+        let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
+        save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
+    tail_part.push('}');
+    // The first return consumes the capture even if the visit changed. Any focus
+    // already on this entry belongs to the document before a reload.
+    tail_part.patch(
+        "let node=routeNode(record.focus",
+        &format!(
+            "let node;if(left&&left.key===historyEntry().key){{\
+{save_scroll}if(left.visit===routeTop()[0])node=routeNode(left.focus);\
+left=null;}}else node=routeNode(record.focus"
+        ),
+    )?;
 
     let href_code = crate::routes::href_helper(plan)?.replacen(
         "function routeHref(",
@@ -794,8 +888,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     );
 
     Ok(format!(
-        "(()=>{{{codec_part}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
-routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;{scroll_assign}\
+        "(()=>{{const launch=nav;{codec_part}{private_rules}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
+routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;\
 return {{async handleLink(event,url,owner,seq){{let destination;try{{destination=routeURL(url.pathname+url.search).url;}}catch(error){{event.preventDefault?.();routeInput(url.pathname+url.search,owner);return;}}const target=routeURL(destination).row.name;await regionLoad(target);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;routeInput(destination,owner);}},onEntryChange}};}})()"
     ))
 }
@@ -832,23 +926,13 @@ pub(crate) fn prune_constant_record_fields(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
     folded: &mut BTreeMap<u32, String>,
-    js_value: fn(&exact_plan::Value) -> Option<String>,
 ) {
     if !plan.facts.tx_split || plan.facts.route_arms.is_none() || folded.is_empty() {
         return;
     }
     let mut queue = crate::regions::codes(plan);
     queue.extend(plan.slots.iter().map(|s| s.init));
-    queue.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|a| plan.action(a).body),
-    );
-    for r in &plan.resources {
-        queue.extend(active::resource_inputs(plan, r));
-    }
-    queue.extend(plan.all_timer_codes());
+    active::extend_async_inputs(plan, &mut queue);
     for d in &plan.derives {
         if d.owner.is_none() && crate::derive::validation_candidate(plan, d.body) {
             queue.push(d.body);
@@ -880,6 +964,7 @@ pub(crate) fn prune_constant_record_fields(
         }
     }
 
+    use crate::resource::js_value;
     use exact_plan::Value;
     for (did, used) in used_fields {
         if escaped.contains(&did) {
@@ -926,25 +1011,20 @@ struct RouteRequests {
 
 /// Include sends reached transitively through mutation handlers.
 fn route_requests(plan: &Plan) -> RouteRequests {
-    let mut queue = crate::regions::codes_with_timer_actions(plan);
     let mut reached = RouteRequests::default();
-    while !queue.is_empty() {
-        for ins in active::walk(plan, std::mem::take(&mut queue)) {
-            if ins.op != Opcode::Send {
-                continue;
-            }
+    let roots = crate::regions::codes_with_timer_actions(plan);
+    active::visit(plan, roots, |ops, pending| {
+        for ins in ops.iter().filter(|i| i.op == Opcode::Send) {
             let m = ins.args[0] as usize;
             let name = plan.str(exact_plan::StrId(ins.args[1] as u32));
             if let Some(index) = crate::resource::sources::fetch_index(plan, name) {
                 reached.fetches.insert(index);
             }
             if reached.mutations.insert(m) {
-                if let Some(id) = plan.mutations[m].then {
-                    queue.push(plan.action(id).body);
-                }
+                pending.extend(plan.mutation_arms(m).map(|id| plan.action(id).body));
             }
         }
-    }
+    });
     reached
 }
 
@@ -953,26 +1033,35 @@ fn request_factory(plan: &Plan, fetch: &exact_plan::FetchesRow) -> Result<String
     Ok(crate::admission::auth::factory(plan, fetch, request))
 }
 
-fn mutation_handler(plan: &Plan, census: &mut crate::census::Census, index: usize) -> String {
-    let Some(id) = plan.mutations[index].then else {
+fn mutation_handler(
+    plan: &Plan,
+    census: &mut crate::census::Census,
+    index: usize,
+    action: Option<exact_plan::ActionsId>,
+) -> String {
+    let Some(id) = action else {
         return "null".into();
     };
-    let body = census.action_expression(
-        plan,
-        id,
-        &crate::expr::Scope::default(),
-        &format!("mutation:{index}"),
-    );
-    format!("({})=>{{{body}}}", crate::window_mode::argument(plan))
+    let owner = plan.slot(plan.mutations[index].slot).owner;
+    let mut scope = crate::expr::Scope::at_arm(plan, owner);
+    scope.instances = owner.is_some();
+    let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
+    let params = match (
+        plan.action(id).params.len,
+        crate::window_mode::argument(plan),
+    ) {
+        (0, mode) => mode,
+        (_, "") => "p0",
+        _ => "p0,mode",
+    };
+    format!("({params})=>{{{body}}}")
 }
 
 pub(crate) const TX_NAV_HANDLER: &str = concat!(
-    "async handler(){const seq=++regionNavSeq;traversing='link';try{",
+    "async handler(){const seq=++regionNavSeq;try{",
     "await regionLoad(routeURL(destination).row.name);",
     "event.signal.throwIfAborted();if(seq!==regionNavSeq)return;",
-    "routeInput(destination,owner);",
-    "}catch(error){if(!event.signal.aborted)location.assign(event.destination.url);}",
-    "finally{traversing=false;",
+    "traversing='link';try{routeInput(destination,owner);}finally{traversing=false;",
 );
 
 /// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
@@ -1051,9 +1140,16 @@ pub(crate) fn emit_source_tables(
             ));
             continue;
         }
-        let then_fn = mutation_handler(plan, census, mutation_id);
+        let mut handlers = format!(
+            "then:{}",
+            mutation_handler(plan, census, mutation_id, row.then)
+        );
+        if let Some(action) = plan.failure_action(mutation_id) {
+            let failed = mutation_handler(plan, census, mutation_id, Some(action));
+            handlers.push_str(&format!(",completed:[],failed:{failed}"));
+        }
         let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
-        js.push_str(&mutation_row(plan, development, row, slot, &then_fn, &dec));
+        js.push_str(&mutation_row(plan, development, row, slot, &handlers, &dec));
     }
     Ok(reply_source)
 }
@@ -1063,6 +1159,7 @@ pub(crate) fn emit_source_tables(
 pub(crate) fn emit_sibling_mutation_registration(
     plan: &Plan,
     census: &mut crate::census::Census,
+    common: &BTreeSet<String>,
 ) -> Result<String, String> {
     if !newest_only_no_resources(plan, false) || plan.mutations.len() <= 1 {
         return Ok(String::new());
@@ -1080,14 +1177,24 @@ pub(crate) fn emit_sibling_mutation_registration(
     for m in route.mutations {
         let row = &plan.mutations[m];
         let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
-        let then_fn = mutation_handler(plan, census, m);
+        let then_fn = mutation_handler(plan, census, m, row.then);
         muts.push(format!("[{m},v=>{dec},{then_fn}]"));
     }
-    Ok(format!(
+    let mut registration = format!(
         "regionRegisterMutations([{}],[{}]);",
         srcs.join(","),
         muts.join(",")
-    ))
+    );
+    // A route can open from any document, including one with no mutation handlers.
+    for (name, used) in decoders(plan) {
+        if used && !common.contains(name) {
+            registration.push_str(definition(&format!("function {name}(")));
+        }
+    }
+    if registration.contains("urlEncode(") && !common.contains("urlEncode") {
+        registration.push_str(URL_ENCODE.trim_end());
+    }
+    Ok(registration)
 }
 
 #[cfg(test)]

@@ -41,15 +41,11 @@ func syncMacStatusItems(
 final class MacStatusItems: NSObject {
   private weak var host: SessionView?
   private(set) var reachable = false
-  private let quitTitle: String? = {
+  private lazy var quitTitle: String? = {
     guard macAccessory else { return nil }
-    let info = Bundle.main
-    let removed = info.object(forInfoDictionaryKey: "ExactMenuRemove") as? String ?? ""
+    let removed = Bundle.main.object(forInfoDictionaryKey: "ExactMenuRemove") as? String ?? ""
     guard !removed.split(whereSeparator: \.isWhitespace).contains("status-quit") else { return nil }
-    let name =
-      info.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-      ?? ProcessInfo.processInfo.processName
-    return "Quit \(name)"
+    return macAppMenuTitle("Quit")
   }()
   private(set) var items: [UInt32: NSStatusItem] = [:]
   private(set) var observed = Set<UInt32>()
@@ -115,11 +111,9 @@ final class MacStatusItems: NSObject {
   }
 
   private func makeMenu(_ snapshot: Snapshot, _ id: UInt32) -> NSMenu? {
-    guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
-      inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
-    else { return nil }
-    observed.formUnion(snapshot.subtree([inv.target]))
-    let rows = collectAppContextMenuItems(snapshot, inv.target)
+    guard let target = macSubmenu(snapshot, id) else { return nil }
+    observed.formUnion(snapshot.subtree([target]))
+    let rows = collectAppContextMenuItems(snapshot, target)
     guard quitTitle != nil || !rows.isEmpty else { return nil }
     let menu = NSMenu()
     menu.autoenablesItems = false

@@ -1,0 +1,17 @@
+test "voice control":
+  expect name "open" == "Record"
+  tap "Record"
+  expect state active == true
+  expect state trace == ""
+  expect no requests
+
+test "only the selected mount changes its label":
+  tap "second"
+  expect name "first" == "Start"
+  expect name "second" == "Stop"
+
+test "hold and slide to cancel":
+  tap "open" drag 0 -80 from 5 10 press 1500 over 25 hold 100
+  expect text "trace" == "started cancelled released"
+  expect state movedAt == 1525
+  expect state releasedAt == 1625

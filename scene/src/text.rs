@@ -1,8 +1,8 @@
 //! Resolved measurement facts, shared by the scene and the engine interface.
 #[cfg(not(exact_core_no_std))]
 pub use exact_schema::{
-    AxisOffer, Markup, MarkupAtoms, Paragraph, TextMeasureRequest as Measurement, TextRun,
-    TextStyle as ResolvedStyle, WhiteSpace,
+    AxisOffer, Markup, MarkupAtoms, OverflowWrap, Paragraph, TextMeasureRequest as Measurement,
+    TextRun, TextStyle as ResolvedStyle, WhiteSpace,
 };
 
 #[cfg(exact_core_no_std)]
@@ -38,6 +38,12 @@ impl<'a> TextRun<'a> {
 pub struct Measurement<'a> {
     pub runs: &'a [TextRun<'a>],
     pub width: AxisOffer,
+}
+
+/// The width a line may take in a box of `units` sixty-fourths of a pixel: a line within one
+/// unit of its box fits (LLP 1186). Layout measures at this width and painters break lines there.
+pub const fn line_offer(units: i32) -> i32 {
+    units.saturating_add(1)
 }
 
 /// A platform that measures ordered, resolved runs and paragraph.

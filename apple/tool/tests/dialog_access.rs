@@ -30,6 +30,14 @@ fn a_sheet_fixture_name_does_not_require_a_dialog_host() -> Result<()> {
 }
 
 fn dismissal_focus(events: &[Vec<String>]) -> std::result::Result<(), &'static str> {
+    dismissal_to(events, "Sheet details", "Open details")
+}
+
+fn dismissal_to(
+    events: &[Vec<String>],
+    sheet: &str,
+    target: &str,
+) -> std::result::Result<(), &'static str> {
     let mut phases = events.iter().filter(|row| {
         row.first().is_some_and(|phase| {
             matches!(
@@ -46,19 +54,19 @@ fn dismissal_focus(events: &[Vec<String>]) -> std::result::Result<(), &'static s
     }
     if !phases
         .next()
-        .is_some_and(|row| row.as_slice() == ["show", "Sheet details"])
+        .is_some_and(|row| row.as_slice() == ["show", sheet])
     {
-        return Err("opening the sheet must request focus for Sheet details first");
+        return Err("opening the sheet must request focus for its content first");
     }
     let close = phases.next().ok_or("sheet dismissal did not complete")?;
     if phases.next().is_some() {
-        return Err("expected exactly one focus request for the sheet invoker");
+        return Err("expected exactly one focus request on dismissal");
     }
     if close.as_slice() == ["close-skipped", "Open details", "dismissed"] {
         return Err(SKIPPED_RETURN);
     }
-    if close.as_slice() != ["close", "Open details", "dismissed"] {
-        return Err("expected a focus request for Open details after UIKit dismissed the sheet");
+    if close.as_slice() != ["close", target, "dismissed"] {
+        return Err("expected a focus request for the target after UIKit dismissed the sheet");
     }
     Ok(())
 }
@@ -183,10 +191,11 @@ fn observe_dialogs(sheet_only: bool) -> Result<()> {
         ("sheet-access", "sheet.contract"),
         ("nested-sheet-access", "nested.contract"),
     ] {
-        if sheet_only && name != "sheet-access" {
-            continue;
-        }
         for development in [true, false] {
+            let outside_taps = name == "dialog-access" && !development;
+            if sheet_only && name != "sheet-access" && !outside_taps {
+                continue;
+            }
             products.push((
                 name,
                 development,
@@ -202,6 +211,11 @@ fn observe_dialogs(sheet_only: bool) -> Result<()> {
             ));
         }
     }
+    products.push((
+        "list-access",
+        false,
+        build::build_simulator_app("list-access", &fixture.join("list.contract"))?,
+    ));
     let source = include_str!("dialog_access/sheet.contract");
     let focus = r#"focus("draft")"#;
     assert_eq!(source.matches(focus).count(), 1);
@@ -267,8 +281,11 @@ fn observe_products(
     device.install(wrong_editor)?;
     let destination = format!("id={}", device.id);
     let visits = [
+        "testPaintedDialog",
+        "testAdaptivePopover",
         "testDevelopmentSheet",
         "testReleaseSheet",
+        "testReleaseListSheet",
         "testSheetFocusSeed",
         "testMisdirectedSheet",
     ];
@@ -342,8 +359,16 @@ fn observe_products(
             })
         };
         let (trace, wanted) = match name {
+            "dialog-access" if sheet_only => continue,
             "dialog-access" => ("unrelated", vec![("unrelated", "Visible sibling")]),
             "sheet-access" => ("sheet", vec![]),
+            "list-access" => {
+                let trace = read("list", &mut failures);
+                if let Err(error) = dismissal_to(&trace, "Details", "Answers") {
+                    failures.push(format!("{name}: {error} in {trace:?}"));
+                }
+                continue;
+            }
             _ => (
                 "nested",
                 vec![

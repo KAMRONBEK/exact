@@ -4,6 +4,18 @@ import QuartzCore
 #if os(macOS)
   import AppKit
   public typealias ExactNativeView = NSView
+
+  /// Offer a context menu or selection popup to a loaded module in this window.
+  /// Return false to leave tracking to AppKit. On acceptance, finish once
+  /// with an original leaf item or nil on dismissal. Leave the menu intact.
+  @MainActor
+  public protocol ExactMenuPresenter: AnyObject {
+    func presentMenu(
+      _ menu: NSMenu, in view: NSView, at point: NSPoint, selected: NSMenuItem?,
+      style: (NSMenuItem) -> (destructive: Bool, checkable: Bool),
+      finish: @escaping (NSMenuItem?) -> Void
+    ) -> Bool
+  }
 #else
   import UIKit
   public typealias ExactNativeView = UIView

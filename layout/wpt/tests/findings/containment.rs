@@ -1,6 +1,84 @@
 use super::*;
 use crate::seeds::HARNESS;
 
+pub(crate) const HIDDEN: &str = r#"<style>
+    .box {content-visibility:hidden;width:max-content;height:max-content;
+        contain-intrinsic-width:23px;border:1px solid}
+    .box::before {content:"";display:block;width:90px;height:80px}
+    </style><div id="t"><div class="box" data-expected-client-width="23"
+        data-expected-client-height="0"></div>
+    <fieldset class="box" data-expected-client-width="47" data-expected-client-height="16"></fieldset>
+    <canvas class="box" data-expected-client-width="23"
+        data-expected-client-height="0"></canvas>
+    <svg class="box" viewBox="0 0 2 1" data-expected-client-width="23"
+        data-expected-client-height="0"></svg>
+    <iframe class="box" data-expected-client-width="23" data-expected-client-height="0"></iframe>
+    <button class="box" data-expected-client-width="35" data-expected-client-height="2"></button>
+    <select class="box" data-expected-client-width="23" data-expected-client-height="17">
+        <option>Wide label</option></select>
+    <select class="box" multiple data-expected-client-width="23" data-expected-client-height="64">
+        <option>Wide label</option></select></div>"#;
+
+#[test]
+fn skipped_contents_keep_intrinsic_overrides_and_native_edges() {
+    for kind in ["content-visibility:hidden", "contain:size"] {
+        let page = HIDDEN.replace("content-visibility:hidden", kind);
+        admit(&page, CHECK);
+        let higher = page.replace("width:23px", "size:23px 13px");
+        assert!(matches!(fixture(&higher, CHECK, HARNESS).outcome,
+            Outcome::Differs(d) if d.attribute == "data-expected-client-height" && d.got == "13"));
+        let empty = page.replace("23px", "none");
+        assert!(matches!(fixture(&empty, CHECK, HARNESS).outcome,
+            Outcome::Differs(d) if d.attribute == "data-expected-client-width" && d.got == "0"));
+    }
+}
+
+#[test]
+fn hidden_contents_skip_generated_overflow_but_size_containment_keeps_it() {
+    let page = r#"<style>#t {content-visibility:hidden;width:max-content;height:max-content;
+        contain-intrinsic-size:15px 20px}
+        #t::before {content:'';display:block;width:870px;height:32px}</style>
+        <div id="t" data-expected-client-width="15" data-expected-client-height="20"></div>"#;
+    admit(page, CHECK);
+    refuse(
+        &page.replace("content-visibility:hidden", "contain:size"),
+        CHECK,
+        "scrollbar geometry",
+    );
+}
+
+#[test]
+fn contained_client_sizes_exclude_ratio_hints_and_dependent_checks() {
+    refuse(
+        r#"<iframe id="t" data-expected-client-height="150"></iframe>"#,
+        CHECK,
+        "element iframe",
+    );
+    for edit in [
+        HIDDEN.replace("<canvas ", r#"<canvas width="72" height="36" "#),
+        HIDDEN.replace("<iframe ", r#"<iframe src="child.html" "#),
+        HIDDEN.replace("<option>", r#"<option data-expected-width="23">"#),
+        HIDDEN.replace("multiple", "multiple size=1"),
+        HIDDEN.replace("height:max-content", "height:auto"),
+        HIDDEN.replace("border:", "aspect-ratio:2;border:"),
+        HIDDEN.replace("border:", "writing-mode:vertical-lr;border:"),
+        HIDDEN.replace("border:", "padding:1em;border:"),
+        HIDDEN.replace("data-expected-client-width", "data-offset-x"),
+        HIDDEN.replace("data-expected-client-height", "data-expected-scroll-height"),
+        HIDDEN.replace("</fieldset>", "<legend>Text</legend></fieldset>"),
+        HIDDEN.replace("id=\"t\"", "id=\"t\" style=\"display:flex\""),
+        format!("<style>option {{padding:8px}}</style>{HIDDEN}"),
+    ] {
+        assert!(
+            matches!(
+                fixture(&edit, CHECK, HARNESS).outcome,
+                Outcome::Unsupported(_)
+            ),
+            "{edit}"
+        );
+    }
+}
+
 #[test]
 fn empty_selects_keep_the_native_size_only_on_unspecified_axes() {
     let menu = r#"<select id="t" style="contain:size;contain-intrinsic-size:0px none;
@@ -182,6 +260,17 @@ fn size_containment_changes_the_content_contribution_before_box_limits() {
     let wider = BOX.replace("37px", "52px");
     assert!(matches!(fixture(&wider, CHECK, HARNESS).outcome,
         Outcome::Differs(d) if d.attribute == "data-expected-width" && d.got == "66"));
+}
+
+#[test]
+fn max_content_inline_blocks_keep_their_box_and_column_checks() {
+    for page in [BOX.to_owned(), COLUMNS.replace("div", "span")] {
+        let sized = page.replace(
+            "display:inline-block",
+            "display:inline-block;width:max-content;height:max-content",
+        );
+        admit(&sized, CHECK);
+    }
 }
 
 #[test]

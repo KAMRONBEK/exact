@@ -272,6 +272,117 @@ fn burst(seed: u64, queue: bool, follow: &str, full: bool) -> Result<(), String>
     settle(&mut h)
 }
 
+/// The server may have taken a save before an assignment cancels it, so the lists that
+/// the save declares are read again, once their last writer has gone.
+#[test]
+fn an_assignment_over_a_pending_save_refreshes_its_list_once() {
+    let plan = contract::compile(
+        r#"component App
+  resource feed = watch() as shape number
+  mutation saved as shape number refreshes feed
+  mutation other as shape number refreshes feed
+  action save
+    send saved = first()
+  action also
+    send other = second()
+  action keep
+    saved = some(3)
+  action clear
+    saved = none
+  action withdraw
+    send saved = first()
+    saved = none
+  action withdrawBoth
+    send other = second()
+    other = none
+    saved = none
+  view
+    column
+      button "Save" press=save testId="save"
+      button "Also" press=also testId="also"
+      button "Keep" press=keep testId="keep"
+      button "Clear" press=clear testId="clear"
+      button "Withdraw" press=withdraw testId="withdraw"
+      button "Withdraw both" press=withdrawBoth testId="withdrawBoth"
+      text `${feed}`
+"#,
+    )
+    .unwrap();
+    // The calls that a host still has to make.
+    let released = |h: &mut Host| -> Vec<_> {
+        let cancelled = h.engine.take_cancelled();
+        let calls = h.engine.take_calls().into_iter();
+        calls
+            .filter(|w| !cancelled.contains(&w.capability.ticket()))
+            .map(|w| (w.target, w.capability))
+            .collect()
+    };
+    let send = |h: &mut Host, button: &str, target: &str| {
+        assert_eq!(press(h, button), Accepted);
+        let [(sent, save)] = released(h).try_into().ok().expect("one send");
+        assert_eq!(sent, target);
+        save
+    };
+    let refreshed = |h: &mut Host| {
+        let [(read, feed)] = released(h).try_into().ok().expect("one read of the list");
+        assert_eq!(read, "feed");
+        assert_eq!(h.engine.deliver(&feed, value(5.)), Accepted);
+    };
+    // A save that its own action withdraws never leaves. Alone it reads nothing, and
+    // beside a cancelled save it is no writer that still ends.
+    let mut h = booted(&plan);
+    refreshed(&mut h);
+    for button in ["withdraw", "withdrawBoth"] {
+        assert_eq!(press(&mut h, button), Accepted);
+        assert!(released(&mut h).is_empty(), "{button}");
+        let save = send(&mut h, "save", "saved");
+        assert_eq!(press(&mut h, button), Accepted);
+        refreshed(&mut h);
+        assert_eq!(h.engine.deliver(&save, value(1.)), Cancelled);
+    }
+    for assignment in ["keep", "clear"] {
+        let mut h = booted(&plan);
+        refreshed(&mut h);
+        // With no save pending, an assignment reads nothing.
+        assert_eq!(press(&mut h, assignment), Accepted);
+        assert!(released(&mut h).is_empty(), "{assignment}");
+
+        let save = send(&mut h, "save", "saved");
+        assert_eq!(press(&mut h, assignment), Accepted);
+        refreshed(&mut h);
+        assert_eq!(h.engine.deliver(&save, value(1.)), Cancelled);
+        assert!(released(&mut h).is_empty(), "{assignment}: a late answer");
+
+        // A resend cancels too, but it is a writer itself.
+        let first = send(&mut h, "save", "saved");
+        let resent = send(&mut h, "save", "saved");
+        assert_eq!(h.engine.deliver(&first, value(1.)), Cancelled);
+        assert!(released(&mut h).is_empty(), "{assignment}: a resend");
+        assert_eq!(h.engine.deliver(&resent, value(1.)), Accepted);
+        refreshed(&mut h);
+
+        // Another save of the list is pending: its end reads the list, landed or failed.
+        for answer in [
+            value(2.),
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                String::new(),
+            ))),
+        ] {
+            let save = send(&mut h, "save", "saved");
+            let other = send(&mut h, "also", "other");
+            assert_eq!(press(&mut h, assignment), Accepted);
+            assert!(released(&mut h).is_empty(), "{assignment}: a second save");
+            assert_eq!(h.engine.deliver(&save, value(1.)), Cancelled);
+            assert!(released(&mut h).is_empty());
+            assert_eq!(h.engine.deliver(&other, answer), Accepted);
+            refreshed(&mut h);
+        }
+        assert!(released(&mut h).is_empty());
+        settle(&mut h).unwrap();
+    }
+}
+
 pub(super) fn campaign(base: u64, sequences: u64) -> Vec<String> {
     let mut gaps = Vec::new();
     for seed in base..base + sequences {
@@ -457,4 +568,67 @@ fn a_refused_answer_reports_the_reader_and_the_other_committed_write() {
     );
     assert_eq!(record.released.len(), 1);
     assert_eq!(h.engine.take_calls()[0].target, "answer");
+}
+
+#[test]
+fn archive_follows_the_key_across_reuse_and_rejects_duplicate_replies() {
+    let source = include_str!("archive.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    settle(&mut h).unwrap();
+    let request = |h: &mut Host| {
+        let [work] = h.engine.take_work().try_into().ok().expect("one Archive");
+        assert_eq!(work.method, "POST");
+        assert_eq!(work.body, br#"{"keys":["B"]}"#);
+        work.capability
+    };
+    let state = |h: &Host, name: &str| {
+        checks::slot_value(&h.engine, |n| n == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(press(&mut h, "archive-B"), Accepted);
+    let first = request(&mut h);
+    assert_eq!(press(&mut h, "other-B"), Dropped);
+    assert_eq!(press(&mut h, "insert"), Accepted);
+    settle(&mut h).unwrap();
+    let old = h.node("archive-B");
+    for id in [
+        "archive-A",
+        "second-delete",
+        "archive-B",
+        "other-B",
+        "other-C",
+    ] {
+        assert_eq!(press(&mut h, id), Dropped);
+    }
+    assert!(h.engine.take_work().is_empty());
+    assert_eq!(state(&h, "count"), Value::Number(1.));
+    let failed = Reply::Response {
+        status: 500,
+        headers: vec![],
+        body: vec![],
+    };
+    assert_eq!(h.engine.deliver(&first, failed), Accepted);
+    settle(&mut h).unwrap();
+    assert_eq!(state(&h, "status"), Value::str("Retry"));
+    assert_eq!(press(&mut h, "archive-B"), Accepted);
+    let retry = request(&mut h);
+    let success = || response(br#""B""#.to_vec());
+    assert_ne!(h.engine.deliver(&first, success()), Accepted);
+    assert_eq!(press(&mut h, "other-B"), Dropped);
+    assert_eq!(press(&mut h, "toggle"), Accepted);
+    settle(&mut h).unwrap();
+    assert!(h.scene.item(old).is_none());
+    assert_ne!(h.engine.deliver(&first, success()), Accepted);
+    assert_eq!(h.engine.deliver(&retry, success()), Accepted);
+    assert_ne!(h.engine.deliver(&retry, success()), Accepted);
+    assert_eq!(press(&mut h, "toggle"), Accepted);
+    settle(&mut h).unwrap();
+    assert_eq!(state(&h, "count"), Value::Number(2.));
+    assert_eq!(
+        state(&h, "cards"),
+        Value::list(["X", "A", "C"].map(Value::str).into())
+    );
 }

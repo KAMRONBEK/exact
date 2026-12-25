@@ -354,6 +354,10 @@ fn seeded_activity_loader_rechecks_the_plans_and_policy_after_a_valid_checksum()
     let bytes = api::encode(&app, &plan).unwrap();
     assert!(api::decode(&bytes).is_err());
     let loaded = api::activity::decode(&bytes).unwrap();
+    assert!(!loaded.dev);
+    let development = api::activity::compile(fixture(), &plan, true).unwrap();
+    let bundle = api::encode(&development, &plan).unwrap();
+    assert!(api::activity::decode(&bundle).unwrap().dev);
     assert_eq!(loaded.placements[0].kind, "departure");
     assert_eq!(loaded.placements[0].plan.app_id, plan.app_id);
 

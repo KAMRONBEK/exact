@@ -282,6 +282,84 @@ fn symlinked_fallback_receipt_does_not_block_active_launch() {
 }
 
 #[test]
+fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
+    let mut fixture = Fixture::new();
+    let host = ANDROID_HOST.to_owned();
+    fixture.envelope.linked_capabilities.insert(host);
+    let mut store = fixture.open();
+    let update = fixture.install(&mut store, 4, &[("app.plan", b"plan")]);
+    healthy(&mut store, update);
+    drop(store);
+
+    fixture.envelope.embedded_bundle_id = "a new APK".into();
+    let mut store = fixture.open();
+    assert_eq!(
+        store.begin_launch(SCHEMA).unwrap().active,
+        ActiveRelease::Embedded,
+        "a new APK must start with the release it embeds"
+    );
+    assert!(store.quarantined().unwrap().is_empty());
+    // An APK that names no replaced update takes the published one again, like a new install.
+    assert_eq!(
+        fixture.install(&mut store, 4, &[("app.plan", b"plan")]),
+        update
+    );
+    drop(store);
+
+    fixture.envelope.embedded_bundle_id = "an APK with the content of update 4".into();
+    fixture.targets_floor = 4;
+    let mut store = fixture.open();
+    store.begin_launch(SCHEMA).unwrap();
+    let replaced = fixture.signed(4, &fixture.manifest(&[("app.plan", b"plan")]));
+    assert!(
+        matches!(
+            store.stage_update(replaced.input(), SCHEMA),
+            Err(Error::Trust(_))
+        ),
+        "an APK must refuse an update that its own release replaces"
+    );
+    let next = fixture.install(&mut store, 5, &[("app.plan", b"next")]);
+    boot(&mut store, next);
+    drop(store);
+
+    // The floor comes from the APK at each read, so an older trust record does not lower it.
+    let trust = fixture.dir.path().join("trust.json");
+    let older = fs::read(&trust).unwrap();
+    fixture.envelope.embedded_bundle_id = "an APK with the content of update 7".into();
+    fixture.targets_floor = 7;
+    let replaced = fixture.signed(6, &fixture.manifest(&[("app.plan", b"plan")]));
+    for _ in 0..2 {
+        let mut store = fixture.open();
+        store.begin_launch(SCHEMA).unwrap();
+        assert!(matches!(
+            store.stage_update(replaced.input(), SCHEMA),
+            Err(Error::Trust(_))
+        ));
+        drop(store);
+        fs::write(&trust, &older).unwrap();
+    }
+}
+
+#[test]
+fn a_new_binary_that_keeps_its_update_can_repair_it() {
+    let mut fixture = Fixture::new();
+    let mut store = fixture.open();
+    let update = fixture.install(&mut store, 4, &[("plan", b"plan")]);
+    healthy(&mut store, update);
+    drop(store);
+
+    fixture.envelope.embedded_bundle_id = "a new binary".into();
+    fixture.targets_floor = 4;
+    let mut store = fixture.open();
+    boot(&mut store, update);
+    let signed = fixture.signed(4, &fixture.manifest(&[("plan", b"plan")]));
+    assert!(
+        store.stage_update(signed.input(), SCHEMA).is_ok(),
+        "a kept update must stay repairable"
+    );
+}
+
+#[test]
 fn busy_backgrounding_preserves_the_live_launch_lease() {
     let fixture = Fixture::new();
     let mut store = fixture.open();
@@ -953,6 +1031,27 @@ fn confirmed_os_terminations_do_not_quarantine_a_release() {
         .unwrap();
     assert_eq!(demoted.active, ActiveRelease::Embedded);
     assert_eq!(store.quarantined().unwrap()[0].release, active);
+}
+
+#[test]
+fn a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window() {
+    for (offset, crashed_at, counts) in [(0, 29_000, true), (0, 31_000, false), (1, 500, false)] {
+        let fixture = Fixture::new();
+        let mut store = fixture.open();
+        let active = fixture.install(&mut store, 1, &[("plan", b"current")]);
+        let mut id = boot(&mut store, active);
+        let mut selected = ActiveRelease::Staged(active);
+        for _ in 0..2 {
+            store.mark_first_pixel(id, 1).unwrap();
+            store = fixture.restart(store);
+            let prior = host::prior_crash(u64::from(id) + offset, crashed_at);
+            let launch = store.begin_launch_with_termination(SCHEMA, prior).unwrap();
+            selected = launch.active;
+            id = launch.boot_id.unwrap_or(id);
+        }
+        let dropped = selected == ActiveRelease::Embedded;
+        assert_eq!(dropped, counts, "a recorded crash at {crashed_at} ms");
+    }
 }
 
 #[test]

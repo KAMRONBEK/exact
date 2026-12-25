@@ -3,14 +3,16 @@
 //! or completing a call. Dropping the call releases its realm and pending work.
 
 use super::{IbexAppCarrier, IbexEngine, LocalAllowedMap, Reply, RuntimeFault};
+use crate::faults::{observed_exc_facts, observed_unwrap_promise};
 use crate::{
-    call_with_rooted_args, decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, exc_facts,
-    exc_fault, is_callable, turn_host, unwrap_promise, JsValue, PumpStop, ReplyDecodeErr, TurnHost,
+    call_with_rooted_args, decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, exc_fault,
+    is_callable, turn_host, JsValue, PumpStop, ReplyDecodeErr, TurnHost,
 };
 use exact_engine_api::{valid_call_failure_code, CallFailure, CallFailureKind};
 use exact_js_api::JsEngine;
 use exact_js_value::{from_json_text, to_json, PlanShapes, Shape};
 use exact_plan::{Plan, Value};
+use ibex_vm::inspect_hooks::{ProfilerSink, ResolvedFrame};
 use ibex_vm::object::get_prop_result;
 use ibex_vm::{Vm, VmError};
 use std::cell::RefCell;
@@ -42,7 +44,15 @@ impl Host {
         for row in &plan.modules {
             let package = plan.str(row.package);
             let operation = plan.str(row.declared);
-            if !package.starts_with("local/") || !row.send || operation.contains('.') {
+            // A native plan prefixes the provider it links for a standard package.
+            // TypeScript imports that package by its public name on every target.
+            let import = package
+                .strip_prefix("local/")
+                .filter(|name| name.starts_with('@'))
+                .unwrap_or(package);
+            let standard =
+                import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
+            if !(standard || import.starts_with("local/")) || !row.send || operation.contains('.') {
                 continue;
             }
             let src = plan.source(row.source);
@@ -57,8 +67,8 @@ impl Host {
                 }
             };
             allowed.insert(
-                format!("{package}#{operation}"),
-                (options, shapes.shape(src.ty)?),
+                format!("{import}#{operation}"),
+                (package.to_owned(), options, shapes.shape(src.ty)?),
             );
         }
         Ok(allowed)
@@ -80,11 +90,11 @@ impl TurnHost for Host {
         if op == "poll" {
             return Ok(self.response.take().unwrap_or_default());
         }
-        let (options, result) = self
+        let (package, options, result) = self
             .allowed
             .get(op)
             .ok_or_else(|| format!("undeclared operation {op}"))?;
-        let (package, operation) = op.split_once('#').ok_or("invalid local operation")?;
+        let (_, operation) = op.split_once('#').ok_or("invalid local operation")?;
         let args = match options {
             Some(shape) => vec![from_json_text(text, shape)?],
             None if text == "{}" => Vec::new(),
@@ -95,7 +105,7 @@ impl TurnHost for Host {
         self.pending.insert(id, result.clone());
         self.requests.push(LocalRequest {
             id,
-            package: package.into(),
+            package: package.clone(),
             operation: operation.into(),
             args: Value::list(args).to_bytes(),
         });
@@ -146,7 +156,7 @@ impl Drop for Invocation {
 
 impl IbexAppCarrier {
     pub fn start_local_call(&self, source: &str, args: &[u8]) -> LocalCall {
-        self.start_issued(None, source, args)
+        self.start_issued(None, source, args, None, |_| {})
     }
 
     /// Start an [`exact_engine_api::Call`] as a local call. As with [`IbexAppCarrier::answer`],
@@ -160,11 +170,33 @@ impl IbexAppCarrier {
             super::one_shot(Some((&call.target, kind))),
             &call.source,
             &call.args,
+            None,
+            |_| {},
         )
     }
 
-    fn start_issued(&self, target: Option<&str>, source: &str, args: &[u8]) -> LocalCall {
-        let mut call = match Invocation::start(self, target, source, args) {
+    /// Profile one invocation after realm preparation, including provider continuations.
+    /// Pass the same frame collector to `complete_observed` for later turns.
+    pub fn start_profiled_local_call(
+        &self,
+        source: &str,
+        args: &[u8],
+        profiler: Box<dyn ProfilerSink>,
+        on_throw: impl FnMut(&[ResolvedFrame]),
+    ) -> LocalCall {
+        self.start_issued(None, source, args, Some(profiler), on_throw)
+    }
+
+    fn start_issued(
+        &self,
+        target: Option<&str>,
+        source: &str,
+        args: &[u8],
+        profiler: Option<Box<dyn ProfilerSink>>,
+        mut on_throw: impl FnMut(&[ResolvedFrame]),
+    ) -> LocalCall {
+        let mut call = match Invocation::start(self, target, source, args, profiler, &mut on_throw)
+        {
             Ok(invocation) => LocalCall {
                 running: Some(Box::new(invocation)),
                 reply: None,
@@ -176,7 +208,7 @@ impl IbexAppCarrier {
                 }
             }
         };
-        call.resume();
+        call.resume(on_throw);
         call
     }
 }
@@ -202,15 +234,25 @@ impl LocalCall {
         id: u64,
         result: Result<Vec<u8>, CallFailure>,
     ) -> Result<(), String> {
+        self.complete_observed(id, result, |_| {})
+    }
+
+    /// Resume the call with a throw observer for this turn only.
+    pub fn complete_observed(
+        &mut self,
+        id: u64,
+        result: Result<Vec<u8>, CallFailure>,
+        on_throw: impl FnOnce(&[ResolvedFrame]),
+    ) -> Result<(), String> {
         let state = self.running.as_ref().ok_or("app call is no longer live")?;
         state.host.borrow_mut().complete(id, result)?;
-        self.resume();
+        self.resume(on_throw);
         Ok(())
     }
 
-    fn resume(&mut self) {
+    fn resume(&mut self, on_throw: impl FnOnce(&[ResolvedFrame])) {
         let state = self.running.as_mut().unwrap();
-        let result = match state.pump() {
+        let result = match state.pump(on_throw) {
             Ok(Some(bytes)) => Ok(bytes),
             Ok(None) => return,
             Err(fault) => Err(state
@@ -291,6 +333,8 @@ impl Invocation {
         target: Option<&str>,
         source: &str,
         args: &[u8],
+        profiler: Option<Box<dyn ProfilerSink>>,
+        on_throw: impl FnMut(&[ResolvedFrame]),
     ) -> Result<Self, RuntimeFault> {
         let signature = carrier.local_signature(source, args)?;
         let host = Host::open(carrier)?;
@@ -314,10 +358,18 @@ impl Invocation {
         let vm = engine.pooled_vm.as_mut().unwrap();
         let exports = vm.push_root(initial);
         let params = decode_plan_bytes_args_to_vm(vm, args, Some(&signature.args))?;
+        // A profiled VM owns its sink until it drops. Keep it out of the pool so
+        // ordinary calls have no profiler cleanup on completion or cancellation.
+        let shell_pool = if let Some(profiler) = profiler {
+            vm.set_profiler(Some(profiler));
+            Weak::new()
+        } else {
+            Rc::downgrade(pool)
+        };
         let ret = {
             let _gate = engine.http_gate(target, source);
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke(vm, &engine.config, exports, source, params)?
+            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)?
         };
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
@@ -329,11 +381,14 @@ impl Invocation {
             result: signature.result.clone(),
             exports,
             promise,
-            shell_pool: Rc::downgrade(pool),
+            shell_pool,
         })
     }
 
-    fn pump(&mut self) -> Result<Option<Vec<u8>>, RuntimeFault> {
+    fn pump(
+        &mut self,
+        on_throw: impl FnOnce(&[ResolvedFrame]),
+    ) -> Result<Option<Vec<u8>>, RuntimeFault> {
         let engine = &mut self.engine;
         let _gate = engine.http_gate(self.target.as_deref(), &self.source);
         let _bound = engine.turn_host.as_ref().unwrap().bind(self.host.clone());
@@ -352,21 +407,27 @@ impl Invocation {
         }
         let value = match outcome {
             Ok(value) => value,
-            Err(PumpStop::Thrown(e)) => return Err(thrown(vm, e, &engine.config)),
+            Err(PumpStop::Thrown(e)) => return Err(thrown(vm, e, &engine.config, on_throw)),
             Err(PumpStop::Vm(VmError::Thrown(_))) => {
-                return Err(thrown(vm, vm.roots.pending_exception, &engine.config))
+                return Err(thrown(
+                    vm,
+                    vm.roots.pending_exception,
+                    &engine.config,
+                    on_throw,
+                ))
             }
             Err(PumpStop::Vm(err)) => return Err(engine.map_vm_error(err, None)),
         };
-        let settled = match unwrap_promise(vm, value, &self.source, &engine.config) {
-            Err(RuntimeFault::UnsettledMicrotask { .. })
-                if !self.host.borrow().pending.is_empty() =>
-            {
-                vm.set_deadline(None);
-                return Ok(None);
-            }
-            result => result?,
-        };
+        let settled =
+            match observed_unwrap_promise(vm, value, &self.source, &engine.config, on_throw) {
+                Err(RuntimeFault::UnsettledMicrotask { .. })
+                    if !self.host.borrow().pending.is_empty() =>
+                {
+                    vm.set_deadline(None);
+                    return Ok(None);
+                }
+                result => result?,
+            };
         Host::encode(vm, &engine.config, settled, self.result.as_ref()).map(Some)
     }
 }
@@ -379,15 +440,27 @@ impl Host {
         source: &str,
         params: std::ops::Range<usize>,
     ) -> Result<JsValue, RuntimeFault> {
+        Self::invoke_observed(vm, config, exports, source, params, |_| {})
+    }
+
+    fn invoke_observed(
+        vm: &mut Vm,
+        config: &crate::EngineConfig,
+        exports: usize,
+        source: &str,
+        params: std::ops::Range<usize>,
+        mut on_throw: impl FnMut(&[ResolvedFrame]),
+    ) -> Result<JsValue, RuntimeFault> {
         let atom = vm.roots.atoms.intern(source);
         let live = vm.root_at(exports);
-        let callee = get_prop_result(vm, live, atom, None).map_err(|e| thrown(vm, e, config))?;
+        let callee = get_prop_result(vm, live, atom, None)
+            .map_err(|e| thrown(vm, e, config, &mut on_throw))?;
         if !is_callable(vm, callee) {
             return Err(RuntimeFault::UnknownExport {
                 name: source.into(),
             });
         }
-        call_with_rooted_args(vm, callee, params).map_err(|e| thrown(vm, e, config))
+        call_with_rooted_args(vm, callee, params).map_err(|e| thrown(vm, e, config, on_throw))
     }
 
     pub(crate) fn encode(
@@ -405,32 +478,54 @@ impl Host {
             None,
         )
         .map_err(|e| match e {
-            ReplyDecodeErr::Shape(detail) => RuntimeFault::runtime_error(detail),
+            ReplyDecodeErr::Shape(why) => RuntimeFault::runtime_error(why.to_string()),
             ReplyDecodeErr::Fault(fault) => fault,
         })
     }
 }
 
-fn thrown(vm: &mut Vm, e: JsValue, config: &crate::EngineConfig) -> RuntimeFault {
-    let facts = exc_facts(vm, e);
+fn thrown(
+    vm: &mut Vm,
+    e: JsValue,
+    config: &crate::EngineConfig,
+    on_throw: impl FnOnce(&[ResolvedFrame]),
+) -> RuntimeFault {
+    let facts = observed_exc_facts(vm, e, on_throw);
     exc_fault(config, facts)
 }
 
 // Only the hostless runner supplies immediate replies. Keep the adapter out
 // of mobile builds so it cannot affect code generation for native providers.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use immediate::HostlessReplies;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
+    use crate::capsec_carriers::HttpTransport;
+    use crate::carrier::{one_shot, refused_reply};
+    use exact_engine_api::Kind;
+
+    type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, String> + Send;
+
+    /// What a hostless worker answers itself, before the call returns.
+    pub struct HostlessReplies {
+        /// Serves `exact:http` under the grants and the operations the plan declares.
+        pub http: std::sync::Arc<dyn HttpTransport>,
+        /// The resource or mutation the engine issued the call for. Read as each call starts.
+        pub issued: Box<dyn Fn() -> (String, Kind) + Send>,
+        /// Answers module operations, if the plan has any.
+        pub local: Option<Box<Answer>>,
+    }
 
     // Match every request as it arrives. The enclosing promise can settle before
     // the next poll, so only delivery can wait for the pump.
-    struct Immediate<F> {
+    struct Immediate {
         host: Rc<RefCell<Host>>,
-        answer: Rc<F>,
+        answer: Rc<Answer>,
         ready: std::collections::VecDeque<(u64, Result<Vec<u8>, String>)>,
     }
 
-    impl<F: Fn(LocalRequest) -> Result<Vec<u8>, String>> TurnHost for Immediate<F> {
+    impl TurnHost for Immediate {
         fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
             let mut host = self.host.borrow_mut();
             if op == "poll" {
@@ -449,9 +544,10 @@ mod immediate {
     impl IbexAppCarrier {
         fn invoke_immediate(
             &mut self,
+            target: Option<&str>,
             source: &str,
             args: &[u8],
-            answer: Rc<impl Fn(LocalRequest) -> Result<Vec<u8>, String> + 'static>,
+            answer: Rc<Answer>,
         ) -> Result<Vec<u8>, RuntimeFault> {
             let turn = crate::TurnCall {
                 host: Rc::new(RefCell::new(Immediate {
@@ -476,37 +572,53 @@ mod immediate {
                     source,
                     crate::ArgsInput::ValidatedBytes(args),
                     Some(&signature),
-                    |_| Ok(Vec::new()),
+                    |why| Ok(refused_reply(signature.result.as_ref(), why)),
                     Some(&turn),
-                    None,
+                    target,
                 )
                 .map(|outcome| outcome.value_bytes)
         }
     }
 
     impl crate::IbexCarrierWorker {
-        /// Run a worker whose local operations can all be answered at issue time.
-        pub fn start_with_local_replies(
+        /// Run a worker whose requests can all be answered at issue time.
+        pub fn start_hostless(
             plan_bytes: Vec<u8>,
             ibc_bytes: Vec<u8>,
             config: crate::EngineConfig,
             thread_name: &str,
-            answer: impl Fn(LocalRequest) -> Result<Vec<u8>, String> + Send + 'static,
+            replies: HostlessReplies,
         ) -> Result<Self, String> {
-            Self::spawn(
-                plan_bytes,
-                ibc_bytes,
-                config,
-                thread_name,
-                move |mut carrier| {
-                    carrier.engine = carrier.engine.with_turn_host();
-                    let answer = Rc::new(answer);
-                    move |source: &str, args: &[u8]| {
-                        let result = carrier.invoke_immediate(source, args, answer.clone());
-                        Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
+            let HostlessReplies {
+                http,
+                issued,
+                local,
+            } = replies;
+            Self::spawn(plan_bytes, ibc_bytes, config, thread_name, move |carrier| {
+                let local = local.map(Rc::<Answer>::from);
+                let mut carrier = carrier.with_http_transport(http).map(|mut carrier| {
+                    if local.is_some() {
+                        carrier.engine = carrier.engine.with_turn_host();
                     }
-                },
-            )
+                    carrier
+                });
+                move |source: &str, args: &[u8]| {
+                    let carrier = match &mut carrier {
+                        Ok(carrier) => carrier,
+                        Err(why) => {
+                            return Reply::Called(Err(Host::unavailable(why.clone())));
+                        }
+                    };
+                    let (target, kind) = issued();
+                    let target = Some((target.as_str(), kind));
+                    let Some(answer) = &local else {
+                        return carrier.reply(target, source, args);
+                    };
+                    let result =
+                        carrier.invoke_immediate(one_shot(target), source, args, answer.clone());
+                    Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
+                }
+            })
         }
     }
 }
@@ -528,7 +640,7 @@ mod tests {
     fn open_with(source: &str, config: EngineConfig) -> IbexAppCarrier {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
-        open_probe(source, config, b, num)
+        open_probe(source, config, b, num, ("local/probe", ""))
     }
 
     fn open_probe(
@@ -536,17 +648,18 @@ mod tests {
         config: EngineConfig,
         mut b: PlanBuilder,
         result: TypesId,
+        (package, request): (&str, &str),
     ) -> IbexAppCarrier {
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
         let wait = b.source("wait", &[], result);
         b.module(
             wait,
-            ("probe", "local/probe"),
+            ("probe", package),
             "wait",
             true,
             false,
-            "",
+            request,
             "",
             "",
         );
@@ -612,10 +725,54 @@ mod tests {
     fn numeric_reply_needs_no_host_access() {
         let c = open("export function run(id: number) { return id; }");
         let args = Value::list(vec![Value::Number(1.)]).to_bytes();
-        let mut job = Invocation::start(&c, None, "run", &args).unwrap();
+        let mut job = Invocation::start(&c, None, "run", &args, None, |_| {}).unwrap();
         let host = job.host.clone();
         let _held = host.borrow_mut();
-        assert!(job.pump().unwrap().is_some());
+        assert!(job.pump(|_| {}).unwrap().is_some());
+    }
+
+    /// `exact test` runs every call of an app with an async local operation on this worker.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_wrong_reply_beside_immediate_local_replies_names_its_type() {
+        let source = "export function run(id: number): any { return `${id}`; }
+            export function __exactLocalPump() { return false; }";
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        b.source("run", &[num], num);
+        use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+        struct NoHttp;
+        impl HttpTransport for NoHttp {
+            fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+                unreachable!("no request is made")
+            }
+            fn send_hop(
+                &self,
+                _: &HttpRequest,
+                _: std::net::IpAddr,
+                _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+            ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+                unreachable!("no request is made")
+            }
+        }
+        let worker = crate::IbexCarrierWorker::start_hostless(
+            b.finish().unwrap().encode(),
+            compile_module("probe.ts", source).unwrap().bytes,
+            EngineConfig::default(),
+            "immediate",
+            super::HostlessReplies {
+                http: std::sync::Arc::new(NoHttp),
+                issued: Box::new(|| ("reply".into(), exact_engine_api::Kind::OneShot)),
+                local: Some(Box::new(|_| Err("no local operation is called".into()))),
+            },
+        )
+        .unwrap();
+        let args = Value::list(vec![Value::Number(1.)]).to_bytes();
+        let why = Value::str("expected a number, got a string");
+        assert_eq!(
+            worker.call("run".into(), args),
+            Reply::Called(Ok(why.to_bytes()))
+        );
     }
 
     #[test]
@@ -660,7 +817,13 @@ mod tests {
                 return true;
             }
         "#;
-        let carrier = open_probe(source, EngineConfig::default(), b, report);
+        let carrier = open_probe(
+            source,
+            EngineConfig::default(),
+            b,
+            report,
+            ("local/probe", ""),
+        );
         let shape = Shape::from_plan(&carrier.plan, report).unwrap();
         for (reading, expected) in [
             (r#"{"value":42}"#, 42.),
@@ -847,6 +1010,40 @@ mod tests {
         assert!(message.starts_with("[js:oom]"), "{message}");
         assert_eq!(kept(&carrier), Some("template"));
         assert!(!carrier.release_idle_vm(), "the exhausted VM was parked");
+    }
+
+    #[test]
+    fn a_standard_import_calls_the_package_its_plan_links() {
+        let source = r#"
+            let done;
+            export function run() {
+                __exact_turn_host("@exact/probe#wait", "{}");
+                return new Promise(resolve => { done = resolve; });
+            }
+            export function __exactLocalPump() {
+                const text = __exact_turn_host("poll", "");
+                if (text) done(7);
+                return !!text;
+            }
+        "#;
+        let open = |package, request| {
+            let mut b = PlanBuilder::new(0, 0);
+            let num = b.primitive(TypeKind::Number);
+            let config = EngineConfig::default();
+            open_probe(source, config, b, num, (package, request))
+        };
+        // iOS and Android link a provider. A test leaves the package as named.
+        for package in ["local/@exact/probe", "@exact/probe"] {
+            let carrier = open(package, "schema:core:0");
+            let mut call = start(&carrier, 1.0);
+            let requests = call.take_requests();
+            assert_eq!(requests.len(), 1, "{package}: {:?}", call.take_reply());
+            assert_eq!(requests[0].package, package);
+            assert_eq!(answer(&mut call, requests[0].id, 1.0), number(7.0));
+        }
+        // An older package interface has no typed call to make.
+        let mut call = start(&open("@exact/probe", ""), 1.0);
+        assert!(failure(&mut call).contains("undeclared operation"));
     }
 
     #[test]

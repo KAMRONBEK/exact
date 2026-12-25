@@ -18,6 +18,48 @@ pub(crate) fn full_transaction() -> String {
 }
 
 #[test]
+fn a_refused_turn_puts_back_every_note_of_the_guards() {
+    let plan = contract::compile(
+        r#"type Session = { signedIn: bool }
+source load() -> Session:
+  url "https://session.example/now"
+source end() -> Session:
+  method "POST"
+  url "https://session.example/out"
+routes nav:
+  tab home "/" render=client
+  tab account "/account" render=client:
+    when session.signedIn else redirect login
+  login "/login" render=client
+component App:
+  resource session = load() as shape Session else empty()
+  mutation ended as shape Session
+  action out:
+    send ended = end()
+    nav = reset(nav, "/login")
+  view:
+    button "Sign out" press=out
+"#,
+    )
+    .unwrap();
+    let hooks = std::collections::BTreeMap::from(
+        guarded_turn(&crate::plan::Plan::new(&plan), false).unwrap(),
+    );
+    for (hook, notes) in [("guard", 3), ("hold", 3)] {
+        let restored = &hooks[format!("/*{hook}.restore*/").as_str()];
+        let saved = hooks[format!("/*{hook}.save*/").as_str()].split_terminator(',');
+        let saved: Vec<_> = saved.map(|note| note.split_once(':').unwrap()).collect();
+        assert_eq!(saved.len(), notes);
+        for (name, note) in saved {
+            assert!(
+                restored.contains(&format!("{note}=saved.{name};")),
+                "{note}"
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_omitted_style_hooks_refuse_absent_and_duplicate_anchors() {
     let runtime = include_str!("host-dev.js");
     for anchor in [STYLE_LOOKUP, STYLE_READ] {
@@ -250,6 +292,57 @@ fn seeded_resource_delivery_keeps_replies_without_a_mutation_queue() {
 }
 
 #[test]
+fn seeded_failure_handlers_need_unique_delivery_and_landing_hooks() {
+    let source = request_template(include_str!("mutation.js"), true, true);
+    assert!(!source.contains("recordReply("));
+    for hook in [
+        "if(success&&mutation.then)mutation.due=sample();",
+        "result=turn(m.then);",
+        "if(hidden)return verdict='Accepted';",
+        "if(mutation.mode==='queue'",
+        "mutation.active.length>=64",
+        "head.request=requestFor(source,args);",
+    ] {
+        for replacement in [String::new(), hook.repeat(2)] {
+            let mut seeded = source.replace(hook, &replacement);
+            assert!(
+                failure_actions(&mut seeded, true, true, true).is_err(),
+                "{hook}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_conditional_saves_need_unique_observer_hooks() {
+    for preparation in [false, true] {
+        let mut source = request_template(include_str!("mutation.js"), true, true);
+        failure_actions(&mut source, true, preparation, true).unwrap();
+        mutation_owners(&mut source.clone(), preparation).unwrap();
+        let mut hooks = vec![
+            "m.pending=!!(m.active.length||m.waiting.length);",
+            "if(mutation.active.length)ended.add(index);mutation.active=[];",
+            "if(conclude(mutation,entry.number))",
+            "if(success){for(const r of mutation.refresh)forced.add(r);}",
+        ];
+        if preparation {
+            hooks.extend([
+                "if (conclude(m, head.number))",
+                "m.failure = null;m.active.push(head);",
+            ]);
+        } else {
+            hooks.push("m.active.some(e=>!e.capability)");
+        }
+        for hook in hooks {
+            for replacement in [String::new(), hook.repeat(2)] {
+                let mut seeded = source.replacen(hook, &replacement, 1);
+                assert!(mutation_owners(&mut seeded, preparation).is_err(), "{hook}");
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_local_control_selection_requires_the_declared_delivery_alternatives() {
     let source = include_str!("mutation.js");
     let local = transaction_template(source, true).unwrap();
@@ -320,11 +413,13 @@ fn seeded_host_reply_requires_one_template_point() {
 fn seeded_routed_turn_disallows_absent_and_duplicate_template_points() {
     let plan = contract::compile("component App\n  view\n    text \"Gate\"\n").unwrap();
     let runtime = transaction_template(include_str!("mutation.js"), false).unwrap();
-    let plan = crate::plan::Plan::new(&plan);
+    let mut plan = crate::plan::Plan::new(&plan);
+    plan.facts.route_options.slide = true;
     for blur in [false, true] {
         plan.facts.route_blur.set(blur);
         assert!(route_turn(&plan, runtime.clone(), false, false).is_ok());
         for anchor in [
+            "const saved=snapshot();",
             "gates();",
             "commitView();",
             "function commitView(){patch(r,prepared);}",

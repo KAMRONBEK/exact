@@ -4,7 +4,9 @@ func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
   ScrollPolicyPan(target: nil, action: nil)
 }
 extension Snapshot {
-  func tier(_ node: ExactSceneNode) -> SceneTier { .view }
+  func tier(_ node: ExactSceneNode) -> SceneTier {
+    node.tier { $0 == .transform && transform?.node == node.node }
+  }
   func inert(_ id: UInt32) -> Bool { false }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
 }
@@ -80,8 +82,15 @@ struct OpacityProbe {
     box.layer.opacity += hold.fromValue as! Float
     let held = red(10, 20)
     check(held == 0 && red(80, 20) < 255, "default link hold faded the fill to \(held)")
+    update(0.5)
+    preview.updateRows(host, 1, [:])
+    update(1)
+    preview.updateRows(host, nil, [:])
     box.cancelTracking(with: nil)
     box.dimsLink = false
+    check(
+      fill.superlayer === host.layer && fill.animationKeys() == nil,
+      "a released link or a dropped row left the fill with \(fill.animationKeys() ?? [])")
     paint.top_left_x = 20
     paint.top_left_y = 20
     paint.bottom_right_x = 4
@@ -175,8 +184,103 @@ struct OpacityProbe {
     }
   }
 
+  private struct Block: SceneRevision {
+    let position: UnsafePointer<ExactScenePosition>
+    func rows(_ array: SceneArray, _ count: inout Int) -> UnsafeRawPointer? {
+      guard array == .positions else { return nil }
+      count = 1
+      return UnsafeRawPointer(position)
+    }
+  }
+
+  static func checkPositions(_ check: (Bool, String) -> Void) {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 240, height: 100))
+    let frame = CGRect(x: 10, y: 10, width: 20, height: 20)
+    let box = SceneBox(frame: frame)
+    host.views[1] = box
+    host.addSubview(box)
+    let layer = box.layer
+    let center = layer.position
+    let mask = UInt64(1) << UInt64(SceneTable.transform.rawValue)
+    var node = ExactSceneNode()
+    node.node = 1
+    node.kind = SceneKind.box.rawValue
+    host.snapshot!.nodes[1] = node
+    func move(_ dx: Float, whole: Bool = false, remount: Bool = false, id: UInt32 = 1) {
+      var row = ExactSceneTransform()
+      row.node = id
+      row.tx = dx
+      row.scale = 1
+      host.snapshot!.transform = dx == 0 ? nil : row
+      var p = ExactScenePosition()
+      p.node = id
+      p.tx = dx
+      withUnsafePointer(to: &p) {
+        let block = Block(position: $0)
+        let moved = host.tryApplyTransformOnly(block, tables: mask, whole: whole)
+        check(moved == !(whole || remount), "wrong short path at offset \(dx)")
+        if remount {
+          check(block.raising == [id], "remount missed position at offset \(dx)")
+          check(layer.position == center, "remount moved the layout center")
+          host.applyTransformDelta(block)
+        }
+      }
+    }
+    move(20)
+    move(0, remount: true)
+    check(box.frame == frame, "return to identity kept an offset")
+    host.views[1] = nil
+    move(20, remount: true)
+    host.views[1] = box
+    node.flags = SceneFlag.focusable
+    host.snapshot!.nodes[1] = node
+    move(20)
+    move(0)
+    check(box.frame == frame && host.views[1] === box, "zero moved a retained view")
+    check(TransformHost.attached(to: host)?.release(1) == false, "zero kept an active transform")
+    layer.transform = CATransform3DMakeTranslation(2, 0, 0)
+    move(40)
+    move(60)
+    check(box.frame == frame.offsetBy(dx: 60, dy: 0), "offset compounded")
+    check(layer.position == center && layer.transform.m41 == 60, "move changed the center")
+    check(box.convert(box.bounds, to: host) == box.frame, "converted frame missed the move")
+    check(host.hitTest(CGPoint(x: 80, y: 20), with: nil) === box, "hit test missed the move")
+    move(60, whole: true)
+    check(layer.position == center && layer.transform.m41 == 60, "layout lost the model")
+    move(30)
+    host.resetRecycledTransformView(1, box)
+    check(box.frame == frame, "reuse kept the offset")
+    move(30)
+    box.center.y = 40
+    move(50)
+    check(box.frame == frame.offsetBy(dx: 50, dy: 20), "vertical pin doubled the horizontal offset")
+    box.center.y = center.y
+
+    let animation = CABasicAnimation(keyPath: "position.x")
+    animation.fromValue = center.x
+    animation.toValue = center.x + 30
+    animation.duration = 10
+    layer.add(animation, forKey: "position")
+    move(20)
+    check(layer.animation(forKey: "position") != nil, "move removed an external animation")
+    layer.removeAnimation(forKey: "position")
+    check(box.frame == frame.offsetBy(dx: 20, dy: 0), "cancellation lost the model transform")
+    move(10)
+    check(box.frame == frame.offsetBy(dx: 10, dy: 0), "move after cancellation used a stale offset")
+    host.detachTransformHost()
+    check(box.frame == frame, "detach kept the offset")
+
+    host.views[1] = nil
+    host.views[UInt32.max] = box
+    move(25, id: .max)
+    check(box.frame == frame.offsetBy(dx: 25, dy: 0), "sparse node did not move")
+    host.detachTransformHost()
+    check(box.frame == frame, "detach missed a sparse node")
+  }
+
   static func main() {
     var failures: [String] = []
+    checkPositions { if !$0 { failures.append($1) } }
     checkBacking { if !$0 { failures.append($1) } }
     precondition(failures.isEmpty, failures.joined(separator: ", "))
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 96, height: 24))
@@ -212,6 +316,17 @@ struct OpacityProbe {
       host.style(id)
     }
 
+    func check(_ alpha: Float) {
+      let context = CGContext(
+        data: nil, width: 96, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+      host.layer.render(in: context)
+      let row = context.data!.assumingMemoryBound(to: UInt8.self) + 12 * 96
+      let fills = boxes.indices.map { row[32 * $0 + 4] }
+      let ink = boxes.indices.map { row[32 * $0 + 16] }
+      precondition(fills.allSatisfy { abs(Float($0) - 255 * (1 - alpha)) <= 1 }, "fills \(fills)")
+      precondition(ink == [255, 255, 255], "white children at \(alpha) opacity: \(ink)")
+    }
     for alpha: Float in [0.5, 1, 0.25] {
       for id in host.views.keys {
         if alpha == 0.25 {
@@ -226,15 +341,18 @@ struct OpacityProbe {
         host.style(id)
         host.applyNativeAppearance(id)
       }
-      let context = CGContext(
-        data: nil, width: 96, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
-        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-      host.layer.render(in: context)
-      let row = context.data!.assumingMemoryBound(to: UInt8.self) + 12 * 96
-      let fills = boxes.indices.map { row[32 * $0 + 4] }
-      let ink = boxes.indices.map { row[32 * $0 + 16] }
-      precondition(fills.allSatisfy { abs(Float($0) - 255 * (1 - alpha)) <= 1 }, "fills \(fills)")
-      precondition(ink == [255, 255, 255], "white children at \(alpha) opacity: \(ink)")
+      check(alpha)
+    }
+    // A disabled pressable box fades with what is in it.
+    for disabled in [true, false] {
+      for id in host.views.keys {
+        scene.nodes[id]!.kind = SceneKind.pressable.rawValue
+        scene.nodes[id]!.flags = disabled ? SceneFlag.disabled : 0
+        scene.effects[id] = nil
+        host.style(id)
+        host.applyNativeAppearance(id)
+      }
+      check(disabled ? 0.45 : 1)
     }
   }
 }

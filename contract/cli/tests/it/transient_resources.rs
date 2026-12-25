@@ -121,7 +121,7 @@ fn refuses_a_kept_secret(headers: &str) {
         error.span.line as usize, line,
         "{headers}: located at the resource"
     );
-    for words in ["`own`", "`token`", "account keying", "LLP 1172.009 step 3"] {
+    for words in ["`own`", "`token`", "account keying"] {
         assert!(error.message.contains(words), "{words}: {}", error.message);
     }
 }
@@ -150,6 +150,8 @@ fn keep_is_refused_on_a_request_a_presence_secret_authorizes() {
 const LAUNCH: &str = "routes nav
   notes \"/\"
     note \"/notes/:id\"
+
+fn log() -> string = performanceNow().toString()
 
 type Note = {
   title: string,
@@ -184,6 +186,7 @@ component App
 fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
     for call in [
         "oneNote(\"1\")",
+        "oneNote(exp(0).toString())",
         "oneNote(open)",
         "oneNote(top(nav).params.id.trim().toLowerCase())",
         "oneNote() with open",
@@ -195,6 +198,7 @@ fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
     }
     for (call, reads) in [
         ("oneNote(performanceNow().toString())", "performanceNow"),
+        ("oneNote(log())", "performanceNow"),
         ("oneNote(clock)", "performanceNow"),
         ("oneNote(roll.toString())", "roll"),
         ("oneNote(rolled)", "roll"),

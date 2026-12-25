@@ -1,10 +1,48 @@
 use super::*;
 
 #[test]
+fn covered_rows_without_locals_share_one_set_of_removed_paths() {
+    let compiled = contract::compile(include_str!(
+        "../../apps/web-fixture/navigation-shell/app.contract"
+    ))
+    .unwrap();
+    let runtime = scope_runtime(&Plan::new(&compiled), "", None).unwrap();
+    let checks = r#"
+const gone='[[1,2]]',nested='[[1,2],[3,4]]',sibling='[[1,20]]';
+const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling]),
+             children:new Map([['n1|'+gone,{}],['n2|'+sibling,{}]])};
+sets=0;
+const kept=scopePrune(scope,['p|'+gone]);
+if(sets!==2)throw Error('expected one path set and one retained entry set, got '+sets);
+if(kept.entries.size!==1||!kept.entries.has('r|1|'+sibling))throw Error('wrong entries');
+if(kept.children.size!==1||!kept.children.has('n2|'+sibling))throw Error('wrong children');
+"#;
+    let result = crate::tests::bun::run(&format!(
+        "let sets=0;class Set extends globalThis.Set {{constructor(...a){{super(...a);sets++;}}}}{runtime}{checks}"
+    ));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn seeded_viewport_members_refuse_missing_or_duplicate_hook() {
     assert!(viewport_members(include_str!("binding-members.js")).is_ok());
     assert!(viewport_members("").is_err());
     assert!(viewport_members(&PRUNED_CHILD.repeat(2)).is_err());
+}
+
+#[test]
+fn seeded_membership_refuses_missing_or_duplicate_local_markers() {
+    let source = include_str!("binding-members.js");
+    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
+        for replacement in [String::new(), marker.repeat(2)] {
+            let damaged = source.replacen(marker, &replacement, 1);
+            assert!(membership_template(&damaged, false).is_err(), "{marker}");
+        }
+    }
 }
 
 #[test]
@@ -20,6 +58,68 @@ fn seeded_membership_hooks_require_one_read_and_comparison() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn seeded_scopes_allocate_only_for_the_first_owner_of_each_kind() {
+    let compiled =
+        contract::compile(include_str!("../../apps/web-fixture/tabs/app.contract")).unwrap();
+    let mut plan = Plan::new(&compiled);
+    let source = include_str!("route-instances.js");
+    let source = crate::routes::select_template(source, "mixed-kept", false);
+    let instances = crate::routes::select_template(&source, "owner-kept", false);
+    let counters = r#"
+let sets=0,maps=0;
+class Set extends globalThis.Set { constructor(...args){ super(...args); sets++; } }
+class Map extends globalThis.Map { constructor(...args){ super(...args); maps++; } }
+const routeDepth=[1],read=()=>[0],bindingCache=new Map([['row',1]]);
+function check(s,m) {
+  if(sets!==s||maps!==m)throw Error('scope collections: '+sets+' sets, '+maps+' maps');
+}
+"#;
+    let checks = r#"
+sets=maps=0;
+routeSeen=scopeNew();
+check(0,0);
+const empty=scopeCapture('empty',()=>0).scope;
+scopeKeep('again',empty);
+check(0,1);
+for(let i=0;i<2;i++)scopeCapture('child'+i,()=>{
+  scopeUse('b','row');
+  scopeUse('b','row');
+  routeLocal(0,'[[0,1]]');
+  routeLocal(0,'[[0,1]]');
+});
+check(4,1);
+const first=routeSeen;
+scopeRetire(null,first);
+routeSeen=scopeNew();
+scopeKeep('child0',first.children.get('child0'));
+scopeRetire(first,routeSeen);
+if(routeLocals.size!==1||bindingCache.size!==1)throw Error('lost shared owner');
+scopeRetire(routeSeen,empty);
+if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Error('leaked owner');
+"#;
+    for fast in [false, true] {
+        plan.facts.release_single_session = fast;
+        let runtime = scope_runtime(&plan, &instances, Some(1)).unwrap();
+        assert_eq!(runtime.contains("function addAll("), fast);
+        let run = |source: &str| crate::tests::bun::run(&format!("{counters}{source}{checks}"));
+        let result = run(&runtime);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let mut eager = runtime;
+        eager
+            .patch("scopeNew=()=>({", "scopeNew=()=>({unused:new Set(),")
+            .unwrap();
+        let refused = run(&eager);
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("scope collections: 1 sets, 0 maps")
+        );
     }
 }
 

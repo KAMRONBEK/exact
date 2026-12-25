@@ -1,5 +1,6 @@
 use super::{error, parent, Options};
 use contract::CompileError;
+use exact_js_api::CompiledModule;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ fn verify_ibc_header(bytes: &[u8]) -> Result<(), String> {
 }
 
 pub(super) struct BuiltTs {
-    bundle: String,
+    bundle: Option<String>,
     manifest: String,
     bytecode: Option<Vec<u8>>,
     source_map: Option<String>,
@@ -118,7 +119,14 @@ pub(super) fn build(
             module.to_str(),
         )
     })?;
+    let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
+        && options.map.is_none()
+        && map
+            .admitted_manifest()
+            .and_then(|(m, _)| m.data_actor())
+            .is_none();
     let request = json!({
+        "stateless_native": stateless_native,
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
@@ -148,7 +156,7 @@ pub(super) fn build(
         return Err(io_error(String::from_utf8_lossy(&response.stderr).into()));
     }
     written.map_err(|e| io_error(e.to_string()))?;
-    let response: Result<Vec<String>, Value> = serde_json::from_slice(&response.stdout)
+    let response: Result<Vec<Option<String>>, Value> = serde_json::from_slice(&response.stdout)
         .map_err(|e| io_error(format!("invalid TypeScript driver result: {e}")))?;
     let parts = response.map_err(|refusal| {
         let mut diagnostic = error(
@@ -173,24 +181,38 @@ pub(super) fn build(
         diagnostic
     })?;
     let mut parts = parts.into_iter();
-    let (Some(bundle), Some(manifest)) = (parts.next(), parts.next()) else {
+    let (Some(bundle), Some(Some(manifest))) = (parts.next(), parts.next()) else {
         return Err(io_error(
             "invalid TypeScript driver result: expected bundle and manifest".into(),
         ));
     };
     let bytecode = match parts.next() {
-        None => None,
-        Some(hex) => {
+        None if bundle.is_some() => None,
+        Some(Some(hex)) => {
             let bytes = decode_hex(&hex).map_err(io_error)?;
-            verify_ibc_header(&bytes).map_err(io_error)?;
+            // Null means bytecode only. An empty string is a valid ESM module.
+            let ibc = if bundle.is_none() {
+                if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE) {
+                    return Err(io_error(
+                        "expected a stateless native bytecode profile".into(),
+                    ));
+                }
+                CompiledModule::payload(&bytes).map_err(|e| io_error(e.to_string()))?
+            } else {
+                &bytes
+            };
+            verify_ibc_header(ibc).map_err(io_error)?;
             Some(bytes)
         }
+        _ => return Err(io_error("missing TypeScript bytecode".into())),
     };
     let source_map = if options.map.is_some() {
-        let (Some(bytes), Some(map)) = (bytecode.as_deref(), parts.next()) else {
+        let (Some(bundle), Some(bytes), Some(Some(map))) =
+            (bundle.as_deref(), bytecode.as_deref(), parts.next())
+        else {
             return Err(io_error("missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a directory with a matching bin/exact-ts-build".into()));
         };
-        verify_symbols(&bundle, bytes, &manifest, &map).map_err(io_error)?;
+        verify_symbols(bundle, bytes, &manifest, &map).map_err(io_error)?;
         Some(map)
     } else {
         None
@@ -221,7 +243,10 @@ pub(super) fn publish_ts(
         output,
         plan,
         [
-            (dir.join(BUNDLE).as_path(), Some(built.bundle.as_bytes())),
+            (
+                dir.join(BUNDLE).as_path(),
+                built.bundle.as_deref().map(str::as_bytes),
+            ),
             (
                 dir.join(MANIFEST).as_path(),
                 Some(built.manifest.as_bytes()),

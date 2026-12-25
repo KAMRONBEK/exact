@@ -1,0 +1,14 @@
+use Map, MapCenter from "@exact/maps"
+
+component App:
+  derive here = MapCenter(latitude=0, longitude=0)
+  view:
+    map center=here zoom=4 width=300 height=300:
+      if false:
+        map-marker id="hidden" coordinate=here label="Hidden"
+
+component Preview:
+  derive here = MapCenter(latitude=10, longitude=20)
+  view:
+    map center=here zoom=5 width=300 height=300:
+      map-marker id="unused" coordinate=here label="Unused"

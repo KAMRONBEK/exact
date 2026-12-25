@@ -2,6 +2,8 @@
 
 package exact.android
 
+internal const val TRANSFORM_HIT_TEST = false
+
 internal inline fun hitVirtualAtWithTransforms(
     @Suppress("UNUSED_PARAMETER") scene: SceneState,
     @Suppress("UNUSED_PARAMETER") xDp: Float,

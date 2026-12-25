@@ -671,7 +671,16 @@ fn template_text_decodes_the_escapes_a_string_does_and_escaped_interpolation_is_
     // A string's refusal names the escapes it accepts too.
     let e = parse("component A\n  view\n    text \"a\\rb\"\n").unwrap_err();
     assert_eq!(e.id, "syntax-bad-escape", "{e:?}");
-    assert_eq!(e.message, format!("unknown escape `\\r`; {accepted}"));
+    let hint = r"Write `\u000d` for a carriage return or `\\r` for a backslash followed by r.";
+    assert_eq!(
+        e.message,
+        format!(r"unknown escape `\r`; {accepted}. {hint}")
+    );
+    let e = parse("component A\n  view\n    text `a\\rb`\n").unwrap_err();
+    assert_eq!(e.id, "syntax-bad-escape");
+    assert!(e.message.ends_with(hint));
+    assert_eq!(text(r"`\u000d\n`"), "\r\n");
+    assert_eq!(text(r"`\\r`"), r"\r");
     // A `\` that ends the line (trailing spaces trimmed) escapes nothing.
     let e = parse("component A\n  view\n    text \"a\\  \n").unwrap_err();
     assert_eq!(e.id, "syntax-bad-escape", "{e:?}");
@@ -1029,6 +1038,31 @@ fn unsupported_numeric_spellings_do_not_compile_as_decimal_prefixes() {
 }
 
 #[test]
+fn event_offsets_include_zero_and_keep_wire_order() {
+    for schedule in [
+        "[at 5 1, at 4 2]",
+        "[at 0 1, at 1 2] close at 0",
+        "[at 1.5 true]",
+        "[at -1 false]",
+        "[] error at 4294967296",
+        "[] close",
+        "[at 1 {}] error at 1 close at 2",
+    ] {
+        let line = format!("answer events \"message\" with {schedule}\n");
+        assert!(parse(&line).is_err(), "{line}");
+    }
+    parse(
+        r#"answer events "message" with [
+  at 0 null,
+  at 0 {"text":"Hi"}
+] close at 0
+answer events "reading" with [] error at 1
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
 fn an_exact_2_stream_fixture_explains_how_to_run_independent_tests() {
     let source = r#"answer stream "/events" with 200
   event "first"
@@ -1040,10 +1074,9 @@ test "independent":
     assert_eq!(
         err.message,
         "The Exact 2 `answer stream` fixture prevents this file from running. \
-         Hostless tests cannot script streams. \
+         Use `answer events` to schedule values on a declared stream. \
          Use `answer fetch` to answer separate requests one at a time. \
-         Run an independent test in its own file with `exact test FILE`. \
-         Declared event streams run on the web."
+         Run an independent test in its own file with `exact test FILE`."
     );
     assert_eq!(err.id, "syntax-expected-step");
 }
@@ -1270,4 +1303,21 @@ fn nested_list_sections_normalize_to_the_view_limit_on_a_default_stack() {
         nodes = children;
     }
     assert_eq!(scrolls, 127);
+}
+
+#[test]
+fn a_task_takes_its_gate_and_key_in_either_order() {
+    let source = |gate: &str| {
+        format!("component App:\n  task t {gate}:\n    after(5, bump)\n  view:\n    text \"a\"\n")
+    };
+    let usual = parse(&source("when n > 0 key=n")).unwrap();
+    let swapped = parse(&source("key=n when n > 0")).unwrap();
+    let [usual, swapped] = [usual, swapped].map(|f| f.components[0].tasks[0].clone());
+    assert!(matches!(&swapped.key, Some(Expr::Ident(n, _)) if n == "n"));
+    assert!(matches!(&swapped.gate, Some(Expr::Binary(BinOp::Gt, ..))));
+    assert_eq!((usual.gate.is_some(), usual.key.is_some()), (true, true));
+    for repeated in ["key=n when n > 0 key=n", "when n > 0 when n > 1"] {
+        let e = parse(&source(repeated)).unwrap_err();
+        assert_eq!(e.id, "syntax-expected-newline");
+    }
 }

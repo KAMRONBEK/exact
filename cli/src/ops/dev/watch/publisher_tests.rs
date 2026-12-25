@@ -6,6 +6,8 @@ fn rebuild(watch: &mut InputWatch, server: &mut DevServer, manual: bool) -> Vec<
     watch.rebuild(manual, |watch| {
         let out = server.rebuild();
         results.push(out.passed);
+        // As if every input changed after the build began.
+        watch.captured = SystemTime::UNIX_EPOCH;
         watch.observe(SourceTarget::Web, out.source_paths, out.passed);
     });
     results
@@ -212,7 +214,13 @@ fn provider_entry_and_declaration_recover_and_retire() {
     assert_eq!(run(true), [false, false]);
     fs::write(&first, "export const version = 1;").unwrap();
     assert_eq!(run(false), [true, true]);
-    let served = || http_get(port, "/exact-pkg/instrument.mjs").2;
+    let served = || {
+        let page = http_get(port, "/").2;
+        let (_, script) = page.split_once("import(\"./exact-pkg/").unwrap();
+        let script = script.split('"').next().unwrap();
+        assert!(script.ends_with("/instrument.mjs"), "{script}");
+        http_get(port, &format!("/exact-pkg/{script}")).2
+    };
     assert_eq!(served(), "export const version = 1;");
     fs::write(&first, "export const version = 21;").unwrap();
     assert_eq!(run(false), [true]);

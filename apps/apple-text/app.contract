@@ -8,6 +8,14 @@ component App:
         line-clamp=2
         text-overflow="ellipsis"
         testId="title"
+      column font="-exact-body":
+        text "" width=200 line-clamp=2 min-height="2lh" testId="no-definition"
+        text "Bone" width=200 line-clamp=2 min-height="2lh" testId="definition"
+        text "The hard tissue that supports the body" width=200
+          line-clamp=2
+          min-height="2lh"
+          testId="long-definition"
+        button "Next word" testId="next-word"
       row gap=8:
         text "$129.00" text-decoration-line="line-through" testId="old-price"
         text "$099.00" font-variant-numeric="tabular-nums" testId="price"

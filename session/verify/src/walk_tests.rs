@@ -128,3 +128,25 @@ fn seeded_stateful_provider_cache_or_key_collapse_hides_settled_state() {
     let collapsed = stateful_provider_law(false, true).unwrap_err();
     assert!(collapsed.contains("collapsed"), "unexpected key-collapse-seed error: {collapsed}");
 }
+
+/// The third engine the walk asks for cancels it, and it builds no fourth.
+#[test]
+fn a_cancelled_walk_builds_no_other_engine() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let app = dir.0.join("app.contract");
+    std::fs::write(&app, "component Count:\n  state count = 0\n  action add:\n    count = count + 1\n  view:\n    button `Add ${count}` press=add\n").unwrap();
+    let compiled = Compiled::new(&app).unwrap();
+    let projection = urls::Projection::new(compiled.plan()).unwrap();
+    let journal = Journal::default();
+    let context = Context::new("", &journal, &projection, compiled.plan());
+    let options = Options::default();
+    let built = std::cell::Cell::new(0);
+    let make = || {
+        built.set(built.get() + 1);
+        options.cancelled.store(built.get() == 3, std::sync::atomic::Ordering::Relaxed);
+        CoreEngine::compiled(&compiled, crate::SESSION)
+    };
+    let ended = walk(&make, &mut World::new(None), &["/".into()], &context, &options);
+    assert_eq!(ended.err().as_deref(), Some("the walk was cancelled"));
+    assert_eq!(built.get(), 3);
+}

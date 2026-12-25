@@ -129,10 +129,10 @@ fn android_checks_the_vector_corpus_with_the_packager() {
 
 #[test]
 fn android_locates_every_catalogue_refusal_even_when_engine_admission_fails() {
-    android_vectors(
-        include_str!("../../../vector/tests/refused/app.contract"),
-        false,
-    );
+    // The compiler refuses the filter element for native hosts before the catalogue is asked.
+    let drawing = include_str!("../../../vector/tests/refused/app.contract")
+        .replace("        filter id=\"f\"\n", "");
+    android_vectors(&drawing, false);
 }
 
 #[test]
@@ -265,7 +265,7 @@ theme
             br#"{"app":{"id":"org.example.palette","name":"Palette"}}"#.as_slice(),
         ),
     ];
-    for host in ["ios", "macos", "android", "linux", "web"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let (report, _) = run(&format!("exact check {host}"), files);
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
     }

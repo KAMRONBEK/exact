@@ -388,6 +388,7 @@ fn emit_dts_file(plan: &exact_plan::Plan, path: &Path) -> Result<(), String> {
 }
 
 fn main() {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 2);
     let opts = match parse_args() {
         Ok(o) => o,
         Err(e) => {

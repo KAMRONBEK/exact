@@ -1,6 +1,7 @@
 package android.view.accessibility;
 
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,6 +66,7 @@ public class AccessibilityNodeInfo {
         }
     }
 
+    private final Bundle extras = new Bundle();
     private final List<AccessibilityAction> actions = new ArrayList<>();
     private final List<Integer> children = new ArrayList<>();
     private CharSequence contentDescription;
@@ -87,6 +89,7 @@ public class AccessibilityNodeInfo {
     private boolean contentInvalid = false;
     private int liveRegion = 0;
     private int expandedState = 0;
+    private CharSequence stateDescription;
     private RangeInfo rangeInfo;
     private final Rect boundsInScreen = new Rect();
     public View traversalAfterView;
@@ -99,6 +102,7 @@ public class AccessibilityNodeInfo {
     public static AccessibilityNodeInfo obtain(View source) { return new AccessibilityNodeInfo(); }
     public static AccessibilityNodeInfo obtain(View source, int virtualDescendantId) { return new AccessibilityNodeInfo(); }
 
+    public Bundle getExtras() { return extras; }
     public List<AccessibilityAction> getActionList() { return new ArrayList<>(actions); }
     public void addAction(AccessibilityAction action) { if (action != null && !actions.contains(action)) actions.add(action); }
     public void addAction(int action) { addAction(new AccessibilityAction(action, null)); }
@@ -147,6 +151,8 @@ public class AccessibilityNodeInfo {
     public void setContentInvalid(boolean b) { contentInvalid = b; }
     public int getLiveRegion() { return liveRegion; }
     public void setLiveRegion(int m) { liveRegion = m; }
+    public CharSequence getStateDescription() { return stateDescription; }
+    public void setStateDescription(CharSequence words) { stateDescription = words; }
     public int getExpandedState() { return expandedState; }
     public void setExpandedState(int s) { expandedState = s; }
     public RangeInfo getRangeInfo() { return rangeInfo; }

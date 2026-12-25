@@ -127,6 +127,10 @@ impl List {
         )
     }
 
+    pub(super) fn changed_opening(&self, a: usize, b: usize) -> bool {
+        self.following_top.is_some() && (a == 0) != (b == 0)
+    }
+
     pub(super) fn render(
         &self,
         child: Child,
@@ -137,6 +141,9 @@ impl List {
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
         left: usize,
+        #[cfg(any(not(exact_core_product), exact_list_selection))] initial: Option<
+            &core::cell::OnceCell<BTreeSet<usize>>,
+        >,
     ) -> Result<RenderedChild, Trap> {
         let mut window = WindowReads {
             row_enclosing: &self.row_enclosing,
@@ -150,6 +157,7 @@ impl List {
             Child::Row(i) => {
                 let row = exact_core_regions::template::Occurrence {
                     plan: p,
+                    depth: self.site.depth,
                     at: (self.site.region, &self.site.path, &self.site.context),
                     previous,
                     writes,
@@ -169,9 +177,17 @@ impl List {
                     scope.reads().unwrap().extend(&style.reads);
                 }
                 let mut r = result?;
-                if let Some(theme) = program.theme {
-                    (theme.rows)(p, &mut r.nodes)
+                if let Some(top) = self.following_top.filter(|_| i != 0) {
+                    use exact_core::style_ir::StylePropId as P;
+                    let section = r.nodes.first_mut().ok_or(Trap::Malformed { pc: 0 })?;
+                    for (field, value) in &mut section.fields {
+                        if matches!(field, Field::Style(P::MARGIN_TOP, _)) {
+                            *value = Some(Value::Number(top));
+                        }
+                    }
                 }
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
                 (r.nodes, r.reads, r.bytes)
             }
         };

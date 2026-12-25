@@ -1,12 +1,12 @@
-//! `verify` as the resident session serves it (LLP 1172.025 A8): the walk on the session
-//! process's own compiler and engine, from launch, over the app's source as it is when asked.
-//! It is given the app's directory and the bound, nothing of the session's state, so it
-//! cannot move the session's checkpoint. Each false claim is a `verify.false` finding.
+//! A hostless walk starts from the app on disk and leaves the session's checkpoint
+//! unchanged (LLP 1172.025 A8). Each false claim is a `verify.false` finding.
 use crate::{verify, Options, Refusal, BUDGET, DEPTH};
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_session::api::{OpenVerdict, VerifyRequest};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 fn explained(id: Id, message: impl Into<String>) -> Diagnostic {
     let title = format!("Read the rule for {}", id.name);
@@ -14,24 +14,26 @@ fn explained(id: Id, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(id, message).fix(fix)
 }
 
-/// The [`exact_session::Verifier`] `exact-session` links.
-/// Where a panic ends the process (a release build), the walk runs in a child
-/// `exact-session`, so that a panic in it is a false claim and this session answers on.
-pub fn served(app: &Path, request: VerifyRequest) -> OpenVerdict {
-    serve(app, request, None)
+/// Run in a child when a panic would end the resident or when the compiler
+/// needs different environment settings for this walk.
+pub fn served(app: &Path, request: VerifyRequest, cancelled: Arc<AtomicBool>) -> OpenVerdict {
+    serve(app, request, cancelled, None)
 }
 
 pub fn with_builder(build: exact_session::cli::AppBuilder) -> exact_session::Verifier {
-    std::sync::Arc::new(move |app, request| serve(app, request, Some(build)))
+    Arc::new(move |app, request, cancelled| serve(app, request, cancelled, Some(build)))
 }
 
 fn serve(
     app: &Path,
     request: VerifyRequest,
+    cancelled: Arc<AtomicBool>,
     build: Option<exact_session::cli::AppBuilder>,
 ) -> OpenVerdict {
-    if cfg!(panic = "abort") && std::env::var_os(crate::child::JOURNAL).is_none() {
-        return match crate::child::served(app, request) {
+    // The compiler reads settings from its process, so changed ones need a process of their own.
+    let changed = request.settings.iter().any(|(name, value)| std::env::var(name).ok() != *value);
+    if (cfg!(panic = "abort") || changed) && std::env::var_os(crate::child::JOURNAL).is_none() {
+        return match crate::child::served(app, request, &cancelled) {
             Ok(verdict) => verdict,
             Err(why) => receipt(Err(Refusal::Failed(why))),
         };
@@ -55,6 +57,7 @@ fn serve(
         merge,
         strict_lowering,
         build,
+        cancelled,
         seed: seeded(),
         ..Options::default()
     };
@@ -118,17 +121,6 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
             );
             return refused(finding.actual(why).fix(fix));
         }
-        Err(Refusal::Unanswered(source)) => {
-            let finding = explained(ids::VERIFY_INCOMPLETE, format!(
-                "The hostless walk has no provider for `{source}`. Exercise this call in a build for its target platform."
-            ));
-            return OpenVerdict {
-                result: Value::Null,
-                text: String::new(),
-                findings: vec![finding
-                    .lost("The walk stopped before it could produce a verification receipt.")],
-            };
-        }
         Err(Refusal::Failed(why)) => {
             let argv = ["exact", "version", "--json"];
             let fix = Fix::command("Report this defect", Applicability::None, argv);
@@ -163,7 +155,11 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
             .map(|claim| {
                 let fact = claim["fact"].as_str().unwrap_or_default();
                 let ob = claim["obligation"].as_str().unwrap_or("open obligation");
-                format!("{fact}: {ob}")
+                // The receipt above the finding lists the rest.
+                match (ob.lines().next(), ob.lines().count()) {
+                    (Some(first), n) if n > 1 => format!("{fact}: {first} ({} more)", n - 1),
+                    _ => format!("{fact}: {ob}"),
+                }
             })
             .collect();
         findings.push(

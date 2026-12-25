@@ -6,7 +6,12 @@ thread_local! {
 }
 #[no_mangle]
 pub extern "C" fn prepare(size: usize) -> *mut u8 {
-    if size > if cfg!(editor) { 131072 } else { 16384 } {
+    const LIMIT: usize = if cfg!(any(editor, atoms)) {
+        131072
+    } else {
+        16384
+    };
+    if size > LIMIT {
         return std::ptr::null_mut();
     }
     INPUT.with_borrow_mut(|input| {
@@ -14,17 +19,17 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
         input.as_mut_ptr()
     })
 }
-#[no_mangle]
-pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
-    #[cfg(not(editor))]
-    let links = 0;
+#[cfg_attr(not(plain), no_mangle)]
+pub extern "C" fn parse(#[cfg(any(editor, mapped))] mode: u32) -> *const u8 {
+    #[cfg(not(any(editor, mapped)))]
+    let mode = 0;
     OUTPUT.with_borrow_mut(|out| {
         INPUT.with_borrow(|input| {
             out.clear();
             let Ok(text) = std::str::from_utf8(input) else {
                 return std::ptr::null();
             };
-            if links == 0
+            if (cfg!(mapped) || mode == 0)
                 && text.contains('[')
                 && !exact_markdown::style(text, None).links.is_empty()
             {
@@ -34,7 +39,7 @@ pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
             if pieces.len() > 512
                 || pieces.iter().any(|p| {
                     p.atom.is_some()
-                        || links == 0
+                        || (cfg!(mapped) || mode == 0)
                             && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
                 })
             {
@@ -45,11 +50,11 @@ pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
                 out.extend_from_slice(&p.weight.to_le_bytes());
                 out.extend_from_slice(&p.scale.to_le_bytes());
                 out.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
-                #[cfg(editor)]
-                {
+                #[cfg(any(editor, mapped))]
+                if cfg!(editor) || mode != 0 {
                     out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.start).to_le_bytes());
                     out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.end).to_le_bytes());
-                    if links == 2 {
+                    if cfg!(editor) && mode == 2 {
                         let href = if p.role == exact_markdown::Role::Link {
                             p.href.as_str()
                         } else {
@@ -101,7 +106,7 @@ pub extern "C" fn edit(start: u32, end: u32, split: usize, argument: usize) -> *
         } else if name.is_empty() {
             exact_markdown::wire::selection(source, range)
         } else {
-            exact_markdown::wire::edit(source, range, name, arg)
+            editor_command(source, range, name, arg)
         };
         OUTPUT.with_borrow_mut(|out| {
             *out = result.into_bytes();
@@ -159,4 +164,101 @@ pub extern "C" fn tables() -> *const u8 {
             out.as_ptr()
         })
     })
+}
+
+#[cfg(moves)]
+#[no_mangle]
+pub extern "C" fn move_block(start: u32, end: u32, target: u32) -> *const u8 {
+    use exact_markdown::Range;
+    let direction = decode_move(target);
+    INPUT.with_borrow(|bytes| {
+        let Some(edit) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|source| direction.edit(source, Range { start, end }))
+        else {
+            return std::ptr::null();
+        };
+        let [(span, text)] = edit.replacements.as_slice() else {
+            return std::ptr::null();
+        };
+        OUTPUT.with_borrow_mut(|out| {
+            let positions = [
+                span.start,
+                span.end,
+                edit.selection.start,
+                edit.selection.end,
+            ];
+            out.clear();
+            out.extend(positions.into_iter().flat_map(u32::to_le_bytes));
+            out.extend_from_slice(text.as_bytes());
+            out.as_ptr()
+        })
+    })
+}
+
+// Three UTF-8 slices share the input buffer. Return only source offsets,
+// kind indices and defaults. The DOM owns the current faces.
+#[cfg(atoms)]
+#[no_mangle]
+pub extern "C" fn tokens(split: usize, keys: usize, markdown: bool) -> *const u8 {
+    INPUT.with_borrow(|input| {
+        let Ok(data) = std::str::from_utf8(input) else {
+            return std::ptr::null();
+        };
+        let (Some(source), Some(kinds), Some(faces)) =
+            (data.get(..split), data.get(split..keys), data.get(keys..))
+        else {
+            return std::ptr::null();
+        };
+        let atoms = exact_markdown::Atoms::parse(kinds, faces);
+        let mut json = String::from("[");
+        let mut push = |r: exact_markdown::Range, kind: usize, label: &str, href: &str| {
+            use std::fmt::Write;
+            if json.len() > 1 {
+                json.push(',');
+            }
+            write!(json, "[{},{},{kind},", r.start, r.end).unwrap();
+            exact_markdown::wire::json_string(&mut json, label);
+            json.push(',');
+            exact_markdown::wire::json_string(&mut json, href);
+            json.push(']');
+        };
+        if cfg!(editor) && markdown {
+            for a in exact_markdown::style_with(source, None, &atoms).atoms {
+                push(a.range, a.kind, &a.label, &a.href);
+            }
+        } else {
+            for (range, kind, label) in atoms.plain_tokens(source) {
+                push(range, kind, &label, "");
+            }
+        }
+        json.push(']');
+        OUTPUT.with_borrow_mut(|out| {
+            *out = json.into_bytes();
+            out.as_ptr()
+        })
+    })
+}
+
+// Keep optional dispatch after the shared reader. Wasm embeds source locations
+// for slice checks, so shifting them also changes the compressed page.
+#[cfg(moves)]
+fn decode_move(target: u32) -> exact_markdown::BlockMove {
+    use exact_markdown::BlockMove;
+    match target {
+        0 => BlockMove::Up,
+        #[cfg(handles)]
+        n if n >= 2 => BlockMove::ToGap(n as usize - 2),
+        _ => BlockMove::Down,
+    }
+}
+
+#[cfg(editor)]
+#[inline]
+fn editor_command(source: &str, range: exact_markdown::Range, name: &str, arg: &str) -> String {
+    if cfg!(handles) && name == "blocks" {
+        exact_markdown::wire::blocks(source)
+    } else {
+        exact_markdown::wire::edit(source, range, name, arg)
+    }
 }

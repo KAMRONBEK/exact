@@ -7,6 +7,11 @@ beforeAll(() => {
   ({wasmBytes} = publishGestures());
 }, 60_000);
 
+test('gestures with no position handler omit lift projection', () => {
+  const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes));
+  expect(exports.map(e => e.name)).not.toContain('m_gp_tap_positions');
+});
+
 function makeFakeElement(id) {
   return {
     id,
@@ -119,7 +124,7 @@ describe('Real exact-web-motion WASM + web/src/motion-runtime.js E2E (LLP 1215.0
       card.dispatch({ type: 'pointerup', pointerId: 3, clientX: 170, clientY: 50, timeStamp: 245 });
       expect(swipeFired).toBe(1);
       // Disabled element refuses commit dispatch (P13 guard).
-      card.closest = (sel) => (sel === '[disabled]' ? card : null);
+      card.closest = (sel) => (sel.includes('[disabled]') ? card : null);
       nowMs = 300;
       card.dispatch({ type: 'pointerdown', pointerId: 4, clientX: 40, clientY: 50, timeStamp: 300 });
       nowMs = 315;
@@ -225,4 +230,92 @@ test('spring velocity requires two CSS numbers', async () => {
 test('the spring function is case insensitive when measuring a percentage', async () => {
   const [lower, upper] = await translationFrames([['10%', '0px'], ['10%', '0px', null, '-EXACT-SPRING']]);
   expect(upper.duration).toBe(lower.duration);
+});
+
+test('reduced motion skips swipe returns without changing tracking, commits or another session', async () => {
+  const saved = {files: globalThis.__files, media: globalThis.matchMedia};
+  globalThis.__files = () => wasmBytes;
+  const sessions = [];
+  async function card(reduced, explicit = false, legacy = false) {
+    const media = new EventTarget();
+    if (legacy) {
+      media.addListener = media.addEventListener.bind(media, 'change');
+      media.removeListener = media.removeEventListener.bind(media, 'change');
+      media.addEventListener = media.removeEventListener = undefined;
+    }
+    media.matches = reduced;
+    globalThis.matchMedia = () => media;
+    const el = makeFakeElement(1);
+    const commits = [];
+    el.$swipe = () => commits.push('right');
+    el.$swipeleft = () => commits.push('left');
+    let active = false, now = 0;
+    const mo = await engine({
+      views: new Map([[1, el]]), viewId: () => 1, wall: () => now,
+      controller: {animate(op) { active = op.duration > 0; }},
+    });
+    sessions.push(mo);
+    mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+    mo.gesture(el, explicit ? 'swipe(both, knee=64, commit=110)' : 'swipe(both, knee=64)');
+    const send = (type, x) => el.dispatch({type, clientX: 112 + x, clientY: 20, timeStamp: now += 10});
+    send('pointerdown', -12);
+    send('pointermove', 0);
+    send('pointermove', 40);
+    expect(parseFloat(el.style.translate)).toBe(40);
+    return {
+      set(value) {
+        media.matches = value;
+        media.dispatchEvent(new Event('change'));
+      },
+      release(x, cancel = false) {
+        send('pointermove', x);
+        if (x === 90) expect(parseFloat(el.style.translate)).toBeGreaterThan(64);
+        send(cancel ? 'pointercancel' : 'pointerup', x);
+      },
+      read: () => [parseFloat(el.style.translate), active, commits],
+    };
+  }
+  try {
+    const a = await card(false), b = await card(false, false, true);
+    a.set(true);
+    expect(a.read()[0]).toBe(40);
+    a.release(90);
+    expect(a.read()).toEqual([0, false, ['right']]);
+    b.release(40);
+    expect(b.read()[1]).toBe(true);
+    b.set(true);
+    expect(b.read()).toEqual([0, false, []]);
+    b.set(false);
+    expect(b.read()).toEqual([0, false, []]);
+    const short = await card(true);
+    short.release(40);
+    expect(short.read()).toEqual([0, false, []]);
+    for (const explicit of [false, true]) {
+      const c = await card(true, explicit);
+      c.release(90);
+      expect(c.read()).toEqual([explicit ? 110 : 0, false, ['right']]);
+    }
+    const cancelled = await card(true, true);
+    cancelled.release(90, true);
+    expect(cancelled.read()).toEqual([0, false, []]);
+  } finally {
+    for (const session of sessions) session.close();
+    globalThis.__files = saved.files;
+    globalThis.matchMedia = saved.media;
+  }
+});
+
+test('motion can open and close with a static media query or an empty module', async () => {
+  const {matchMedia, __files} = globalThis;
+  try {
+    globalThis.matchMedia = () => ({matches: true});
+    globalThis.__files = () => wasmBytes;
+    (await engine()).close();
+    globalThis.matchMedia = () => Object.assign(new EventTarget(), {matches: true});
+    globalThis.__files = () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+    (await engine()).close();
+  } finally {
+    globalThis.matchMedia = matchMedia;
+    globalThis.__files = __files;
+  }
 });

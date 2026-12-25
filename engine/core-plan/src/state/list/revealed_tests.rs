@@ -3,6 +3,8 @@
 use super::*;
 
 mod measurement_tests;
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+mod pace_tests;
 
 fn boot(source: &str) -> Session {
     let plan = contract::compile(source).unwrap();

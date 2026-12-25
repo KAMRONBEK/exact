@@ -37,6 +37,9 @@ public struct VectorNode {
   public var transform: CGAffineTransform?
   public var opacity: Float
   public var shape: VectorShape?
+  #if VECTOR_CLIPS
+    var clip: CGPath?
+  #endif
 }
 
 public struct VectorRecord {
@@ -132,7 +135,9 @@ extension VectorRecord {
 
   /// Decode an untrusted runtime `VectorScene` record enforcing LLP 1210.000 D6.2 ceilings.
   public static func decodeRuntime(_ data: Data) throws -> VectorRecord {
-    guard data.count <= runtimeMaxWireBytes else { throw VectorRecordError.budgetExceeded }
+    guard data.count <= runtimeMaxWireBytes, (data.first ?? 0) < 8 else {
+      throw VectorRecordError.budgetExceeded
+    }
     let (record, end) = try decode(data, range: 0..<data.count)
     guard record.boundShapes.isEmpty, end == data.count, record.nodes.count <= runtimeMaxNodes
     else {
@@ -291,6 +296,33 @@ extension VectorRecord {
       }
       return (site: site, what: what)
     }
+    #if VECTOR_CLIPS
+      if flags & 8 != 0 {
+        let targets = Int(try r.u16())
+        guard targets > 0, targets <= count else { throw VectorRecordError.invalidParent }
+        for _ in 0..<targets {
+          let target = Int(try r.u16())
+          guard nodes.indices.contains(target), nodes[target].clip == nil else {
+            throw VectorRecordError.invalidParent
+          }
+          var clip: CGPath = CGMutablePath()
+          for _ in 0..<(try r.u16()) {
+            let kind = try r.u8()
+            let rule = try r.u8()
+            var matrix = CGAffineTransform(
+              a: try r.f(), b: try r.f(), c: try r.f(), d: try r.f(), tx: try r.f(), ty: try r.f())
+            let (outline, _) = try path(kind, &r, false)
+            guard rule <= 1, let part = outline.copy(using: &matrix) else {
+              throw VectorRecordError.kind(kind)
+            }
+            // Winding is local to each child. Overlapping children form a union.
+            let filled = rule == 1 ? part.normalized(using: .evenOdd) : part
+            clip = clip.isEmpty ? filled : clip.union(filled)
+          }
+          nodes[target].clip = clip
+        }
+      }
+    #endif
     let fit: (Int, Int)? = align == 0 ? nil : ((align - 1) % 3, (align - 1) / 3)
     return (
       VectorRecord(

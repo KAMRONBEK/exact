@@ -152,11 +152,7 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
             env
         }
         Err(findings) => {
-            let verb = args
-                .iter()
-                .find(|a| !a.starts_with('-'))
-                .and_then(|w| operation(w))
-                .map(|o| o.verb);
+            let verb = parse::verb(&grammar(), args).map(|o| o.verb);
             let argv = parse::argv_with_exact(args);
             let strict = args.iter().any(|a| a == "--strict");
             Envelope::new(
@@ -352,5 +348,9 @@ pub fn main(args: Vec<OsString>) -> i32 {
     }));
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
     let envelope = run_os(&args, &cwd);
+    // A successful language server has already written its last framed response.
+    if !json && envelope.verb.as_deref() == Some("lsp") && envelope.exit_code == 0 {
+        return 0;
+    }
     emit_std(&envelope, json)
 }

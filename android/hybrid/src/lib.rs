@@ -15,13 +15,22 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(any(exact_app_scheme, not(exact_core_product)))]
+mod app_scheme;
+#[cfg(all(exact_native, exact_audio))]
+pub mod audio;
+#[cfg(all(exact_native, exact_backdrop_blur))]
+mod backdrop_blur;
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
 mod delta;
 #[cfg(all(exact_native, exact_dialogs))]
 pub mod dialogs;
-#[cfg(exact_dynamic_colours)]
+#[cfg(any(
+    exact_dynamic_colours,
+    all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+))]
 pub mod dynamic_colours;
 pub mod entries_delta;
 pub mod fields;
@@ -44,6 +53,10 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, exact_dialogs))]
+mod route_sheets;
+#[cfg(exact_rust_sources)]
+mod sources;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -57,10 +70,18 @@ pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
 pub mod window;
+mod wire;
 
-pub use delta::wire_role;
+pub use delta::{wire_role, POSN_MAGIC};
+#[cfg(all(exact_rust_sources, any(target_os = "android", exact_android_open_url)))]
+#[doc(hidden)]
+pub use jni::source_jni;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+#[cfg(exact_rust_sources)]
+pub use sources::{
+    SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession, SourceWake,
+};
 
 #[cfg(not(exact_core_product))]
 pub use core_engine::check_colour_boot_admission;
@@ -70,7 +91,7 @@ pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
-    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+    launch_urls, preload_stands_in, PendingHttp,
 };
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub use wall_clock::WallClockSample;
@@ -91,6 +112,18 @@ const _: () = assert!(
     exact_scene::flag::FIELDMULTILINE == 1 << 19
         && exact_scene::flag::IMAGELAZY == NODE_WIRE_FLAGS_MASK + 1
 );
+
+/// Marks a tab list that platform tabs can replace. On other nodes, only a read-only field sets it.
+pub const FLAG_TAB_BAR: u32 = exact_scene::flag::FIELDREADONLY;
+const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
+
+/// The page already leaves room for the marked list. Only an editable field sets it elsewhere.
+pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
+const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
+
+/// Marks a `label`: a tap on it that no control takes goes to its checkbox or switch. Only a field
+/// sets this bit elsewhere.
+pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -152,21 +185,29 @@ pub struct Session {
     shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<ActiveEngine as Engine>::Capability>,
     transport: QueueTransport,
+    #[cfg(exact_rust_sources)]
+    source_calls: sources::SourceCalls,
+    #[cfg(exact_rust_sources)]
+    provider: Option<(SourceWake, SourceProvider)>,
     #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
     clipboard: clipboard::Writes,
-    #[cfg(exact_android_open_url)]
-    open_urls: (u64, Vec<String>),
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
-    pub(crate) sent_nodes: HashMap<u32, u32>,
+    /// The generation sent for each node, and whether it was disabled.
+    pub(crate) sent_nodes: HashMap<u32, (u32, bool)>,
+    pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
+    pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
     pub(crate) sent_inert: BTreeSet<u32>,
     pub(crate) sent_entry_nodes: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_scene_admission))]
     pub(crate) sent_scopes: HashMap<u32, material::ScopeKey>,
-    #[cfg(exact_dynamic_colours)]
+    #[cfg(any(
+        exact_dynamic_colours,
+        all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+    ))]
     pub(crate) dynamic_colours: dynamic_colours::DynamicColourState,
     pub(crate) gesture_nodes: BTreeSet<u32>,
     pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
@@ -174,6 +215,8 @@ pub struct Session {
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
     dark: bool,
+    #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+    app_scheme: app_scheme::AppScheme,
     pub(crate) pending_theme_refresh: bool,
     pub(crate) flight: FlightState,
     pub(crate) next_flight_seq: u64,
@@ -198,6 +241,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_audio))]
+    pub(crate) sent_audio: Vec<u8>,
     #[cfg(exact_vectors)]
     pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(feature = "ibex-carrier")]
@@ -208,11 +253,13 @@ pub struct Session {
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
+    #[cfg(all(exact_native, exact_backdrop_blur))]
+    pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(any(exact_list_reveals, exact_field_commands))]
+    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
     host_commands: Vec<exact_core_engine::HostCommand>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
@@ -233,13 +280,25 @@ pub struct Session {
 /// Optional inputs owned or borrowed by one attempt to open a session.
 #[derive(Default)]
 pub struct BootInputs<'a> {
+    pub dark: bool,
     #[cfg(exact_material_type)]
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    /// Explicit Rust drivers can supply names and drive SourceSession themselves.
+    /// The JNI launcher always pairs the names with a factory via with_linked_sources.
+    #[cfg(exact_rust_sources)]
+    pub rust_sources: &'a [&'a str],
+    #[cfg(exact_rust_sources)]
+    pub source_provider: Option<(SourceWake, SourceFactory)>,
+    #[cfg(any(test, exact_reduced_motion))]
+    pub reduced_motion: bool,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
+
+const VIEWPORT_SCHEME: bool = cfg!(any(exact_viewport_scheme, not(exact_core_product)));
+const DARK: u32 = 1 << 4;
 
 impl Session {
     #[inline]
@@ -339,56 +398,65 @@ impl Session {
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::finish_boot(engine, viewport, insets, inputs)
+        Self::open_window(engine, viewport, insets, inputs, "/", None)
     }
 
-    pub(crate) fn finish_boot(
-        mut engine: core_engine::CoreEngine,
+    fn open_window(
+        mut engine: ActiveEngine,
         viewport: Viewport,
         insets: SafeAreaInsets,
         inputs: BootInputs<'_>,
+        url: &str,
+        saved_nav: Option<&[u8]>,
     ) -> Result<Self, String> {
-        let BootInputs { kept, ibc, .. } = inputs;
         #[cfg(any(exact_wall_clock, not(exact_core_product)))]
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        let dark = inputs.dark;
+        let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
+        #[cfg(any(test, exact_reduced_motion))]
+        let preferences = preferences | u32::from(inputs.reduced_motion);
+        if preferences != 0
+            && !matches!(
+                engine.resize_preferences(preferences),
+                Verdict::Accepted | Verdict::Idle
+            )
+        {
+            return Err("the window refused its initial preferences".into());
+        }
         #[cfg(feature = "ibex-carrier")]
-        let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
+        let carrier = core_engine::open_ibc_carrier(&engine, inputs.ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
-        core_engine::refuse_unlinked_ibc(&engine, ibc)?;
+        core_engine::refuse_unlinked_ibc(
+            &engine,
+            inputs.ibc,
+            #[cfg(exact_rust_sources)]
+            inputs.rust_sources,
+        )?;
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        match kept.filter(|b| !b.is_empty()) {
-            Some(bytes) => engine
-                .open_kept("/", bytes)
-                .map_err(|error| format!("open_kept /: {error:?}"))?,
-            None => engine
-                .open("/")
-                .map_err(|error| format!("open /: {error:?}"))?,
-        };
-        let mut out = Self::from_engine(
-            engine,
-            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-            wall_clock,
-        );
-        #[cfg(feature = "ibex-carrier")]
-        {
-            out.ibex = carrier;
+        match inputs.kept.filter(|b| !b.is_empty()) {
+            Some(bytes) => engine.open_kept(url, bytes),
+            None => engine.open(url),
         }
-        out.pump_loader(0);
-        Ok(out)
-    }
-
-    pub(crate) fn from_engine(
-        #[allow(unused_mut)] mut engine: core_engine::CoreEngine,
-        #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-        wall_clock: exact_core_plan::host_facts::HostFacts,
-    ) -> Self {
+        .map_err(|r| {
+            #[cfg(exact_android_diagnostics)]
+            log_warning(style_warning("launch", &r.detail));
+            format!(
+                "the window refused to open {}: {:?} ({})",
+                window::url_named(url),
+                r.reason,
+                r.fix
+            )
+        })?;
+        if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
+            let _ = engine.restore_nav_snapshot(bytes);
+        }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
         #[cfg(all(exact_native, exact_dialogs))]
@@ -414,34 +482,47 @@ impl Session {
                 && b.id == exact_core_plan::vocab::PropId::TestId as u16
                 && exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str).is_none()
         });
-        Self {
+        #[cfg(exact_rust_sources)]
+        let provider = inputs
+            .source_provider
+            .filter(|_| !inputs.rust_sources.is_empty());
+        let mut session = Self {
             engine,
             #[cfg(exact_native)]
             shown_identity,
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
+            #[cfg(exact_rust_sources)]
+            source_calls: Default::default(),
+            #[cfg(exact_rust_sources)]
+            provider: provider.map(sources::start_provider),
             #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
             clipboard: Default::default(),
-            #[cfg(exact_android_open_url)]
-            open_urls: Default::default(),
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             cover_roots: BTreeSet::new(),
             prev_quiet: BTreeMap::new(),
             sent_nodes: HashMap::with_capacity(512),
+            sent_geom: HashMap::new(),
+            sent_geom_walks: 0,
             sent_children: HashMap::with_capacity(256),
             sent_inert: BTreeSet::new(),
             sent_entry_nodes: BTreeSet::new(),
             #[cfg(all(exact_native, exact_scene_admission))]
             sent_scopes: HashMap::new(),
-            #[cfg(exact_dynamic_colours)]
+            #[cfg(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            ))]
             dynamic_colours: dynamic_colours::DynamicColourState::default(),
             gesture_nodes: BTreeSet::new(),
             prev_gesture_styles: HashMap::new(),
             dynamic_test_ids,
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
-            dark: false,
+            dark,
+            #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+            app_scheme: app_scheme::AppScheme::new(dark),
             pending_theme_refresh: false,
             flight: FlightState::Idle,
             next_flight_seq: 0,
@@ -468,19 +549,23 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_audio))]
+            sent_audio: Vec::new(),
             #[cfg(exact_vectors)]
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: None,
+            ibex: carrier,
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_backdrop_blur))]
+            sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
-            #[cfg(any(exact_list_reveals, exact_field_commands))]
+            #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
             host_commands: Vec::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
@@ -501,11 +586,18 @@ impl Session {
             seed_force_full_delta: false,
             seed_eager_ack: false,
             seed_skip_encoder_reset_on_refuse: false,
-        }
+        };
+        session.pump_loader(0);
+        Ok(session)
     }
 
     pub fn last_error(&self) -> &str {
         &self.error
+    }
+
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
+    pub(crate) fn take_error(&mut self) -> String {
+        std::mem::take(&mut self.error)
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -516,21 +608,65 @@ impl Session {
         &self.roots
     }
 
-    /// Update the active colour scheme (`true` = dark, `false` = light).
-    /// Returns `true` when the colour scheme changed.
+    /// Update the system's colour scheme (`true` = dark, `false` = light).
+    /// Returns `true` if it changed and the app accepted it.
     pub fn set_dark(&mut self, dark: bool) -> bool {
+        self.set_dark_at(dark, 0)
+    }
+
+    fn set_dark_at(&mut self, dark: bool, now_ms: u64) -> bool {
         #[cfg(test)]
         if self.seed_ignore_dark {
             return false;
         }
-        if self.dark == dark {
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        let current = self.app_scheme.system_dark;
+        #[cfg(not(any(exact_app_scheme, not(exact_core_product))))]
+        let current = self.dark;
+        if current == dark {
             return false;
         }
+        if VIEWPORT_SCHEME {
+            let current = self.engine.viewport_sample().preferences;
+            let next = (current & !DARK) | if dark { DARK } else { 0 };
+            if !self.update_preferences(next, "colour scheme", now_ms) {
+                return false;
+            }
+        }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        {
+            self.app_scheme.system_dark = dark;
+            self.follow_app_scheme();
+        }
+        #[cfg(not(any(exact_app_scheme, not(exact_core_product))))]
+        self.draw_in(dark);
+        true
+    }
+
+    fn draw_in(&mut self, dark: bool) {
         self.dark = dark;
         if !self.roots.is_empty() {
             self.pending_theme_refresh = true;
         }
-        true
+    }
+
+    fn update_preferences(&mut self, next: u32, name: &str, now_ms: u64) -> bool {
+        match self.engine.resize_preferences(next) {
+            Verdict::Accepted | Verdict::Idle => {
+                // A preference can change requests or timers without changing the scene.
+                self.pump_loader(now_ms);
+                true
+            }
+            verdict => {
+                let why = self
+                    .engine
+                    .resize_refusal()
+                    .map(|r| r.detail)
+                    .unwrap_or_default();
+                self.error = format!("{name} refused: {verdict:?} {why}");
+                false
+            }
+        }
     }
 
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
@@ -558,11 +694,20 @@ impl Session {
             log_warning(turn_warning(&self.engine, index));
         }
         self.engine.forget_turns(end);
+        #[cfg(exact_rust_sources)]
+        self.dispatch_sources(now_ms);
     }
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
     pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
-        std::mem::take(&mut self.transport.started)
+        let mut started = std::mem::take(&mut self.transport.started);
+        for request in &mut started {
+            let exchange = self.transport.exchanges.get(&request.id);
+            let asker = exchange.and_then(|x| self.loader.asker(x));
+            let limit = asker.and_then(|cap| self.engine.request_limit(cap));
+            request.limit = limit.unwrap_or(0);
+        }
+        started
     }
 
     /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
@@ -636,13 +781,22 @@ impl Session {
             return false;
         }
         #[cfg(all(exact_native, exact_dialogs))]
-        if let Some(handled) = self.try_press_dialog(revision, node, generation, now_ms) {
+        if let Some(handled) =
+            self.try_press_dialog(Target::new(revision, node, generation), "", now_ms)
+        {
             return handled;
         }
+        #[cfg(all(exact_native, exact_android_toggles))]
+        let changed = crate::fields::checked(&self.snapshot, node).is_some()
+            && self.edit_control(now_ms, |engine| {
+                engine.edit_control(node, exact_core_engine::forms::ControlEdit::Toggle)
+            });
+        #[cfg(not(all(exact_native, exact_android_toggles)))]
+        let changed = false;
         let event = Event::Press { node };
         #[cfg(exact_native)]
         {
-            self.run_displayed(revision, generation, event.into(), now_ms, true)
+            self.run_displayed(revision, generation, event.into(), now_ms, true) || changed
         }
         #[cfg(not(exact_native))]
         {
@@ -718,6 +872,10 @@ impl Session {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(exact_select_control)]
+            if let Some(choices) = exact_core_engine::forms::Choices::read(&self.snapshot, node) {
+                return self.choose(node, choices, &value, now_ms);
+            }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
             self.run_displayed(revision, generation, input, now_ms, false)
         }
@@ -731,6 +889,42 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
+    }
+
+    /// Choose the option that the menu showed as `title NUL value`, if it is still offered.
+    #[cfg(all(exact_native, exact_select_control))]
+    fn choose(
+        &mut self,
+        node: u32,
+        choices: exact_core_engine::forms::Choices,
+        shown: &str,
+        now_ms: u64,
+    ) -> bool {
+        let same = |c: &&exact_core_engine::forms::Choice| {
+            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
+        };
+        let Some(choice) = choices.options.iter().find(same) else {
+            return false;
+        };
+        self.edit_control(now_ms, |engine| engine.choose(node, choice))
+    }
+
+    /// Run a control's `input` and then its `change`. False if nothing listens.
+    #[cfg(all(exact_native, any(exact_select_control, exact_android_toggles)))]
+    fn edit_control(
+        &mut self,
+        now_ms: u64,
+        edit: impl FnOnce(&mut ActiveEngine) -> Result<bool, String>,
+    ) -> bool {
+        self.drain_engine();
+        let edited = edit(self.engine_mut()) == Ok(true);
+        #[cfg(exact_local_calls)]
+        if edited {
+            self.pump_after_activation(Verdict::Accepted, now_ms);
+            return true;
+        }
+        self.pump_loader(now_ms);
+        edited
     }
 
     /// Post and run a field submit (`Event::Submit`) against a displayed submittable field
@@ -790,25 +984,102 @@ impl Session {
             let Some(kind) = NativeEvent::of(wire_kind) else {
                 return false;
             };
+            let press =
+                cfg!(exact_press_detail) && kind == NativeEvent::Activate && !value.is_empty();
+            if press {
+                if !self.snapshot.accepts_target(&target) {
+                    return false;
+                }
+                #[cfg(exact_dialogs)]
+                if let Some(handled) = self.try_press_dialog(target, &value, now_ms) {
+                    return handled;
+                }
+            }
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
-            #[cfg(exact_canvas_images)]
-            if matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
-                && (revision != self.snapshot.header.revision || self.has_pending_revision())
+            #[cfg(not(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            )))]
+            let image = false;
+            #[cfg(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            ))]
+            let image = matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
                 && self
                     .snapshot
                     .item(node)
-                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32)
-            {
+                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32);
+            if image && (revision != self.snapshot.header.revision || self.has_pending_revision()) {
                 return false;
             }
+            #[cfg(all(
+                exact_dialogs,
+                exact_android_canvas,
+                any(exact_canvas_pans, not(exact_core_product))
+            ))]
+            let (kind, value) = {
+                use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};
+                // A deferred request can run callbacks. Validate the sample before consuming it.
+                if matches!(kind, Pan | PanRelease)
+                    && (!self.dialogs.deferred_invokers.is_empty()
+                        || self.dialogs.blocks_background_node(&self.snapshot, node))
+                {
+                    let Some(captured) = self.engine.pan_before_dialog(target, kind, &value) else {
+                        return false;
+                    };
+                    if !self.dialogs.blocks_background_node(&self.snapshot, node)
+                        && !self.invoker_changes_stack(now_ms)
+                    {
+                        (kind, value)
+                    } else if captured {
+                        (PanCancel, String::new())
+                    } else {
+                        return false;
+                    }
+                } else {
+                    (kind, value)
+                }
+            };
             let ev = Event::Native {
                 target,
                 kind,
                 request: 0,
                 value,
             };
-            self.run_displayed(revision, generation, ev.into(), now_ms, false)
+            #[cfg(all(
+                exact_android_canvas,
+                any(exact_canvas_pans, exact_android_image_events, not(exact_core_product))
+            ))]
+            if image
+                || (cfg!(any(exact_canvas_pans, not(exact_core_product)))
+                    && matches!(
+                        kind,
+                        NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
+                    ))
+            {
+                let posted = exact_engine_api::ShownInputs::post_shown(
+                    &mut self.engine,
+                    self.shown_identity,
+                    revision,
+                    generation,
+                    ev,
+                );
+                // Earlier timer work may refuse a turn while the callback itself was accepted.
+                let accepted = posted == Verdict::Queued
+                    && self.drain_engine() != Verdict::Idle
+                    && self.engine.last_dispatch_verdict() == Verdict::Accepted;
+                #[cfg(all(exact_dialogs, any(exact_canvas_pans, not(exact_core_product))))]
+                if !image {
+                    self.engine.set_pan_shows(&[]);
+                }
+                if posted == Verdict::Queued {
+                    self.pump_loader(now_ms);
+                }
+                return accepted;
+            }
+            self.run_displayed(revision, generation, ev.into(), now_ms, press)
         }
         #[cfg(not(exact_native))]
         {
@@ -923,6 +1194,15 @@ impl Session {
         self.engine
             .pop_surface_message()
             .map(|msg| (msg.target, msg.text))
+    }
+
+    /// Drain committed clipboard writes from the engine in action order (hostless test helper).
+    #[doc(hidden)]
+    pub fn take_clipboard_writes_for_test(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.engine
+            .take_clipboard_writes(|text| out.push(text.to_owned()));
+        out
     }
 }
 

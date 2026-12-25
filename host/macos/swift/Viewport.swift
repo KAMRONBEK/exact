@@ -57,13 +57,15 @@ final class AppViewport {
     guard window.styleMask.contains(.fullSizeContentView) != cover else { return }
     // AppKit lays out synchronously while changing the style mask.
     fitting = true
+    let before = window.frame
     if cover {
       window.styleMask.insert(.fullSizeContentView)
     } else {
       window.styleMask.remove(.fullSizeContentView)
     }
+    window.keepTop(of: before)
     // An opaque title bar takes the hit before AppKit can ask the pressed view about dragging.
-    window.titlebarAppearsTransparent = cover
+    window.titlebarAppearsTransparent = cover || window.reservesWindowButtons
     fitting = false
     view.needsLayout = true
   }

@@ -1,0 +1,22 @@
+component App:
+  state name = ""
+  state sent = 0
+  action type(value: string):
+    name = value
+  action send:
+    sent = sent + 1
+  view:
+    column gap=8:
+      input value=name input=type aria-label="Name"
+      button "Filled" press=send disabled=(name == "") background-color="#1f5fbf" color="#fff" padding=8
+      button "Own colour" press=send disabled=(name == "") background-color=(name == "" ? "#ccc" : "#1f5fbf") padding=8
+      button "Own opacity" press=send disabled=(name == "") background-color="#1f5fbf" opacity=(name == "" ? 0.8 : 1)
+      button "Kept" press=send disabled=(name == "") background-color="#1f5fbf" opacity=1
+      button "Native" press=send disabled=(name == "")
+      fieldset disabled=(name == ""):
+        legend:
+          text "Group"
+        if sent < 9:
+          button "Grouped" press=send background-color="#1f5fbf" color="#fff"
+      button "Never" press=send background-color="#1f5fbf"
+      text `${sent}` role="status"

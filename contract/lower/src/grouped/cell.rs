@@ -1,6 +1,5 @@
-//! Whether a row is the platform's standard cell, as the kernel reads one
-//! (`GroupedRow`): a leading symbol and a trailing accessory at most around
-//! a title, a title and a value, or a `column` of one or two texts.
+//! The grouped sheet allows a leading symbol and a trailing accessory
+//! around a title, a title and value, or a column of one or two texts.
 
 use super::inputs::column_row;
 use super::{accessory, hidden, symbol};
@@ -57,11 +56,63 @@ pub(super) fn text_stack(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> 
         if tag == "column" && lines(children))
 }
 
-/// Whether a row's parts are the standard cell's, whose texts the
-/// platform's list draws: a title, a title and its value, or the subtitle
-/// cell.
+/// Whether to apply the sheet's standard label defaults.
 pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
     lines(&texts(cx, children)) || text_stack(cx, children)
+}
+
+/// Explain the sheet's decision at the authored child, even when
+/// `value::boxed` has inserted a wrapping row at the outer row's span.
+pub(crate) fn value_row(
+    cx: &crate::cx::LowerCx,
+    row: &Node,
+    expanded: &[contract_syntax::Attr],
+) -> Result<&'static str, (contract_syntax::Span, &'static str)> {
+    let Node::Element {
+        tag,
+        children,
+        span,
+        ..
+    } = row
+    else {
+        unreachable!()
+    };
+    if column_row(tag, expanded) {
+        return Err((*span, "the row stacks its contents vertically"));
+    }
+    let parts = texts(Some(cx), children);
+    match text_lines(&parts) {
+        Some((2, 2)) => return Ok("the title and value are direct text children"),
+        Some((1, 2)) => {
+            return Ok("the row lays out one or two direct texts as a title and optional value")
+        }
+        _ => {}
+    }
+    let mut count = 0;
+    for child in parts.iter().flat_map(|part| match part {
+        Node::Element {
+            tag,
+            span: at,
+            children,
+            ..
+        } if tag == "row" && at == span => children.as_slice(),
+        _ => std::slice::from_ref(part),
+    }) {
+        if text_lines(std::slice::from_ref(child)) != Some((1, 1)) {
+            return Err((
+                child.span(),
+                "a value-row needs its title and value as direct text children",
+            ));
+        }
+        if count == 2 {
+            return Err((child.span(), "a value-row has only one value"));
+        }
+        count += 1;
+    }
+    if count != 2 {
+        return Err((*span, "a value-row needs both a title and a value"));
+    }
+    Err((*span, "the swipe actions put the pair in a wrapping box"))
 }
 
 /// How many texts `nodes` show, fewest and most, an `if` or a `match`

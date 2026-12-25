@@ -77,7 +77,12 @@ pub enum GestureCommitKind {
         vscale: f64,
     },
     /// Multi-tap recognizer commit (`dblclick` from `tap(taps=2)`).
-    DoubleTap,
+    DoubleTap {
+        /// Logical distance from the left edge of the handling box.
+        x: f64,
+        /// Logical distance from its top edge.
+        y: f64,
+    },
     /// Long-press recognizer commit (`longpress` from `long-press(...)`).
     LongPress,
     /// Standalone or sequenced pan recognizer release (`panrelease(vx, vy)`).
@@ -126,7 +131,7 @@ impl GestureCommitKind {
             Self::DetentRelease { .. } => COMMIT_WIRE_DETENT_RELEASE,
             Self::HeightRelease { .. } => COMMIT_WIRE_HEIGHT_RELEASE,
             Self::TransformRelease { .. } => COMMIT_WIRE_TRANSFORM_RELEASE,
-            Self::DoubleTap => COMMIT_WIRE_DOUBLE_TAP,
+            Self::DoubleTap { .. } => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
             Self::ReorderDrop(_) => COMMIT_WIRE_REORDER_DROP,
@@ -149,7 +154,8 @@ impl GestureCommitKind {
     /// Lends the same wire representation to hosts with a bounded output buffer.
     pub fn payload(&self) -> impl fmt::Display + '_ {
         fmt::from_fn(move |out| match self {
-            Self::SwipeRight | Self::SwipeLeft | Self::DoubleTap | Self::LongPress => Ok(()),
+            Self::SwipeRight | Self::SwipeLeft | Self::LongPress => Ok(()),
+            Self::DoubleTap { x, y } => write!(out, "{x},{y}"),
             Self::DetentRelease { target, velocity } => write!(out, "{target},{velocity}"),
             Self::HeightRelease { height, velocity } => write!(out, "{height},{velocity}"),
             Self::PanRelease { vx, vy } => write!(out, "{vx},{vy}"),
@@ -174,7 +180,8 @@ impl GestureCommitKind {
     /// Returns `true` when all numeric values are finite and within domain (`height >= 0`, `scale > 0`).
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::SwipeRight | Self::SwipeLeft | Self::DoubleTap | Self::LongPress => true,
+            Self::SwipeRight | Self::SwipeLeft | Self::LongPress => true,
+            Self::DoubleTap { x, y } => (*x as f32).is_finite() && (*y as f32).is_finite(),
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
             Self::PanRelease { vx, vy } => vx.is_finite() && vy.is_finite(),
             Self::HeightRelease { height, velocity } => {
@@ -346,10 +353,10 @@ pub(crate) fn apply_recognizer_event(
         }
     };
     match ev.payload {
-        GesturePayload::Tap { taps, .. } if ev.kind == GestureEventKind::Ended && taps >= 2 => {
+        GesturePayload::Tap { taps, x, y } if ev.kind == GestureEventKind::Ended && taps >= 2 => {
             out.push(GestureProgramEvent::Commit(GestureCommit {
                 node,
-                kind: GestureCommitKind::DoubleTap,
+                kind: GestureCommitKind::DoubleTap { x, y },
             }));
         }
         GesturePayload::LongPress { .. } if ev.kind == GestureEventKind::Began => {

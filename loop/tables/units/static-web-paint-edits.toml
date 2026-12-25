@@ -1,0 +1,27 @@
+check = "cargo test -p exact-static-web --lib -- paint_edit::edits::"
+measured_ms = 1715
+budget_ms = 3500
+readings_ms = [1715, 1537, 1558, 1554, 1534]
+
+gate = true
+
+paths = [
+    "web",
+    "apps/hello/app.json",
+    "apps/notes",
+    "apps/studio",
+    "apps/web-fixture",
+    "contract/cli",
+    "contract/lower",
+    "contract/syntax",
+    "contract/types",
+    "engine",
+    "forma",
+    "kernel",
+    "modules/packages",
+    "modules/web",
+    "plan",
+    "route",
+]
+
+reason = "Compare paint edits with full preparation, including the CSS printed for signed zero."

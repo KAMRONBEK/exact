@@ -308,12 +308,29 @@ impl Built {
         }
     }
 
+    /// A splice keeps each surviving node under the same parent. A held target
+    /// can still move with a wrapper or gain or lose a snapping ancestor.
+    #[cfg(exact_native)]
+    pub(crate) fn keeps_snap(&self, last: &Projection) -> bool {
+        self.rows.snapports.is_empty()
+            && !self
+                .rebuilt_removals
+                .iter()
+                .any(|r| r.table == Table::SnapPort as u32)
+            && self.items.iter().all(|(i, next)| {
+                let old = &last.tables.items[*i];
+                old.children.is_empty()
+                    || next.children.is_empty()
+                    || (old.node.kind, old.node.x, old.node.y)
+                        == (next.node.kind, next.node.x, next.node.y)
+            })
+    }
+
     #[cfg(exact_native)]
     pub(crate) fn stage_nav(
         &mut self,
         last: &Projection,
         pushed: &BTreeSet<u64>,
-        plan: &exact_plan::Plan,
         scene: &exact_scene::Snapshot,
     ) -> bool {
         let Some(nav) = &last.nav else { return false };
@@ -323,14 +340,12 @@ impl Built {
         {
             return false;
         }
-        let has_tab_routes = plan.routes.iter().filter(|r| r.tab).nth(1).is_some();
         let rebuilt: Vec<u32> = self.rebuilt.iter().map(|&(_, n, ..)| n).collect();
         self.nav_unchanged = nav.unchanged(
             &self.removed,
             &rebuilt,
             &self.nav_updates,
             pushed,
-            has_tab_routes,
             &last.tables.sides,
             scene,
         );
@@ -504,16 +519,8 @@ impl Built {
                 for (node, update) in self.nav_updates {
                     nav.apply(node, update);
                 }
-                if !self.nav_unchanged {
-                    nav.publish(
-                        &core.reader(),
-                        numbers,
-                        &mut last.tables.sides,
-                        pushed,
-                        plan,
-                    )?;
-                }
             }
+            let rebuild_dialogs = self.has_dialogs && self.staged_menus.is_none();
             if self.has_dialogs {
                 for &(_, node, _) in &self.removed {
                     last.dialogs.remove(node);
@@ -525,16 +532,17 @@ impl Built {
                     menus
                         .into_iter()
                         .for_each(|menu| side(&mut last.tables.sides, menu));
-                } else {
-                    last.dialogs.publish(
-                        &mut last.tables,
-                        self.links,
-                        numbers,
-                        &last.rows,
-                        &core.reader(),
-                        core,
-                    )?;
                 }
+            }
+            if !self.nav_unchanged || rebuild_dialogs {
+                last.publish_bars_and_dialogs(
+                    core,
+                    numbers,
+                    pushed,
+                    plan,
+                    rebuild_dialogs,
+                    self.links,
+                )?;
             }
         }
         Ok(())
@@ -542,74 +550,56 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
-    #[cfg(exact_native)]
-    pub(super) fn has_press(&self, core: &exact_core::CoreSession, slot: SlotId) -> bool {
-        self.site(core, slot).is_some_and(|(_, site)| site.press)
-    }
-
-    pub(super) fn guards_back(
-        &self,
-        core: &exact_core::CoreSession,
-        slot: SlotId,
-        allow_pop: bool,
-    ) -> bool {
-        self.site(core, slot).is_some_and(|(_, site)| {
-            site.press && (!self.uikit || !allow_pop || !site.plain_back(&self.plan))
-        })
-    }
-
+    /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
-    pub(super) fn with_text_ancestors(
+    fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
-        mut updates: Vec<TextNode>,
-    ) -> Vec<TextNode> {
+        updates: &mut Vec<TextNode>,
+    ) {
+        updates.sort_unstable_by_key(|row| row.id);
         let reader = core.reader();
-        let mut extras: Vec<TextNode> = Vec::new();
-        for row in &updates {
+        let text = |id: &SlotId| self.site(core, *id).is_some_and(|(k, _)| k == Kind::Text);
+        let mut extras = BTreeMap::new();
+        for row in updates.iter() {
             let mut cur = row.layout.and_then(|l| l.parent);
-            while let Some(pid) = cur {
-                if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
-                    break;
-                }
-                let Some(prow) = reader.get(pid) else { break };
+            while let Some(prow) = cur.filter(text).and_then(|id| reader.get(id)) {
                 cur = prow.layout.and_then(|l| l.parent);
-                if !updates.iter().any(|u| u.id == pid) && !extras.iter().any(|u| u.id == pid) {
-                    extras.push(prow);
+                if !helpers::is_updated(core, updates, prow.id) {
+                    extras.insert(prow.id, prow);
                 }
             }
         }
-        updates.extend(extras);
-        updates
+        updates.extend(extras.into_values());
     }
 
+    /// A run can change its paragraph's glyphs and a caption can change its button's face.
+    /// Search only the original updates because appended ancestors can have earlier slots.
     #[cfg(exact_native)]
-    pub(super) fn with_button_parents(
+    pub(super) fn add_parents(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
-        mut updates: Vec<TextNode>,
-    ) -> Vec<TextNode> {
+        updates: &mut Vec<TextNode>,
+    ) {
+        debug_assert!(updates.is_sorted_by_key(|row| row.id));
+        let changed = updates.len();
+        #[cfg(exact_tier2_text)]
+        self.add_text_ancestors(core, updates);
         let reader = core.reader();
-        let mut extras: Vec<TextNode> = Vec::new();
-        for row in &updates {
-            let Some(pid) = row.layout.and_then(|l| l.parent) else {
-                continue;
-            };
+        let mut extras = BTreeSet::new();
+        for (row, pid) in updates.iter().filter_map(|r| Some((r, r.layout?.parent?))) {
             if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Button)
-                || updates.iter().any(|u| u.id == pid)
-                || extras.iter().any(|u| u.id == pid)
+                || extras.contains(&pid)
+                || helpers::is_updated(core, &updates[..changed], pid)
             {
                 continue;
             }
             let order = reader.child_order(pid);
-            let has_image = (0..order.len()).any(|i| {
-                order
-                    .get(i)
-                    .and_then(|cid| self.site(core, cid))
-                    .is_some_and(|(_, s)| s.node_type == NodeType::Image as u8)
-            });
+            let has_image = (0..order.len())
+                .filter_map(|i| self.site(core, order.get(i)?))
+                .any(|(_, s)| s.node_type == NodeType::Image as u8);
             let text_face_styled = (SELECT & exact_core_plan::STYLE_MASK != 0)
                 && core.computed_style(row.id).is_some_and(|s| {
                     use exact_core::style_ir::StylePropId as P;
@@ -622,13 +612,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .and_then(|n| last.tables.sides.button_faces.get(&u64::from(n)))
                 .is_some_and(|(f, _)| f.text_align != 0 || f.line_break != 0);
             if has_image || text_face_styled || had_text_face {
-                if let Some(prow) = reader.get(pid) {
-                    extras.push(prow);
-                }
+                extras.insert(pid);
             }
         }
-        updates.extend(extras);
-        updates
+        updates.extend(extras.into_iter().filter_map(|id| reader.get(id)));
     }
 
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
@@ -969,48 +956,42 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Ok(None);
         }
         built.removed.sort_unstable();
-        let mut rows = last.rows.changes(change.updated).map_err(fault)?;
-        rows.sort_unstable_by_key(|(_, row)| row.id);
+        let mut rows = change.updated;
+        let by_id = |row: &TextNode| row.id;
+        rows.sort_unstable_by_key(by_id);
         let updated = rows.len();
         for &(x, _) in &parents {
-            if rows[..updated]
-                .binary_search_by_key(&x, |(_, row)| row.id)
-                .is_err()
-            {
-                let row = reader.get(x).ok_or("a changed parent is not mounted")?;
-                rows.push((at(x)?, row));
+            if rows[..updated].binary_search_by_key(&x, by_id).is_err() {
+                rows.push(reader.get(x).ok_or("a changed parent is not mounted")?);
             }
         }
+        // A paragraph owns the glyphs of its runs, including runs added or removed below it.
+        #[cfg(exact_tier2_text)]
+        self.add_text_ancestors(core, &mut rows);
         #[cfg(test)]
         if self.rebuild_siblings {
             for &(x, _) in &parents {
                 let order = reader.child_order(x);
                 for c in (0..order.len()).filter_map(|i| order.get(i)) {
-                    if let (false, Some(row), Ok(i)) = (is_created(&c), reader.get(c), at(c)) {
-                        if !rows.iter().any(|(_, r)| r.id == c) {
-                            rows.push((i, row));
-                        }
+                    if !is_created(&c) && !rows.iter().any(|row| row.id == c) {
+                        rows.extend(reader.get(c));
                     }
                 }
             }
         }
         if rows.len() != updated {
-            rows.sort_unstable_by_key(|(_, row)| row.id);
+            rows.sort_unstable_by_key(by_id);
         }
         parents.sort_unstable_by_key(|(id, _)| *id);
         let mut parents = parents.into_iter().peekable();
         let mut scratch_sides = Sides::default();
-        for (i, row) in rows {
+        for row in rows {
             let id = row.id;
+            let i = at(id)?;
             let node = numbers.stage(&reader, &mut staged, id).map_err(fault)?;
             // A back action added to or removed from a node that stays moves the outlet of
             // every keyed node below it: only a walk finds them.
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-                != last.keyed.backs.contains(&node)
-            {
+            if helpers::has_back_action(&row) != last.keyed.backs.contains(&node) {
                 return Ok(None);
             }
             let key = key_of(&row);
@@ -1058,18 +1039,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             let update = crate::native::Navigation::extract(
                 node,
                 &host.row,
-                site,
+                site.1,
                 &self.plan,
                 nav_children.map(<[u32]>::to_vec),
             )?;
             built.nav_updates.push((node, update));
         }
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let entry = crate::native::Dialogs::entry(
-                host,
-                self.has_press(core, host.row.id),
-                self.native.copied(),
-            )?;
+            let entry = self.dialog_entry(core, host)?;
             built.dialog_updates.push((node, entry));
         }
         Ok(())
@@ -1119,11 +1096,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 pending.extend(ids.iter().copied().zip(children.iter().copied()).rev());
                 children
             };
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-            {
+            if helpers::has_back_action(&row) {
                 built.backs.push((node, true));
             }
             if let Some(key) = key_of(&row) {
@@ -1142,6 +1115,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_native)]
             self.stage_native_host(core, node, &host, Some(&host.children), built)?;
             let sides = built.fresh_rows.get_or_insert_with(Box::default);
+            #[cfg(exact_native)]
+            if self.local_snap() {
+                self.snap_row(core, &reader, &host.row, sides);
+            }
             let item = self.row(core, host, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
             built.fresh.push(Fresh { id, item });
@@ -1174,7 +1151,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             .collect();
         let host = HostRow::update(node, row, read).map_err(fault)?;
         #[cfg(exact_native)]
-        self.stage_native_host(core, node, &host, children.as_deref(), built)?;
+        {
+            self.stage_native_host(core, node, &host, children.as_deref(), built)?;
+            if self.local_snap() {
+                self.snap_row(core, &core.reader(), &host.row, fresh);
+            }
+        }
         let record = self.row(core, host, fresh)?.node;
         self.keep_paint_order(node, &last.tables.sides, fresh);
         core.table_work().count(|c| {
@@ -1272,16 +1254,18 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             (row.node, row.outlet) = first.map_or((0, 0), |(_, n, o)| (n, o));
+            if lookup_key == exact_route::PLACEHOLDER_VISIT_BIT {
+                unstack_if_absent(row);
+            }
         }
         built.entries = entries;
-        if self.back_guards && !built.entries.is_empty() {
-            apply_back_guards(
-                &core.reader(),
-                |n| fresh.get(&n).map(|&(_, id)| id).or_else(|| numbers.id(n)),
-                |slot, allow_pop| self.guards_back(core, slot, allow_pop),
-                &mut built.entries,
-            );
-        }
+        self.apply_back_guards(
+            core,
+            |n| fresh.get(&n).map(|&(_, id)| id).or_else(|| numbers.id(n)),
+            #[cfg(exact_native)]
+            &last.tables.sides.invocations,
+            &mut built.entries,
+        );
         let held = &last.tables.sides.entries;
         let mut compared = 0;
         for (key, row) in &built.entries {
@@ -1331,68 +1315,90 @@ fn seed_misnumbered(
     Ok(())
 }
 
-/// A disabled Back or a handler with work to do must intercept before a native pop.
 fn entry_back_guarded(
     reader: &exact_core::scene_delta::ReaderProjection,
     slot_of: &impl Fn(u32) -> Option<SlotId>,
-    guards: &impl Fn(SlotId, bool) -> bool,
-    node: u32,
-    outlet: u32,
+    entry: &Entry,
+    guards: impl Fn(SlotId, bool) -> Option<()>,
+    shared: &mut BTreeMap<SlotId, bool>,
 ) -> bool {
-    if node == 0 || outlet == 0 {
+    if entry.node == 0 || entry.outlet == 0 {
         return false;
     }
-    let Some(outlet_row) = slot_of(outlet).and_then(|s| reader.get(s)) else {
+    let (Some(node), Some(outlet)) = (slot_of(entry.node), slot_of(entry.outlet)) else {
         return false;
     };
-    let Some(back_id) = outlet_row.properties.string(StringProperty::NavigationBack) else {
+    let Some(name) = reader
+        .get(outlet)
+        .and_then(|row| row.properties.string(StringProperty::NavigationBack))
+    else {
         return false;
     };
-    if back_id == "" {
+    if name == "" {
         return false;
     }
-    let Some(entry_slot) = slot_of(node) else {
-        return false;
-    };
-    let mut stack = alloc::vec![entry_slot];
-    while let Some(slot) = stack.pop() {
-        let Some(row) = reader.get(slot) else {
-            continue;
-        };
-        if row
-            .properties
-            .string(StringProperty::Id)
-            .is_some_and(|id| id == back_id)
-            && guards(
-                slot,
-                row.properties.flag(PropId::Disabled as u16) == Some(true),
-            )
-        {
-            return true;
-        }
-        let order = reader.child_order(slot);
-        stack.extend((0..order.len()).filter_map(|i| order.get(i)));
-    }
-    false
+    let guarded = |root| crate::state::back_control(reader, root, &name, &guards).is_some();
+    // Swiping a sheet can bypass Back entirely. Check the shared controls once
+    // per outlet, after checking the visit's own controls.
+    guarded(node)
+        || (entry.modal_group != 0
+            && node != outlet
+            && *shared.entry(outlet).or_insert_with(|| {
+                let inert = reader.ancestor(outlet, |id| {
+                    reader
+                        .get(id)
+                        .and_then(|row| row.properties.flag(PropId::Inert as u16))
+                        == Some(true)
+                });
+                inert.is_none() && guarded(outlet)
+            }))
 }
 
-/// Update `Entry::back_guarded` on every entry when `back_guards` is enabled.
-pub(crate) fn apply_back_guards(
-    reader: &exact_core::scene_delta::ReaderProjection,
-    slot_of: impl Fn(u32) -> Option<SlotId>,
-    intercepts: impl Fn(SlotId, bool) -> bool,
-    entries: &mut exact_scene::Rows<exact_scene::Entry>,
-) {
-    for (&visit, (entry, _)) in entries.iter_mut() {
-        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
-            continue;
+/// An app can remove the empty pane of a split without a route change. The pane is then no
+/// visit that waits for its outlet, and on the selected stack it would hold back the root.
+pub(super) fn unstack_if_absent(pane: &mut Entry) {
+    if pane.node == 0 {
+        pane.presented_stack = 0;
+    }
+}
+
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(crate) fn apply_back_guards(
+        &self,
+        core: &exact_core::CoreSession,
+        slot_of: impl Fn(u32) -> Option<SlotId>,
+        #[cfg(exact_native)] _invocations: &Rows<exact_scene::Invocation>,
+        entries: &mut Rows<Entry>,
+    ) {
+        if !self.back_guards || entries.is_empty() {
+            return;
         }
-        // Only a push has a predecessor for the gesture. Sheet and inspector
-        // dismissal can remove several visits in one turn.
-        let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
-        let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
-        let guarded = entry_back_guarded(reader, &slot_of, &guards, entry.node, entry.outlet);
-        *entry = entry.with_back_guarded(guarded);
+        let reader = core.reader();
+        let intercepts = |slot, allow_pop: bool| {
+            if let Some((_, site)) = self.site(core, slot).filter(|(_, s)| s.press) {
+                return !self.uikit || !allow_pop || !site.plain_back(&self.plan);
+            }
+            #[cfg(all(exact_native, exact_invokers))]
+            if self.modal_back {
+                return reader
+                    .number(slot)
+                    .and_then(|n| crate::native::modal_target(_invocations, n))
+                    .is_some();
+            }
+            false
+        };
+        let mut shared = BTreeMap::new();
+        for (&visit, (entry, _)) in entries.iter_mut() {
+            if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
+                continue;
+            }
+            // Only a push has a predecessor for the gesture. Sheet and inspector
+            // dismissal can remove several visits in one turn.
+            let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
+            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled).then_some(());
+            let guarded = entry_back_guarded(&reader, &slot_of, entry, guards, &mut shared);
+            *entry = entry.with_back_guarded(guarded);
+        }
     }
 }
 
@@ -1415,11 +1421,7 @@ fn outlet(
     let mut parent = row.layout.and_then(|l| l.parent);
     while let Some(id) = parent {
         let above = reader.get(id).ok_or("an ancestor is not mounted")?;
-        if above
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
-        {
+        if helpers::has_back_action(&above) {
             return numbers.stage(reader, staged, id).map(Some).map_err(fault);
         }
         parent = above.layout.and_then(|l| l.parent);

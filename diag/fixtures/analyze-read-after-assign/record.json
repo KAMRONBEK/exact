@@ -2,7 +2,7 @@
   "id": "analyze-read-after-assign",
   "severity": "error",
   "class": "finding",
-  "message": "`count` is read after its assignment at line 5. Reads see the state before the action; writes publish together. Bind the intended value before assigning and read the binding: for the new value, ``let next = count + 1; count = next; label = `n=${next}` ``; for the old value, ``let was = count; count = count + 1; label = `n=${was}` ``.",
+  "message": "`count` is read here after action `go` assigns it at line 5. Every read sees the value from before the action. For the new value, write `let next = …` and `count = next` in `go`, and read `next` here. For the old value, write `let was = count` at the start of `go` and read `was` here.",
   "range": {
     "file": "app.contract",
     "start": 102,

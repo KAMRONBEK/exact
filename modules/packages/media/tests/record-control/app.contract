@@ -1,0 +1,19 @@
+use audioLevel, startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
+
+component App:
+  resource peak = audioLevel() as shape number
+  mutation clip as shape RecordingOutput
+  action record:
+    startAudioRecording()
+  action stop:
+    send clip = stopAudioRecording()
+  view:
+    column:
+      text `Peak ${peak}`
+      button "Record" press=record
+      button "Stop and collect" press=stop
+      match clip:
+        some(take):
+          text `Recorded ${take.durationMs} ms`
+        none:
+          text "Press Record once in the app to allow microphone access."

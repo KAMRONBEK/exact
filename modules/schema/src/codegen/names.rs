@@ -438,7 +438,8 @@ pub(crate) fn type_scopes(schema: &ModuleSchema) -> Vec<Position> {
         .shapes
         .iter()
         .flat_map(|s| &s.fields)
-        .chain(schema.operations.iter().flat_map(|op| &op.args));
+        .chain(schema.operations.iter().flat_map(|op| &op.args))
+        .chain(schema.streams.iter().flat_map(|st| &st.args));
     if fields.clone().any(|f| f.optional) {
         include(OptionalType);
     }
@@ -469,7 +470,7 @@ pub(crate) fn bindings(schema: &ModuleSchema, errors: &mut Vec<SchemaError>) {
             });
         }
     };
-    // Kotlin shares Swift's top-level declarations except the provider and views.
+    // Kotlin shares Swift's top-level declarations except ID wrappers, the provider and views.
     declarations(Language::Swift, &slices, errors);
     for slice in slices {
         declarations(Language::Rust, &[slice], errors);

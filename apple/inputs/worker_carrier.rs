@@ -85,7 +85,7 @@ impl WorkerSession {
 pub unsafe extern "C" fn exact_worker_carrier_poll(
     raw: *mut c_void,
     context: *mut c_void,
-    start: extern "C" fn(*mut c_void, *mut c_void),
+    start: extern "C" fn(*mut c_void, *mut c_void, u32),
     abort: extern "C" fn(*mut c_void, u64),
 ) {
     let s = &mut *raw.cast::<WorkerSession>();
@@ -98,7 +98,8 @@ pub unsafe extern "C" fn exact_worker_carrier_poll(
     }
     trim_deque(&mut s.cancelled_queue);
     while let Some(request) = s.work_queue.pop_front() {
-        start(context, Box::into_raw(Box::new(request)).cast());
+        let limit = request.capability.limit;
+        start(context, Box::into_raw(Box::new(request)).cast(), limit);
     }
     trim_deque(&mut s.work_queue);
 }

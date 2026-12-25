@@ -270,6 +270,10 @@ fn a_frame_visits_each_node_once() {
         assert_eq!(nodes, rows + 1);
         assert_eq!(host.stage().visited, nodes, "{rows} rows");
         assert!(!host.stale());
+
+        let runs = "      text \"Run \"\n".repeat(rows);
+        let host = boot(&format!("component App\n  view\n    text\n{runs}"));
+        assert_eq!(host.stage().visited, nodes, "{rows} runs");
     }
 }
 

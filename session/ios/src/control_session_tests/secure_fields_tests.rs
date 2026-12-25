@@ -197,8 +197,13 @@ fn secure_platform_reply_cells() {
             | Answered::StyleTrace(_)
             | Answered::Opened(_)
             | Answered::Input { .. }
+            | Answered::Recording
+            | Answered::Frames(_)
+            | Answered::DragPath { .. }
             | Answered::Scrolled { .. }
             | Answered::Clocked { .. }
+            | Answered::Screenshot(_)
+            | Answered::Has(_)
             | Answered::Url(_)
             | Answered::Requests(_)
             | Answered::Cancelled(_)

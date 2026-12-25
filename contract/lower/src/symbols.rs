@@ -171,8 +171,8 @@ pub(crate) fn aliases(
                 return Vec::new();
             }
             let role = same
-                .map(|(r, apple)| format!("The role `{r}` draws on every host (Apple's `{apple}`): write `symbol:{r}`. Or "))
-                .unwrap_or_default();
+                .map(|(r, apple)| format!("The role `{r}` draws on every host (Apple's `{apple}`): write `symbol:{r}`. Or declare"))
+                .unwrap_or_else(|| "Declare".into());
             let stop: Vec<String> = targets
                 .iter()
                 .filter_map(|t| {
@@ -183,9 +183,8 @@ pub(crate) fn aliases(
             platform.push(LowerError {
                 id: "lower-symbol-platform",
                 message: format!(
-                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role}{}eclare an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.{token} = icon(sf \"{sf}\", svg \"icons/{token}.svg\")`, with `assets/icons/{token}.svg` drawn as {} (a Material Symbols SVG is), and write `symbol:icon.{token}`{}",
+                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role} an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.{token} = icon(sf \"{sf}\", svg \"icons/{token}.svg\")`, with `assets/icons/{token}.svg` drawn as {} (a Material Symbols SVG is), and write `symbol:icon.{token}`{}",
                     targets.iter().map(|t| t.described()).collect::<Vec<_>>().join(" and "),
-                    if role.is_empty() { "D" } else { "d" },
                     crate::icons::TEMPLATE,
                     if stop.is_empty() { String::new() } else { format!("; {}", stop.join("; ")) }
                 ),

@@ -85,5 +85,19 @@ MainActor.assumeIsolated {
   replace(index, index + 2, "C", 2)
   precondition(area.editSource == prefix + "C" + image)
   precondition(area.selectedRange() == NSRange(location: 4, length: 0))
+  let current = NSRange(location: NSNotFound, length: 0)
+  let caret = NSRange(location: 2, length: 0)
+  let confirmed = prefix + "かなC" + image
+  area.setMarkedText("かな", selectedRange: caret, replacementRange: current)
+  area.unmarkText()
+  area.setMarkedText("仮名", selectedRange: caret, replacementRange: current)
+  area.applyControlledValue("server")
+  area.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+  let deadline = Date().addingTimeInterval(3)
+  while host.ends.count < 2 && Date() < deadline {
+    RunLoop.main.run(mode: .default, before: deadline)
+  }
+  precondition(host.ends == [confirmed + "|かな", confirmed + "|"], "completion across images")
+  precondition(area.editSource == "server")
   print("Image mapping passed")
 }

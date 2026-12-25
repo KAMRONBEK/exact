@@ -27,6 +27,11 @@ pub(super) fn fields(list: &List, child: Child) -> Vec<(Field, Option<Value>)> {
             style(P::FLEX_DIRECTION, Value::str("column")),
             style(P::MIN_WIDTH, Value::Number(0.)),
             style(P::BOX_SIZING, Value::str("border-box")),
+            #[cfg(all(target_os = "ios", exact_list_selection))]
+            style(
+                P::PAD_INLINE_START,
+                Value::Number(if list.editing { 44. } else { 0. }),
+            ),
             column(PropId::ListItemKey, Value::str(&list.row(i).identity)),
             column(PropId::AccessibilityPosInSet, Value::Number((i + 1) as f64)),
             column(

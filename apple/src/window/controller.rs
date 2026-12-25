@@ -1,14 +1,9 @@
-use super::{c_void, Session};
-
 #[macro_export]
 macro_rules! controller_entry {
-    (@direct $export:meta) => {
-        $crate::controller_entry!(Session, $export, $export, $export, $export);
-    };
-    (@forward $export:meta, $name:ident($($arg:ident: $ty:ty),*) => $($value:expr),+) => {
+    (@forward $prefix:literal, $export:meta, $symbol:literal, $name:ident($($arg:ident: $ty:ty),*) => $($value:expr),+) => {
         /// # Safety
         /// The session is live and exclusive. Non-null inputs are readable during this call.
-        #[$export]
+        #[cfg_attr($export, export_name = concat!($prefix, $symbol))]
         pub unsafe extern "C" fn $name(
             raw: *mut c_void,
             owner: $crate::ContentOwnerId,
@@ -22,15 +17,23 @@ macro_rules! controller_entry {
             )
         }
     };
-    ($session:ty, $export:meta, $regions:meta, $chain:meta, $native:meta) => {
-        $crate::controller_entry!(@forward $export,
+    ($prefix:literal, $session:ty, $export:meta) => {
+        $crate::window_entries!(@reports $prefix, $session, $export;
+            exact_session_update_owner(owner: $crate::ContentOwnerId, sample: *const $crate::OwnerSample)
+                => "update_owner", -1, Some(owner) => update_owner(owner, sample.as_ref().copied());
+            exact_session_update_owner_with_keyboard(
+                owner: $crate::ContentOwnerId, sample: *const $crate::OwnerSample, keyboard: f32
+            ) => "update_owner_with_keyboard", -1,
+                Some(owner) => update_owner_with_keyboard(owner, sample.as_ref().copied(), keyboard);
+        );
+        $crate::controller_entry!(@forward $prefix, $export, "update_controller",
             exact_session_update_controller() => ::core::ptr::null(), ::core::ptr::null(), 0
         );
-        $crate::controller_entry!(@forward $regions,
+        $crate::controller_entry!(@forward $prefix, $export, "update_controller_regions",
             exact_session_update_controller_regions(regions: *const $crate::LayoutRegions)
                 => regions, ::core::ptr::null(), 0
         );
-        $crate::controller_entry!(@forward $chain,
+        $crate::controller_entry!(@forward $prefix, $export, "update_controller_chain",
             exact_session_update_controller_chain(
                 regions: *const $crate::LayoutRegions, chain: *const $crate::NativeBand, count: usize
             ) => regions, chain, count
@@ -38,7 +41,7 @@ macro_rules! controller_entry {
 
         /// # Safety
         /// The session is exclusive. Non-null samples and all count rows are readable for this call.
-        #[$native]
+        #[cfg_attr($export, export_name = concat!($prefix, "update_controller_native"))]
         pub unsafe extern "C" fn exact_session_update_controller_native(
             raw: *mut c_void,
             owner: $crate::ContentOwnerId,
@@ -59,7 +62,7 @@ macro_rules! controller_entry {
                 let Some(entries) = $crate::native_report(chain, count, reserved) else {
                     return -1;
                 };
-                s.report_layout(|engine| {
+                s.report_layout(Some(owner), |engine| {
                     engine.update_controller_native(
                         owner,
                         report,
@@ -80,8 +83,3 @@ macro_rules! controller_entry {
         }
     };
 }
-
-controller_entry!(@direct cfg_attr(
-    any(not(feature = "captured-archive"), exact_apple_canvas),
-    no_mangle
-));

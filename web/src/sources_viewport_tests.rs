@@ -39,6 +39,71 @@ component App:
     }
 }
 #[test]
+fn a_guard_keeps_its_source_when_an_unread_viewport_leaves() {
+    let source = r#"type Window = { width: number }
+type Session = { signedIn: bool }
+source load() -> Session:
+  url "https://viewport.example/value"
+routes nav:
+  home "/"
+    when session.signedIn else redirect login
+  login "/login"
+component App:
+  resource viewport = exactViewport() as shape Window
+  resource session = load() as shape Session else empty()
+  view:
+    text top(nav).name
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    assert_eq!(plan.route_guard_resources(&plan.route_guards[0]), [1]);
+    omit_unread_viewport(&mut plan);
+    assert_eq!(plan.resources.len(), 1);
+    assert_eq!(plan.route_guard_resources(&plan.route_guards[0]), [0]);
+}
+#[test]
+fn only_a_guard_over_a_request_remembers_the_calls_of_a_sign_out() {
+    let publish = |declaration: &str, guard: &str| {
+        let source = format!(
+            r#"type Page = {{ navigationType: string }}
+type Session = {{ signedIn: bool }}
+source load() -> Session:
+  url "https://session.example/now"
+source end() -> Session:
+  method "POST"
+  url "https://session.example/out"
+routes nav:
+  home "/" render=client
+    when {guard} else redirect login
+  login "/login" render=client
+component App:
+  resource {declaration}
+  mutation ended as shape Session
+  action out:
+    send ended = end()
+    nav = reset(nav, "/login")
+  view:
+    button "Sign out" press=out
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        (
+            guard_sources(&plan).len(),
+            crate::routes::fence_calls(&plan),
+            // An answer that the view refuses can still end the sign-out.
+            retry_turn(&plan),
+        )
+    };
+    let page = "page = exactPage() as shape Page";
+    let session = "session = load() as shape Session else empty()";
+    assert_eq!(
+        publish(page, "page.navigationType == \"reload\""),
+        (0, false, false)
+    );
+    assert_eq!(publish(session, "session.signedIn"), (1, true, true));
+}
+
+#[test]
 fn seeded_scalar_gate_rows_require_both_insertion_points() {
     let compiled =
         contract::compile(include_str!("../tests/fixtures/viewport/data.contract")).unwrap();
@@ -83,11 +148,23 @@ fn viewport_paint_guard_is_a_standalone_script() {
 }
 #[test]
 fn viewport_mixed_reads_retain_comparisons_and_exclude_unread_fields() {
-    let compiled=contract::compile("type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    column:\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      text `${viewport.height}`\n").unwrap();
-    let plan = Plan::new(&compiled);
-    let row = platform_row(&plan, &plan.resources[0]).unwrap();
-    assert!(
-        row.contains("key:v=>JSON.stringify([v[0]>=640,v[1]])"),
-        "{row}"
-    );
+    for (width, printed) in [("640", "640"), ("1e300", "1e+300")] {
+        let compiled = contract::compile(&format!(
+            r#"type Window = {{ width: number, height: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column:
+      text (viewport.width >= {width} ? "Wide" : "Narrow")
+      text `${{viewport.height}}`
+"#
+        ))
+        .unwrap();
+        let plan = Plan::new(&compiled);
+        let row = platform_row(&plan, &plan.resources[0]).unwrap();
+        assert!(
+            row.contains(&format!("key:v=>JSON.stringify([v[0]>={printed},v[1]])")),
+            "{row}"
+        );
+    }
 }

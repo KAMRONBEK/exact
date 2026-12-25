@@ -6,3 +6,5 @@ readings_ms = [454, 428, 438, 439, 422]
 gate = true
 
 package = "exact-pkg-webview"
+
+paths = ["modules/registry/declarations/webview.json"]

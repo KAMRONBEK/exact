@@ -1,9 +1,13 @@
+#[path = "support/scoped_properties.rs"]
+mod scoped_properties;
 use exact_plan::{TypeKind, Value};
 use exact_static_web::{build, Build};
 use std::path::Path;
 
 #[path = "../src/dataset-format.rs"]
 mod data_format;
+#[path = "support/published.rs"]
+mod published;
 
 const ESCAPED: &str = "\"<&\n";
 const MARKERS: &str = "Literal data- and hatch= stay text.";
@@ -196,6 +200,12 @@ fn prepare(dir: &Path, manifest: &serde_json::Value, source: &str, development: 
     }
 }
 
+fn index(request: &Build) -> String {
+    let result = build(request);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    std::fs::read_to_string(request.out.join("index.html")).unwrap()
+}
+
 fn cold_markup(html: &str, phase: usize) -> Result<(), &'static str> {
     let markup = html
         .rsplit_once("<script")
@@ -290,9 +300,7 @@ fn hatch_without_a_web_adapter_preserves_the_document_and_refuses_if_web_is_decl
                 &format!("component App\n  view\n    section{hatch}\n      text \"{MARKERS}\"\n"),
                 development,
             );
-            let result = build(&request);
-            assert_eq!(result.exit_code, 0, "{result:?}");
-            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            let html = index(&request);
             // Source ranges include the hatch's spelling in a development publication.
             let comparable = if let Some((prefix, mapped)) = html.split_once("let hostSites=") {
                 let (_, suffix) = mapped.split_once(";const hostStyles=").unwrap();
@@ -389,6 +397,109 @@ fn an_inert_hatch_preserves_shared_column_script() {
     }
 }
 
+const RANGE: &str = r##"component App:
+  view:
+    input type="range" aria-label="Level" value=42 --progress=42:
+      ::slider-fill:
+        background-color="#336699"
+"##;
+
+#[test]
+fn a_plain_slider_keeps_its_short_variable_names() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &data_manifest(&[], false),
+        &RANGE.replace(" --progress=42", ""),
+        false,
+    );
+    let html = index(&request);
+    assert!(html.contains("--progress:attr(data-exact-range-percent"));
+}
+
+#[test]
+fn literal_custom_properties_need_no_manifest_words_or_script() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &serde_json::json!({"app":{"id":"dev.exact.fill","name":"Fill"}}),
+        r#"component App:
+  view:
+    box width=200 --slider-progress=42%:
+      box --label="'a;b&c'" --range=some("calc(2% + 1px)") --empty="" --absent=none
+"#,
+        false,
+    );
+    let html = index(&request);
+    assert!(html.contains("--label:&#39;a;b&amp;c&#39;"), "{html}");
+    assert!(html.contains("--range:calc(2% + 1px);"));
+    assert!(html.contains("--slider-progress:42%;"));
+    assert!(!html.contains("--empty") && !html.contains("--absent"));
+    assert!(!html.contains("<script"));
+}
+
+#[test]
+fn a_component_argument_publishes_the_same_css_as_a_direct_declaration() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &data_manifest(&[], false),
+        r#"use Badge from "./badge.contract"
+component App:
+  derive ink = "var(--ink)"
+  view:
+    column --direct="var(--ink)":
+      Badge(tint="var(--ink)")
+      Wrapper(tint="var(--ink)")
+      Wrapper(tint=ink)
+component Wrapper(tint: string):
+  derive color = tint
+  view:
+    Badge(tint=color)
+"#,
+        false,
+    );
+    std::fs::write(
+        request.app.join("badge.contract"),
+        r#"component Badge(tint: string):
+  view:
+    box --badge=tint
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma t\n\ntheme\n  ink = #112233\n",
+    )
+    .unwrap();
+    let html = index(&request);
+    assert!(html.contains("--direct:var(--ink);"), "{html}");
+    assert_eq!(html.matches("--badge:var(--ink);").count(), 3, "{html}");
+}
+
+#[test]
+fn absent_custom_property_needs_no_writer_beside_live_data() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &data_manifest(&["tone"], false),
+        r#"component App:
+  state count = 1
+  derive invalid = "a\u{0}b"
+  action change:
+    count = 2
+  view:
+    box --unused=none data-tone=count:
+      box --ink=invalid
+      button "Change" press=change
+"#,
+        false,
+    );
+    let html = index(&request);
+    assert!(html.contains("$dataValue") && !html.contains("$customWrite"));
+    assert!(!html.contains("--ink"));
+}
+
 #[test]
 fn literal_data_selects_no_live_writer() {
     let root = tempfile::tempdir().unwrap();
@@ -414,15 +525,13 @@ fn literal_data_selects_no_live_writer() {
 "#,
             development,
         );
-        let result = build(&request);
-        assert_eq!(result.exit_code, 0, "{result:?}");
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        let html = index(&request);
         assert!(html.contains("data-a9-z0=\"edge\""));
         assert!(html.contains("data-total=\"3\""));
         assert!(html.contains("data-label=\"7\""));
         assert!(html.contains("<script>"), "fixture must activate");
         assert!(
-            !html.contains("$dataValue"),
+            !html.contains("$dataValue") && !html.contains("$customWrite"),
             "constant data needs no writer"
         );
         assert_eq!(no_data_removal_hook(&html), Ok(()));
@@ -510,8 +619,172 @@ fn publish_browser_fixtures() {
     publish_fixtures(Path::new(&root), &origin);
 }
 
+#[path = "support/surface_styles.rs"]
+mod surface_styles;
+
 fn publish_fixtures(root: &Path, origin: &str) {
+    scoped_properties::publish(root);
+    surface_styles::publish(root);
+    let routes = r##"routes nav:
+  home "/" render=build
+  order "/order" render=build
+  notfound render=build
+component App:
+  state qty = 1
+  action follow(url: string):
+    nav = go(nav, url)
+  action add:
+    qty = qty + 1
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      link "Order" href="/order"
+      if top(nav).name == "home":
+        button "Add one" press=add
+        input type="range" aria-label="Level" value=42:
+          ::slider-fill:
+            background-color="#336699"
+      if top(nav).name == "order":
+        column testId="pane" --qty=qty:
+          input type="range" aria-label="Level" value=42 --progress=42:
+            ::slider-fill:
+              background-color="#336699"
+          text "Order items"
+          button "Add" press=add
+"##;
+    // A large sibling gets a route module instead of sharing the opening script.
+    let split = routes.replace("Order items", &"Order items ".repeat(130));
+    let absent = split
+        .replace("--qty=qty", "--qty=none data-count=qty")
+        .replace("--progress=42", "--progress=none");
+    let request = prepare(
+        &root.join("split-none"),
+        &data_manifest(&["count"], false),
+        &absent,
+        false,
+    );
+    assert!(!index(&request).contains("$customWrite"));
+    let large = format!(
+        r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    main:
+      button "Toggle" press=toggle
+{}"#,
+        "      box width=32 height=12 opacity=(on ? 0.5 : none) --n=1\n".repeat(50)
+    );
+    let repeated = format!("{large}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
+    let shell = r#"routes nav:
+  home "/" render=build
+  item "/items/:id" render=request
+component App:
+  view:
+    main:
+      if top(nav).name == "item":
+        box testId="pane" --item=top(nav).params.id
+"#;
+    let viewport = r#"type Viewport = {
+  width: number,
+  height: number,
+}
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state count = 1
+  action add:
+    count = count + 1
+  view:
+    column:
+      text `width ${viewport.width}`
+      button "Add" press=add
+      for i in range(10) key=i:
+        box --n=i height=42:
+          text `row ${i} count ${count}`
+"#;
+    let inset = r#"component App:
+  view:
+    box testId="pane" --window-top="var(--exact-safe-area-inset-top, 91px)"
+"#;
+    let live_inset = r#"component App:
+  state show = false
+  state edge = "top"
+  action reveal:
+    show = true
+  view:
+    button "Show" press=reveal --window-top=(show ? `var(--exact-safe-area-inset-${edge}, 91px)` : "23px")
+"#;
+    let fixed_edge = live_inset.replace("${edge}", "top");
+    let named_edge = live_inset
+        .replace(r#""top""#, r#""--exact-safe-area-inset-top""#)
+        .replace("var(--exact-safe-area-inset-", "VAR(");
+    let values = r#"component App:
+  state samples = ["DEEP", "hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
+  state show = true
+  action toggle:
+    show = !show
+  view:
+    main:
+      for sample in samples key=sample:
+        text sample --ink=(show ? sample : "blue")
+      button "Toggle" press=toggle
+"#;
+    let values = values.replace("DEEP", &format!("{}red{}", "(".repeat(65), ")".repeat(65)));
+    for (name, source, development) in [
+        ("large", large.as_str(), false),
+        ("surface-repeated", repeated.as_str(), false),
+        ("split", split.as_str(), false),
+        ("shell", shell, false),
+        ("range", RANGE, false),
+        ("inset", inset, false),
+        ("live-inset", live_inset, false),
+        ("fixed-edge", &fixed_edge, false),
+        ("named-edge", &named_edge, false),
+        ("values", &values, false),
+        ("viewport", viewport, false),
+    ] {
+        let request = prepare(
+            &root.join(name),
+            &data_manifest(&[], false),
+            source,
+            development,
+        );
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+    }
     for development in [false, true] {
+        let mut manifest = data_manifest(&["tone"], false);
+        manifest["host"]["web"]["head"] = serde_json::json!([
+            {"link": {"rel":"stylesheet", "href":"/assets/slider.css"}}
+        ]);
+        let request = prepare(
+            &root.join(format!("slider-{development}")),
+            &manifest,
+            r#"component App:
+  state progress = 42
+  state ink = "red;position:fixed"
+  action change:
+    progress = 75
+    ink = "blue"
+  action clear:
+    progress = 0
+    ink = "red;position:fixed"
+  view:
+    column:
+      box testId="slider" width=(progress == 75 ? 240 : 200) --slider-progress=(progress > 0 ? some(`${progress}%`) : none) --ink=ink --ratio=1.25 data-tone=progress:
+        box testId="fill" height=4
+      button "Change" press=change
+      button "Clear" press=clear
+"#,
+            development,
+        );
+        std::fs::create_dir(request.app.join("assets")).unwrap();
+        std::fs::write(
+            request.app.join("assets/slider.css"),
+            "[data-testid=fill]{width:var(--slider-progress, 10%)}",
+        )
+        .unwrap();
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{result:?}");
         for size in [8, 64] {
             for (phase, routed) in [(0, false), (1, false), (0, true), (1, true)] {
                 let (manifest, source) = fixture_source(size, phase, true, routed);
@@ -521,9 +794,7 @@ fn publish_fixtures(root: &Path, origin: &str) {
                     &source,
                     development,
                 );
-                let result = build(&request);
-                assert_eq!(result.exit_code, 0, "{result:?}");
-                let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+                let html = index(&request);
                 assert_eq!(cold_markup(&html, phase), Ok(()));
                 let expected = cases(phase)
                     .into_iter()
@@ -576,7 +847,7 @@ component App
   resource tone = toneReply() when pause == none || resume != none as shape option<string> else empty()
   view
     main
-      section data-tone=tone testId="pane"
+      section data-tone=tone --ink=tone testId="pane"
         text "Resource"
       text (failed(tone) ? "refused" : "ready") testId="status"
       text (tone == none ? "empty" : "present") testId="state"
@@ -586,6 +857,7 @@ component App
         );
         for (fixture, source) in [
             ("resource", source.clone()),
+            ("property", source.replace("data-tone=tone ", "")),
             (
                 "refused-recovery",
                 source.replace(
@@ -600,9 +872,7 @@ component App
                 &source,
                 development,
             );
-            let result = build(&request);
-            assert_eq!(result.exit_code, 0, "{result:?}");
-            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            let html = index(&request);
             assert!(!html
                 .rsplit_once("<script")
                 .map_or(html.as_ref(), |(body, _)| body)
@@ -636,8 +906,11 @@ for (const file of readdirSync(root, { recursive: true }).sort()) {
   const path = join(root, file);
   const scripts = /\.html$/.test(file)
     ? [...readFileSync(path, 'utf8').matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
-        .filter(([, attrs]) => !/\btype="application\/json"/.test(attrs))
-        .map(([, , script]) => script)
+        .flatMap(([, attrs, script]) => {
+          if (!/\btype="(?:application\/json|importmap)"/.test(attrs)) return [script];
+          JSON.parse(script);
+          return [];
+        })
     : /\.m?js$/.test(file) ? [readFileSync(path, 'utf8')] : [];
   for (const script of scripts) {
     count++;
@@ -850,7 +1123,7 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
             "aggregate-many",
             vec!["empty", "fixed", "mode", "value", "missing"],
             false,
-            AGGREGATE_BOUNDARY.replace("data-value=draft", r#"data-empty="" data-fixed="quote \"\" slash \\ line\n" data-mode=false data-missing=none data-value=draft"#),
+            AGGREGATE_BOUNDARY.replace("data-value=draft", r#"--n=42 data-empty="" data-fixed="quote \"\" slash \\ line\n" data-mode=false data-missing=none data-value=draft"#),
         ),
         ("projected-record", vec!["name"], false, CONSTRUCTED_RECORD.into()),
         ("projected-record-cold", vec!["name"], false, CONSTRUCTED_RECORD.replace(
@@ -919,6 +1192,8 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
 
     let one = [Value::str("value"), Value::str("")];
     let many = [
+        Value::str("--n"),
+        Value::Number(42.0),
         Value::str("empty"),
         Value::str(""),
         Value::str("fixed"),
@@ -1122,26 +1397,18 @@ fn snapshot_constant_data_preserves_delivery() {
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
         assert!(html.contains("data-fixed=\"baked\""));
-        let mut files = delivered_files(&request.out);
-        files.sort();
         observed.push(
-            files
+            published::files(&request.app, &request.out, &result)
                 .into_iter()
-                .map(|file| {
-                    format!(
-                        "{} {:x}",
-                        file.strip_prefix(&request.out).unwrap().display(),
-                        Sha256::digest(std::fs::read(&file).unwrap())
-                    )
-                })
+                .map(|(name, bytes)| format!("{name} {:x}", Sha256::digest(bytes)))
                 .collect::<Vec<_>>(),
         );
     }
     let markup = "404.html eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265";
-    let document = "index.html a3f15afb84e41103be4114a43033291ff68fe688da1728813c9821036ebee0ad";
+    let document = "index.html 5aebbb0d925ab8d07faf6900967ae47bf8431d5cd3360c2045bafe709372d4b3";
     let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
     let provenance =
-        "provenance.json 2cdb808ee9d8604e31b9e1bfadb4a0dc54a00671467503fda8584e135dec592c";
+        "provenance.json 73a1f5b2eb841f302e39412e37181d05a0691c9797f5bec2c84ff3a171d5660d";
     assert_eq!(
         observed,
         [

@@ -192,7 +192,7 @@ pub(crate) fn per_side(
         FoldError {
         id: "forma-residual",
         message: format!(
-            "`{what}` over the host value `{}` does not fold at build, and a device evaluates none until LLP 1095 D10's mixes are built",
+            "`{what}` over the host value `{}` does not fold at build, and no device evaluates it yet",
             host.text()
         ),
     }
@@ -371,7 +371,7 @@ fn func(
         "-exact-platform-color" => platform(args, text, names),
         "var" => fail(
             "forma-var",
-            "a token is named bare (`surface.card`), not through `var()` (LLP 1121 D3)",
+            "a token is named bare (`surface.card`), not through `var()`",
         ),
         "rgb" | "rgba" | "hsl" | "hsla" | "hwb" | "lab" | "lch" | "oklab" | "oklch" | "color" => {
             let from = matches!(args.first().and_then(|a| a.first()), Some(Item::Ident(w)) if w.eq_ignore_ascii_case("from"));
@@ -390,7 +390,7 @@ fn residual_pair(host: &Host) -> FoldError {
     FoldError {
         id: "forma-residual",
         message: format!(
-            "`light-dark()` with the host value `{}` as a side has no form in the kernel until LLP 1095 D10",
+            "`light-dark()` with the host value `{}` as a side is not supported yet",
             host.text()
         ),
     }

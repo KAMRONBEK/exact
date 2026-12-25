@@ -1,7 +1,12 @@
 //! A platform can take the faces without changing layout or input (LLP 1231).
-use exact_linux::Host;
+use exact_core_link::dynamic_images;
+use exact_core_plan::{Admitted, Links, StyleColumn};
+use exact_linux::host::{ExactApp, Host};
 use exact_scene::text::{Measurement, StyledPlatform};
 use exact_scene::Kind;
+use std::cell::Cell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
 
 const FORM: &str = r##"component App
   state saved = false
@@ -34,7 +39,7 @@ fn seeded_panel_metrics_overlap_native_rows() {
 "#;
     let spacing = |platform: Box<dyn StyledPlatform>| {
         let plan = contract::compile(source).unwrap();
-        let links = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral);
+        let links = dynamic_images(StyleColumn::Neutral);
         let host: Host =
             Host::boot_measured(plan, "/", (), (), (320, 200), links, platform).unwrap();
         let painted = host.stage();
@@ -52,6 +57,53 @@ fn seeded_panel_metrics_overlap_native_rows() {
     };
     assert!(spacing(Box::new(exact_linux::font::Measurer)) < 38);
     assert_eq!(spacing(Box::new(Desktop)), 38);
+}
+
+fn open(app: &Arc<ExactApp>, admitted: &Admitted<true, { u32::MAX }>, id: u64) -> Host {
+    Host::boot_window_measured(
+        (app, admitted),
+        (id, "/"),
+        ((), ()),
+        (250, 200),
+        || {},
+        Box::new(exact_linux::font::Measurer),
+    )
+    .unwrap()
+}
+
+/// Each window opens from the one inspection of its app's plan.
+#[test]
+fn seeded_a_window_does_not_inspect_the_plan_again() {
+    thread_local!(static READ: Cell<usize> = const { Cell::new(0) });
+    let links = Links {
+        opcodes: |name| {
+            READ.set(READ.get() + 1);
+            (dynamic_images(StyleColumn::Neutral).opcodes)(name)
+        },
+        ..dynamic_images(StyleColumn::Neutral)
+    };
+    let app = ExactApp::new(contract::compile(FORM).unwrap());
+    let admitted = <Host>::admit(app.plan().clone(), links).unwrap();
+    assert!(READ.take() > 0);
+    for id in [1, 2] {
+        let host = open(&app, &admitted, id);
+        assert_eq!(host.text("status").as_deref(), Some("Ready"));
+    }
+    assert_eq!(READ.get(), 0);
+}
+
+/// Another app's plan, or links without the engine's route check, open no window.
+#[test]
+fn seeded_a_window_refuses_an_inspection_made_for_another_host() {
+    let links = || dynamic_images(StyleColumn::Neutral);
+    let app = ExactApp::new(contract::compile(FORM).unwrap());
+    let own = <Host>::admit(app.plan().clone(), links()).unwrap();
+    let other = <Host>::admit(contract::compile(FORM).unwrap(), links()).unwrap();
+    let bare = Admitted::new(app.plan().clone(), links()).unwrap();
+    for (admitted, opens) in [(own, true), (other, false), (bare, false)] {
+        let opened = catch_unwind(AssertUnwindSafe(|| open(&app, &admitted, 1)));
+        assert_eq!(opened.is_ok(), opens);
+    }
 }
 
 #[test]
@@ -102,6 +154,8 @@ fn seeded_double_drawing_leaves_ink_in_a_native_button() {
     assert!(!blank(rect.x + 6));
 }
 
+// A host with `native-fields` draws its own faces.
+#[cfg(not(feature = "native-fields"))]
 #[test]
 fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_the_host() {
     use exact_linux::frame::Frame;
@@ -174,6 +228,8 @@ fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_
     assert_eq!(editing.frame, exact_linux::paint::paint(&view).frame);
 }
 
+// A host with `native-fields` draws its own faces.
+#[cfg(not(feature = "native-fields"))]
 #[test]
 fn seeded_native_fields_keep_the_authored_frame_and_palette() {
     use exact_linux::paint::{paint_native, Label, Native, Quad, Surface, View};
@@ -271,4 +327,185 @@ fn seeded_markdown_paints_the_line_breaks_it_measured() {
     let lines = paint("pre-wrap");
     assert!(lines != paint("nowrap"));
     assert!(lines == paint("normal"));
+}
+
+#[cfg(feature = "glass")]
+mod glass {
+    use super::Host;
+    use exact_linux::paint::{paint_native, Glass, Native, Surface};
+
+    struct Presenter(Glass);
+
+    impl Native for Presenter {
+        fn glass(&self) -> Option<Glass> {
+            Some(self.0)
+        }
+    }
+
+    #[test]
+    fn seeded_filters_the_backdrop_inside_the_rounded_box_before_painting_children() {
+        let source = r##"component App
+  view
+    column width=160 height=80 background-color="#000000"
+      column position="absolute" left=80 width=80 height=80 background-color="#ffffff" testId="clear"
+      column position="absolute" left=16 top=8 width=1 height=1 background-color="#00ff00" testId="corner"
+      column position="absolute" left=16 top=8 width=128 height=64 border-radius=16 backgroundMaterial="glass" background-color="transparent"
+        column width=4 height=4 position="absolute" left=64 top=16 background-color="#ff0000"
+"##;
+        let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (160, 80)).unwrap();
+        let view = host.view();
+        let render = |backdrop: Option<&str>, glass| {
+            let surface = Surface {
+                dark: backdrop.is_some(),
+                backdrop: backdrop.map(|name| host.find(name).unwrap()),
+            };
+            paint_native(&view, surface, &mut Presenter(glass)).frame
+        };
+        let plain = exact_linux::paint::paint(&view).frame;
+        let ordinary = paint_native(&view, Surface::default(), &mut |_, _, _| false);
+        assert_eq!(ordinary.frame, plain);
+        let glass = render(None, Glass::Filter);
+        assert_eq!(plain.pixel(79, 40), Some(0xff00_0000));
+        assert_eq!(plain.pixel(80, 40), Some(0xffff_ffff));
+        assert_eq!(glass.pixel(80, 24), Some(0xffff_0000));
+        assert_eq!(glass.pixel(16, 8), Some(0xff00_ff00));
+        assert_eq!(glass.pixel(79, 7), plain.pixel(79, 7));
+        let channel = |x| glass.pixel(x, 40).unwrap() & 255;
+        assert!(channel(79) > 64 && channel(80) < 192);
+        assert_eq!((channel(20), channel(138)), (0, 255));
+
+        let corner = render(Some("corner"), Glass::Filter);
+        assert_eq!(corner.pixel(16, 8), Some(0));
+        assert_eq!(corner.pixel(79, 40), glass.pixel(79, 40));
+
+        let disabled = render(None, Glass::Canvas);
+        assert_eq!(disabled.pixel(79, 40), Some(0xffff_ffff));
+        assert_eq!(disabled.pixel(80, 24), Some(0xffff_0000));
+        let fallback = render(Some("clear"), Glass::Filter);
+        assert_eq!(fallback.pixel(79, 40), Some(0xff12_1212));
+        assert_eq!(fallback.pixel(80, 40), Some(0xff12_1212));
+        assert_eq!(fallback.pixel(80, 7), Some(0));
+    }
+
+    #[test]
+    fn seeded_samples_current_native_ink_without_a_box_fill() {
+        use exact_linux::frame::{Grid, SQUARE};
+        use exact_linux::paint::{Label, Quad, View};
+        use exact_linux::Frame;
+
+        struct Ink(u32);
+        impl Native for Ink {
+            fn glass(&self) -> Option<Glass> {
+                Some(Glass::Filter)
+            }
+
+            fn grid(&self) -> Grid {
+                Grid::new((24, 20), (36, 30))
+            }
+
+            fn label(
+                &mut self,
+                _: &View<'_>,
+                frame: &mut Frame,
+                label: Label<'_>,
+                _: &mut Option<&mut Vec<Quad>>,
+            ) -> bool {
+                let grid = self.grid();
+                frame.fill(grid.rect(label.rect), SQUARE, grid.clip(label.clip), self.0);
+                true
+            }
+        }
+        let source = r##"component App
+  view
+    column width=24 height=20 background-color="#ffffff"
+      text "I" width=12 height=20
+      column position="absolute" width=24 height=20 backgroundMaterial="glass"
+"##;
+        let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (24, 20)).unwrap();
+        let surface = Surface::default();
+        let view = host.view();
+        for (ink, expected) in [(0x000000ff, 0xff808080), (0xff0000ff, 0xffff8080)] {
+            let frame = paint_native(&view, surface, &mut Ink(ink)).frame;
+            assert_eq!(frame.pixel(0, 0), Some(expected));
+            assert_eq!(frame.pixel(35, 29), Some(expected));
+        }
+    }
+
+    #[test]
+    fn seeded_layers_tint_fill_and_border_over_the_filter_or_canvas() {
+        let source = r##"component App
+  view
+    column width=24 height=20 background-color="#000000"
+      column width=12 height=20 background-color="#ffffff"
+      column position="absolute" width=24 height=20 backgroundMaterial="glass" -exact-glass-tint="light-dark(#ff000080,#0000ff80)" background-color="#00ff0080" border="1px solid green"
+"##;
+        let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (24, 20)).unwrap();
+        // Half green over half red or blue, on grey ink or the local canvas.
+        for (glass, dark, expected) in [
+            (Glass::Filter, false, 0xff60a020),
+            (Glass::Filter, true, 0xff20a060),
+            (Glass::Canvas, false, 0xff7fbf3f),
+            (Glass::Canvas, true, 0xff048444),
+        ] {
+            let surface = Surface {
+                dark,
+                backdrop: None,
+            };
+            let frame = paint_native(&host.view(), surface, &mut Presenter(glass)).frame;
+            assert_eq!(frame.pixel(0, 0), Some(0xff008000));
+            assert_eq!(frame.pixel(1, 1), Some(expected));
+            assert_eq!(frame.pixel(22, 18), Some(expected));
+        }
+    }
+
+    #[test]
+    fn seeded_ignores_empty_cells_at_a_rounded_parent_clip() {
+        let source = r##"component App
+  view
+    column width=192 height=192 background-color="#000000"
+      column position="absolute" width=24 height=24 testId="outside"
+      column position="absolute" left=28 top=28 width=1 height=1 background-color="#ffffff"
+      column position="absolute" width=192 height=192 border-radius=96 overflow="hidden"
+        column width=192 height=192 backgroundMaterial="glass"
+"##;
+        let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (192, 192)).unwrap();
+        let surface = Surface {
+            backdrop: Some(host.find("outside").unwrap()),
+            dark: false,
+        };
+        // The corner cell lies outside the circle. The white dot just inside
+        // the next cell should disappear into black, even beside that empty cell.
+        let view = host.view();
+        assert_eq!(
+            exact_linux::paint::paint(&view).frame.pixel(28, 28),
+            Some(0xffffffff)
+        );
+        let frame = paint_native(&view, surface, &mut Presenter(Glass::Filter)).frame;
+        assert_eq!(frame.pixel(23, 23), Some(0));
+        assert_eq!(frame.pixel(28, 28), Some(0xff000000));
+    }
+
+    #[test]
+    fn seeded_clipping_one_more_pixel_keeps_the_visible_glass_cells_in_place() {
+        let render = |left: i32| {
+            let source = format!(
+                r##"component App
+  view
+    column width=72 height=24 overflow="hidden"
+      column position="absolute" left={left} width=72 height=24 background-color="#000000"
+        column position="absolute" left=48 width=24 height=24 background-color="#ffffff"
+        column position="absolute" width=72 height=24 backgroundMaterial="glass"
+"##
+            );
+            let host =
+                Host::boot(contract::compile(&source).unwrap(), "/", (), (), (72, 24)).unwrap();
+            let surface = Surface::default();
+            let frame = paint_native(&host.view(), surface, &mut Presenter(Glass::Filter)).frame;
+            [36, 47, 48, 59].map(|x| frame.pixel(left + x, 12).unwrap() & 255)
+        };
+        // Moving the first cell out of view leaves two complete cells.
+        let edge = render(-24);
+        assert!(edge[1] > 64 && edge[2] < 192);
+        assert_eq!(render(-23), edge);
+    }
 }

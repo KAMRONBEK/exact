@@ -193,11 +193,11 @@ impl CoreSession {
     pub fn new(session_id: u64) -> Self {
         layout_seam::SessionInputs::from(session_id).session()
     }
-    fn with_borders(session_id: u64, borders: Option<layout_seam::BorderReader>) -> Self {
+    fn unlinked(session_id: u64) -> Self {
         Self {
             keyed: keyed::Collections::new(session_id),
             layout: layout_seam::LayoutSeam::default(),
-            layout_links: layout_seam::LayoutLinks::with_borders(borders),
+            layout_links: layout_seam::LayoutLinks::default(),
             demand: demand::DemandGraph::default(),
             evaluation: demand::DemandTurn::default(),
             door: CompletionDoor::new(session_id),
@@ -535,6 +535,10 @@ impl CoreSession {
             self.apply_splices(epoch, reader, pending)?;
         }
         let mut changed = false;
+        #[cfg(exact_positions)]
+        {
+            changed |= self.prepare_positions(reader, pending);
+        }
         let mut recent_props = scene_delta::RecentProperties::default();
         self.prepare_writes(
             mark.writes..self.scratch.writes.len(),
@@ -772,6 +776,18 @@ impl Turn<'_> {
             _ => false,
         })
     }
+    /// Whether this open turn gives a node a navigation key, as a page that mounts does.
+    pub fn pane_mounted(&self) -> bool {
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(
+                write,
+                Write::Property(
+                    _,
+                    PropertyWrite::String(scene_delta::StringProperty::NavigationKey, Some(_))
+                )
+            )
+        })
+    }
     /// Whether `id` is live and has not been removed in this open turn.
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
@@ -951,9 +967,7 @@ impl Turn<'_> {
         mut mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
     ) -> Result<(), CoreFault> {
         if plan.layout.is_empty() {
-            return plan
-                .execute(table, budget, &mut |text| self.create_text(text))
-                .map(|_| ());
+            return plan.execute_nodes(table, budget, &mut |_, text| self.create_text(text));
         }
         let mut mounted = Vec::new();
         mounted.try_reserve_exact(plan.layout.len())?;
@@ -969,7 +983,6 @@ impl Turn<'_> {
             mounted[index as usize] = Some(id);
             Ok(id)
         })
-        .map(|_| ())
     }
     /// A carrier arriving synchronously at an open turn uses the same door.
     pub fn deliver<T>(

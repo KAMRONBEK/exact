@@ -1,6 +1,6 @@
 // Real-browser Playwright end-to-end check for web `game dev` whole-instance reload
 // (LLP 1183.009 O6–O15; LLP 1229 D4 Slices 3 & 4).
-// Drives real compiled `exact-game-starter-2d` wasm32 in headless Chromium over
+// Drives the 2D starter and the publication counter in headless Chromium over
 // `startWebReloadServer` + `web-shell.mjs` + `web-worker.mjs` + `gpu/ring/ring.mjs`.
 import { assertBunVersion } from '../../web/bun-pin.mjs';
 assertBunVersion();
@@ -14,29 +14,30 @@ const { chromium: selectChromium, chromiumSandboxArgs } = await import(
   '../../../tools/browser/launch.mjs'
 );
 const { cargoArtifact } = await import('../../scripts/artifact.mjs');
-const { startWebReloadServer } = await import('../loop.mjs');
+const { decodePng } = await import('../inspect.mjs');
+const { loadPageShellOptions, startWebReloadServer } = await import('../loop.mjs');
 const { copyGenerationArtifacts } = await import('../snapshot.mjs');
 
 const ENGINE = resolve(import.meta.dir, '../../..');
 const STARTER_DIR = join(ENGINE, 'game/starter/2d');
 
-async function buildStarterWasmAndSchema() {
+async function buildWasmAndSchema(name, example) {
   const wasmPath = await cargoArtifact(
     [
       'build',
       '--manifest-path',
       join(ENGINE, 'game/Cargo.toml'),
       '-p',
-      'exact-game-starter-2d',
+      name,
       '--target',
       'wasm32-unknown-unknown',
-      '--lib',
+      ...(example ? ['--example', example] : ['--lib']),
       '--quiet',
     ],
-    { name: 'exact_game_starter_2d', kind: 'cdylib', extension: 'wasm' },
+    { name: example ?? name.replaceAll('-', '_'), kind: example ? 'example' : 'cdylib', extension: 'wasm' },
     { cwd: ENGINE },
   );
-  assert(existsSync(wasmPath), `starter wasm artifact missing at ${wasmPath}`);
+  assert(existsSync(wasmPath), `${name} wasm artifact missing at ${wasmPath}`);
 
   const schemaRun = Bun.spawnSync(
     [
@@ -45,7 +46,7 @@ async function buildStarterWasmAndSchema() {
       '--manifest-path',
       join(ENGINE, 'game/Cargo.toml'),
       '-p',
-      'exact-game-starter-2d',
+      name,
       '--example',
       'schema',
       '--quiet',
@@ -60,7 +61,7 @@ const startedAt = performance.now();
 const selected = selectChromium({ needs: ['gpu'] });
 assert(!selected.unavailable, `Chromium unavailable for browser reload check: ${selected.unavailable}`);
 
-const { wasmPath, schemaSource } = await buildStarterWasmAndSchema();
+const { wasmPath, schemaSource } = await buildWasmAndSchema('exact-game-starter-2d');
 const cacheRoot = mkdtempSync(join(tmpdir(), 'exact-web-reload-browser-'));
 let server = null;
 let browser = null;
@@ -77,14 +78,9 @@ try {
   writeFileSync(join(gen3Dir, 'fixture.wasm'), Buffer.from([0x00, 0x00, 0x00, 0x00]));
   writeFileSync(join(gen3Dir, 'schema.mjs'), schemaSource);
 
-  const game = {
-    dir: STARTER_DIR,
-    own: false,
-    engine: ENGINE,
-    name: 'exact-game-starter-2d',
-  };
+  const htmlFile = 'web/index.html';
   server = startWebReloadServer({
-    game,
+    files: ['web/app.mjs', 'web/extra.js'],
     cacheRoot,
     port: 0,
     keyMap: { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' },
@@ -94,6 +90,9 @@ try {
         ? Response.json({ ok: true, tune: 'alive' })
         : null,
   });
+
+  const starter = await Bun.file(join(STARTER_DIR, htmlFile)).text();
+  server.setPage(new Map([[htmlFile, starter]]));
 
   // Pre-broadcast gen 1 so EventSource delivers it immediately on page connect.
   server.broadcast('generation', {
@@ -109,6 +108,55 @@ try {
     args: ['--headless=new', ...chromiumSandboxArgs()],
   });
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  // A missing page file can leave the first tab on the fallback canvas.
+  for (const [initial, width] of [['  ', 100], [undefined, 50]]) {
+    const startup = startWebReloadServer({
+      files: ['web/app.mjs'],
+      cacheRoot, htmlFile, defaultArgs: { paused: false, stride: 4 },
+    });
+    const waiting = await context.newPage();
+    try {
+      if (initial) startup.setPage(new Map([[htmlFile, initial], ['web/app.mjs', '']]), 'incomplete');
+      await waiting.goto(startup.url);
+      assert(await waiting.locator('canvas').count() > 0, 'an incomplete page needs the fallback canvas');
+      await waiting.waitForFunction(() => window.__exactReload);
+      assert.equal(await waiting.title(), '');
+      const send = (html, digest) => {
+        startup.setPage(new Map([[htmlFile, html], ['web/app.mjs', '']]), digest);
+        startup.broadcast('generation', {
+          gen: 1, pageDigest: digest, wasmUrl: '/gen/1/fixture.wasm', schemaUrl: '/gen/1/schema.mjs',
+        });
+      };
+      // A page that fails before it opens the game must still take its correction.
+      send(`<!doctype html><title>Broken</title><canvas></canvas><script type="module">
+        import { open } from './host.mjs';
+        document.querySelector('#removed').focus();
+        open(document.querySelector('canvas'));
+        </script>`, 'broken');
+      await waiting.waitForFunction(() => document.title === 'Broken' && document.readyState === 'complete');
+      assert.equal(await waiting.evaluate(() => window.__exactReload), undefined);
+      const repaired = `<!doctype html><title>Ready</title><style>
+        body > canvas {width:${width}%;height:200px;position:relative;z-index:1;background:#f0f}</style>
+        <body style="margin:0"><canvas></canvas>`;
+      send(repaired, 'ready');
+      await waiting.waitForFunction(() => window.__exactReload?.activeGen() === 1);
+      assert.equal(await waiting.title(), 'Ready', 'the repaired entry must replace the fallback page');
+      await waiting.setViewportSize({ width: 680, height: 500 });
+      const boxes = await waiting.locator('canvas').evaluateAll(canvases => canvases.map(c => {
+        const { x, y, width, height } = c.getBoundingClientRect();
+        return [x, y, width, height];
+      }));
+      assert.deepEqual(boxes[0].slice(2), [680 * width / 100, 200], 'the canvas width must resolve against its original parent');
+      assert.deepEqual(boxes[1], boxes[0], 'the presentation must cover exactly the input canvas');
+      // The page's own background shows through only if its canvas is above the picture.
+      const { rgba } = decodePng(await waiting.locator('canvas').first().screenshot());
+      const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
+      assert(!pixels.includes(0xffff00ff), 'the picture must cover the background of the input canvas');
+    } finally {
+      await waiting.close();
+      startup.stop();
+    }
+  }
   const page = await context.newPage();
 
   // Observe messages at the worker boundary without changing the game or its input.
@@ -117,6 +165,8 @@ try {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (record, ...rest) {
       if (record?.op === 'input') window.inputs.push(record.payload.kind);
+      if (record?.op === 'warm') window.startArgs = record.payload.defaultArgs;
+      if (record?.op === 'adopt') window.usesSchemaSeed = record.payload.seed === undefined;
       if (record?.op === 'hold' && window.releaseDuringHold) {
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD', bubbles: true }));
       }
@@ -145,9 +195,8 @@ try {
   assert.equal(gen1Event.tick, 0);
 
   const dom1 = await page.evaluate(() => {
-    const wrapper = document.querySelector('[data-exact-reload-wrapper]');
-    const canvases = [...wrapper.querySelectorAll('canvas')];
-    const gen1Canvas = wrapper.querySelector('canvas[data-exact-reload-gen="1"]');
+    const canvases = [...document.querySelectorAll('canvas')];
+    const gen1Canvas = document.querySelector('canvas[data-exact-reload-gen="1"]');
     return {
       canvasCount: canvases.length,
       authorUntagged: !canvases[0].dataset.exactReloadGen,
@@ -177,7 +226,7 @@ try {
   assert.deepEqual(contacts.at(-1)[0].view_size, [box.width * 64, box.height * 64]);
 
   // 2. Focus author canvas, send real keyboard input, and verify real ticks advance.
-  await page.locator('[data-exact-reload-wrapper] > canvas:first-of-type').focus();
+  await page.locator('canvas').first().focus();
   // A plain page can suppress browser scrolling without swallowing its game key.
   await page.evaluate(() => document.addEventListener('keydown', event => event.preventDefault(),
     { capture: true, once: true }));
@@ -219,12 +268,11 @@ try {
   }
 
   const dom2 = await page.evaluate(() => {
-    const wrapper = document.querySelector('[data-exact-reload-wrapper]');
     return {
-      canvasCount: wrapper.querySelectorAll('canvas').length,
-      hasGen1: Boolean(wrapper.querySelector('canvas[data-exact-reload-gen="1"]')),
+      canvasCount: document.querySelectorAll('canvas').length,
+      hasGen1: Boolean(document.querySelector('canvas[data-exact-reload-gen="1"]')),
       gen2Visible:
-        wrapper.querySelector('canvas[data-exact-reload-gen="2"]')?.style.visibility === 'visible',
+        document.querySelector('canvas[data-exact-reload-gen="2"]')?.style.visibility === 'visible',
     };
   });
   assert.equal(dom2.canvasCount, 2);
@@ -395,14 +443,20 @@ try {
     gen: 3, wasmUrl: '/gen/3/fixture.wasm', schemaUrl: '/gen/3/schema.mjs',
   });
   const retry = await context.newPage();
+  retry.on('pageerror', err => pageErrors.push(String(err)));
   const pageFiles = label => new Map([
+    [htmlFile, starter + '<meta name="exact-page" content="custom">'],
     ['web/app.mjs', "import './extra.js';"],
     ['web/extra.js', `document.title = '${label}';`],
   ]);
-  server.setPage(pageFiles('First'));
+  server.setPage(pageFiles('First'), 'first');
+  let incoming = '';
+  let documents = 0;
   await retry.route(server.url + '/', async route => {
+    documents++;
     const response = await route.fetch();
-    const body = await response.text() + '<script type="module" src="./web/app.mjs"></script>';
+    const body = incoming + await response.text() + '<script type="module" src="./web/app.mjs"></script>';
+    incoming = '';
     await route.fulfill({ response, body });
   });
   await retry.goto(server.url + '/');
@@ -435,18 +489,543 @@ try {
 
   // A worker swap alone leaves the nested import cached in the old document.
   assert.equal(await retry.title(), 'First');
-  await retry.evaluate(() => history.replaceState({ level: 7 }, ''));
-  const before = await retry.evaluate(() => window.__exactReload.status());
-  server.setPage(pageFiles('Second'));
-  server.broadcast('generation', {
-    gen: 7, digest: 'edit', pageDigest: 'second', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  await retry.evaluate(() => {
+    history.replaceState({ level: 7 }, '');
+    navigation.updateCurrentEntry({ state: { map: 4 } });
   });
+  const before = await retry.evaluate(() => window.__exactReload.status());
+  server.setPage(pageFiles('Second'), 'second');
+  // Choosing Stay keeps the working generation, including its controls.
+  await retry.evaluate(() => navigation.addEventListener('navigate', event => {
+    if (!window.cancelled && event.navigationType === 'reload') {
+      event.preventDefault();
+      window.cancelled = event.defaultPrevented;
+    }
+  }));
+  server.broadcast('generation', {
+    gen: 6, digest: 'cancel', pageDigest: 'second', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  });
+  await retry.waitForFunction(() => window.cancelled && window.__exactReload.events.some(e => e.gen === 6));
+  assert.equal(await retry.evaluate(() => window.__exactReload.activeGen()), 2);
+  assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).ok), false);
+  assert.deepEqual(await retry.evaluate(() => navigation.currentEntry.getState()), { map: 4 });
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 7 });
+  // Retry the same event ID. This time the page handles the reload itself.
+  await retry.evaluate(() => navigation.addEventListener('navigate', event => {
+    if (event.navigationType !== 'reload' || window.intercepted) return;
+    event.intercept();
+    window.intercepted = true;
+  }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.intercepted && window.__exactReload.events.filter(e => e.gen === 6).length === 2);
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 7 });
+  await retry.evaluate(() => navigation.addEventListener('navigate', function setView(event) {
+    if (event.navigationType !== 'reload') return;
+    navigation.removeEventListener('navigate', setView);
+    event.intercept({ handler: () => history.replaceState('view', '') });
+  }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 6).length === 3);
+  assert.equal(await retry.evaluate(() => history.state), 'view');
+  await retry.evaluate(() => {
+    history.replaceState({ level: 8 }, '');
+    navigation.updateCurrentEntry({ state: { map: 5 } });
+  });
+  const continued = await retry.evaluate(() => window.__exactReload.applyGeneration({
+    gen: 2, pageDigest: 'first', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  }));
+  assert.equal(continued.outcome, 'continued');
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
+  // A second page edit reaches the new document before it has a worker.
+  // Intercept its reload, then send a build for the document that stayed open.
+  await retry.route(server.url + '/', async route => {
+    server.broadcast('generation', {
+      gen: 16, pageDigest: 'other', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+    });
+    await route.fallback();
+  }, { times: 1 });
+  incoming = `<script>
+    navigation.updateCurrentEntry({ state: { map: 6 } });
+    navigation.addEventListener('navigate', event => {
+      if (event.navigationType === 'reload') event.intercept();
+    }, { once: true });
+  </script>`;
+  const second = {
+    gen: 7, digest: 'edit', pageDigest: 'second', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  };
+  server.broadcast('generation', second);
+  await retry.waitForFunction(() => document.title === 'Second' && window.__exactReload?.events.some(e => e.gen === 16));
+  assert.equal(await retry.evaluate(() => window.__exactReload.activeGen()), null);
+  assert.ok(await retry.evaluate(() => !!history.state?.__exactPageReload?.kept.carried));
+  // Cancelling a retry before any worker starts must leave the same save available.
+  await retry.evaluate(() => navigation.addEventListener('navigate', e => e.preventDefault(), { once: true }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 16).length === 2);
+  server.broadcast('generation', second);
   await retry.waitForFunction(() => document.title === 'Second' && window.__exactReload?.activeGen() === 7);
   const resumed = await retry.evaluate(() => window.__exactReload.events.at(-1));
   assert.equal(resumed.outcome, 'continued');
   assert.ok(resumed.tick >= before.tick);
-  assert.deepEqual(await retry.evaluate(() => history.state), { level: 7 });
+  assert.deepEqual(await retry.evaluate(() => navigation.currentEntry.getState()), { map: 6 });
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
+  const loaded = documents;
+  const back = await retry.evaluate(() => window.__exactReload.back());
+  assert.equal(back.outcome, 'rolled-back');
+  assert.equal(back.gen, 2);
+  const fresh = await retry.evaluate(() => window.__exactReload.restart());
+  assert.equal(fresh.outcome, 'restarted');
+  assert.equal(fresh.gen, 2);
+  assert.equal(fresh.tick, 0);
+  assert.equal(documents, loaded);
+  // The first successful build can already target different files from the open document.
+  server.broadcast('generation', {
+    gen: 3, pageDigest: 'second', wasmUrl: '/gen/3/fixture.wasm', schemaUrl: '/gen/3/schema.mjs',
+  });
+  await retry.reload();
+  await retry.waitForFunction(() => window.__exactReload?.events.some(e => e.gen === 3));
+  const mismatched = await retry.evaluate(() => window.__exactReload.applyGeneration({
+    gen: 9, pageDigest: 'third', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  }));
+  assert.equal(mismatched.outcome, 'refused');
+  server.setPage(pageFiles('Repaired'), 'third');
+  server.broadcast('generation', {
+    gen: 8, digest: 'repair', pageDigest: 'third', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  });
+  await retry.waitForFunction(() => document.title === 'Repaired' && window.__exactReload?.activeGen() === 8);
+  // A legacy reload still carries a save to the generation it requested.
+  await retry.evaluate(() => { Object.defineProperty(window, 'navigation', { value: undefined }); });
+  server.setPage(pageFiles('Legacy'), 'legacy');
+  server.broadcast('generation', {
+    gen: 17, digest: 'legacy', pageDigest: 'legacy', wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
+  });
+  await retry.waitForFunction(() => document.title === 'Legacy' && window.__exactReload?.activeGen() === 17);
+  assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).outcome), 'continued');
+  assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
+  // Hide navigation from the shell but cancel location.reload() in the browser.
+  await retry.evaluate(() => {
+    history.replaceState(null, '');
+    let cancellations = 0;
+    function cancel(event) {
+      if (event.navigationType !== 'reload') return;
+      event.preventDefault();
+      if (++cancellations === 2) event.currentTarget.removeEventListener('navigate', cancel);
+    }
+    navigation.addEventListener('navigate', cancel);
+    Object.defineProperty(window, 'navigation', { value: undefined });
+  });
+  server.broadcast('generation', { ...second, gen: 18 });
+  await retry.waitForFunction(() => window.__exactReload.events.some(e => e.gen === 18));
+  assert.equal(await retry.evaluate(() => history.state.__exactPageReload.target), 18);
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 18).length === 2);
+  await retry.evaluate(() => window.__exactReload.close());
+  server.broadcast('generation', { ...second, gen: 19, pageDigest: 'legacy' });
+  await retry.reload();
+  await retry.waitForFunction(() => window.__exactReload?.activeGen() === 19);
+  assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).outcome), 'started');
+  assert.equal(await retry.evaluate(() => history.state), null);
+
+  // Restart on the same port with a different logic identity and an empty argument record.
+  const empty = await buildWasmAndSchema('exact-game-look-rows-literal', 'plain');
+  const emptyDir = join(cacheRoot, 'gen', '20');
+  copyGenerationArtifacts([{ from: empty.wasmPath, to: 'fixture.wasm' }], emptyDir);
+  writeFileSync(join(emptyDir, 'schema.mjs'), empty.schemaSource);
+  await retry.unroute(server.url + '/');
+  const port = server.port;
+  server.stop();
+  server = startWebReloadServer({ cacheRoot, port });
+  server.setPage(new Map([[htmlFile, '<title>Empty</title><canvas></canvas>']]), 'empty');
+  server.broadcast('generation', {
+    gen: 20, pageDigest: 'empty', defaultArgs: null, wasmUrl: '/gen/20/fixture.wasm', schemaUrl: '/gen/20/schema.mjs',
+  });
+  await retry.waitForFunction(() => window.__exactReload?.events.some(e => e.gen === 20));
+  const reset = await retry.evaluate(() => window.__exactReload.events.at(-1));
+  assert.equal(reset.outcome, 'restarted', reset.error);
+  assert.equal(await retry.evaluate(() => window.startArgs), null, 'an empty start must clear the old arguments');
+  assert.equal(await retry.evaluate(() => window.usesSchemaSeed), true, 'a restart must use the new schema seed');
+  assert.match(reset.refusal, /identity/);
+  assert.equal(reset.tick, 0);
+  assert.equal(await retry.title(), 'Empty');
   await retry.close();
+  // Verify the page's first value even when the worker has already started ticking.
+  server.stop();
+  const options = await loadPageShellOptions(join(ENGINE, 'game/fixtures/bridge'));
+  const defaultArgs = { ...options.defaultArgs, names: 2 };
+  server = startWebReloadServer({ cacheRoot, ...options, defaultArgs });
+  const counter = await buildWasmAndSchema('exact-game-bridge');
+  const dir = join(cacheRoot, 'gen', '7');
+  copyGenerationArtifacts([{ from: counter.wasmPath, to: 'fixture.wasm' }], dir);
+  writeFileSync(join(dir, 'schema.mjs'), counter.schemaSource);
+  const info = { gen: 7, wasmUrl: '/gen/7/fixture.wasm', schemaUrl: '/gen/7/schema.mjs' };
+  server.broadcast('generation', { ...info, defaultArgs });
+  const hud = await context.newPage();
+  // Begin at the canvas's intrinsic size to expose a shrink-to-fit wrapper on enlargement.
+  await hud.setViewportSize({ width: 300, height: 150 });
+  hud.on('pageerror', err => pageErrors.push(String(err)));
+  await hud.route(server.url + '/', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html>
+      <style>html,body,canvas{margin:0;width:100%;height:100%;display:block;overflow:hidden}</style>
+      <canvas></canvas><script type="module">
+        import { open } from './host.mjs';
+        window.moves = [];
+        window.game = open(document.querySelector('canvas'), {
+          onPublish(name, value) {
+            if (window.retire) return window.retire();
+            if (name === 'count') window.moves.push(value.moves);
+          },
+          onError(message) { window.problem = message; },
+        });
+      </script>`,
+  }));
+  await hud.goto(server.url + '/');
+  await hud.waitForFunction(() => window.__exactReload?.events.length || window.problem, null, { timeout: 15000 });
+  assert.equal(await hud.evaluate(() => window.problem), undefined);
+  const bounds = () => hud.evaluate(() => [...document.querySelectorAll('canvas')].map(canvas =>
+    [canvas.clientWidth, canvas.clientHeight]));
+  assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  const surfaceAt = (width, height) => hud.waitForFunction(([w, h]) => {
+    const surface = document.querySelector('[data-exact-reload-gen]');
+    return surface.width === w && surface.height === h;
+  }, [width, height], { timeout: 5000 });
+  await hud.setViewportSize({ width: 680, height: 430 });
+  assert.deepEqual(await bounds(), [[680, 430], [680, 430]]);
+  await surfaceAt(680, 430);
+  const metrics = await context.newCDPSession(hud);
+  await metrics.send('Emulation.setDeviceMetricsOverride', {
+    width: 680, height: 430, deviceScaleFactor: 2, mobile: false,
+  });
+  // The metrics override alone changes the ratio without invalidating CSS media queries.
+  await metrics.send('Emulation.setEmulatedMedia', { media: 'screen' });
+  await surfaceAt(1360, 860);
+  assert.deepEqual(await bounds(), [[680, 430], [680, 430]]);
+  // The surface can change before the worker finishes drawing at its new size.
+  await hud.evaluate(async () => (await window.game).state());
+  // Hold the worker request across three observed sizes. Only the latest may follow it.
+  const sentSizes = await hud.evaluate(async () => {
+    const send = Worker.prototype.postMessage;
+    const held = [];
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message.op === 'resize') held.push({ width: message.payload.width, send: () => send.call(this, message, ...rest) });
+      else send.call(this, message, ...rest);
+    };
+    for (const width of [630, 600, 560]) {
+      document.body.style.width = width + 'px';
+      await new Promise(resolve => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.querySelector('canvas'));
+      });
+    }
+    Worker.prototype.postMessage = send;
+    for (const call of held) call.send();
+    return held.map(call => call.width);
+  });
+  assert.deepEqual(sentSizes, [630]);
+  await surfaceAt(1120, 860);
+  await hud.waitForFunction(() => window.moves.length, null, { timeout: 3000 });
+  assert.deepEqual(await hud.evaluate(() => window.moves), [0]);
+  assert.equal(await hud.evaluate(() => window.startArgs.wide), 0n);
+  // Withhold the next acknowledgement while the counter advances.
+  await hud.evaluate(async () => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message.op !== 'read') return send.call(this, message, ...rest);
+      Worker.prototype.postMessage = send;
+      window.acknowledge = () => send.call(this, message, ...rest);
+    };
+    await (await window.game).press('move');
+  });
+  await hud.waitForFunction(() => window.acknowledge !== undefined);
+  const tick = await hud.evaluate(async () => (await (await window.game).state()).tick);
+  await hud.waitForFunction(async tick => (await (await window.game).state()).tick >= tick + 4, tick);
+  assert.equal(await hud.evaluate(() => window.moves.length), 2);
+  await hud.evaluate(() => window.acknowledge());
+  await hud.waitForFunction(() => window.moves.length >= 3);
+  await hud.evaluate(async () => (await window.game).release('move'));
+  const move = async () => {
+    const before = await hud.evaluate(() => window.moves.at(-1));
+    await hud.evaluate(async () => (await window.game).press('move'));
+    await hud.waitForFunction(n => window.moves.at(-1) > n, before);
+    await hud.evaluate(async () => (await window.game).release('move'));
+  };
+  await move();
+  const swapped = await hud.evaluate(async info => {
+    const result = await window.__exactReload.applyGeneration({ ...info, gen: 8, digest: 'same-source' });
+    return { ok: result.ok, count: window.moves.length };
+  }, info);
+  assert(swapped.ok);
+  await hud.waitForFunction(n => window.moves.length > n, swapped.count);
+  assert(await hud.evaluate(() => window.moves.at(-1) > 0));
+  const failed = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 9, wasmUrl: '/gen/3/fixture.wasm',
+  }), info);
+  assert(!failed.ok);
+  await move();
+  const hudRestart = await hud.evaluate(() => window.__exactReload.restart());
+  assert(hudRestart.ok);
+  await hud.waitForFunction(() => window.moves.at(-1) === 0);
+  assert((await hud.evaluate(() => window.__exactReload.back())).ok);
+  await hud.waitForFunction(() => window.moves.at(-1) > 0);
+  assert.equal(await hud.evaluate(() => window.problem), undefined);
+  // Delay the document response until another real build arrives on the stream.
+  const observed = Promise.withResolvers();
+  await hud.exposeFunction('seenEdit', () => observed.resolve());
+  await hud.evaluate(async () => {
+    await (await window.game).state();
+    const send = Worker.prototype.postMessage;
+    const replacements = new WeakSet();
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message.op === 'warm') replacements.add(this);
+      if (message.op === 'read' && replacements.has(this)) sessionStorage.setItem('oldReader', 'yes');
+      return send.call(this, message, ...rest);
+    };
+    window.outgoing = true;
+    const stream = new EventSource('/dev/reload/stream');
+    stream.addEventListener('generation', e => {
+      if (JSON.parse(e.data).gen === 11) window.seenEdit();
+    });
+  });
+  let requests = 0;
+  await hud.route(server.url + '/', async route => {
+    if (++requests === 1) {
+      server.broadcast('generation', { ...info, gen: 11, digest: 'next-build', pageDigest: 'updated-hud' });
+      await observed.promise;
+    }
+    await route.fallback();
+  });
+  server.broadcast('generation', { ...info, gen: 10, digest: 'same-source', pageDigest: 'hud' });
+  await hud.waitForFunction(() =>
+    !window.outgoing && window.__exactReload?.activeGen() === 11 && window.moves.length);
+  assert.equal(requests, 1);
+  assert(await hud.evaluate(() => window.moves.at(-1) > 0));
+  assert.equal(await hud.evaluate(() => sessionStorage.getItem('oldReader')), null);
+  // After a page edit, back restores the retained game inside the open document.
+  const previous = await hud.evaluate(() => window.__exactReload.back());
+  assert.equal(previous.outcome, 'rolled-back');
+  assert.equal(await hud.evaluate(() => window.__exactReload.activeGen()), 8);
+  assert.equal(requests, 1);
+  await move();
+  // A custom host has no marker. Back must not change its inferred page identity.
+  const codeOnly = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 13, pageDigest: 'updated-hud',
+  }), info);
+  assert.equal(codeOnly.outcome, 'continued');
+  assert.equal(requests, 1);
+  // The first callback closes the page midway through a two-value packet.
+  await hud.evaluate(async () => {
+    const handle = await window.game;
+    window.received = 0;
+    window.retire = () => {
+      window.received++;
+      handle.close();
+    };
+    await handle.press('move');
+  });
+  await hud.waitForFunction(() => window.received);
+  assert.equal(await hud.evaluate(() => window.received), 1);
+  // The frame follows the intrinsic ratio even if the parent starts collapsed.
+  for (const [axis, start, ratio] of [['width', 400, 1], ['height', 400, 1], ['width', 0, 3], ['width', null, 2]]) {
+    await hud.evaluate(async ([axis, start, ratio]) => {
+      const canvas = document.querySelector('canvas');
+      document.body.style.display = start === null ? 'none' : 'block';
+      document.body.style.width = (start ?? 600) + 'px';
+      document.body.style.height = '600px';
+      canvas.width = 300;
+      canvas.height = 300 / ratio;
+      canvas.style.width = canvas.style.height = 'auto';
+      canvas.style[axis] = '100%';
+      const { open } = await import('./host.mjs');
+      const ready = open(canvas);
+      document.body.style.display = 'block';
+      if (!start) document.body.style.width = '600px';
+      await ready;
+    }, [axis, start, ratio]);
+    const width = axis === 'width' ? start || 600 : 600;
+    assert.deepEqual(await bounds(), [[width, width / ratio], [width, width / ratio]]);
+    await hud.evaluate(() => {
+      document.body.style.width = '660px';
+      document.body.style.height = '430px';
+    });
+    const next = axis === 'width' ? 660 : 430;
+    assert.deepEqual(await bounds(), [[next, next / ratio], [next, next / ratio]]);
+    await hud.evaluate(() => window.__exactReload.close());
+  }
+  // A bare canvas can also fill its parent initially. Its intrinsic size must stay fixed.
+  await hud.evaluate(async () => {
+    document.body.style.width = '300px';
+    document.body.style.height = '150px';
+    const canvas = document.querySelector('canvas');
+    canvas.height = 150;
+    canvas.style.width = canvas.style.height = 'auto';
+    const { open } = await import('./host.mjs');
+    await open(canvas);
+    document.body.style.width = '680px';
+    document.body.style.height = '430px';
+  });
+  assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  // Without CSS anchors the picture follows a grid item's box and appearance each frame.
+  await hud.mouse.move(670, 420);
+  await hud.evaluate(async () => {
+    window.__exactReload.close();
+    const input = document.querySelector('canvas');
+    Object.assign(input, { id: 'player', width: 640, height: 360 });
+    input.style.cssText = 'anchor-name:--player; background-image:linear-gradient(magenta, magenta) !important';
+    document.body.style.cssText = 'display:grid;align-content:start;background:white';
+    const sheet = document.createElement('style');
+    sheet.textContent = `
+      body > #player { width:640px; height:auto; margin:auto; transform-origin:0 0;
+        background-color:lime; z-index:1; image-rendering:pixelated }
+      @media(max-width:500px) { body > #player { width:100% } }
+      .capped #player { width:100%; max-width:640px }
+      .framed #player { box-sizing:border-box; height:360px; border:20px solid white; padding:10px; border-radius:24px }
+      .small #player { transform:scale(.5) }
+      .moving #player { transition:width 1s linear, opacity 500ms linear }
+      .collapsed #player { display:none }
+      .covered { visibility:hidden }
+      .opening { transition:visibility 500ms 500ms }
+      [aria-hidden=true] #player { visibility:hidden; filter:blur(2px); clip-path:inset(5px) }
+      #player:focus { z-index:3 }
+      #player:hover { z-index:4; opacity:.35 }`;
+    document.head.append(sheet);
+    const { open } = await import('./host.mjs');
+    const supports = CSS.supports;
+    CSS.supports = () => false;
+    try { await open(input); } finally { CSS.supports = supports; }
+  });
+  const player = hud.locator('#player');
+  const panel = name => hud.evaluate(name => { document.body.className = name; }, name);
+  const checkPicture = async expected => {
+    await hud.evaluate(() => new Promise(requestAnimationFrame));
+    if (expected.width) await surfaceAt(expected.width * 2, expected.height * 2);
+    const [input, picture] = await hud.evaluate(() => [...document.querySelectorAll('canvas')].map(canvas => {
+      const { x, y, width, height } = canvas.getBoundingClientRect();
+      const { visibility, zIndex, opacity, imageRendering, filter, clipPath, paddingTop, borderRadius } = getComputedStyle(canvas);
+      return {
+        x, y, width, height, clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight,
+        boxes: canvas.getClientRects().length, visibility, zIndex, opacity, imageRendering, filter, clipPath,
+        paddingTop, borderRadius,
+      };
+    }));
+    for (const [key, value] of Object.entries(expected)) assert.equal(input[key], value, key);
+    assert.deepEqual(picture, input);
+  };
+  await player.focus();
+  await checkPicture({ zIndex: '3', imageRendering: 'pixelated' });
+  await player.blur();
+  await checkPicture({ zIndex: '1' });
+  await panel('collapsed');
+  await checkPicture({ boxes: 0 });
+  await hud.evaluate(() => { document.body.ariaHidden = 'true'; });
+  await panel('');
+  await checkPicture({ boxes: 1, visibility: 'hidden', filter: 'blur(2px)', clipPath: 'inset(5px)' });
+  await hud.evaluate(() => { document.body.ariaHidden = null; });
+  await checkPicture({ visibility: 'visible', filter: 'none', clipPath: 'none' });
+  await panel('covered');
+  await checkPicture({ visibility: 'hidden' });
+  await hud.evaluate(async () => {
+    document.body.className = 'opening';
+    const [reveal] = document.body.getAnimations();
+    await reveal.ready;
+    reveal.finish();
+  });
+  await checkPicture({ visibility: 'visible' });
+  const pixel = async () => {
+    const clip = { x: 200, y: 120, width: 1, height: 1, scale: 0.5 };
+    const { data } = await metrics.send('Page.captureScreenshot', { clip });
+    return [...decodePng(Buffer.from(data, 'base64')).rgba.slice(0, 3)];
+  };
+  const opaque = await pixel();
+  await player.hover();
+  await checkPicture({ zIndex: '4', opacity: '0.35' });
+  const hover = await pixel();
+  assert(opaque.some(c => c < 240) && hover.every((c, i) => Math.abs(c - (opaque[i] * .35 + 255 * .65)) <= 2),
+    `expected one layer at 35% over white, got ${hover} from ${opaque}`);
+  await hud.mouse.move(670, 420);
+  await checkPicture({ zIndex: '1', opacity: '1' });
+  const frame = (width, height) => checkPicture({ width, height });
+  for (const width of [680, 320, 800]) {
+    await metrics.send('Emulation.setDeviceMetricsOverride', { width, height: 430, deviceScaleFactor: 2, mobile: false });
+    await frame(Math.min(640, width), width === 320 ? 180 : 360);
+  }
+  await panel('capped');
+  await checkPicture({ width: 640, height: 360, x: 80 });
+  await panel('framed');
+  await checkPicture({ width: 640, height: 360, clientWidth: 600, clientHeight: 320, paddingTop: '10px', borderRadius: '24px' });
+  await panel('framed small');
+  await frame(320, 180);
+  await panel('small');
+  await frame(320, 180);
+  await hud.evaluate(() => { document.body.style.transform = 'scale(.5)'; });
+  await frame(160, 90);
+  await hud.evaluate(() => { document.body.style.transform = ''; });
+  await panel('moving');
+  const halfway = (key, value, time) => player.evaluate(async (input, [key, value, time]) => {
+    input.getBoundingClientRect();
+    input.style[key] = value;
+    const transition = input.getAnimations().find(a => a.transitionProperty === key);
+    transition.pause();
+    await transition.ready;
+    transition.currentTime = time;
+  }, [key, value, time]);
+  await halfway('width', '320px', 500);
+  await frame(480, 270);
+  await player.evaluate(input => input.getAnimations()[0].finish());
+  await frame(320, 180);
+  await halfway('opacity', '0', 250);
+  await checkPicture({ zIndex: '1', opacity: '0.5' });
+  await player.focus();
+  await checkPicture({ zIndex: '3', opacity: '0.5' });
+  const restored = await player.evaluate(input => {
+    window.__exactReload.close();
+    const focused = document.activeElement === input;
+    const index = input.tabIndex;
+    input.blur();
+    return [focused, index, input.hasAttribute('tabindex'), input.parentElement === document.body,
+      input.style.anchorName, document.querySelectorAll('canvas').length];
+  });
+  assert.deepEqual(restored, [true, -1, false, true, '--player', 1]);
+  await panel('');
+  await player.evaluate(input => { input.style.opacity = input.style.width = ''; });
+  assert.deepEqual(await pixel(), [255, 0, 255]);
+  // A blur in a reopened preview still restores the original tab order. CSS anchors keep fractional edges.
+  await metrics.send('Emulation.setDeviceMetricsOverride', { width: 681, height: 430, deviceScaleFactor: 2, mobile: false });
+  const edges = await player.evaluate(async input => {
+    const { open } = await import('./host.mjs');
+    await open(input);
+    input.focus();
+    window.__exactReload.close();
+    const pending = input.getAttribute('tabindex');
+    await open(input);
+    input.blur();
+    window.__exactReload.close();
+    const cleared = !input.hasAttribute('tabindex');
+    input.tabIndex = -1;
+    await open(input);
+    return { pending, cleared, boxes: [...document.querySelectorAll('canvas')].map(canvas => {
+      const { left, top, right, bottom } = canvas.getBoundingClientRect();
+      return [left, top, right, bottom];
+    }), rendering: getComputedStyle(input.nextElementSibling).imageRendering };
+  });
+  assert.deepEqual(edges.boxes[0], [20.5, 0, 660.5, 360]);
+  assert(edges.boxes[1].every((edge, i) => Math.abs(edge - edges.boxes[0][i]) <= 0.1), String(edges.boxes[1]));
+  assert.deepEqual([edges.pending, edges.cleared, edges.rendering], ['-01', true, 'pixelated']);
+  // Closing while a replacement finishes its draw also cancels the navigation.
+  await hud.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message.op === 'show') window.__exactReload.close();
+      return send.call(this, message, ...rest);
+    };
+    window.original = true;
+  });
+  server.broadcast('generation', { ...info, gen: 12, digest: 'closing', pageDigest: 'new' });
+  await hud.waitForFunction(() => !window.original || window.__exactReload.events.some(e => e.gen === 12));
+  assert(await hud.evaluate(() => window.original && !window.__exactReload.events.at(-1).ok));
+  assert.equal(await player.getAttribute('tabindex'), '-1');
+  await hud.close();
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);
 

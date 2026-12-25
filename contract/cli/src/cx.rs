@@ -19,10 +19,13 @@ use std::{fs, io};
 pub(crate) struct CompileCx<'a> {
     pub(crate) contract_overlays: BTreeMap<PathBuf, Arc<str>>,
     pub(crate) design_overlay: Option<(PathBuf, Arc<str>)>,
+    /// The app whose design an entry that is not `app.contract` takes.
+    pub(crate) design_app: Option<PathBuf>,
     pub(crate) policy: Option<ActivePolicy>,
     pub(crate) cache: Option<&'a mut SessionCache>,
     pub(crate) retention: Option<RetentionState>,
     pub(crate) authored_test: bool,
+    pub(crate) page_target: Option<String>,
     pub(crate) verification_entry: Option<PathBuf>,
     pub(crate) observed_paths: Option<&'a mut Vec<PathBuf>>,
     pub(crate) diagnostic_sources: Option<BTreeMap<PathBuf, Arc<str>>>,

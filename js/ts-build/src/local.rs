@@ -2,18 +2,27 @@
 //! needs the declarations without linking an adapter or a runtime hook.
 
 use crate::{bundle_error, BuildError};
-use exact_module_schema::{local, FieldDecl, TypeRef};
+use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
 mod bytes;
+mod standard;
+
+pub(super) use standard::generated;
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
+/// The bundle exports it only if a call to a module is left in the code.
+pub(super) const PUMP: &str = "__exactLocalPump";
 pub(super) const REEXPORT: &str = "\nexport { __exactLocalPump } from 'local/_bridge';\n";
 
 pub(super) fn binding(path: &str) -> bool {
-    path != BRIDGE && path.starts_with("node_modules/local/")
+    path != BRIDGE
+        && path
+            .strip_prefix("node_modules/")
+            .and_then(|path| path.strip_suffix(".ts"))
+            .is_some_and(generated)
 }
 
 pub(super) fn enabled(stage: &Path) -> bool {
@@ -21,13 +30,25 @@ pub(super) fn enabled(stage: &Path) -> bool {
 }
 
 pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result<(), BuildError> {
-    let schema = local::interface(app, id).map_err(bundle_error)?;
-    let dir = stage.join("node_modules/local");
-    fs::create_dir_all(&dir)?;
+    let schema = standard::interface(app, id).map_err(bundle_error)?;
+    let file = stage.join(format!("node_modules/{id}.ts"));
+    fs::create_dir_all(file.parent().expect("a package import has a scope"))?;
+    if runtime {
+        let bridge = stage.join(BRIDGE);
+        fs::create_dir_all(bridge.parent().expect("the bridge has a folder"))?;
+        fs::write(bridge, BRIDGE_TS)?;
+    }
+    fs::write(file, module(&schema, runtime, true))?;
+    Ok(())
+}
+
+/// The TypeScript module behind an import. A native call crosses as JSON,
+/// where `encode` turns bytes into text.
+fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
+    let id = &schema.package_id;
     let mut text = String::new();
     if runtime {
-        fs::write(stage.join(BRIDGE), BRIDGE_TS)?;
-        text.push_str("import {invoke as $invoke} from './_bridge';\n");
+        text.push_str("import {invoke as $invoke} from '../local/_bridge';\n");
     }
     for shape in &schema.shapes {
         writeln!(
@@ -48,17 +69,27 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
         writeln!(text, "export type {} = {members};", e.name).unwrap();
     }
     if runtime {
-        let mut codec = bytes::Conversions::new(&schema);
-        for op in &schema.operations {
+        let mut codec = bytes::Conversions::new(schema, encode);
+        for op in schema.operations.iter().filter(|op| !op.read_only) {
+            let (withheld, offered): (Vec<_>, Vec<_>) =
+                (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
             let args = if op.args.is_empty() {
                 String::new()
             } else {
-                format!("options: {{ {} }}", fields(&op.args))
+                format!("options: {{ {} }}", fields(&offered))
             };
             let name = &op.name;
             let reply = ty(&op.result);
-            let options = codec.args(&op.args);
-            let body = codec.reply(&op.result, format!("$invoke('{id}#{name}',{options})"));
+            let options = match (op.args.is_empty(), encode) {
+                (false, false) => "options".to_owned(),
+                _ => codec.args(&offered),
+            };
+            // The wire names every option.
+            let options = withheld.iter().fold(options, |options, f| {
+                format!("{{...{options},{}:null}}", f.name)
+            });
+            let call = format!("$invoke('{id}#{name}',{options})");
+            let body = codec.reply(&op.result, call);
             writeln!(
                 text,
                 "function _{name}({args}): Promise<{reply}> {{ return {body}; }}"
@@ -66,10 +97,9 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
             .unwrap();
             writeln!(text, "export {{ _{name} as {name} }};").unwrap();
         }
-        codec.emit(&schema, &mut text);
+        codec.emit(schema, &mut text);
     }
-    fs::write(stage.join(format!("node_modules/{id}.ts")), text)?;
-    Ok(())
+    text
 }
 
 fn fields(args: &[FieldDecl]) -> String {
@@ -79,7 +109,7 @@ fn fields(args: &[FieldDecl]) -> String {
                 "{}{}: {}",
                 f.name,
                 if f.optional { "?" } else { "" },
-                ty(&f.ty)
+                ty(bytes::present(f))
             )
         })
         .collect::<Vec<_>>()
@@ -91,7 +121,7 @@ fn ty(t: &TypeRef) -> String {
         TypeRef::Unit => "void".into(),
         TypeRef::Bool => "boolean".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } | TypeRef::Handle { .. } => "number".into(),
-        TypeRef::String { .. } => "string".into(),
+        TypeRef::Id { .. } | TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "Uint8Array".into(),
         TypeRef::Option { inner } => format!("{} | null", ty(inner)),
         TypeRef::List { item, .. } => format!("Array<{}>", ty(item)),
@@ -134,13 +164,13 @@ export function __exactLocalPump():boolean {
 /// The generated module factory closes over its host when the root loads the
 /// app. Multiple roots may import the same hashed asset concurrently.
 pub fn bundle_local_esm(
+    tools: &crate::Tools,
     req: &crate::BuildRequest<'_>,
     modules: &[&str],
     maps: Option<&mut Vec<crate::SourceMap>>,
 ) -> Result<String, BuildError> {
-    let tools = crate::Tools::resolve()?;
     let mut snapshot = crate::snapshot::copy(req)?;
-    let stage = crate::web::check_snapshot(&tools, req, &mut snapshot, None)?;
+    let stage = crate::web::check_snapshot(tools, req, &mut snapshot, None)?;
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
     for (i, js) in modules.iter().enumerate() {
@@ -158,11 +188,27 @@ pub fn bundle_local_esm(
         stage.join(BRIDGE),
         r##"
 export function invoke(op:string,args:unknown) {
-    const i=op.indexOf("#");
-    return __exactNativeCall(op.slice(0,i),op.slice(i+1),args);
+    const i=op.indexOf("#"), id=op.slice(0,i);
+    // The page names a standard package without its scope.
+    const reply=__exactNativeCall(id.replace("@exact/",""),op.slice(i+1),args);
+    if(!id.startsWith("@exact/")) return reply;
+    // A standard adapter can report a refusal as an error record.
+    return reply.then((value:any) => {
+        if(typeof value?.error==="string") throw Object.assign(new Error(value.error),{code:value.error});
+        return value;
+    });
 }
 "##,
     )?;
+    // The page decodes a call to an app-owned module. A standard package's
+    // adapter runs in this realm and takes the bytes themselves.
+    for (id, _) in standard::DECLARATIONS {
+        let file = stage.join(format!("node_modules/{id}.ts"));
+        if file.is_file() {
+            let schema = standard::interface(req.app_dir, id).map_err(bundle_error)?;
+            fs::write(file, module(&schema, true, false))?;
+        }
+    }
     let mut command = std::process::Command::new(tools.bundler());
     if maps.is_some() {
         command.args([
@@ -184,7 +230,8 @@ export function invoke(op:string,args:unknown) {
             "--tsconfig-raw={}",
         ])
         .env_remove("NODE_PATH")
-        .output()?;
+        .output()
+        .map_err(|error| crate::cannot_start(tools.bundler(), error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }

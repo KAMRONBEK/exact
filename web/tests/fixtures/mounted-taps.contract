@@ -21,6 +21,9 @@ component App:
     ids = ["b", "a"]
   action replaceRow:
     ids = ["c", "a"]
+  action position(id: string, e: TapEvent):
+    last = `${id} ${e.offsetX},${e.offsetY}`
+    count = count + 1
   action hit(id: string):
     last = id
     count = count + 1
@@ -31,7 +34,7 @@ component App:
       button "Replace" press=replaceRow
       text count.toString() testId="count"
       text last testId="last"
-      view gesture="tap(taps=2)" dblclick=hit("always") width=100 height=40 testId="always":
+      view gesture="tap(taps=2)" dblclick=position("always") width=100 height=40 testId="always":
         text "Always"
       if shown:
         view gesture="tap(taps=2)" dblclick=hit("later") width=100 height=40 testId="later":

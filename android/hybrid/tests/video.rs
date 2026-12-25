@@ -4,6 +4,170 @@
 
 mod wire;
 
+/// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
+#[cfg(unix)]
+#[test]
+fn each_kind_of_media_links_only_its_own_player_and_reader() {
+    let hybrid = env!("CARGO_MANIFEST_DIR");
+    let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
+    let block = |test: &str| {
+        let start = format!("if [ {test} ]; then\n    set -- ");
+        assert_eq!(recipe.matches(&start).count(), 1, "{test}");
+        let (_, rest) = recipe.split_once(&start).unwrap();
+        format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
+    };
+    let script = format!(
+        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
+         has_image_data=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         set --\n{}{}{}{}printf '%s\\n' \"$@\"",
+        block(r#""$has_video" = "1""#),
+        block(r#""$has_audio" = "1""#),
+        block(r#""$has_video$has_audio" != "00""#),
+        block(r#""$has_images" = "1""#)
+    );
+    for (video, audio, images, service, data, expected) in [
+        (
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            &[
+                "ExactVideoHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ][..],
+        ),
+        (
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ],
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            &[
+                "ExactVideoHost.kt",
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "PlaybackService.kt",
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageData.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageStore.kt",
+            ],
+        ),
+        (
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            &[
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDataStub.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageStore.kt",
+            ],
+        ),
+        ("0", "0", "0", "0", "0", &[]),
+    ] {
+        let run = std::process::Command::new("sh")
+            .args(["-euc", &script, "sh"])
+            .arg(format!("{hybrid}/../.."))
+            .args([video, audio, images, service, data])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let sources = String::from_utf8(run.stdout).unwrap();
+        let names: Vec<_> = sources
+            .lines()
+            .filter_map(|path| path.rsplit('/').next())
+            .filter(|name| {
+                ["App", "Image", "Media", "Playback"]
+                    .iter()
+                    .any(|start| name.starts_with(start))
+                    || name.ends_with("Host.kt")
+            })
+            .collect();
+        assert_eq!(
+            names, expected,
+            "video {video}, audio {audio}, images {images}, service {service}"
+        );
+    }
+}
+
+/// Runs the asset staging of `build.sh` on every kind of sound beside a clip.
+#[cfg(unix)]
+#[test]
+fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
+    let recipe = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.sh")).unwrap();
+    let (_, rest) = recipe
+        .split_once("\"$has_images\" \"$has_video\" \"$has_fonts\" \"$has_audio\" <<'PYEOF'\n")
+        .unwrap();
+    let (script, _) = rest.split_once("\nPYEOF\n").unwrap();
+    let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("staged-sounds-{}", std::process::id()));
+    let (assets, upper) = (stage.join("assets"), stage.join("upper"));
+    for (folder, names) in [
+        (
+            &assets,
+            &[
+                "a.mp3", "b.m4a", "c.aac", "d.wav", "e.flac", "f.ogg", "g.mp4",
+            ][..],
+        ),
+        (&upper, &["h.WAV"]),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
+        for name in names {
+            std::fs::write(folder.join(name), b"x").unwrap();
+        }
+    }
+    let run = |from: &std::path::Path, to: &str, audio: &str| {
+        let to = stage.join(to);
+        let run = std::process::Command::new("python3")
+            .args(["-c", script])
+            .args([from, &to])
+            .args(["0", "0", "0", audio])
+            .output()
+            .unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(to)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        (run.status.success(), names.join(" "))
+    };
+    let sounds = "a.mp3 b.m4a c.aac d.wav e.flac f.ogg";
+    for name in sounds.split(' ') {
+        let stored = format!("    -0 {} \\\n", &name[1..]);
+        assert!(recipe.contains(&stored), "aapt2 compresses {name}");
+    }
+    assert!(include_str!("../plan-features.sh").contains("\n    --has-audio \\\n"));
+    assert!(recipe.contains("\"$has_audio:--cfg exact_audio\""));
+    assert_eq!(run(&assets, "with", "1"), (true, sounds.into()));
+    assert_eq!(run(&assets, "without", "0"), (true, String::new()));
+    assert_eq!(run(&upper, "refused", "1"), (false, String::new()));
+    std::fs::remove_dir_all(stage).unwrap();
+}
+
 #[cfg(all(exact_native, exact_video))]
 mod video_tests {
     use exact_android::{FixedMeasure, Session};
@@ -29,6 +193,9 @@ component App
   state isPaused = false
   state isMuted = true
   state showHero = true
+  state speed = 1
+  state loudness = 1
+  state time = 0
   action swapClip
     clip = "assets/videos/demo-b.m4v"
   action togglePause
@@ -37,16 +204,22 @@ component App
     isMuted = !isMuted
   action toggleHero
     showHero = !showHero
+  action skipAhead
+    speed = 2
+    loudness = 0.25
+    time = 12.5
   view
     column width="100%" height="100%"
       if showHero
-        video clip paused=isPaused loop=true muted=isMuted playsinline=true object-fit="cover" width="100%" height=320 border-radius=16 testId="hero-video"
+        video clip paused=isPaused loop=true muted=isMuted playbackRate=speed volume=loudness currentTime=time playsinline=true object-fit="cover" width="100%" height=320 border-radius=16 testId="hero-video"
       button press=swapClip testId="swap"
         text "Swap"
       button press=togglePause testId="pause"
         text "Pause"
       button press=toggleMute testId="mute"
         text "Mute"
+      button press=skipAhead testId="skip"
+        text "Skip"
       button press=toggleHero testId="toggle-hero"
         text "Toggle"
 "##;
@@ -103,6 +276,7 @@ component App
         assert_ne!(v1.flags & (1 << 2), 0, "muted=true");
         assert_ne!(v1.flags & (1 << 3), 0, "playsinline=true");
         assert_ne!(v1.flags & (1 << 4), 0, "local asset marked bundled");
+        assert_eq!(v1.playback, [1., 1., 0.]);
         let video_id = v1.node;
         let video_node = session
             .snapshot()
@@ -150,7 +324,20 @@ component App
             .expect("incremental EXVD tail after unmute");
         assert_eq!(tail4.upserts[0].flags & (1 << 2), 0, "muted=false");
 
-        // 5. Conditional unmount retires video node and emits removal in EXVD tail.
+        // 5. Volume, speed and time reach the player without another change.
+        let (skip_id, skip_gen) = find_button(&session, "Skip");
+        assert!(session.press(session.snapshot().header.revision, skip_id, skip_gen, 35));
+        let d5 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after skip");
+        let tail5 = mirror
+            .apply(&d5)
+            .video
+            .expect("incremental EXVD tail after skip");
+        assert_eq!(tail5.upserts[0].playback, [0.25, 2., 12.5]);
+        assert_eq!(tail5.upserts[0].flags, tail4.upserts[0].flags);
+
+        // 6. Conditional unmount retires video node and emits removal in EXVD tail.
         let (toggle_id, toggle_gen) = find_button(&session, "Toggle");
         assert!(session.press(
             session.snapshot().header.revision,
@@ -158,15 +345,15 @@ component App
             toggle_gen,
             40
         ));
-        let d5 = session
+        let d6 = session
             .take_and_acknowledge_delta()
             .expect("delta after conditional unmount");
-        let tail5 = mirror
-            .apply(&d5)
+        let tail6 = mirror
+            .apply(&d6)
             .video
             .expect("EXVD removal tail after unmount");
-        assert_eq!(tail5.removals, vec![video_id]);
-        assert!(tail5.upserts.is_empty());
+        assert_eq!(tail6.removals, vec![video_id]);
+        assert!(tail6.upserts.is_empty());
     }
 
     #[test]
@@ -230,6 +417,32 @@ component App
             0,
             "file:// URI must never be classified as bundled"
         );
+    }
+
+    #[cfg(exact_now_playing)]
+    #[test]
+    fn a_story_sends_the_policy_and_title_with_the_same_item() {
+        let plan = compile_plan(
+            r#"
+component App:
+  view:
+    video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+"#,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
+        let item = &video.upserts[0];
+        assert_eq!(item.flags, 16 | 64 | 128);
+        assert_eq!(item.src, "assets/clip.mp4\0Chapter one\0Reader\0Stories");
     }
 
     #[cfg(exact_android_canvas)]
@@ -465,9 +678,14 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/ExactVideoControls.kt"),
     )
     .unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
     let canvas_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
+            .unwrap();
+    let primitives_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/CanvasPrimitives.kt"))
             .unwrap();
 
     assert!(!stub.contains("MediaPlayer"));
@@ -496,7 +714,6 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         "MediaPlayer",
         "TextureView",
         "LAYER_TYPE_HARDWARE",
-        "openFd(assetPath)",
         "VIDEO_TAIL_MAGIC",
     ] {
         assert!(
@@ -505,7 +722,8 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         );
     }
     assert!(canvas_kt.contains("KIND_VIDEO"));
-    assert!(canvas_kt.contains("PorterDuff.Mode.CLEAR"));
+    assert!(canvas_kt.contains("primitives.punchClearShape("));
+    assert!(primitives_kt.contains("PorterDuff.Mode.CLEAR"));
     assert!(canvas_kt.contains("videoAncestorCheck"));
     assert!(canvas_kt.contains("videoPreLayerPunch"));
     assert!(canvas_kt.contains("node.isCovered"));
@@ -571,6 +789,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     .unwrap();
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
+        ("CanvasPrimitives.kt", &primitives_kt),
         ("VideoGeometry.kt", &video_geom),
         ("ExactVideoHost.kt", &real),
         ("ExactVideoControls.kt", &controls_real),
@@ -754,17 +973,14 @@ component NotFound
 
 #[cfg(all(exact_native, exact_video))]
 #[test]
-fn video_nested_below_depth_64_mounts_and_emits_exvd() {
-    use exact_android::{FixedMeasure, Session};
-    use exact_engine_api::{SafeAreaInsets, Viewport};
-
-    // Nest a video 68 columns deep (exceeding the legacy 64-level cap, within core's 128-level layout depth).
+fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
+    let columns = exact_plan::MAX_SITE_DEPTH - 1;
     let mut src = String::from("component App\n  view\n");
-    for d in 0..68 {
+    for d in 0..columns {
         let indent = "  ".repeat(d + 2);
         src.push_str(&format!("{indent}column width=250 height=150\n"));
     }
-    let leaf_indent = "  ".repeat(70);
+    let leaf_indent = "  ".repeat(columns + 2);
     src.push_str(&format!(
         "{leaf_indent}video \"assets/videos/deep.mp4\" muted=true loop=true width=120 height=60 testId=\"deep-video\"\n"
     ));
@@ -772,8 +988,28 @@ fn video_nested_below_depth_64_mounts_and_emits_exvd() {
     let plan = contract::compile(&src)
         .expect("compile deep video")
         .encode();
+    // The app mounts pages on a thread with the platform's default stack, 1 MiB. An optimised
+    // build keeps to half of that. The frames of a debug build are several times as large.
+    let stack = if cfg!(debug_assertions) {
+        2 << 20
+    } else {
+        512 << 10
+    };
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || mount_deep_video(&plan, columns))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(all(exact_native, exact_video))]
+fn mount_deep_video(plan: &[u8], columns: usize) {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
     let mut session = Session::boot(
-        &plan,
+        plan,
         1,
         Viewport {
             width: 390.0,
@@ -797,7 +1033,7 @@ fn video_nested_below_depth_64_mounts_and_emits_exvd() {
         depth += 1;
         cur = session.snapshot().parent(p);
     }
-    assert!(depth >= 68, "expected video depth >= 68, got {depth}");
+    assert_eq!(depth, columns);
 }
 
 #[cfg(all(not(exact_core_product), not(exact_video)))]

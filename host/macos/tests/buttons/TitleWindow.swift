@@ -4,7 +4,7 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView else { fatalError("missing window") }
     defer { window.orderOut(nil) }
     window.layoutIfNeeded()
-    if !window.isKeyWindow { window.becomeKey() }
+    if window.isKeyWindow { window.resignKey() }
     func node(_ name: String) -> UInt32 {
       guard let id = host.testIds.first(where: { $0.value == name })?.key else {
         fatalError("missing \(name)")
@@ -31,20 +31,63 @@ extension ExactMacAppDelegate {
       }
       guard host.snapshot?.text(node("log")) == log else { fatalError("missed press \(log)") }
     }
+    // The click that activates an inactive window also presses the control under it. AppKit asks
+    // the view that takes the hit, and drops the click if it declines.
+    func acceptsFirstClick(_ name: String) -> Bool {
+      let hit = host.contentHit(at: point(name))
+      return hit?.acceptsFirstMouse(for: nil) == true
+    }
+    for name in ["below", "box", "caption", "swatch", "painted"] {
+      precondition(acceptsFirstClick(name), name)
+    }
+    for name in ["inner", "ground"] { precondition(!acceptsFirstClick(name), name) }
+    for name in ["swatch", "inner"] {
+      precondition(host.contentHit(at: point(name)) === host.views[node(name)], name)
+    }
+    // The space beside a switch belongs to the row around it.
+    let form = host.views[node("switch")]!
+    for (x, taker) in [(4, form), (form.bounds.midX, form.subviews[0])] {
+      let hit = host.contentHit(at: point("switch", x: x))
+      precondition(hit === taker && hit!.acceptsFirstMouse(for: nil), "switch at \(x)")
+    }
+    let preview = host.views[node("preview")] as! SceneScrollView
+    // The clip view takes the hit beside a document that is smaller than its port.
+    for part in [preview.flippedDoc, preview.contentView] {
+      precondition(part.acceptsFirstMouse(for: nil), "\(part)")
+    }
+    precondition(host.contentHit(at: point("preview")) === preview.flippedDoc)
     click("below", at: point("below"), expecting: "-L")
+    if !window.isKeyWindow { window.becomeKey() }
     click("box", at: point("box", x: 8), expecting: "-LB")
     click("box", at: point("caption"), expecting: "-LBB")
     click("painted", at: point("painted"), expecting: "-LBBP")
     precondition((host.views[node("painted")] as? SceneBoxView)?.isDisabled == true)
+    precondition(!acceptsFirstClick("painted"))
     click("painted", at: point("painted"), expecting: "-LBBP")
     precondition(host.contentHit(at: point("ground"))?.mouseDownCanMoveWindow == true)
     click("below", at: point("below"), expecting: "-LBBPL")
     click("painted", at: point("painted"), expecting: "-LBBPLP")
-    let close = window.standardWindowButton(.closeButton)!
-    let center = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
-    precondition(host.superview?.hitTest(center) === close)
-    window.toolbar = NSToolbar(identifier: "navigation")
+    func checkClose() {
+      let close = window.standardWindowButton(.closeButton)!
+      let center = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
+      precondition(host.superview?.hitTest(center) === close)
+      precondition(host.contentHit(at: center) == nil)
+    }
+    checkClose()
+    // A visible title covers the content below it.
+    window.titleVisibility = .hidden
+    window.toolbarStyle = .unified
+    window.toolbar = NSToolbar(identifier: "content")
     window.layoutIfNeeded()
+    precondition(window.toolbar?.isVisible == true)
+    click("box", at: point("caption"), expecting: "-LBBPLPB")
+    click("painted", at: point("painted"), expecting: "-LBBPLPBP")
+    checkClose()
+    window.titlebarAppearsTransparent = false
+    precondition(host.contentHit(at: point("box")) == nil)
+    window.titlebarAppearsTransparent = true
+    window.toolbar?.insertItem(withItemIdentifier: .space, at: 0)
+    precondition(window.toolbar?.items.count == 1)
     precondition(host.contentHit(at: point("box")) == nil)
   }
 }

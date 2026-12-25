@@ -1,0 +1,7 @@
+type SpeechUtteranceInfo = { id: string }
+type SpeechSynthesisState = { utterance: string, charIndex: number, charLength: number }
+
+module:
+  async speak(text: string, lang: string) -> SpeechUtteranceInfo
+  async cancelSpeech() -> unit
+  stream speechSynthesisState: SpeechSynthesisState latest-value

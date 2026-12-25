@@ -74,18 +74,18 @@ exact_game_core::math::shader_fns! {
 /// emission at the displayed time, which replaces the material's.
 #[cfg(not(exact_baked_shaders))]
 const WGSL: &str = r"
-fn lit_glow(m: array<vec4f, 8>) -> vec3f {
-    if (m[3].w == 0.0) {
-        return m[1].rgb;
+fn lit_glow(emissive: vec3f, value: vec4f, goal: vec4f, timing: vec4f) -> vec3f {
+    if (value.w == 0.0) {
+        return emissive;
     }
-    let s = bitcast<vec4u>(m[5]);
+    let s = bitcast<vec4u>(timing);
     let k = exact_globals.time;
     let p = f32(k.z) / 256.0;
-    let curve = u32(m[4].w);
+    let curve = u32(goal.w);
     return vec3f(
-        lit_glow_channel(m[3].x, m[4].x, k.x, k.y, p, s.x, s.y, s.z, s.w, curve),
-        lit_glow_channel(m[3].y, m[4].y, k.x, k.y, p, s.x, s.y, s.z, s.w, curve),
-        lit_glow_channel(m[3].z, m[4].z, k.x, k.y, p, s.x, s.y, s.z, s.w, curve));
+        lit_glow_channel(value.x, goal.x, k.x, k.y, p, s.x, s.y, s.z, s.w, curve),
+        lit_glow_channel(value.y, goal.y, k.x, k.y, p, s.x, s.y, s.z, s.w, curve),
+        lit_glow_channel(value.z, goal.z, k.x, k.y, p, s.x, s.y, s.z, s.w, curve));
 }
 ";
 
@@ -139,7 +139,7 @@ impl Glowing for Glows {
         let at = find(text, EMISSION).expect("the lit shader's emission");
         let after = &text[at + EMISSION.len()..];
         assert!(find(after, EMISSION).is_none(), "the lit shader's emission");
-        *text = text.replaced(EMISSION, "var c = lit_glow(m)");
+        *text = text.replaced(EMISSION, "var c = lit_glow(m[1].rgb, m[3], m[4], m[5])");
         text.push_str(exact_game_core::TRACK_WGSL);
         text.push_str(TEXT);
         text.push_str(WGSL);

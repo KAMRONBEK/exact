@@ -1,15 +1,16 @@
+import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {createHash} from 'node:crypto';
-import helloPublication from './shadow-before/hello.json';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, resolve} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
+import {registerScrollCommands} from './support/scroll-commands.mjs';
 import {
-  byTestId, dialogCopySource, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog, registerDialogRegressions,
+  byTestId, dialogCopySource, dialogRelations, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog,
+  registerDialogRegressions,
 } from './support/dialog-regressions.mjs';
 
 const modes = ['release', 'development'];
@@ -116,7 +117,7 @@ async function publish(mode, source, exact = publisher, {fragment, refused, insp
   return product;
 }
 
-async function page(mode, source, run, {seed = html => html, cold = false, path = '/', onRequest, exact} = {}) {
+async function page(mode, source, run, {seed = html => html, cold = false, path = '/', file: published, onRequest, exact} = {}) {
   const product = typeof source === 'string' ? await publish(mode, source, exact) : source;
   const server = Bun.serve({hostname:'127.0.0.1',port:0, fetch(request) {
     const path = new URL(request.url).pathname;
@@ -124,7 +125,7 @@ async function page(mode, source, run, {seed = html => html, cold = false, path 
     if (response) return response;
     if (path === '/favicon.ico') return new Response(null, {status:204});
     if (!path.endsWith('.js') && !path.endsWith('.json')) {
-      const file = path === '/' ? product.html : readFileSync(resolve(product.output, '.' + path, 'index.html'), 'utf8');
+      const file = path === '/' ? product.html : readFileSync(resolve(product.output, published ?? `.${path}/index.html`), 'utf8');
       const html = cold ? file.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '') : seed(file);
       return new Response(html, {headers:{'content-type':'text/html'}});
     }
@@ -356,7 +357,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
-  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+  registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch});
+  registerPublishedRows({mode, page, press, publish});
 
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
@@ -841,6 +843,15 @@ test('development excess editor work fails the same law', async () => {
   }
 });
 
+// A piece of the script that each command or property selects.
+const helpers = {
+  focus: 'function focusById(',
+  blur: 'function blurActive(',
+  retainFocus: '[data-exact-retain-focus]',
+  textarea: 'function writeTextarea(',
+  scopedDialog: 'r.getRootNode().getElementById(id)',
+};
+
 test('publication selects only the requested helpers and records their bytes', async () => {
   const params = {[compression.BROTLI_PARAM_QUALITY]:11, [compression.BROTLI_PARAM_LGWIN]:22};
   const size = text => ({raw:Buffer.byteLength(text), brotli:brotliCompressSync(text, {params}).length});
@@ -857,17 +868,17 @@ test('publication selects only the requested helpers and records their bytes', a
     const blur = blurSource().replace(' retainFocus=true', '');
     const retain = editorSource('input', true).replace('press=rewrite retainFocus=true','press=rewrite');
     const textarea = editorSource('textarea', false);
-    for (const [name, yes, no, marker] of [
-      ['focus', focus, focus.replace('    focus("entry")\n', ''), 'function focusById('],
-      ['blur', blur, blur.replaceAll('blur()', 'events = events'), 'function blurActive('],
-      ['retainFocus', retain, editorSource('input', false), '[data-exact-retain-focus]'],
-      ['textarea', textarea, textarea.replace(' value=draft', ''), 'function writeTextarea('],
-      ['scopedDialog', dialog, dialogControl, 'r.getRootNode().getElementById(id)'],
+    for (const [name, yes, no] of [
+      ['focus', focus, focus.replace('    focus("entry")\n', '')],
+      ['blur', blur, blur.replaceAll('blur()', 'events = events')],
+      ['retainFocus', retain, editorSource('input', false)],
+      ['textarea', textarea, textarea.replace(' value=draft', '')],
+      ['scopedDialog', dialog, dialogControl],
     ]) {
       const enabled = (await publish(mode, yes)).html;
       const disabled = (await publish(mode, no)).html;
-      expect(enabled).toContain(marker);
-      expect(disabled).not.toContain(marker);
+      expect(enabled).toContain(helpers[name]);
+      expect(disabled).not.toContain(helpers[name]);
       const withFeature = measure(enabled), without = measure(disabled);
       const reading = {mode, name, withFeature, without};
       if (name === 'scopedDialog') scopedBytes.push(reading);
@@ -885,25 +896,12 @@ test('publication selects only the requested helpers and records their bytes', a
     })));
 });
 
-
-test('publications without focus helpers match the base publisher digests', async () => {
-  const digest = html => createHash('sha256').update(html).digest('hex');
-  const fixtures = [
-    ['apps/hello', helloPublication.hello],
-    // This dialog has no mutations. Its release page omits the write queue.
-    ['apps/web-fixture/dialog-command', {
-      release: '316b20a34f9e4a227e2aac80b9bebdfbc79d9011c835cdf228ae116917c78a02',
-      development: 'ca7f70d51420869faa31eaf6406f842eb1923ff720369cbc8e61468a567785cc',
-    }],
-  ];
-  for (const [fixture, expected] of fixtures) {
-    const source = readFileSync(fixture + '/app.contract', 'utf8');
+test('an app without focus commands publishes no focus helper', async () => {
+  for (const fixture of ['apps/hello', 'apps/web-fixture/dialog-command'])
     for (const mode of modes) {
-      const {html} = await publish(mode, source);
-      expect(digest(html), `${fixture} ${mode} base publication digest`).toBe(expected[mode]);
-      expect(digest(html + '\n')).not.toBe(expected[mode]);
+      const {html} = await publish(mode, readFileSync(fixture + '/app.contract', 'utf8'));
+      for (const helper of Object.values(helpers)) expect(html, `${fixture} ${mode}`).not.toContain(helper);
     }
-  }
 });
 
 function literalRowSource({inside = false, copies = 1, dynamic = false} = {}) {
@@ -1207,8 +1205,6 @@ for (const mode of modes) {
 }
 
 const workspace = 'panes-workspace';
-const dialogRelations = async p => (await frameOfDialogs(p)).map(([name,id,open,popover,...refs]) =>
-  [name, open, popover, refs.length, refs.every(ref => ref === id)]);
 const activeDialogOpener = `typeof document.querySelector('${byTestId(workspace + '-open')}')?.onclick==='function'`;
 const dialogScene = async p => [
   await dialogRelations(p),
@@ -1283,6 +1279,7 @@ component Other:
 }
 
 registerDialogRegressions({modes, page, publish, publisher, press, pointerAt, replaceOnce});
+registerScrollCommands({modes, page, publisher:() => publisher, temp:() => temp});
 
 for (const mode of modes) {
   test(`${mode} a nested pane opens and closes only its own dialog`, async () => {

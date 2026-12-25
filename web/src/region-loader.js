@@ -2,13 +2,13 @@
 const regionNode=()=>({l:new Map,p:null,r:-1}),regionRoot=regionNode();let regionMissing;for(let i=0;i<regionRows.length;i++){const [name,pattern,missing]=regionRows[i];if(missing){regionMissing??=name;continue;}let n=regionRoot;for(const s of pattern)n=s===null?n.p??=regionNode():n.l.get(s)??n.l.set(s,regionNode()).get(s);if(n.r<0)n.r=i;}
 const regionTarget=path=>{const p=path.split('/');let best=-1;const walk=(n,i)=>{if(i===p.length){if(n.r>=0&&(best<0||n.r<best))best=n.r;return;}if(n.p)walk(n.p,i+1);const c=n.l.size&&n.l.get(decodeURIComponent(p[i]));if(c)walk(c,i+1);};try{walk(regionRoot,0);}catch{return regionRows.find(([,pattern,missing])=>!missing&&pattern.length===p.length&&pattern.every((s,i)=>s===null||s===decodeURIComponent(p[i])))?.[0]||regionMissing;}return regionRows[best]?.[0]||regionMissing;};
 const regionDoor=event=>{
-  const resume=event.navigationType==='traverse'&&event.destination.key===regionState.depart?.pending?.key;
-  if(regionState.native||document.readyState=='loading'||!r.isConnected||!event.canIntercept||event.downloadRequest!==null||!resume&&!['push','replace'].includes(event.navigationType)||regionFragment(event))return;
+  const travel=event.navigationType==='traverse',away=regionState.depart,again=travel&&away?.pending===navigation.currentEntry;
+  if(regionState.native||document.readyState=='loading'||!r.isConnected||!event.canIntercept||event.downloadRequest!==null||event.navigationType==='reload'||travel&&event.destination.key===away?.key||!again&&regionFragment(event))return;
   const a=event.sourceElement?.closest('a'),url=new URL(event.destination.url);
   if(url.origin!==location.origin||a?.matches('/*region.native*/'))return;/*external*/
   const name=regionTarget(url.pathname);if(!name)return;
-  if(!regionCapture(event))return;
-  event.intercept({focusReset:'manual',async handler(){
+  if(!again&&!regionCapture(event))return;
+  event.intercept({focusReset:'manual',scroll:travel||url.hash?undefined:'manual',async handler(){
     const depart=regionState.depart;
     depart.pending=navigation.currentEntry;
     let loaded=false;
@@ -22,24 +22,10 @@ const regionDoor=event=>{
     /*}redirect*/
     /*redirect{*//*region.redirects*//*}else{*//*}redirect*/
     const [kernel,...initial]=await Promise.all(/*redirect{*/[continuation,clicked,current]/*}else{*/[get(/*region.kernel*/),/*literal{*/get(regionPaths.get(name)),get(regionPaths.get(regionTarget(regionState.entry.split('?')[0])))/*}else{*/get(regionPaths[name]),get(regionPaths[regionTarget(regionState.entry.split('?')[0])])/*}literal*/]/*}redirect*/);
-    loaded=true;
-    event.signal.throwIfAborted();
-    /*redirect{*/const prepare=kernel.default;
-    const requests=new Map(),fetchCode=path=>{
-      if(!requests.has(path))requests.set(path,get(path));
-      return requests.get(path);
-    };let activate;
-    for(;;){
-      const slots=regionState.slots.slice();
-      activate=await prepare({r,regionState,destination:url.pathname+url.search,regionInitial:initial,regionFallback/*region.hints*/})(event.signal,fetchCode);
-      if(slots.every((value,i)=>Object.is(value,regionState.slots[i])))break;
-    }
-    navigation.removeEventListener('navigate',regionDoor);
-    /*}else{*/const activate=kernel.default({r,regionState,destination:url.pathname+url.search,regionInitial:initial,signal:event.signal,regionFallback});
-    navigation.removeEventListener('navigate',regionDoor);
-    /*}redirect*/
-    const refusal=activate();
-    if(refusal){loaded=false;throw refusal;}
-    }catch(error){if(loaded)regionFallback(event,error);if(!event.signal.aborted&&regionState.entry){const entry=regionState.entry,st=depart.state??null,dk=depart.key,pushed=event.navigationType==='push';navigation.addEventListener('navigateerror',()=>{if(navigation.currentEntry===depart.pending&&location.pathname+location.search!==entry){regionState.native=true;try{if(pushed&&dk&&navigation.entries().some(e=>e.key===dk))navigation.traverseTo(dk).finished?.catch?.(()=>{});else history.replaceState(st,'',entry);}finally{regionState.native=false;}}},{once:true});}throw error;}
+/*region.resume*/
   }});};
-if(typeof navigation!=='undefined')navigation.addEventListener('navigate',regionDoor);
+if(typeof navigation!=='undefined'){
+  navigation.addEventListener('navigate',regionDoor);
+  const regionSettle=()=>{const first=navigation.activation?.entry;if(first?.index>=0&&first.index!==navigation.currentEntry.index&&first.url?.split('#')[0]!==location.href.split('#')[0])location.reload();};
+  document.readyState==='loading'?addEventListener('DOMContentLoaded',regionSettle):regionSettle();
+}

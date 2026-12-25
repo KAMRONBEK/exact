@@ -18,6 +18,19 @@ pub enum RouteParamKindAst {
     Enum(String),
 }
 
+/// As a `routes` row writes it: `uint`, or the enum's name.
+impl std::fmt::Display for RouteParamKindAst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Text => "string",
+            Self::SafeUint => "uint",
+            Self::SafeInt => "int",
+            Self::Bool => "bool",
+            Self::Enum(name) => name,
+        })
+    }
+}
+
 /// One typed path parameter extracted from a route pattern (e.g. `:id: uint`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutePathParamDecl {
@@ -79,10 +92,42 @@ pub struct RoutesDecl {
     pub fields: Vec<Attr>,
     /// The table, flattened from indentation.
     pub rows: Vec<RouteDecl>,
+    /// Fragment declaration and call sites, before expansion.
+    pub fragments: std::collections::BTreeMap<String, (Span, Vec<Span>)>,
+    /// Rows the formatter needs even when no mount emitted them.
+    pub unused_rows: Vec<RouteDecl>,
     /// Static acyclic single-hop redirects declared inside `routes`.
     pub redirects: Vec<RouteRedirectDecl>,
     /// Where.
     pub span: Span,
+}
+
+impl RoutesDecl {
+    /// The router is in scope at the root and in the component named by each route.
+    pub(crate) fn visible_in(&self, component: &str, root: bool) -> bool {
+        root || self
+            .rows
+            .iter()
+            .any(|row| row.component.as_deref() == Some(component))
+    }
+
+    /// Components the outlet can draw, with the route or field that names each one.
+    pub fn components(&self) -> impl Iterator<Item = (&str, Span)> {
+        let screens = self
+            .rows
+            .iter()
+            .filter_map(|r| Some((r.component.as_deref()?, r.span)));
+        let fields = self
+            .fields
+            .iter()
+            .chain(self.rows.iter().flat_map(|r| &r.fields))
+            .filter(|f| matches!(f.name.as_str(), "shell" | "pending" | "empty"))
+            .filter_map(|f| match &f.value {
+                Expr::Ident(name, _) => Some((name.as_str(), f.span)),
+                _ => None,
+            });
+        screens.chain(fields)
+    }
 }
 
 /// One route line. Parent indices refer to earlier rows of the same table.
@@ -94,6 +139,8 @@ pub struct RouteDecl {
     pub pattern: String,
     /// Enclosing route, if any.
     pub parent: Option<usize>,
+    /// Outermost fragment call that placed this declaration in the table.
+    pub mount: Option<Span>,
     /// A tab root.
     pub tab: bool,
     /// The bare fallback line.
@@ -102,6 +149,8 @@ pub struct RouteDecl {
     pub split: bool,
     /// Optional presentation keyword (`modal`, `fullscreen`, or `modal-on-compact`).
     pub presentation: Option<String>,
+    /// The route supplied the presentation before keyed panes were resolved.
+    pub presentation_written: bool,
     /// Optional screen component bound to this route (LLP 1209 D2).
     pub component: Option<String>,
     /// Typed path parameters parsed from `:name: type` segments in the pattern.
@@ -115,4 +164,40 @@ pub struct RouteDecl {
     pub fields: Vec<Attr>,
     /// Where.
     pub span: Span,
+}
+
+/// The path or query parameter a route passes to one prop of its component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteParam<'a> {
+    /// Declared type; an untyped path parameter is `string`.
+    pub kind: &'a RouteParamKindAst,
+    /// A query parameter's default, as written.
+    pub default_value: Option<&'a str>,
+    /// Whether the value comes from the query.
+    pub is_query: bool,
+    /// Where.
+    pub span: Span,
+}
+
+impl RouteDecl {
+    /// The parameter called `name`. The path is read before the query.
+    pub fn param(&self, name: &str) -> Option<RouteParam<'_>> {
+        let captured = |part: &str| part.strip_prefix(':') == Some(name);
+        if self.pattern.split('/').any(captured) {
+            let typed = self.path_params.iter().find(|p| p.name == name);
+            return Some(RouteParam {
+                kind: typed.map_or(&RouteParamKindAst::Text, |p| &p.kind),
+                default_value: None,
+                is_query: false,
+                span: typed.map_or(self.span, |p| p.span),
+            });
+        }
+        let query = self.query_params.iter().find(|q| q.name == name)?;
+        Some(RouteParam {
+            kind: &query.kind,
+            default_value: query.default_value.as_deref(),
+            is_query: true,
+            span: query.span,
+        })
+    }
 }

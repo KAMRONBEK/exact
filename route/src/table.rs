@@ -13,6 +13,13 @@ use crate::location::decode;
 use crate::{canonical, CheckError, Destination, Match, Params, PathError, Route, Table};
 use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec, vec::Vec};
 
+impl Route {
+    /// Path captures in argument order, before checking for duplicate names.
+    pub fn captures(&self) -> impl Iterator<Item = &str> {
+        pattern_params(&self.pattern)
+    }
+}
+
 impl Table {
     /// Parameter names in first-declaration order, each exactly once.
     /// This is the field order for the plan's positional Params record.
@@ -21,7 +28,7 @@ impl Table {
         let mut seen = BTreeSet::new();
         for route in &self.routes {
             if !route.notfound {
-                for name in pattern_params(&route.pattern) {
+                for name in route.captures() {
                     if seen.insert(name) {
                         names.push(name);
                     }
@@ -116,7 +123,8 @@ impl Table {
                         ));
                     };
                     if ancestor.notfound
-                        || pattern_params(&ancestor.pattern)
+                        || ancestor
+                            .captures()
                             .any(|name| !pattern_has_param(&route.pattern, name))
                     {
                         return Err(reject(
@@ -131,7 +139,7 @@ impl Table {
         }
         for root in self.roots() {
             let route = &self.routes[root];
-            if route.notfound || pattern_params(&route.pattern).next().is_some() {
+            if route.notfound || route.captures().next().is_some() {
                 return Err(reject(
                     "route-pattern",
                     root,
@@ -523,7 +531,7 @@ impl Table {
                     }
                 }
             } else {
-                for name in pattern_params(&route.pattern) {
+                for name in route.captures() {
                     if let Some(value) = params.get(name) {
                         own.set_existing(name, value.clone());
                     }

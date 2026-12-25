@@ -137,8 +137,8 @@ pub(crate) fn merge(
         let blocks = design
             .axes
             .iter()
-            .map(|a| (&a.name, "an axis: axes are the app's alone (D11); the app declares it and the package's `when` lines name it"))
-            .chain(design.dials.iter().map(|d| (&d.name, "a dial: dials are the app's alone (D11)")))
+            .map(|a| (&a.name, "an axis: axes are the app's alone; the app declares it and the package's `when` lines name it"))
+            .chain(design.dials.iter().map(|d| (&d.name, "a dial: dials are the app's alone")))
             .chain(design.params.iter().map(|t| (&t.name, "a `params` line: a param's value is the app's to set, in the app's design; a package declares its components' params and their defaults (`component … params`)")))
             .chain(design.exports.iter().flatten().map(|e| (e, "an `exports` line: what a build keeps of a package's tokens is D7's rule, as for the app's")));
         for (name, why) in blocks {
@@ -267,7 +267,7 @@ pub(crate) fn references(
             }
             refused.push(LowerError {
                 id: "forma-unknown-token",
-                message: format!("`{}` names `{whole}`, an icon that isn't the package `{package}`'s: a package's icon names its own icons only (D11)", t.name.value),
+                message: format!("`{}` names `{whole}`, an icon that isn't the package `{package}`'s: a package's icon names its own icons only", t.name.value),
                 span: at(source, t.name.line, t.name.col),
             });
         }
@@ -292,7 +292,7 @@ pub(crate) fn references(
         let mut wrong = |what: String| {
             refused.push(LowerError {
                 id: "forma-unknown-token",
-                message: format!("`{}` names {what}: a package's token names its own tokens, roles and base names only, and no dial (D11)", token.name.value),
+                message: format!("`{}` names {what}: a package's token names its own tokens, roles and base names only, and no dial", token.name.value),
                 span,
             })
         };
@@ -348,7 +348,7 @@ pub(crate) fn references(
             let mut wrong = |what: String| {
                 refused.push(LowerError {
                     id: "forma-unknown-token",
-                    message: format!("`{}`'s default names {what}: a package's param names its package's own tokens, roles, base names and its component's params only, and no dial (D11)", p.full),
+                    message: format!("`{}`'s default names {what}: a package's param names its package's own tokens, roles, base names and its component's params only, and no dial", p.full),
                     span: p.param.default_span,
                 })
             };
@@ -454,7 +454,7 @@ impl crate::Lowerer<'_> {
                     && !exact_kernel_style::style::scale::is_base(name)
             };
             let message = |name: &str| {
-                format!("`{name}` is under the library package `{package}`'s namespace, which defines no `{name}`: a library's names are its API, so a renamed or removed one fails the build (LLP 1139 D8)")
+                format!("`{name}` is under the library package `{package}`'s namespace, which defines no `{name}`: a library's names are its API, so a renamed or removed one fails the build")
             };
             if let Some(app) = &app {
                 // Its icons too (stage 13): an icon override is a line of the app's.

@@ -261,15 +261,17 @@ test('the document samples wall time and viewport on the same session clock', as
     expect(epoch).toBe(start + 2000);
     expect(await value('also')).toBe(epoch);
     expect(await value('offset')).toBe(-300);
+    expect(await page.getByTestId('history').textContent()).toBe('-300 -240');
     expect(await page.getByTestId('locale').textContent()).toBe('fr-CA');
     expect(await page.getByTestId('format').textContent()).toBe(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().locale));
     expect(await page.getByTestId('zone').textContent()).toBe('America/New_York');
-    expect(await page.getByTestId('resolved').textContent()).toBe('');
+    expect(await page.getByTestId('resolved').textContent()).toBe('fr-CA');
     const seed = await value('seed');
     expect(seed >>> 0).toBe(seed);
     const click = name => page.getByRole('button', {name, exact:true}).dispatchEvent('click');
     await page.clock.fastForward(61000);
     expect(await value('offset')).toBe(-240);
+    expect(await page.getByTestId('history').textContent()).toBe('-300 -240');
     await click('Refresh');
     await click('Sample');
     expect(await value('elapsed')).toBe(61032);
@@ -356,7 +358,18 @@ test('a computed retry delay is sampled only on arm and refuses invalid commits'
     expect(await log()).toBe('0,2,4,');
     expect(await pending()).toEqual([]);
 
-    const invalid = ['zero', 'negative', 'fraction', 'nan', 'infinity', 'overflow'];
+    for (const [id, at] of [['fraction', 102], ['zero', 101], ['negative', 101]]) {
+      await open();
+      await advanceTo(100);
+      await press(id);
+      expect(await pending(), id).toEqual([at]);
+      await advanceTo(at);
+      expect(await log(), id).toBe('1,');
+    }
+
+    const invalid = ['nan', 'infinity', 'overflow'];
+    const reports = [];
+    page.on('console', message => { if (message.type() === 'error') reports.push(message.text()); });
     await open();
     await advanceTo(100);
     for (const id of invalid) {
@@ -367,6 +380,9 @@ test('a computed retry delay is sampled only on arm and refuses invalid commits'
         expect(await page.evaluate(() => document.body.exact.verdict), id).toBe('CommitRefused');
       }
     }
+    // A published page reports a cause once while it repeats.
+    expect(reports.length).toBe(site.endsWith('development') ? invalid.length : 1);
+    expect(reports[0]).toContain('TaskInterval: use a finite delay');
     await advanceTo(250);
     expect(await log()).toBe('0,');
 

@@ -1,0 +1,36 @@
+routes nav:
+  home "/"
+  note "/note" modal
+
+component App:
+  state query = ""
+  state shown = false
+  action change(value: string):
+    query = value
+  action show:
+    shown = true
+  action open:
+    nav = push(nav, "/note")
+  action zoom:
+    setPageZoom(2)
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h1 "Cards"
+              input type="search" value=query input=change aria-label="Find" testId="find"
+            text `Query: ${query}` testId="echo"
+            button "Show" press=show testId="show"
+            button "Open" press=open testId="open"
+            button "Zoom" press=zoom testId="zoom"
+            scroll width=200 height=100 flex-shrink=0 overflow-x="auto" overflow-y="auto" scrollLeft=120 testId="pane":
+              column width=500 height=500 flex-shrink=0
+            if shown:
+              image "http://SERVER/photo.png" width=80 height=80 aria-label="Photo"
+        if e.name == "note":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=20:
+            column width=200 height=40 flex-shrink=0 background-color="#ff0000" testId="memo"

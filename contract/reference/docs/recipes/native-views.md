@@ -327,12 +327,33 @@ Launch parts run in list order on the main actor before any session opens. Start
 expensive work asynchronously. Return a closure to release resources at termination
 or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9]*`.
 
+To provide fallback preferences before AppKit starts, conform to
+`ExactLaunchDefaults` and return them from `static func registrationDefaults() -> [String: Any]`.
+Stored preferences win. To let a pending save finish after quit approval, conform
+to `ExactQuitDelay` and return the remaining seconds from
+`static func quitDelay() -> TimeInterval`. The host waits for the longest request,
+up to one second. A save timer must run in AppKit’s modal loop during that wait.
+
 Resource sources are regular files or directories relative to the app. Destinations
 are relative to `Contents` and must start with `Resources/`. Choose distinct paths
 outside generated files, `assets`, `webviews` and localization directories. Keep
 links, configuration secrets and signing keys out of resource trees. Run
 `exact check macos` to check declarations and `exact build macos` to compile the
 Swift entry points.
+
+### Presenting a menu on macOS
+
+A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw context menus
+and selection popups in its own window. The host calls
+`presentMenu(_:in:at:selected:style:finish:)` on the main actor. The anchor
+point is in the supplied view's coordinates. A selection popup also supplies
+its selected item. Use `style(item)` during the call to read the destructive
+and checkable flags.
+
+Return `false` to decline. If no module accepts, AppKit tracks the menu.
+Return `true` to present it, then call `finish` once with the chosen leaf or
+`nil` on dismissal. Keep the menu intact and return an original item. Two
+items with the same title can have different values.
 
 ## Package views
 

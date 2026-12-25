@@ -28,6 +28,16 @@ impl PublicEnv {
         }
     }
 
+    /// Count settings used by a second entry without bundling it into this one.
+    pub fn include_reads(&mut self, app: &std::path::Path, entry: &str) -> Result<(), BuildError> {
+        if !self.settings.is_empty() && app.join(entry).is_file() {
+            let mut roots = crate::snapshot::PackageRoots::default();
+            let other = crate::snapshot::stage(app, entry, None, Some(&mut roots), None)?;
+            self.contract_reads.extend(other.work.env_reads);
+        }
+        Ok(())
+    }
+
     pub(super) fn declarations<'a>(
         &self,
         reads: &BTreeSet<String>,

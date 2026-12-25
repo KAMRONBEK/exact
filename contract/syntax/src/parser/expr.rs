@@ -187,6 +187,10 @@ impl Parser<'_> {
                 unreachable!();
             }
             if self.at_punct("/-") {
+                // A braced match can omit the comma before the next case.
+                if matches!(self.peek2(), TokenKind::Ident(word) if word == "case") {
+                    break;
+                }
                 return self.err(
                     "syntax-slashdash-placement",
                     "`/-` disables a whole declaration, member, view node, or list item — not a binary operand",
@@ -209,13 +213,13 @@ impl Parser<'_> {
                 if w == "or" && 1 >= min_prec {
                     return self.err(
                         "syntax-legacy-boolean-op",
-                        "`or` was retired in Contract Slate v1 (LLP 1248): write `||`",
+                        "`or` was retired in Contract Slate v1: write `||`",
                     );
                 }
                 if w == "and" && 2 >= min_prec {
                     return self.err(
                         "syntax-legacy-boolean-op",
-                        "`and` was retired in Contract Slate v1 (LLP 1248): write `&&`",
+                        "`and` was retired in Contract Slate v1: write `&&`",
                     );
                 }
             }
@@ -265,7 +269,7 @@ impl Parser<'_> {
         } else if self.at_ident("not") {
             return self.err(
                 "syntax-legacy-boolean-op",
-                "`not` was retired in Contract Slate v1 (LLP 1248): write `!`",
+                "`not` was retired in Contract Slate v1: write `!`",
             );
         } else {
             return self.postfix();
@@ -321,6 +325,7 @@ impl Parser<'_> {
             }
             if self.eat_punct("?.") {
                 let (field, span) = self.field_name()?;
+                self.refuse_optional_call(&field, span)?;
                 self.built(self.last, span)?;
                 e = self.build_optional_member(e, field, span);
                 self.record_expression(start, &mut e);
@@ -396,6 +401,23 @@ impl Parser<'_> {
                 && next.line == span.line
                 && next.col == span.col + field.chars().count() as u32
             {
+                if field == "from" && matches!(&e, Expr::Ident(n, _) if n == "Array") {
+                    let below = self.last;
+                    self.bump();
+                    let args = self.call_args()?;
+                    if args.len() != 1 || !self.eat_punct(".") || !self.at_ident("length") {
+                        return Err(SyntaxError {
+                            id: "syntax-method-call",
+                            message: "Write `Array.from(text).length` with one string to count Unicode scalars.".into(),
+                            span,
+                        });
+                    }
+                    self.bump();
+                    self.built(below.max(self.last), span)?;
+                    e = Expr::Call(ARRAY_FROM_LENGTH.into(), args, span);
+                    self.record_expression(start, &mut e);
+                    continue;
+                }
                 if matches!(
                     field.as_str(),
                     "find"
@@ -702,39 +724,7 @@ impl Parser<'_> {
             return self.slate_indented_match_expr(subject, below, span);
         }
         self.expect_punct("{")?;
-        self.skip_newlines();
-        if self.at_ident("else") || self.is_enum_match_ahead() {
-            return self.enum_match_expr(subject, below, span);
-        }
-        self.expect_word("case")?;
-        self.case_word("some")?;
-        self.expect_punct("(")?;
-        let var = self.named_ident(span)?;
-        self.expect_punct(")")?;
-        self.expect_punct("=>")?;
-        self.skip_newlines();
-        let some = self.expr()?;
-        let below = below.max(self.last);
-        self.skip_newlines();
-        self.expect_punct(",")?;
-        self.skip_newlines();
-        self.expect_word("case")?;
-        self.case_word("none")?;
-        self.expect_punct("=>")?;
-        self.skip_newlines();
-        let none = self.expr()?;
-        self.built(below.max(self.last), span)?;
-        self.skip_newlines();
-        self.eat_punct(",");
-        self.skip_newlines();
-        self.expect_punct("}")?;
-        Ok(Expr::Match {
-            subject: Box::new(subject),
-            var,
-            some: Box::new(some),
-            none: Box::new(none),
-            span,
-        })
+        self.braced_match_expr(subject, below, span)
     }
 
     #[inline(never)]

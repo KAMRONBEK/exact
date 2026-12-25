@@ -1,4 +1,5 @@
 use exact_layout::*;
+use std::rc::Rc;
 fn u(v: i32) -> LayoutUnit {
     LayoutUnit::from_raw(v)
 }
@@ -85,9 +86,35 @@ fn exclusion(arena: &FragmentArena, v: i32) -> ExclusionSpaceId {
                 },
             }]
             .into(),
+            bands_from: None,
         })
         .unwrap()
 }
+
+#[test]
+fn a_band_query_changes_the_exclusion_key_and_its_canonical_bytes() {
+    let arena = FragmentArena::default();
+    let cleared = exclusion(&arena, 5);
+    let tested = |top| {
+        let mut space = arena.exclusions(cleared);
+        space.bands_from = Some(top);
+        arena.intern_exclusions(space).unwrap()
+    };
+    let at = tested(LayoutUnit::MIN);
+    let below = tested(u(0));
+    let bytes = |id| {
+        let root = arena.insert(Fragment {
+            exclusions_out: Some(id),
+            ..Default::default()
+        });
+        canonicalize_fragment_tree(&arena, root).to_bytes()
+    };
+    for (a, b) in [(cleared, at), (cleared, below), (at, below)] {
+        assert_ne!(a, b);
+        assert_ne!(bytes(a), bytes(b));
+    }
+}
+
 #[test]
 fn all_fragment_fields_survive_canonical_serialization() {
     let arena = FragmentArena::default();
@@ -139,7 +166,7 @@ fn all_fragment_fields_survive_canonical_serialization() {
         children: placed(3) => placed(4),
         lines: Some(lines[0]) => Some(lines[1]),
         overflow: rect(1) => rect(2),
-        scroll: Some(Box::new(ScrollGeometry { port: rect(1), overflow: rect(2) })) => Some(Box::new(ScrollGeometry { port: rect(2), overflow: rect(3) })),
+        scroll: Some(Rc::new(ScrollGeometry { port: rect(1), overflow: rect(2) })) => Some(Rc::new(ScrollGeometry { port: rect(2), overflow: rect(3) })),
         baselines: Baselines{first: Some(u(1)), last: None} => Baselines{first: None, last: Some(u(1))},
         padding: sides(1) => sides(2),
         border: sides(1) => sides(2),
@@ -148,7 +175,7 @@ fn all_fragment_fields_survive_canonical_serialization() {
         end_margin_strut: MarginStrut{positive: u(1), negative: u(-1)} => MarginStrut{positive: u(1), negative: u(-2)},
         exclusions_out: Some(exclusions[0]) => Some(exclusions[1]),
         break_token: Some(breaks[0]) => Some(breaks[1]),
-        out_of_flow: vec![OutOfFlow{node: key(5), static_position: point(1), ..Default::default()}].into() => vec![OutOfFlow{node: key(5), static_position: point(2), static_writing: Writing { direction: Direction::Rtl, ..Default::default() }, static_rect: Some(StaticPositionRect {size: size(3), align: [StaticAlignment::Near, StaticAlignment::Center]}), containing_block: Some(PositioningContainer { padding_box: rect(4), writing: Writing::default() })}].into(),
+        out_of_flow: vec![OutOfFlow{node: key(5), static_position: point(1), ..Default::default()}].into() => vec![OutOfFlow{node: key(5), static_position: point(2), static_writing: Writing { direction: Direction::Rtl, ..Default::default() }, static_rect: Some(StaticPositionRect {size: size(3), align: [StaticAlignment::Near, StaticAlignment::Center]}), containing_block: Some(PositioningContainer { padding_box: rect(4), writing: Writing::default(), scrolls: Some([false, true]) })}].into(),
         proof: HeightProof::Measured => HeightProof::Definite,
         provisional: Some(EstimateRevision(1)) => Some(EstimateRevision(2))
     });

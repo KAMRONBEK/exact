@@ -67,15 +67,71 @@ impl Parser<'_> {
         })
     }
 
+    pub(super) fn answer_events(&mut self, span: Span) -> R<Step> {
+        use crate::StreamEvent;
+        self.expect_word("events")?;
+        let resource = self.launch_str("answer events", "the stream resource name")?;
+        self.expect_word("with")?;
+        self.expect_punct("[")?;
+        self.skip_newlines();
+        let mut events = Vec::new();
+        let mut last = 0;
+        let mut offset = |p: &mut Self| -> R<u32> {
+            p.expect_word("at")?;
+            let token = p.next();
+            let at = match token.kind {
+                TokenKind::Number(_) => p.number_spelling(token.span).parse::<u32>().ok(),
+                _ => None,
+            };
+            last = at.filter(|&ms| ms >= last).ok_or_else(|| SyntaxError {
+                id: "syntax-expected-step",
+                message: format!(
+                    "expected whole milliseconds from {last} to 4294967295 in delivery order"
+                ),
+                span: token.span,
+            })?;
+            Ok(last)
+        };
+        while !self.eat_punct("]") {
+            if !events.is_empty() {
+                self.expect_punct(",")?;
+                self.skip_newlines();
+            }
+            let at = offset(self)?;
+            let json = self.json_value(true)?;
+            if json.len() > 65536 {
+                return self.err(
+                    "syntax-expected-step",
+                    "each event takes at most 64 KiB of JSON",
+                );
+            }
+            events.push((at, StreamEvent::Value(json)));
+            self.skip_newlines();
+        }
+        if self.at_ident("close") || self.at_ident("error") {
+            let end = if self.at_ident("close") {
+                StreamEvent::Close
+            } else {
+                StreamEvent::Error
+            };
+            self.next();
+            events.push((offset(self)?, end));
+        }
+        Ok(Step::AnswerEvents {
+            resource,
+            events,
+            span,
+        })
+    }
+
     pub(super) fn answer_fetch(&mut self, span: Span) -> R<Step> {
         if self.at_ident("stream") {
             return self.err(
                 "syntax-expected-step",
                 "The Exact 2 `answer stream` fixture prevents this file from running. \
-                 Hostless tests cannot script streams. \
+                 Use `answer events` to schedule values on a declared stream. \
                  Use `answer fetch` to answer separate requests one at a time. \
-                 Run an independent test in its own file with `exact test FILE`. \
-                 Declared event streams run on the web.",
+                 Run an independent test in its own file with `exact test FILE`.",
             );
         }
         self.expect_word("fetch")?;

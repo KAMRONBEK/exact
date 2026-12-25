@@ -179,6 +179,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         ..Default::default()
     };
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -308,14 +309,18 @@ fn hybrid_verify_package_override_preserves_the_declared_world_and_minimum() {
             .contains("host.android.minSdkVersion"));
     }
 
-    for bad in [
-        serde_json::json!({"id":"org.bad"}),
-        serde_json::json!({"applicationId":"org.bad-id"}),
+    for (bad, remedy) in [
+        (
+            serde_json::json!({"id":"org.bad"}),
+            "host.android.applicationId",
+        ),
+        (
+            serde_json::json!({"applicationId":"org.bad-id"}),
+            "/host/android/applicationId",
+        ),
     ] {
         manifest["host"]["android"] = bad;
-        assert!(resolve(&manifest, None)
-            .unwrap_err()
-            .contains("host.android.applicationId"));
+        assert!(resolve(&manifest, None).unwrap_err().contains(remedy));
     }
 }
 
@@ -330,6 +335,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
     let bundle = valid_shader_bundle();
 
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -750,6 +756,7 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
     let so = elf(PAGE);
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -802,6 +809,7 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
     let so = elf(PAGE);
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let plain_exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.hello".into(),
         world: None,
         min_sdk: 29,
@@ -858,6 +866,12 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
             &b"avif"[..],
             0,
             "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/ExactNotices.txt",
+            &b"Terms"[..],
+            0,
+            "ExactNotices.txt without Android providers",
         ),
         (
             "assets/images/photo.jpg",
@@ -977,13 +991,14 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.video".into(),
         world: None,
         min_sdk: 29,
         allow_cleartext: false,
     };
 
-    // Valid uncompressed .mp4 and .m4v assets under assets/app_assets/ pass.
+    // Valid uncompressed .mp4, .m4v and .wav assets under assets/app_assets/ pass.
     let ok_apk = build_zip(
         &[
             ("AndroidManifest.xml", b"manifest", 0),
@@ -1000,6 +1015,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
                 b"\x00\x00\x00\x18ftypM4V ",
                 0,
             ),
+            ("assets/app_assets/sounds/tone.wav", b"RIFF", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -1013,26 +1029,29 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     .expect("uncompressed .mp4/.m4v bundled assets must pass verify-hybrid");
     assert!(sizes.resources >= 24);
 
-    // Seed: compressed (method = 8) .mp4 fails closed (AssetManager.openFd requires stored).
-    let deflated = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/app_assets/videos/demo.mp4", b"deflated-mp4", 8),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &deflated,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.video", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("stored uncompressed"), "{err}");
+    // Seed: a compressed (method = 8) clip fails closed (AssetManager.openFd requires stored).
+    for clip in ["videos/demo.mp4", "sounds/tone.wav"] {
+        let clip = format!("assets/app_assets/{clip}");
+        let deflated = build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex, 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+                (&clip, b"deflated-clip", 8),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ],
+            true,
+        );
+        let err = verify_hybrid_with(
+            &deflated,
+            &HybridVerifyOptions::default(),
+            &exp,
+            &MockTools::plain("com.exact.video", false),
+        )
+        .unwrap_err();
+        assert!(err.contains("stored uncompressed"), "{err}");
+    }
 
     // Seed: empty .mp4 fails closed.
     let empty_mp4 = build_zip(
@@ -1076,188 +1095,128 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     .unwrap_err();
     assert!(err.contains("unexpected hybrid APK entry"), "{err}");
 
-    // Seed: per-clip (> 10 MiB) and total (> 32 MiB) video bounds fail closed.
+    // Seed: per-clip (> 10 MiB) and total (> 32 MiB) media bounds fail closed.
     let too_big_clip = vec![0xAAu8; (10 * 1024 * 1024) + 1];
-    let clip_err = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/app_assets/videos/huge.mp4", &too_big_clip, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &clip_err,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.video", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("exceeds per-clip limit"), "{err}");
-
     let chunk = vec![0x55u8; 9 * 1024 * 1024];
-    let total_err = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/app_assets/videos/a.mp4", &chunk, 0),
-            ("assets/app_assets/videos/b.mp4", &chunk, 0),
-            ("assets/app_assets/videos/c.mp4", &chunk, 0),
-            ("assets/app_assets/videos/d.mp4", &chunk, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &total_err,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.video", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("bundled video assets total"), "{err}");
+    let sounds = ["wav", "mp3", "m4a", "aac", "flac", "ogg"];
+    for (kind, extension) in [("video", "mp4")]
+        .into_iter()
+        .chain(sounds.map(|sound| ("audio", sound)))
+    {
+        let refusal = |clips: &[&Vec<u8>]| {
+            let names: Vec<_> = (0..clips.len())
+                .map(|n| format!("assets/app_assets/media/{n}.{extension}"))
+                .collect();
+            let mut entries: Vec<(&str, &[u8], u16)> = vec![
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex, 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+            ];
+            for (name, clip) in names.iter().zip(clips) {
+                entries.push((name, clip, 0));
+            }
+            entries.push(("lib/arm64-v8a/libexact_android.so", &so, 0));
+            verify_hybrid_with(
+                &build_zip(&entries, true),
+                &HybridVerifyOptions::default(),
+                &exp,
+                &MockTools::plain("com.exact.video", false),
+            )
+            .unwrap_err()
+        };
+        let err = refusal(&[&too_big_clip]);
+        assert!(err.contains(&format!("bundled {kind} asset")), "{err}");
+        assert!(err.contains("exceeds per-clip limit"), "{err}");
+        if sounds[1..].contains(&extension) {
+            continue;
+        }
+        let err = refusal(&[&chunk; 4]);
+        assert!(
+            err.contains(&format!("bundled {kind} assets total")),
+            "{err}"
+        );
+    }
 }
 
 #[test]
 fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
-    let plan = minimal_plan_bytes();
+    let plan = compile_android_plan_bytes(
+        r#"type Item = { id: string }
+source list() -> Item[]:
+  url "https://example.test/items"
+source saved() -> Item[]:
+  url "https://example.test/saved"
+component App:
+  resource items = list() as shape Item[] else empty()
+  resource favorites = saved() as shape Item[] else empty()
+  view:
+    text "ok"
+"#,
+    );
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.shop".into(),
         world: None,
         min_sdk: 29,
         allow_cleartext: false,
     };
-    let valid_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
-        flags: 0,
-        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
-        pre_url_rows: vec![exact_loader::exls::ExlsRow {
-            method: "POST".into(),
-            url: "https://shop.example/api".into(),
-            headers: vec![("Content-Type".into(), "application/json".into())],
-            body: br#"{"query":"query Home{id}"}"#.to_vec(),
-        }],
-    })
-    .unwrap();
-    let ok_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
+    let verify = |plan: &[u8], method, asset: Option<(&[u8], u16)>| {
+        let mut entries = vec![
+            ("AndroidManifest.xml", &b"manifest"[..], 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &valid_exls, 0),
+            ("assets/app.plan", plan, method),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
+        ];
+        if let Some((bytes, compression)) = asset {
+            entries.push(("assets/launch.exls", bytes, compression));
+        }
+        verify_hybrid_with(
+            &build_zip(&entries, true),
+            &HybridVerifyOptions::default(),
+            &exp,
+            &MockTools::plain(&exp.package, false),
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let decoded = exact_plan::Plan::decode(&plan).unwrap();
+    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded).unwrap();
+    let valid = std::fs::read(stage.join("assets/launch.exls")).unwrap();
+    assert_eq!(
+        Some(&valid),
+        exact_loader::exls::encode_for_plan(&plan).as_ref()
     );
-    verify_hybrid_with(
-        &ok_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .expect("valid uncompressed EXLS matching app.plan must pass");
+    let mut manifest = exact_loader::exls::decode(&valid, Some(&plan), false).unwrap();
+    assert_eq!(manifest.pre_url_rows.len(), 2);
+    verify(&plan, 0, Some((&valid, 0))).unwrap();
+    verify(minimal_plan_bytes(), 0, None).unwrap();
 
-    // Seed 1: mismatched plan digest (stale EXLS) refused!
-    let other_plan =
-        compile_android_plan_bytes("component App:\n  view:\n    main:\n      text(\"Other\")\n");
-    let stale_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", &other_plan, 0),
-            ("assets/launch.exls", &valid_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &stale_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(minimal_plan_bytes(), 0, Some((&valid, 0))).unwrap_err();
     assert!(err.contains("exls.plan-digest"), "{err}");
-
-    // Seed 2: empty EXLS (zero rows, P9 violation) refused!
-    let empty_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
-        flags: 0,
-        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
-        pre_url_rows: vec![],
-    })
-    .unwrap();
-    let empty_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &empty_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &empty_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("zero launch rows"), "{err}");
-
-    // Seed 3: compressed EXLS (method != 0) refused!
-    let comp_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &valid_exls, 8),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &comp_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(&plan, 0, Some((&valid, 8))).unwrap_err();
     assert!(err.contains("uncompressed"), "{err}");
-
-    // Seed 4: compressed app.plan (method != 0) must be refused instead of bypassing exls.plan-digest!
-    let comp_plan_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"TAMPERED-PLAN", 8),
-            ("assets/launch.exls", &valid_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &comp_plan_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(b"TAMPERED-PLAN", 8, Some((&valid, 0))).unwrap_err();
     assert!(
         err.contains("assets/app.plan") && err.contains("uncompressed"),
         "{err}"
     );
+
+    manifest.pre_url_rows.pop();
+    let partial = exact_loader::exls::encode(&manifest).unwrap();
+    let err = verify(&plan, 0, Some((&partial, 0))).unwrap_err();
+    assert!(err.contains("missing launch rows"), "{err}");
+    manifest.pre_url_rows.clear();
+    let empty = exact_loader::exls::encode(&manifest).unwrap();
+    let err = verify(&plan, 0, Some((&empty, 0))).unwrap_err();
+    assert!(err.contains("zero launch rows"), "{err}");
+    manifest.flags |= exact_loader::exls::EXLS_FLAG_HAS_ROUTE_DEPENDENT;
+    let marker = exact_loader::exls::encode(&manifest).unwrap();
+    verify(&plan, 0, Some((&marker, 0))).unwrap();
+    let err = verify(&plan, 0, None).unwrap_err();
+    assert!(err.contains("missing assets/launch.exls"), "{err}");
 }
 
 #[test]
@@ -1265,6 +1224,7 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.fonts".into(),
         world: None,
         min_sdk: 29,
@@ -1493,3 +1453,6 @@ fn hybrid_entry_diagnostics() {
         "assets/launch.exls is empty (violates P9)"
     );
 }
+
+#[path = "hybrid_verify/playback_tests.rs"]
+mod playback_tests;

@@ -26,6 +26,7 @@ paths = [
     "engine/core-layout",
     "engine/core-link",
     "engine/core-plan",
+    "engine/list-index",
     "engine/core-regions",
     "engine/core-route",
     "engine/cost/src/rows.contract",

@@ -6,9 +6,13 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+pub mod calc;
+mod derived;
 mod legacy;
 mod mix;
 mod srgb_lut;
+use calc::Kind;
+pub use derived::parse_canvas_derived;
 use exact_num::css_f64 as number;
 use legacy::{
     alpha_arg, alpha_value, args, component, hsl, hwb, trim, trim_start, words, Arg, SPACE,
@@ -39,10 +43,11 @@ pub enum Space {
     Rec2100Hlg,
     Rec2100Linear,
     /// An `hsl()` colour as written: hue in degrees, saturation and
-    /// lightness in percent. Only [`Parsed::Legacy`] holds one.
+    /// lightness in percent. [`Parsed::Legacy`] holds one, or a
+    /// [`Parsed::Wide`] from [`parse_canvas_derived`] with a missing component.
     Hsl,
     /// An `hwb()` colour as written: hue in degrees, whiteness and blackness
-    /// in percent, unclamped above. Only [`Parsed::Legacy`] holds one.
+    /// in percent, unclamped above. Held where an `hsl()` colour is.
     Hwb,
 }
 
@@ -147,22 +152,59 @@ pub enum Parsed {
 
 /// Parse a CSS colour, or `None` when it is not one.
 pub fn parse(input: &str) -> Option<Parsed> {
-    parse_inner(input, component)
+    parse_inner(input, component, false)
 }
 
-/// Parse for Canvas 2D, which bounds and wraps polar hues before storing them.
+/// Parse for Canvas 2D, which computes math functions, then bounds and wraps
+/// polar hues before storing them.
 pub fn parse_canvas(input: &str) -> Option<Parsed> {
-    parse_inner(input, canvas_hue)
+    parse_inner(input, canvas_hue, false)
+        .or_else(|| parse_inner(&computed(input)?, canvas_hue, true))
 }
 
-fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed> {
+/// Replace each math function in a colour with its value and canonical unit.
+fn computed(input: &str) -> Option<String> {
+    let (prefix, rest) = input.split_at(input.find('(')? + 1);
+    if !rest.contains('(') {
+        return None;
+    }
+    computed_args(prefix, rest)
+}
+
+fn computed_args(prefix: &str, mut rest: &str) -> Option<String> {
+    let mut out = String::with_capacity(prefix.len() + rest.len());
+    out.push_str(prefix);
+    while let Some(open) = rest.find('(') {
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        let start = rest.as_bytes()[..open]
+            .iter()
+            .rposition(|&b| !ident(b))
+            .map_or(0, |i| i + 1);
+        let ((value, kind), len) = calc::math(&rest[start..], calc::color_literal)?;
+        // A function ends the word before it and starts a new one after it.
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        exact_num::push_js(value, &mut out);
+        out.push_str(match kind {
+            Kind::NUMBER => " ",
+            Kind::PERCENT => "% ",
+            Kind::ANGLE => "deg ",
+            _ => return None,
+        });
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>, computed: bool) -> Option<Parsed> {
     let s = trim(input);
     let b = s.as_bytes();
     if b.is_empty() {
         return None;
     }
     if b[0] == b'#' {
-        return legacy::hex_color(&s[1..]).map(bytes);
+        return legacy::hex_color(&s[1..]).map(from_bytes);
     }
     if b[b.len() - 1] == b')' {
         let (name, body) = s[..b.len() - 1].split_once('(')?;
@@ -179,7 +221,7 @@ fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed
                 return wide_space(space, &body[end..], polar_hue).map(Parsed::Wide);
             }
             key => {
-                let (rgba, c, missing, space) = legacy::function_key(key, body)?;
+                let (rgba, c, missing, space) = legacy::function_key(key, body, computed)?;
                 let space = match space {
                     legacy::LegacySpace::Srgb => Space::Srgb,
                     legacy::LegacySpace::Hsl => Space::Hsl,
@@ -201,17 +243,17 @@ fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed
     if b.len() == 12 && s.eq_ignore_ascii_case("currentcolor") {
         return Some(Parsed::Current);
     }
-    legacy::simple(s).map(bytes)
+    legacy::simple(s).map(from_bytes)
 }
 
 /// A colour written as its bytes (hex, named, `transparent`).
-fn bytes(c: Rgba8) -> Parsed {
-    let w = Wide::new(
-        Space::Srgb,
-        [c.r, c.g, c.b].map(|v| f64::from(v) / 255.0),
-        c.a,
-    );
-    Parsed::Legacy(c, w)
+fn from_bytes(c: Rgba8) -> Parsed {
+    Parsed::Legacy(c, bytes(c))
+}
+
+fn bytes(c: Rgba8) -> Wide {
+    let c3 = [c.r, c.g, c.b].map(|v| f64::from(v) / 255.0);
+    Wide::new(Space::Srgb, c3, c.a)
 }
 
 /// The CSS rule a colour function [`parse`] refuses breaks, for a
@@ -438,7 +480,10 @@ impl Wide {
             text.push_str(self.space.name());
             text.push(' ');
         }
-        let pct_tail = matches!(self.space, Space::Hsl | Space::Hwb);
+        // A literal percentage over 100% would be capped when `hsl()` is read back; a
+        // number is not.
+        let pct_tail = self.space == Space::Hwb
+            || self.space == Space::Hsl && self.c[1].max(self.c[2]) <= 100.0;
         for i in 0..3 {
             if i > 0 {
                 text.push(' ');

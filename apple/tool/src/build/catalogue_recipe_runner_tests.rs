@@ -142,6 +142,7 @@ fn seeded_catalogue_refuses_inherited_rustflags() {
         let output = Command::new(std::env::current_exe().unwrap())
             .arg("seeded_catalogue_refuses_inherited_rustflags")
             .env_clear()
+            .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"))
             .env(CHILD, name)
             .env(name, "-Cdebuginfo=0")
             .output()

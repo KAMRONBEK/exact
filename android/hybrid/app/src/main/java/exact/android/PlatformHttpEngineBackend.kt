@@ -164,6 +164,17 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         maxBytes: Int,
         priority: Int,
         onDone: (HttpReply) -> Unit,
+    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, onDone)
+
+    override fun executeWithin(
+        limitMs: Int,
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+        maxBytes: Int,
+        priority: Int,
+        onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
         val finished = AtomicBoolean(false)
         val refusal = AtomicReference<String?>(null)
@@ -206,7 +217,13 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
             return failRefusedAsync("request-url: supply an absolute HTTP URL")
         }
 
-        timeoutGuard = RequestTimeoutGuard(timeoutScheduler) {
+        val limit = limitMs.toLong()
+        timeoutGuard = RequestTimeoutGuard(
+            timeoutScheduler,
+            maxOf(PLATFORM_HTTP_CONNECT_TIMEOUT_MS, limit),
+            maxOf(PLATFORM_HTTP_READ_TIMEOUT_MS, limit),
+            maxOf(PLATFORM_HTTP_TOTAL_TIMEOUT_MS, limit),
+        ) {
             if (timedOut.compareAndSet(false, true)) {
                 try {
                     reqRef.get()?.cancel()

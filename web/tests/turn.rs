@@ -14,6 +14,8 @@ mod recorded;
 use std::path::Path;
 #[path = "support/activation.rs"]
 mod activation;
+#[path = "../src/control/alternatives.rs"]
+mod alternatives;
 
 #[test]
 fn turn_fixture_publications() {
@@ -96,11 +98,15 @@ fn turn_mechanisms_are_priced() {
         include_str!("../src/scope-retire.js")
     )
     .replace("/*scope.entry.retired*/", "");
+    let members = include_str!("../src/binding-members.js");
+    let with_locals = alternatives::select_template(members, "locals", true);
+    let paths_only = alternatives::select_template(members, "locals", false);
     for (name, helper) in [
         ("turn_derives", include_str!("../src/derive.js")),
         ("turn_bindings", include_str!("../src/bindings.js")),
         ("turn_scopes", scopes.as_str()),
-        ("turn_members", include_str!("../src/binding-members.js")),
+        ("turn_members", with_locals.as_str()),
+        ("turn_members", paths_only.as_str()),
         ("turn_equality", include_str!("../src/cache-equal.js")),
         ("turn_numbers", numbers.as_str()),
         ("turn_leaves", include_str!("../src/leaf-updates.js")),

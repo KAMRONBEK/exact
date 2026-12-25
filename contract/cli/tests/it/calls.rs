@@ -9,6 +9,7 @@ use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel_style::PropValue;
 use exact_plan::Value;
 
+mod updates;
 mod values;
 
 /// `items()` answers two `Item`s, `x` and `y`; nothing else answers.
@@ -988,23 +989,23 @@ fn a_mutation_sent_twice_through_calls_names_the_calls() {
     says(
         "component App\n  mutation saved as shape string\n  action commitEdit\n    send saved = save(\"a\")\n  action openSheet(id: string)\n    send saved = save(id)\n  action enter\n    commitEdit()\n    openSheet(\"b\")\n  view\n    button press=enter testId=\"go\"\n      text \"go\"\n",
         "analyze-send-twice",
-        "`enter` sends `saved` twice on one path: in `commitEdit` (called at line 8) and in `openSheet` (called at line 9). Only the last send's reply reaches `saved` (LLP 1016 D5): send once, use a mutation per request, or declare `mutation saved … queue` to run both in order",
+        "`enter` sends `saved` twice on one path: in `commitEdit` (called at line 8) and in `openSheet` (called at line 9). Only the last send's reply reaches `saved`: send once, use a mutation per request, or declare `mutation saved … queue` to run both in order",
     );
     says(
         "component App\n  mutation saved as shape string\n  action save\n    send saved = save(\"a\")\n  action enter\n    save()\n    save()\n  view\n    button press=enter testId=\"go\"\n      text \"go\"\n",
         "analyze-send-twice",
-        "`enter` sends `saved` twice on one path: in `save` (called at line 6) and in `save` (called at line 7). Only the last send's reply reaches `saved` (LLP 1016 D5): send once, use a mutation per request, or declare `mutation saved … queue` to run both in order",
+        "`enter` sends `saved` twice on one path: in `save` (called at line 6) and in `save` (called at line 7). Only the last send's reply reaches `saved`: send once, use a mutation per request, or declare `mutation saved … queue` to run both in order",
     );
     // A call in an arm says why both can run.
     says(
         "component App\n  state n = 0\n  mutation saved as shape string\n  action save\n    send saved = save(\"a\")\n  action enter\n    if n > 0\n      save()\n    save()\n  view\n    button press=enter testId=\"go\"\n      text \"go\"\n",
         "analyze-send-twice",
-        "`enter` sends `saved` twice on one path, in `save` (called at line 8) and in `save` (called at line 9): every `if` is read as one that can run, unless the two sends are arms of one `if`/`else` or `match`, or sit in `if`s testing one unchanged name against different literals. Only the last send's reply reaches `saved` (LLP 1016 D5): send once, make the sends arms of one `if … else if`, use a mutation per request, or declare `mutation saved … queue` to run both in order",
+        "`enter` sends `saved` twice on one path, in `save` (called at line 8) and in `save` (called at line 9): every `if` is read as one that can run, unless the two sends are arms of one `if`/`else` or `match`, or sit in `if`s testing one unchanged name against different literals. Only the last send's reply reaches `saved`: send once, make the sends arms of one `if … else if`, use a mutation per request, or declare `mutation saved … queue` to run both in order",
     );
     says(
         "component App\n  mutation saved as shape string then after\n  action commit\n    send saved = save(\"a\")\n  action after\n    commit()\n  view\n    button press=commit testId=\"go\"\n      text \"go\"\n",
         "analyze-then-self-send",
-        "`after` cannot send `saved` (it calls `commit` at line 6, which sends it): it runs when that mutation answers. To repeat while a condition holds, declare a root task: `task NAME when COND`, with `every(ms, action)` on the next indented line",
+        "`after` cannot send `saved` (it calls `commit` at line 6, which sends it): `then after` at line 2 runs it when `saved` answers. To send several writes in order, declare `mutation saved … queue then after` and send each write from the action that makes it. The next one goes out when the one before it answers. To repeat while a condition holds, take `after` out of `then` and run it from a root task: `task NAME when COND:`, with `every(1000, after)` on the next indented line",
     );
 }
 

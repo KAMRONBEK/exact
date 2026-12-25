@@ -33,7 +33,8 @@ fn an_outline_only_product_skips_selection_lookups() {
     assert!(
         !exact_core_plan::selectable_text::<{ OUTLINE.selection() }>(
             &plan,
-            exact_plan::NodesId(u32::MAX)
+            exact_plan::NodesId(u32::MAX),
+            exact_core_plan::AdmissionHost::UIKit
         )
     );
 }

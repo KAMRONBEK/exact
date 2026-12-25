@@ -12,7 +12,7 @@ import javax.imageio.ImageIO;
 // Keep the source dimensions separate from the requested thumbnail.
 public class ImageDecoder {
     public record Source(File file, byte[] bytes) {}
-    public record ImageInfo(Size getSize) {}
+    public record ImageInfo(Size getSize, String getMimeType) {}
     private int width, height;
 
     public void setAllocator(int allocator) {}
@@ -46,7 +46,8 @@ public class ImageDecoder {
                 var decoder = new ImageDecoder();
                 var size = new Size(reader.getWidth(0), reader.getHeight(0));
                 decoder.setTargetSize(size.getWidth(), size.getHeight());
-                listener.onHeaderDecoded(decoder, new ImageInfo(size), source);
+                String mime = reader.getOriginatingProvider().getMIMETypes()[0];
+                listener.onHeaderDecoded(decoder, new ImageInfo(size, mime), source);
                 var bitmap = Bitmap.createBitmap(decoder.width, decoder.height, Bitmap.Config.ARGB_8888);
                 var params = reader.getDefaultReadParam();
                 params.setSourceRegion(new Rectangle(1, 1));

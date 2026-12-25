@@ -6,7 +6,7 @@ use exact_kernel_style::{Color, Dimension, WhiteSpace};
 use exact_plan::Value;
 use std::path::Path;
 #[derive(Default)]
-struct NoData;
+pub(super) struct NoData;
 impl DataSource for NoData {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
@@ -163,7 +163,7 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
         ("overflow", StyleId::OverflowX, "truncate"),
         ("object-fit", StyleId::ObjectFit, "stretch"),
         ("font-style", StyleId::FontStyle, "slanted"),
-        ("position", StyleId::PositionType, "fixed"),
+        ("position", StyleId::PositionType, "pinned"),
         ("border-style", StyleId::BorderStyleTop, "double"),
         ("align-self", StyleId::AlignSelf, "middle"),
         (
@@ -202,7 +202,6 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
             assert_eq!(error.id, "lower-attr-value");
             assert_eq!(error.span.line, if named_style { 2 } else { 3 });
             let values = error.message.split_once("expected one of ").unwrap().1;
-            // A hint may follow the list (`position="fixed"`'s).
             let values = values.split_once("; ").map_or(values, |(list, _)| list);
             let expected = row
                 .enum_names()
@@ -323,7 +322,7 @@ fn auto_enum_literals_in_branches_keep_dimension_refusals_separate() {
     );
 }
 
-fn boot(src: &str) -> Runner<NoData> {
+pub(super) fn boot(src: &str) -> Runner<NoData> {
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
     Runner::boot(
         plan,
@@ -335,7 +334,7 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
-fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
+pub(super) fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
     let k = r.kernel();
     k.node_by_key(k.find_by_test_id(id)[0])
         .unwrap()
@@ -855,7 +854,7 @@ component Pin
     assert!(
         error
             .message
-            .contains("must be `relative`, `absolute` or `sticky`"),
+            .contains("must be `relative`, `absolute`, `sticky` or `fixed`"),
         "{error:?}"
     );
     contract::compile(

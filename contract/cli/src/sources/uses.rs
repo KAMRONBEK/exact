@@ -13,6 +13,7 @@ use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader,
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
+use exact_module_schema::local::{maps, webview, BROWSER_PROVIDER, MAPS, MAPS_PROVIDER};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -155,7 +156,7 @@ impl Loader<'_, '_> {
         let (first, elsewhere) = &misses[0];
         let others = seen.len() - 1;
         let mut message = format!(
-            "`{}` is a {} declared in `{}`, which this file does not name (LLP 1091 D1)",
+            "`{}` is a {} declared in `{}`, which this file does not name",
             first.name,
             first.kind.what(),
             elsewhere.file
@@ -648,6 +649,21 @@ pub(crate) fn unreached(
 }
 
 type UniqueNames = Vec<HashMap<(Kind, String), String>>;
+
+/// The program-unique names of the components that take `style: sizing?`.
+pub(super) fn sized_components(
+    units: &[super::Unit],
+    unique: &[HashMap<(Kind, String), String>],
+) -> HashSet<String> {
+    let mut sized = HashSet::new();
+    for (unit, names) in units.iter().zip(unique) {
+        for component in contract_syntax::sized_components(&unit.file) {
+            let name = (Kind::Component, component.name.clone());
+            sized.extend(names.get(&name).cloned());
+        }
+    }
+    sized
+}
 pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 
 impl Loader<'_, '_> {
@@ -658,9 +674,12 @@ impl Loader<'_, '_> {
             let Origin::Pinned(id) = &self.sources.origins[index] else {
                 continue;
             };
-            if !id.starts_with("local/") {
-                continue;
-            }
+            let provider = match id.as_str() {
+                MAPS => MAPS_PROVIDER,
+                webview::PACKAGE_ID => BROWSER_PROVIDER,
+                name if name.starts_with("local/") => name,
+                _ => continue,
+            };
             let error = |why| {
                 vec![name_error(
                     "contract-use-declaration",
@@ -682,9 +701,21 @@ impl Loader<'_, '_> {
                     .or_insert_with(|| names[&key].clone());
                 names.insert(key, name.clone());
             }
-            for (declared, view) in
-                crate::package_views::local(id, &declaration, names).map_err(error)?
+            for (declared, mut view) in
+                crate::package_views::local(provider, &declaration, names).map_err(error)?
             {
+                // A view-only package has no operation row to carry its pinned schema.
+                if provider != MAPS_PROVIDER
+                    && !crate::preflight::admits_source(id, "views", &declared)
+                {
+                    continue;
+                }
+                let digest = &self.sources.digests[index];
+                if provider == MAPS_PROVIDER {
+                    view.extension = format!("{}{digest}", maps::CAMERA);
+                } else if provider == BROWSER_PROVIDER {
+                    view.extension = format!("{}{digest}", webview::BROWSER_SCHEMA);
+                }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call
                         && name
@@ -789,7 +820,7 @@ impl Loader<'_, '_> {
                             name_error(
                                 "contract-module-bytes",
                                 format!(
-                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs (LLP 1133.006 D8)",
+                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs",
                                     m.declared, m.package
                                 ),
                                 n.span,
@@ -798,7 +829,7 @@ impl Loader<'_, '_> {
                             name_error(
                                 "module-name-data-only",
                                 format!(
-                                    "`{}` of `{}` is called from data code alone (LLP 1133.011 D12): its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
+                                    "`{}` of `{}` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers",
                                     m.declared, m.package
                                 ),
                                 n.span,
@@ -810,10 +841,15 @@ impl Loader<'_, '_> {
                         self.edge_errors.push(error);
                     }
                     for (kind, to) in found {
-                        if kind == Kind::Component
-                            && self.sources.views.contains_key(&to)
-                            && !contract_lower::is_module_tag(n.local())
-                        {
+                        let view = self
+                            .sources
+                            .views
+                            .get(&to)
+                            .filter(|_| kind == Kind::Component);
+                        let camera =
+                            n.alias.is_none() && view.is_some_and(|v| v.package == MAPS_PROVIDER);
+                        let local = if camera { "map" } else { n.local() };
+                        if view.is_some() && !camera && !contract_lower::is_module_tag(local) {
                             return Err(name_error(
                                 "contract-use-view-tag",
                                 format!(
@@ -823,7 +859,7 @@ impl Loader<'_, '_> {
                                 n.span,
                             ));
                         }
-                        if kind == Kind::Component && self.sources.views.contains_key(&to) {
+                        if view.is_some() {
                             for ((namespace, name), command) in &from.names {
                                 let Some((owner, member)) = name.split_once('.') else {
                                     continue;
@@ -836,7 +872,7 @@ impl Loader<'_, '_> {
                                 }
                             }
                         }
-                        let key = (kind, n.local().to_owned());
+                        let key = (kind, local.to_owned());
                         match names.get(&key) {
                         Some(prior) if *prior == to => {}
                         Some(_) if unique[index].contains_key(&key) => {
@@ -865,7 +901,7 @@ impl Loader<'_, '_> {
                             return Err(name_error(
                                 "contract-use-duplicate",
                                 format!(
-                                    "`use {}` brings the {} `{}` declared in {}, and another `use` already brought the one declared in {}: a declaration is its file's, however alike the two read (LLP 1091 D7); declare it once and `use` it from that file, or rename one with `as`",
+                                    "`use {}` brings the {} `{}` declared in {}, and another `use` already brought the one declared in {}: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`",
                                     n.name,
                                     kind.what(),
                                     n.local(),

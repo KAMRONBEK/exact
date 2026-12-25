@@ -16,11 +16,13 @@ import UserNotifications
 final class Center: ExactNotificationCenter, @unchecked Sendable {
   weak var delegate: (any UNUserNotificationCenterDelegate)?
   var permitted = false
+  var asked: (@Sendable () -> Void)?
   var prompts = 0
   var bodies: [String] = []
   func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
     precondition(options.contains(.alert))
     prompts += 1
+    asked?()
     return permitted
   }
   func add(_ request: UNNotificationRequest) async throws { bodies.append(request.content.body) }
@@ -71,6 +73,16 @@ struct Probe {
     center.permitted = true
     try! await session.scheduleLocal(context: call, args: note)
     precondition(center.prompts == 2 && center.bodies == ["Chapter 3"])
+
+    // The caller leaves while the prompt is open.
+    center.asked = { withUnsafeCurrentTask { $0?.cancel() } }
+    let left = Task { try await session.scheduleLocal(context: call, args: note) }
+    do {
+      try await left.value
+      fatalError("a cancelled reminder was accepted")
+    } catch is CancellationError {
+      precondition(center.bodies == ["Chapter 3"], "a cancelled reminder was posted")
+    } catch { fatalError("unexpected refusal") }
 
     // The last session out restores the prior delegate; its taps stop.
     await session.destroy().value

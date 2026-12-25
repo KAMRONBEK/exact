@@ -2,7 +2,7 @@ function windowPatchBand(state,rows,keys){
   const {rail,slots,first,end,observer}=state;
   const last=Math.min(rows.length,state.rows?end:slots.size);
   const wanted=Array.from({length:Math.max(0,last-first)},(_,i)=>first+i);
-  const pinned=state.pins?.length;
+  const pinned=/*control.keep-baked*/state.pins?.length;
   for(const [i,slot]of slots){
     const index=keys.get(slot.dataset.k.slice(2));
     if(index===undefined)windowRemoveSlot(state,i,slot);

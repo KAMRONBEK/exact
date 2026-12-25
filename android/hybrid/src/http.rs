@@ -3,7 +3,6 @@
 use exact_engine_api::FailureKind;
 use exact_loader::{Exchange, Request, Transport};
 use exact_plan::launch_set::LaunchSet;
-use exact_plan::Plan;
 use std::collections::BTreeMap;
 
 /// Outbound HTTP request emitted by the engine loader for Android's transport, with the
@@ -11,6 +10,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingHttp {
     pub id: u64,
+    /// The milliseconds the source allows, or 0. The session fills it in when the host asks.
+    pub limit: u32,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -42,6 +43,7 @@ impl Transport for QueueTransport {
         self.exchanges.insert(id, exchange);
         self.started.push(PendingHttp {
             id,
+            limit: 0,
             method: request.method.clone(),
             url: request.url.clone(),
             headers: request.headers.clone(),
@@ -78,7 +80,7 @@ fn push_u64(buf: &mut Vec<u8>, v: u64) {
 }
 
 /// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
-/// then per request its id, method, URL, headers and body, little-endian, strings and the
+/// then per request its id, limit, method, URL, headers and body, little-endian, strings and the
 /// body each prefixed with their byte length. A count or length past `u32` is refused by
 /// name, never truncated.
 pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
@@ -91,6 +93,7 @@ pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String>
     framed(&mut buf, "the request count", requests.len())?;
     for r in requests {
         push_u64(&mut buf, r.id);
+        push_u32(&mut buf, r.limit);
         for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
             framed(&mut buf, what, text.len())?;
             buf.extend_from_slice(text.as_bytes());
@@ -178,8 +181,7 @@ pub fn failure_kind_from_wire(kind: u32) -> FailureKind {
 }
 
 /// Whether a bare preload stands in for a request: a GET whose only header is the
-/// `Accept: application/json` every bare-URL preload sends. Retained for legacy callers;
-/// full header/body-preserving preloads use [`launch_requests`].
+/// `Accept: application/json` every bare-URL preload sends. Retained for legacy callers.
 pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
     let accept = |(name, value): &(String, String)| {
         name.eq_ignore_ascii_case("accept") && value == "application/json"
@@ -189,13 +191,14 @@ pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
 
 /// Derive bare unconditional launch `GET` URLs directly from a compiled plan before boot.
 pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
+    let Ok(input) = crate::core_engine::decode(plan_bytes) else {
         return Vec::new();
     };
-    let set = LaunchSet::derive(&plan);
+    let plan = input.plan();
+    let set = LaunchSet::derive(plan);
     let mut out = Vec::new();
     for row in &set.rows {
-        if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
+        if let Some(req) = exact_loader::launch::resolve(plan, row, url) {
             if req.body.is_empty()
                 && preload_stands_in(&req.method, &req.headers)
                 && !out.contains(&req.url)
@@ -203,28 +206,6 @@ pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
                 out.push(req.url);
             }
         }
-    }
-    out
-}
-
-/// Derive full header- and body-preserving launch requests (`GET` and verified read-only GraphQL
-/// `POST`, honoring route guards) from an encoded plan (`LLP 1240.002` D1–D2).
-pub fn launch_requests(plan_bytes: &[u8], url: &str) -> Vec<PendingHttp> {
-    let mut out = Vec::new();
-    for (idx, req) in exact_loader::launch::requests(plan_bytes, url)
-        .into_iter()
-        .enumerate()
-    {
-        if req.method != "GET" && req.method != "POST" {
-            continue;
-        }
-        out.push(PendingHttp {
-            id: (idx + 1) as u64,
-            method: req.method,
-            url: req.url,
-            headers: req.headers,
-            body: req.body,
-        });
     }
     out
 }

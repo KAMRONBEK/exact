@@ -1,10 +1,13 @@
 import UIKit
 
+@inline(__always) private func needsDismissalPan(_: some UITextView) -> Bool { false }
+
 class GrowingTextArea: SceneTextArea {
   #if TYPOGRAPHY
     private struct Line: Equatable {
       let font: UIFont
-      let height: CGFloat
+      let height: CGFloat?
+      let spacing: CGFloat
       let alignment: NSTextAlignment
     }
     private var line: Line?
@@ -20,12 +23,15 @@ class GrowingTextArea: SceneTextArea {
       let hints: ExactSceneFieldHints? = scene?.row(id, .fieldhints)
       let row: ExactSceneTextStyle? = hints?.content_sizing == 1 ? scene?.row(id, .textstyle) : nil
       let next = row.flatMap { r in
-        r.line_height_set == 0
-          ? nil : Line(font: font, height: CGFloat(r.line_height), alignment: textAlignment)
+        r.line_height_set == 0 && r.spacing == 0
+          ? nil
+          : Line(
+            font: font, height: r.line_height_set == 0 ? nil : CGFloat(r.line_height),
+            spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
       if line != next {
         line = next
-        applyEditorLineMetrics(self, font, next?.height)
+        applyEditorLineMetrics(self, font, next?.height, next?.spacing ?? 0)
         let value = placeholderLabel.text ?? ""
         if next == nil { placeholderLabel.attributedText = nil }
         textInputSetPlaceholder(value, colour: placeholderLabel.textColor)
@@ -35,7 +41,7 @@ class GrowingTextArea: SceneTextArea {
     override var text: String! {
       didSet {
         if let line, let font, markedTextRange == nil {
-          applyEditorLineMetrics(self, font, line.height)
+          applyEditorLineMetrics(self, font, line.height, line.spacing)
         }
       }
     }
@@ -44,7 +50,9 @@ class GrowingTextArea: SceneTextArea {
       super.textInputSetPlaceholder(value, colour: colour)
       guard let line else { return }
       placeholderLabel.attributedText = NSAttributedString(
-        string: value, attributes: lineAttributes(line.font, line.height, line.alignment))
+        string: value,
+        attributes: lineAttributes(
+          line.font, line.height, line.alignment, .byWordWrapping, line.spacing))
     }
   #endif
 
@@ -55,7 +63,9 @@ class GrowingTextArea: SceneTextArea {
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
     let limit = CGSize(width: bounds.width, height: .greatestFiniteMagnitude)
     let pixel = 1 / max(1, traitCollection.displayScale)
-    let scroll = hints?.content_sizing != 1 || sizeThatFits(limit).height - bounds.height > pixel
+    let scroll =
+      hints?.content_sizing != 1 || needsDismissalPan(self)
+      || sizeThatFits(limit).height - bounds.height > pixel
     if isScrollEnabled != scroll { isScrollEnabled = scroll }
     if !scroll && contentOffset != .zero { contentOffset = .zero }
   }

@@ -111,23 +111,41 @@ pub fn runtime_module() -> PathBuf {
     BUILT
         .get_or_init(|| {
             let out = scratch("runtime");
-            let mut args = swift6_args();
-            args.extend(
-                [
-                    "-emit-library",
-                    "-static",
-                    "-emit-module",
-                    "-module-name",
-                    "ExactModules",
-                    "-o",
-                ]
-                .map(String::from),
+            let build = |module: &str, files: &[&str]| {
+                let mut args = swift6_args();
+                args.extend(
+                    [
+                        "-emit-library",
+                        "-static",
+                        "-emit-module",
+                        "-module-name",
+                        module,
+                        "-I",
+                    ]
+                    .map(String::from),
+                );
+                args.extend([
+                    path_str(&out),
+                    "-o".into(),
+                    path_str(&out.join(format!("lib{module}.a"))),
+                ]);
+                for file in files {
+                    args.push(path_str(
+                        &modules_root().join(format!("apple-runtime/{file}.swift")),
+                    ));
+                }
+                swiftc(&args).unwrap_or_else(|e| panic!("building {module} failed:\n{e}"));
+            };
+            build("ExactModules", &["ExactModules"]);
+            build(
+                "ExactAppModules",
+                &[
+                    "ExactAppModules",
+                    "ExactSDK",
+                    "ExactTemporaryFiles",
+                    "ExactCapturePermission",
+                ],
             );
-            args.push(path_str(&out.join("libExactModules.a")));
-            args.push(path_str(
-                &modules_root().join("apple-runtime/ExactModules.swift"),
-            ));
-            swiftc(&args).unwrap_or_else(|e| panic!("building ExactModules failed:\n{e}"));
             out
         })
         .clone()
@@ -275,8 +293,24 @@ pub fn run_probe(
                 .unwrap_or_else(|| panic!("{}: no slice {name}", probe.name))
         })
         .collect();
-    let mut files =
-        crate::module_sources(&slices, &out.join("src"), &|rel, s| edit(probe.dir, rel, s));
+    let mut files = crate::module_sources(&slices, &out.join("src"), &|rel, s| {
+        let source = edit(probe.dir, rel, s);
+        if probe.name == "media-video" && rel == "swift/VideoProvider.swift" {
+            // Substitute the device and permission replies only in the executable probe.
+            // The typecheck above compiles the unmodified adapter.
+            mutated(source, &[
+                ("try await context.request(.camera, for: call)", "try await context.cameraPermission(call)"),
+                ("try await context.request(.microphone, for: call)", "call.requestId != 3"),
+                ("try configure(session, orientation: orientation)", "movie = try MovieWriter(url: url)"),
+                ("movie = take", "movie = take\n    take.scenario = call.requestId"),
+                ("private var now: CMTime { capture?.synchronizationClock?.time ?? .invalid }",
+                 "var scenario: UInt64 = 0\n  private var now: CMTime { scenario == 4 ? .invalid : CMClockGetTime(CMClockGetHostTimeClock()) }"),
+                ("deadline: .now() +", "deadline: scenario == 5 ? .now() : .now() +"),
+            ]) + "\n" + include_str!("VideoCapture.swift")
+        } else {
+            source
+        }
+    });
     files.push(probes_dir().join("Checks.swift"));
     files.extend(probe.support.iter().map(|s| probes_dir().join(s)));
     files.push(probes_dir().join(probe.swift));
@@ -294,6 +328,9 @@ pub fn run_probe(
         path_str(&runtime),
     ]);
     args.push("-lExactModules".into());
+    if probe.name == "media-video" {
+        args.push("-lExactAppModules".into());
+    }
     args.extend(include_args(probe.dir));
     args.extend(files.iter().map(|f| path_str(f)));
     if let Some(krate) = probe.rust_core {

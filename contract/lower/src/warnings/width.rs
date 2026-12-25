@@ -5,9 +5,11 @@
 //! `column padding=24 width="100%"` clips a page's right side. The repair is one of two
 //! words: drop the width (a block or a stretched flex item fills its parent), or say
 //! `box-sizing="border-box"`. Only what is certain is named. The width is exactly `100%` (a
-//! smaller percentage may fit); the box is a container; its parent takes the percentage of
-//! its own content (the window, a block, or a column: a row's items shrink to fit, a grid's
-//! resolve against a cell); a padding or border that is written with a positive size. A
+//! smaller percentage may fit); the box is a container, a button its rows draw (a native
+//! button's box is `border-box`) or a link in a column (elsewhere a link is inline on the
+//! web and takes no width); its parent takes the percentage of its own content (the window,
+//! a block, or a column: a row's items shrink to fit, a grid's resolve against a cell); a
+//! padding or border that is written with a positive size. A
 //! computed value, a `class` the compiler would have to look through for an unnamed style,
 //! a positioned box, or a `box-sizing` written either way is the benefit of the doubt.
 
@@ -113,9 +115,10 @@ fn resolve_attrs<'a>(attrs: &'a [Attr], styles: &StyleIndex<'a>) -> Option<Resol
 /// How the containing box lays out the children the walk gives it.
 #[derive(Clone, Copy, PartialEq)]
 enum Parent {
-    /// The window, a block, or a column that stretches its items: a child's
-    /// percentage width is of this box's content.
-    Fills,
+    /// The window or a block: a child's percentage width is of this box's content.
+    Block,
+    /// A column, whose percentage is the same and whose items are never inline.
+    Column,
     /// Anything else, or nothing known: a row, a grid, a component's slot.
     Other,
 }
@@ -166,13 +169,13 @@ fn parent_of(tag: &str, rows: AttrSlice<'_>, in_list: bool) -> Parent {
     match display {
         None if matches!(tag, "row" | "column") => {
             if column {
-                Parent::Fills
+                Parent::Column
             } else {
                 Parent::Other
             }
         }
-        None | Some("block") | Some("flow-root") => Parent::Fills,
-        Some("flex") | Some("inline-flex") if column => Parent::Fills,
+        None | Some("block") | Some("flow-root") => Parent::Block,
+        Some("flex") | Some("inline-flex") if column => Parent::Column,
         _ => Parent::Other,
     }
 }
@@ -327,7 +330,7 @@ fn inset_written(rows: AttrSlice<'_>) -> bool {
 /// `lower-width-padding` over the whole view.
 pub(super) fn width_padding(view: &[Node], styles: &StyleIndex<'_>, out: &mut Vec<LowerError>) {
     let mut seen = BTreeSet::new();
-    walk(view, Parent::Fills, false, styles, &mut seen, out);
+    walk(view, Parent::Block, false, styles, &mut seen, out);
 }
 
 fn walk(
@@ -352,7 +355,12 @@ fn walk(
                     continue;
                 };
                 let all = resolved.as_slice();
-                if parent == Parent::Fills && container(tag) && wide(all) {
+                let sized = match tag.as_str() {
+                    "button" => drawn(all),
+                    "link" => parent == Parent::Column,
+                    tag => container(tag),
+                };
+                if parent != Parent::Other && sized && wide(all) {
                     flag(*span, seen, out);
                 }
                 walk(
@@ -371,6 +379,22 @@ fn walk(
                 }
             }
         }
+    }
+}
+
+/// Whether a button is certainly the author's own box, by `appearance` or by a row that no
+/// native button keeps (`Lowerer::button_appearance`).
+fn drawn(rows: AttrSlice<'_>) -> bool {
+    match rows.last("appearance").map(|a| &a.value) {
+        Some(Expr::Str(v, _)) => v == "none",
+        Some(_) => false,
+        None => rows
+            .find_last(|a| {
+                crate::tags::rows(a)
+                    .into_iter()
+                    .any(crate::fields::disables)
+            })
+            .is_some(),
     }
 }
 

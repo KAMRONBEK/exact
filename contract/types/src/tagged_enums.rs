@@ -6,13 +6,35 @@ use contract_syntax::{Expr, File, Span, TypeExpr};
 use std::collections::BTreeMap;
 
 /// Pre-register top-level `enum` names into `shapes` before shape cycle checks
-/// so `type`/`shape` fields can resolve declared enum references.
+/// so `type`/`shape` fields can resolve declared enum references. A type, a string
+/// enum and a tagged enum share one set of names.
 pub(crate) fn register_names(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
-    for decl in &file.enums {
-        if shapes.map.contains_key(&decl.name) || shapes.tagged_enums.contains_key(&decl.name) {
+    let vocabs = file.names.vnext().map(|v| &v.enum_vocabs);
+    let mut declared: BTreeMap<&str, Span> = (vocabs.into_iter().flatten())
+        .map(|(name, v)| (name.as_str(), v.span))
+        .collect();
+    if declared.is_empty() && file.enums.is_empty() {
+        return Ok(());
+    }
+    let types = file.shapes.iter().map(|s| (&s.name, s.span));
+    for (name, span) in types.chain(file.enums.iter().map(|e| (&e.name, e.span))) {
+        if let Some(other) = declared.insert(name, span) {
+            let (first, second) = (other.min(span), other.max(span));
             return err(
                 "type-duplicate-enum",
-                format!("`{}` is already declared as a shape or enum", decl.name),
+                format!("`{name}` is declared twice, first at {first}: types and enums share one set of names; rename one"),
+                second,
+            );
+        }
+    }
+    for decl in &file.enums {
+        if shapes.map.contains_key(&decl.name) {
+            return err(
+                "type-duplicate-enum",
+                format!(
+                    "`{}` is a shape the compiler declares; name the enum another way",
+                    decl.name
+                ),
                 decl.span,
             );
         }

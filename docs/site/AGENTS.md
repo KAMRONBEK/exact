@@ -26,6 +26,8 @@ The worker (`worker/redirects.ts`) returns a 301 for a moved page's old path wit
 
 Put other redirects and rewrites in `nonPageRules` using [Pages' syntax](https://developers.cloudflare.com/pages/configuration/redirects/). Status 200 makes a rewrite and `from` can have a splat. The build writes these rules and the archive roots to `dist/_redirects`. The build caps that file at 2,000 rules, so rules that grow with the page count belong in the worker. `bun start` serves fallback pages for moved paths and returns 404 for other redirect rules.
 
+The root page uses `components/landing.contract` for the introduction and trial prompt. `tools/gen.ts` renders the sections starting at “Design principles” in `pages/root.md` and appends the Conduit chart. `tools/benchmarks.ts` checks the chart values against the raw samples and writes the same results to Markdown. Keep each run with its date, compiler revision and test conditions in `assets/landing/`.
+
 ## Prompts
 
 Latest pages embed copyable agent prompts directly in Markdown using fenced ` ```prompt <title> ` code blocks (for example, the setup prompt in `pages/home.md` and the start prompt in `pages/agents.md`). `tools/gen.ts` also supports injecting a prompt from `<promptsDir>/<source>` (falling back to `<promptsDir>/<folder>.md` with `{{SOURCE}}` replaced by the source path) after a page's introduction, which archived Exact 2 recipes continue to use from `docs/versions/exact2/prompts/`.

@@ -1,6 +1,7 @@
 check = "cargo test -p exact-studio-server"
-measured_ms = 441
-budget_ms = 900
+measured_ms = 941
+budget_ms = 1900
+readings_ms = [703, 730, 773, 924, 941]
 
 gate = true
 

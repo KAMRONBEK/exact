@@ -16,12 +16,17 @@ where
         raw: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        if target.revision != self.view.scene.snapshot().header.revision {
+        let scene = self.view.scene.snapshot().header.revision;
+        let current = target.revision == scene;
+        if !(1..=scene).contains(&target.revision) {
             return Verdict::Dropped;
         }
         let Some(slot) = self.live_native_slot(target, true) else {
             return Verdict::Dropped;
         };
+        if kind == EventKind::Input && self.locked_field(slot) {
+            return Verdict::Dropped;
+        }
         let session = self.session.as_ref().expect("mounted selection");
         // AppKit also posts measurements without a handler and replacement inputs.
         if !cfg!(exact_host_appkit)
@@ -34,6 +39,9 @@ where
             Some((Kind::Text, _)) if cfg!(exact_host_appkit) => (false, false),
             _ => return Verdict::Dropped,
         };
+        if !current && (kind != EventKind::Selectionchange || !field || secure) {
+            return Verdict::Dropped;
+        }
         let Some(sample) =
             SelectionPayload::decode(raw, kind == EventKind::Input, field, secure, |rect| {
                 geometry_record(Some(rect))
@@ -41,7 +49,18 @@ where
         else {
             return Verdict::AppRefused;
         };
-        let measurement = sample.bounds.and_then(|rect| {
+        // The host reports a change once. Its offsets survive a new scene
+        // only while the field still contains the reported text.
+        if !current {
+            let value = session
+                .reader()
+                .get(slot)
+                .and_then(|row| row.properties.string(StringProperty::Value));
+            if !sample.changed || !value.is_some_and(|text| text == sample.text) {
+                return Verdict::Dropped;
+            }
+        }
+        let measurement = sample.bounds.filter(|_| current).and_then(|rect| {
             let row = session.reader().get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok()??;
             Some((id, sample.offsets, rect))
@@ -63,6 +82,7 @@ where
                 sample.direction,
                 input,
                 sample.replacement,
+                false,
             )
         } else {
             let [start, end] = sample.offsets.map(|v| Value::Number(v.into()));

@@ -1,6 +1,7 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1125,13 +1125,10 @@
+@@ -1147,15 +1147,12 @@
+ 
      fn load_pinned(
          &self,
 -        release: Release,
@@ -17,3 +18,4 @@
 +        let manifest: BundleManifest = serde_json::from_reader(file)?;
          Ok(Generation::installed(&self.root, manifest.assets, pin))
      }
+ 

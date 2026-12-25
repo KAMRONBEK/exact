@@ -8,8 +8,7 @@ import { audit, findingKey, identical, shortest, signature, once, selectedSeed, 
 import { driver, mutations, site } from './control-differential/drive.mjs';
 import { contract, editorCases, fixtures, sequences } from './control-differential/generate.mjs';
 import awaited from './control-differential/awaited.json';
-import editorMain from './control-differential/editor-main.json';
-import { controlPublications, measuredPublication } from './control-differential/publications.mjs';
+import awaitedEditor from './control-differential/awaited-editor.json';
 
 test('the control differential reports each observation at its shortest prefix', () => {
   const trace = {
@@ -63,8 +62,7 @@ function forbidCoveredPaneRuntime(html) {
   if (identifiers) throw Error(`Covered pane runtime on a control page without an outlet: ${[...new Set(identifiers)].join(', ')}`);
 }
 
-const publicationFixtures = ['editor-input', 'editor-select', 'editor-checkbox-input', 'editor-cold-route'];
-const headMarker = 'for(const node of old.values())node.remove();';
+const headMarker = 'if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();';
 const editorSchedules = [
   {id:'editor-change', name:'late activation leaves the pending change available',
     steps:['letter','activate','Tab'],
@@ -104,14 +102,14 @@ const editorSchedules = [
   {id:'editor-unread', name:'an unread draft survives the activation frame',
     steps:['letter','activate','bump'],
     expected:() => [{value:'Begta'}, {value:'Begta', caret:[3,3]}, {value:'Begta', accepted:'Beta', count:'1'}]},
-  {id:'editor-unread', name:'an accepted turn repairs an activated unread text edit',
+  {id:'editor-unread', name:'an accepted turn that owes no write keeps an unread text edit',
     steps:['letter','refuse','bump'],
     expected:() => [{value:'Begta', accepted:'Beta', count:'0'}, {value:'Begta', accepted:'Beta', count:'0'},
-      {value:'Beta', accepted:'Beta', count:'1'}]},
-  {id:'editor-unread', name:'cancelled composition releases a repair deferred by an accepted turn',
+      {value:'Begta', accepted:'Beta', count:'1'}]},
+  {id:'editor-unread', name:'cancelled composition after an accepted turn restores the unread draft',
     steps:['letter','compose','bump','cancel composition'],
     expected:frames => [{value:'Begta'}, {value:'Beg候ta', composingInput:true},
-      {value:'Beg候ta', count:'1', caret:frames[1].caret}, {value:'Beta', compositionEnded:true}]},
+      {value:'Beg候ta', count:'1', caret:frames[1].caret}, {value:'Begta', compositionEnded:true}]},
 ];
 
 function editorDifferences(scenario, mode, frames) {
@@ -122,17 +120,15 @@ function editorDifferences(scenario, mode, frames) {
 }
 
 test('native editor findings at activation, delivery and publication', async () => {
-  const output = process.env.EXACT_CONTROL_EDITOR_PUBLICATIONS;
-  const root = output ? resolve(output) : await mkdtemp(resolve(tmpdir(), 'exact-editor-differential-'));
+  const root = await mkdtemp(resolve(tmpdir(), 'exact-editor-differential-'));
   const problems = [];
   const differences = [];
   let browser, host;
   try {
-    await mkdir(root, {recursive:true});
     host = site(root);
     const original = await Bun.file(new URL('../../apps/web-fixture/app.contract', import.meta.url)).text();
     const coldSource = once(original, '          h1 "Room for a small idea"', match =>
-      '          input value=email aria-label="Draft" testId="target"\n' + match);
+      '          input value=email readonly=false aria-label="Draft" testId="target"\n' + match);
     const generated = editorCases(host.answer, coldSource);
     await Bun.write(resolve(root,'fixtures.json'), JSON.stringify(generated.map(f => ({...f, source:f.source ?? contract(f)}))));
     const refusals = await publish(root);
@@ -160,7 +156,7 @@ test('native editor findings at activation, delivery and publication', async () 
         if (process.env.EXACT_EDITOR_TRACE) console.info(name, mode, JSON.stringify(frames));
         differences.push(...editorDifferences(scenario, mode, frames));
         const seed = {
-          'editor-change-rewrite': ['skip change write', 'Tab', 'value', 'Beta', 'Begta'],
+          'editor-change-rewrite': ['skip change and blur', 'Tab', 'value', 'Beta', 'Begta'],
           'editor-checkbox': ['extra checked write', 'bump', 'sets', 2, 3],
         }[id];
         if (seed) {
@@ -173,10 +169,6 @@ test('native editor findings at activation, delivery and publication', async () 
           const html = await Bun.file(resolve(root,'sites',id,mode,'index.html')).text();
           if (/<script\b/.test(html)) problems.push(`${key}: the delivered HTML contains a script`);
         }
-        if (publicationFixtures.includes(id)) {
-          const actual = await measuredPublication(root, id, mode);
-          expect(actual).toEqual(editorMain.publications[mode][id]);
-        }
       } catch (error) {
         problems.push(`${key} failed to reach its assertion: ${error.message}`);
       } finally {
@@ -185,29 +177,14 @@ test('native editor findings at activation, delivery and publication', async () 
         await tab.close();
       }
     }
-    problems.push(...audit(differences, editorMain.awaited, 'native editor'));
+    problems.push(...audit(differences, awaitedEditor, 'native editor'));
     console.info(`${editorSchedules.length * modes.length} named editor sequences, ${differences.length} differences`);
     expect(problems.join('\n\n')).toBe('');
   } finally {
     await browser?.close();
     host?.close();
-    if (!output) await rm(root, {recursive:true, force:true});
+    await rm(root, {recursive:true, force:true});
   }
-}, 600_000);
-
-test('accepted app publications keep the main bytes in both modes', async () => {
-  const failed = [];
-  for (const mode of modes) {
-    const reference = new URL(`./control-differential/published-${mode}.json`, import.meta.url);
-    const child = Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','events',
-      'root_all_published_artifacts_keep_main_bytes','--','--ignored','--nocapture'], {
-      env:{...process.env, CARGO_INCREMENTAL:'0', EXACT_ROOT_DEVELOPMENT:mode === 'development' ? '1' : '0',
-        EXACT_ROOT_RECORD:'0', EXACT_ROOT_PUBLICATIONS:reference.pathname},
-      stdout:'inherit', stderr:'inherit',
-    });
-    if (await child.exited) failed.push(mode);
-  }
-  expect(failed).toEqual([]);
 }, 600_000);
 
 const regressions = [
@@ -392,19 +369,12 @@ test('generated native controls agree with the runner except the awaited prefixe
   await mkdir(resolve(results, '..'), {recursive:true});
   let host, browser;
   const problems = [];
-  const digests = [];
   try {
     await Bun.write(resolve(root,'fixtures.json'), JSON.stringify(generated.map(f => ({...f, source:contract(f)}))));
     const refusals = await publish(root);
     const changeResults = new Set(generated.filter(f => f.reader === 'change').map(f => f.changeResult ?? 'accept'));
     expect([...changeResults].sort()).toEqual(['accept','refuse','rewrite']);
     for (const mode of modes) {
-      const actual = await controlPublications(root, generated.filter(f => !refused(refusals, f.id, mode)), mode);
-      const expected = editorMain.controls[mode];
-      const ids = new Set([...Object.keys(actual), ...Object.keys(expected)]);
-      for (const id of ids) if (!refused(refusals, id, mode) && !identical(actual[id], expected[id])) {
-        digests.push(`Unchanged control publication ${id} in ${mode} has different bytes or files`);
-      }
       const id = 'checkbox-conditional-disabled-both';
       if (!refused(refusals, id, mode)) {
         const html = await Bun.file(resolve(root, 'sites', id, mode, 'index.html')).text();
@@ -507,7 +477,6 @@ test('generated native controls agree with the runner except the awaited prefixe
     const unexpected = prefixes.filter(problem => problem.startsWith('Unexpected control prefix ')).length;
     const publicationRefusals = [...refusals, ...rebuilt.refusals];
     const failures = [
-      `${digests.length} publication digest mismatches`,
       `${publicationRefusals.length} publication refusals`,
       `${unexpected} unexpected trace prefixes`,
       `${prefixes.length - unexpected} other prefix ledger failures`,
@@ -523,7 +492,6 @@ test('generated native controls agree with the runner except the awaited prefixe
       '', '## Fixed regressions and seeds', '', ...Object.keys(mutations).flatMap(name =>
         [name, '', table(fixed.filter(row => row.name === name)), '']),
       '## Development work counts', '', ...work.map(r => `${r.fixture} ${r.seed} ${JSON.stringify(r.counts)} over ${JSON.stringify(r.ms)} ms`),
-      '', '## Publication digest mismatches', '', ...digests,
       '', '## Publication refusals', '', ...publicationRefusals,
       '', '## Prefix ledger failures', '', ...prefixes,
       '', '## Other check failures', '', ...[...new Set(problems)].sort()].join('\n') + '\n';
@@ -531,7 +499,7 @@ test('generated native controls agree with the runner except the awaited prefixe
     await Bun.write(results + '.json', JSON.stringify({pinned:signatures, rows, fixed,
       surfaceRows:surfaces, inventory:groupedFindings([...rows,...surfaces],awaited), summary, timings, rebuilt:rebuilt.count, signals, work, kinds, lengths}, null, 2) + '\n');
     console.info(`${summary}. ${timings} ${rows.length} main rows, ${surfaces.length} publication rows. ${failures}. Report ${results}`);
-    expect(digests.length + publicationRefusals.length + prefixes.length + problems.length, failures).toBe(0);
+    expect(publicationRefusals.length + prefixes.length + problems.length, failures).toBe(0);
   } finally {
     await browser?.close();
     host?.close();

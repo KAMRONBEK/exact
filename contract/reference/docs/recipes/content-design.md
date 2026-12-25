@@ -86,3 +86,36 @@ component Quiz:
           testId=`answer-${a}`
         )
 ```
+
+## Keep the Next button in place
+
+Name every title the middle button can show in `-exact-sizing-titles`. The
+button keeps the width of the longest one, so Next stays where it is. If the
+middle button can fill the rest of a full-width row, give it
+`flex=1 min-width=0` instead.
+
+**Targets** Web, iOS, Android, macOS, Linux. Windows takes the property too.
+
+```contract
+component Exercise:
+  state index = 1
+  state revealed = false
+  derive character = index == 1 ? "山" : "川"
+  action toggle:
+    revealed = !revealed
+  action move(delta: number):
+    index = index + delta
+    revealed = false
+  view:
+    column gap=12:
+      text (revealed ? character : "?") font="-exact-large-title"
+      row gap=6 align-items="center":
+        button "Previous" press=move(-1) disabled=(index == 1)
+        button (revealed ? "Hide" : "Reveal character") press=toggle
+          -exact-sizing-titles=["Hide", "Reveal character"]
+        button "Next" press=move(1) disabled=(index == 2)
+```
+
+In a localized app, name the same messages as the title does. The width follows
+the language, the button's style and control size, and Dynamic Type. Assistive
+tools, copy and find see only the title on the button.

@@ -61,7 +61,15 @@ struct Table {
     #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
+    live_extension: bool,
+    #[serde(default)]
+    timeout_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
+    #[serde(default)]
+    default_extension: bool,
+    #[serde(default)]
+    function_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -73,6 +81,8 @@ struct Field {
 
 #[derive(Deserialize)]
 struct Opcode {
+    #[serde(skip)]
+    wire_id: usize,
     name: String,
     operands: Vec<String>,
     format_extension: Option<String>,
@@ -94,6 +104,47 @@ struct StdlibEntry {
     #[serde(default)]
     locale: bool,
     returns: String,
+}
+
+// The schema check limits a literal parameter to strings, a numeric range,
+// or strings followed by a numeric range. The stack only needs their kinds.
+fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
+    let result = match f.returns.as_str() {
+        "bool" => "(Bool, Plain)",
+        "number" => "(Number, Plain)",
+        "string" => "(String, Plain)",
+        "Router" => "(Record, router(plan)?)",
+        "Entry" => "(Record, entry(plan)?)",
+        "list<Entry>" => "(List, entry(plan)?)",
+        "list<number>" => "(List, Scalar(Number))",
+        "list<string>" => "(List, Scalar(String))",
+        "option<number>" => "(Optional, Scalar(Number))",
+        "option<string>" => "(Optional, Scalar(String))",
+        _ => return None,
+    };
+    let mut guard = String::new();
+    let params = f
+        .params
+        .iter()
+        .map(String::as_str)
+        .chain(f.locale.then_some("string"));
+    for param in params.rev() {
+        let pattern = match param {
+            "bool" => "(Bool, _)",
+            "number | string" => "(Number | String, _)",
+            "Router" => "(Record, ty) if ty == router(plan)?",
+            "Entry" => "(Record, ty) if ty == entry(plan)?",
+            "list<number>" => "(List, Scalar(Number) | Empty)",
+            "list<string>" => "(List, Scalar(String) | Empty)",
+            _ if param == "string" || param.ends_with('"') => "(String, _)",
+            _ if param.starts_with('"') => "(Number | String, _)",
+            _ if param == "number" || param.contains("..=") => "(Number, _)",
+            _ => return None,
+        };
+        guard.push_str(if guard.is_empty() { " if " } else { " && " });
+        let _ = write!(guard, "matches!(pop()?, {pattern})");
+    }
+    Some((guard, result))
 }
 
 #[derive(Clone)]
@@ -296,9 +347,19 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
-                + usize::from(t.timer_extension),
-            usize::from(i > base_len),
-            "list_maxima is the only extension in the base decoder"
+                + usize::from(t.live_extension)
+                + usize::from(t.timeout_extension)
+                + usize::from(t.timer_extension)
+                + usize::from(t.default_extension)
+                + usize::from(t.function_extension),
+            usize::from(
+                i > base_len
+                    && !matches!(
+                        t.name.as_str(),
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles"
+                    )
+            ),
+            "only list_maxima, page_targets, time_zones, scalar_counts and date_styles extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -450,40 +511,33 @@ fn validate(schema: &Schema) {
     assert!(schema.stdlib.len() <= 255, "format: stdlib exceeds u8");
 }
 
-#[path = "src/code_links.rs"]
-mod code_links;
-
-fn code_selection() -> (bool, bool) {
-    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
-    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
-    println!("cargo:rerun-if-changed=src/code_links.rs");
-    if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        return (
-            match storage.as_str() {
-                "flat" => true,
-                "paged" => false,
-                _ => panic!("regenerate the origin archive with flat or paged code"),
-            },
-            true,
-        );
-    }
-    let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return (false, true);
-    };
-    let path = Path::new(&path);
-    println!("cargo:rerun-if-changed={}", path.display());
-    let links = std::fs::read_to_string(path).expect("read the generated core links");
-    (
-        links.starts_with(code_links::header(false)),
-        !links.ends_with(code_links::NO_URL),
-    )
-}
+#[path = "build/product.rs"]
+mod product;
 
 fn main() {
+    println!(
+        "cargo:rustc-env=EXACT_PLAN_OS={}",
+        std::env::var("CARGO_CFG_TARGET_OS").unwrap()
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    let (flat, url) = code_selection();
+    println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
+    let product::Selection {
+        flat,
+        url,
+        digest: ibex_digest,
+        normalize,
+        page,
+        field_defaults,
+        functions,
+        live,
+        zones,
+        timeouts,
+        scalars,
+        dates,
+        ..
+    } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -495,13 +549,75 @@ fn main() {
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
-    // Pruning a decoder must leave every later table at its original wire ID.
+    validate(&schema);
+    // These literals belong to the optional table's digest. The core call keeps
+    // its wire signature so a plan without the table still runs on earlier hosts.
+    let date_table = value["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "date_styles")
+        .unwrap();
+    let styles: Vec<String> = serde_json::from_value(date_table["styles"].clone()).unwrap();
+    let date = schema
+        .stdlib
+        .iter_mut()
+        .find(|f| f.name == "formatDate")
+        .unwrap();
+    for style in &styles {
+        write!(date.params[2], " | {style:?}").unwrap();
+    }
+    // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
+    }
+    for (i, op) in schema.opcodes.iter_mut().enumerate() {
+        op.wire_id = i;
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
     }
+    if !zones {
+        schema.tables.retain(|t| t.name != "time_zones");
+    }
+    if !page {
+        println!("cargo:rustc-cfg=exact_no_page");
+        schema.tables.retain(|t| t.name != "page_targets");
+    }
+    if !scalars {
+        schema.tables.retain(|t| t.name != "scalar_counts");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
+    if dates {
+        println!("cargo:rustc-cfg=exact_date_styles");
+    } else {
+        schema.tables.retain(|t| t.name != "date_styles");
+    }
+    if !functions {
+        schema.tables.retain(|t| !t.function_extension);
+    }
+    schema.opcodes.retain(|op| {
+        op.format_extension
+            .as_ref()
+            .is_none_or(|name| schema.tables.iter().any(|t| t.name == *name))
+    });
+    if !live {
+        schema.tables.retain(|t| !t.live_extension);
+    }
+    if !timeouts {
+        schema.tables.retain(|t| !t.timeout_extension);
+    }
+    // Leave the row type available to shared callers even in a product with no reader.
+    let unlinked = if field_defaults {
+        None
+    } else {
+        let index = schema
+            .tables
+            .iter()
+            .position(|t| t.default_extension)
+            .unwrap();
+        Some(schema.tables.remove(index))
+    };
     validate(&schema);
     collection::generate(&schema);
     // Only format declarations define compatibility: discard keys beginning
@@ -511,6 +627,7 @@ fn main() {
         .as_array()
         .expect("format declares tables")
         .iter()
+        .take(schema.tables.last().unwrap().wire_id + 1)
         .map(|t| format_digest::table_digest(t, &value["opcodes"]))
         .collect();
 
@@ -537,6 +654,8 @@ fn main() {
         schema.format_version
     );
     let _ = writeln!(w);
+    writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 3] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------
@@ -587,6 +706,20 @@ fn main() {
         let _ = writeln!(w, "    /// From the declared name.");
         let _ = writeln!(w, "    pub fn from_name(s: &str) -> Option<Self> {{ Self::ALL.into_iter().find(|v| v.name() == s) }}");
         if name == "Stdlib" {
+            let _ = writeln!(
+                w,
+                "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
+        use crate::bytecode::stack::{{entry, router, Detail::{{Empty, Plain, Scalar}}}};
+        use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
+        match self {{"
+            );
+            for f in &schema.stdlib {
+                if let Some((guard, result)) = fixed_signature(f) {
+                    let name = pascal(&f.name);
+                    let _ = writeln!(w, "            Self::{name}{guard} => Some({result}),");
+                }
+            }
+            let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
                 "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
@@ -707,7 +840,9 @@ fn main() {
     let _ = writeln!(w, "pub enum Opcode {{");
     let mut names = String::new();
     let mut offsets = vec![0];
-    for (i, op) in schema.opcodes.iter().enumerate() {
+    for op in &schema.opcodes {
+        let i = op.wire_id;
+        offsets.resize(i + 1, names.len());
         let _ = writeln!(w, "    /// `{}` {:?}", op.name, op.operands);
         let _ = writeln!(w, "    {} = {i},", op.name);
         names.push_str(&op.name);
@@ -733,6 +868,8 @@ fn main() {
         "pub enum Operand {{ U8, U16, U32, F64, Str, Enum(&'static str), Idx(&'static str) }}"
     );
     let _ = writeln!(w, "impl Opcode {{");
+    let wire_count = schema.opcodes.last().unwrap().wire_id + 1;
+    let _ = writeln!(w, "    /// Wire slots, including gaps for unlinked instructions.\n    pub const WIRE_COUNT: usize = {wire_count};");
     let _ = writeln!(w, "    /// Every opcode, in wire order.");
     let _ = writeln!(
         w,
@@ -746,10 +883,18 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    let _ = writeln!(
-        w,
-        "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-    );
+    if wire_count == schema.opcodes.len() {
+        let _ = writeln!(
+            w,
+            "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
+        );
+    } else {
+        let mut by_byte = vec!["None".to_owned(); wire_count];
+        for op in &schema.opcodes {
+            by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
+        }
+        let _ = writeln!(w, "    pub fn from_wire(v: u8) -> Option<Self> {{ const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
+    }
     let pages = schema
         .opcodes
         .iter()
@@ -766,6 +911,7 @@ fn main() {
         w,
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
+    let mut layouts = vec![String::new(); wire_count];
     for op in &schema.opcodes {
         let ops: Vec<String> = op
             .operands
@@ -781,7 +927,10 @@ fn main() {
                 _ => unreachable!(),
             })
             .collect();
-        let _ = writeln!(w, "        &[{}],", ops.join(", "));
+        layouts[op.wire_id] = ops.join(", ");
+    }
+    for layout in layouts {
+        let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
     let _ = writeln!(w, "}}");
@@ -790,7 +939,7 @@ fn main() {
     rows(&mut w);
 
     // ---- ids, ranges, rows ------------------------------------------------
-    for t in &schema.tables {
+    for t in schema.tables.iter().chain(&unlinked) {
         let p = pascal(&t.name);
         let _ = writeln!(w, "/// Validated row index into `{}`.", t.name);
         let _ = writeln!(
@@ -904,6 +1053,20 @@ fn main() {
     let _ = writeln!(w, "pub const MAGIC: &[u8; 4] = b\"EXPL\";");
     let _ = writeln!(w);
     let _ = writeln!(w, "impl Plan {{");
+    let sections = schema.tables.len() + 3;
+    w.push_str("    /// Admission counts for the linked tables and pools.\n");
+    let _ = writeln!(
+        w,
+        "    pub fn section_counts(&self) -> [(&'static str, usize); {sections}] {{ ["
+    );
+    for t in &schema.tables {
+        let name = &t.name;
+        writeln!(w, r#"("table.{name}", self.{name}.len()),"#).unwrap();
+    }
+    for key in ["strings", "code", "data"] {
+        writeln!(w, r#"("pool.{key}", self.{key}.len()),"#).unwrap();
+    }
+    writeln!(w, "    ] }}").unwrap();
     for t in &schema.tables {
         let p = pascal(&t.name);
         let _ = writeln!(w, "    /// One `{}` row by validated id.", t.name);
@@ -939,9 +1102,12 @@ fn main() {
     // one validated body at a time (LLP 1054.000.003 D8). Plain loops and a
     // `dyn` callback: this is in every web core, and an iterator chain or a
     // generic callback is compiled once per table.
-    let _ = writeln!(w, "    /// Call `f` with every code range a table row names, table by table: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
-    let _ = write!(w, "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{");
-    for t in &schema.tables {
+    let _ = writeln!(w, "    /// Visit every body lowered to evaluator steps.");
+    let _ = write!(
+        w,
+        "    pub fn each_step_body(&self, f: &mut dyn FnMut(Code)) {{"
+    );
+    for t in schema.tables.iter().filter(|t| !t.function_extension) {
         for fl in t
             .fields
             .iter()
@@ -1003,14 +1169,20 @@ fn main() {
     let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
-    let body = if url { "$($item)*" } else { "" };
-    writeln!(
-        w,
-        "/// Link the native URL binding for a program that can use it.
-        #[macro_export]
-        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
-    )
-    .unwrap();
+    writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
+    for (name, binding, linked) in [
+        ("url", "URL binding", url),
+        ("normalize", "`normalize` method", normalize),
+    ] {
+        let body = if linked { "$($item)*" } else { "" };
+        writeln!(
+            w,
+            "/// Link the native {binding} for a program that can use it.
+            #[macro_export]
+            macro_rules! link_ibex_{name} {{ ($($item:tt)*) => {{ {body} }} }}"
+        )
+        .unwrap();
+    }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

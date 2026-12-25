@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
 import { site } from '../constants/site.ts';
-import { archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
+import { archivedVersions, cliCommand, LATEST_VERSION } from '../constants/versions.ts';
 import { proseLines } from '../markdown-fences.ts';
 
 const SITE = resolve(import.meta.dir, '..');
@@ -83,7 +83,7 @@ for (const p of pages) {
     if (level > above + 1) fail(where, `a level ${level} heading below a level ${above} heading: ${heading}`);
     above = level;
   });
-  const cli = archived ? 'bun exact.mjs' : 'exact';
+  const cli = cliCommand(versionOf(p));
   if (!instructions?.includes(`Exact docs: ${ORIGIN + p.path}:`) || !instructions.includes(`\`${cli} feedback status\``) ||
       !instructions.includes(`\`${cli} feedback note `) || !instructions.includes('never')) {
     fail(where, 'no policy-aware feedback block naming this page below the H1');

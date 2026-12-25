@@ -18,7 +18,7 @@ function heightShown(target) {
 }
 
 function heightAttached(node) {
-  return node.isConnected && !node.closest('[inert],[disabled],[hidden]') && !node.matches(':disabled');
+  return node.isConnected && !node.closest('[inert],:is([disabled],:disabled):not(fieldset),[hidden]') && !node.matches(':disabled');
 }
 
 function heightVisible(node, style) {

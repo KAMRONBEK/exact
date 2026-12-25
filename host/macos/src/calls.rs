@@ -41,8 +41,11 @@ pub(crate) fn compile_mapped(
     origin: bool,
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
+    use exact_apple_tool::build::native_views::local;
     let has_ts = dir.join("app.ts").is_file();
-    reject_if!(origin && exact_apple_tool::build::native_views::local::has_calls(plan) =>
+    reject_if!(origin && local::has_browser(plan) =>
+        "Use Browser in a standalone app without collections.");
+    reject_if!(origin && local::has_calls(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
     reject_if!(origin && (has_ts || config.store) =>
         "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");

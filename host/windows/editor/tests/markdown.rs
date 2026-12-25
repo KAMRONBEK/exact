@@ -8,6 +8,36 @@ const FIELD: Field = Field {
     node: 3,
 };
 
+#[cfg(windows)]
+#[test]
+fn seeded_link_target_and_undo_use_the_selected_utf16_range() -> windows_core::Result<()> {
+    use exact_windows_editor::{tsf::Store, Format};
+    use windows::Win32::Foundation::HWND;
+    let before = "🌳\n\nTea 🍵 now";
+    let doc = Document::new(FIELD, 1, before).unwrap().with_markdown();
+    let store = Store::multiline(HWND::default(), doc);
+    store.enable_history();
+    store.select_span(4..10)?;
+    assert!(store.format(Format::Link)?);
+    assert_eq!(store.value()?, "🌳\n\n[Tea 🍵]() now");
+    assert_eq!(store.selection(), 13..13);
+    assert_eq!(store.take_edits().len(), 1);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, before);
+    assert_eq!(store.selection(), 4..10);
+    assert!(store.redo()?);
+    store.insert("menu.md")?;
+    let linked = "🌳\n\n[Tea 🍵](menu.md) now";
+    assert_eq!(store.value()?, linked);
+    store.select_span(6..6)?;
+    assert!(store.format(Format::Link)?);
+    assert_eq!(store.value()?, before);
+    assert_eq!(store.selection(), 5..5);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, linked);
+    Ok(())
+}
+
 #[test]
 fn seeded_heading_navigation_wraps_at_the_active_line_and_tracks_edits() {
     let source = format!(
@@ -96,7 +126,7 @@ fn seeded_outline_tracks_sections_across_pages_and_edits() {
 }
 
 #[test]
-fn seeded_enter_continues_only_the_current_complete_item() {
+fn seeded_enter_splits_or_continues_only_the_current_item() {
     let at_end = |text: &str| {
         let mut doc = Document::new(FIELD, 1, text).unwrap().with_markdown();
         doc.select(doc.units()..doc.units()).unwrap();
@@ -117,7 +147,57 @@ fn seeded_enter_continues_only_the_current_complete_item() {
     ordered.select(6..6).unwrap();
     assert_eq!(ordered.list_break(), Some((6..6, "\n10. ".into())));
     ordered.select(5..5).unwrap();
-    assert_eq!(ordered.list_break(), None);
+    assert_eq!(ordered.list_break(), Some((5..5, "\n10. ".into())));
+    for (line, at, insert) in [
+        ("- [X] 茶🦊cake\r\n- next", 9, "\n- [ ] "),
+        ("  * **bold**", 8, "**\n  * **"),
+        ("- [fox](kit)", 4, "](kit)\n- ["),
+    ] {
+        let mut item = at_end(line);
+        item.select(at..at).unwrap();
+        assert_eq!(item.list_break(), Some((at..at, insert.into())), "{line}");
+    }
+    let mut spaced = at_end("- **one two**");
+    spaced.select(8..8).unwrap();
+    assert_eq!(spaced.list_break(), Some((7..8, "** \n- **".into())));
+    for (line, at) in [
+        ("- [x] todo", 4),
+        ("-    ", 3),
+        ("1. item", 1),
+        ("- a\r\n", 4),
+    ] {
+        let mut item = at_end(line);
+        item.select(at..at).unwrap();
+        assert_eq!(item.list_break(), None, "{line}");
+    }
+    // Only 1 can interrupt a paragraph. A list goes on with any number.
+    for (text, insert) in [
+        ("Released in\n2024. A year", None),
+        ("Released in\n1. A year", Some("\n2. ")),
+        ("1. a\n   foo\n2024. b", Some("\n2025. ")),
+        ("Released in\n\n2024. A year", Some("\n2025. ")),
+    ] {
+        let doc = at_end(text);
+        let at = doc.units();
+        let expected = insert.map(|insert| (at..at, insert.into()));
+        assert_eq!(doc.list_break(), expected, "{text}");
+    }
+    // Only part of a long block is parsed. It starts at no table row and at a quote.
+    let list = "5. tea\n".repeat(2000);
+    let table = "a | b\n--- | ---\n".to_owned() + &"tea | 1\n".repeat(1000);
+    let prose = "tea and more tea ".repeat(300);
+    for (text, insert) in [
+        (format!("{list}7. last"), Some("\n8. ")),
+        (format!("{list}    > note\n2024. next"), Some("\n2025. ")),
+        (format!("{table}# tag | 2\ntea | 3\n2. next"), Some("\n3. ")),
+        (format!("{table}- tag | 2\n~~~ | 3\n- next"), Some("\n- ")),
+        (format!("{table}Released in\n2024. A year"), None),
+        (format!("{prose}\n> Released in\n> 2024."), Some("\n> ")),
+    ] {
+        let doc = at_end(&text);
+        let inserted = doc.list_break().map(|(_, text)| text);
+        assert_eq!(inserted.as_deref(), insert, "{}", &text[text.len() - 40..]);
+    }
     let mut task = at_end("- [ ] tea");
     task.set_limit(task.units() + 6);
     assert_eq!(task.list_break(), None);

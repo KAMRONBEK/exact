@@ -96,14 +96,6 @@ pub enum PlaceRule {
     RemovedBesideNext,
 }
 impl ItemKind {
-    /// A source-bearing instance has its own selection interval outside glyph clusters.
-    pub fn glyphless_interval(&self) -> bool {
-        matches!(
-            self,
-            Self::Tab | Self::ForcedBreak | Self::BidiControl('\u{200e}' | '\u{200f}' | '\u{61c}')
-        )
-    }
-
     /// The place of an out-of-flow box. It is no content of its line (LLP
     /// 1186): white-space collapsing, the trimming of a line's leading and
     /// trailing white space, the reset of trailing white space when a line
@@ -794,26 +786,15 @@ impl Flow {
     /// Whether a source text item continues between these two characters.
     /// Even equal computed styles can belong to distinct text fragments.
     pub(crate) fn same_text_item(&self, left: usize, right: usize) -> bool {
-        if self.style(left) != self.style(right) {
-            return false;
-        }
-        let edge = self
-            .edges
-            .partition_point(|edge| edge.bytes.start <= self.byte(left));
-        self.edges
-            .get(edge)
-            .is_none_or(|edge| edge.bytes.start > self.byte(right))
+        self.style(left) == self.style(right)
+            && self.last_edge(self.byte(left) + 1, self.byte(right)).is_none()
+            // An atomic or a place between them ends the item.
+            && self
+                .atomics
+                .get(self.atomics.partition_point(|&(i, _)| (i as usize) < left))
+                .is_none_or(|&(i, _)| i as usize > right)
     }
 
-    pub fn styles_valid(&self, styles: &[TextStyle]) -> bool {
-        if self.cell_styles.is_empty() {
-            !styles.is_empty() || self.cells.is_empty()
-        } else {
-            self.cell_styles
-                .iter()
-                .all(|&s| (s as usize) < styles.len())
-        }
-    }
     #[inline]
     pub fn index(&self, byte: usize) -> usize {
         if self.is_ascii() {

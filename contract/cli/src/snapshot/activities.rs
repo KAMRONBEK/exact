@@ -9,7 +9,58 @@ use contract_syntax::{Attr, Expr, File, Node, Span};
 use exact_plan::{ActivitySlotsRow, NodesId, Plan, TypeKind, TypesId, ACTIVITY_PLACEMENTS};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+/// Bind every byte of app.contract except plain text literals in the activity's
+/// own view. Lengths keep two distinct sequences of source fragments apart.
+pub(super) fn text_template(file: &File, src: &str, component: &str) -> Option<String> {
+    let root = file.components.iter().find(|c| c.name == component)?;
+    let mut range = crate::edits::span_ranges(src);
+    // An empty arm can precede the loop body in the tree, and each fragment
+    // invocation can visit the same literal. Use each source range once.
+    let mut literals = BTreeSet::new();
+    for node in Node::walk(&root.view) {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        let [Expr::Str(_, span)] = positional.as_slice() else {
+            continue;
+        };
+        if tag != "text" || !attrs.is_empty() || !children.is_empty() || span.source_id != 0 {
+            continue;
+        }
+        let (start, end) = range(*span)?;
+        let literal = src.get(start..end)?;
+        if literal.starts_with('"') && literal.ends_with('"') {
+            literals.insert((start, end));
+        }
+    }
+    if literals.is_empty() {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    let mut record = |fragment: &str| {
+        hash.update((fragment.len() as u64).to_le_bytes());
+        hash.update(fragment);
+    };
+    let mut offset = 0;
+    for (start, end) in literals {
+        record(src.get(offset..start)?);
+        offset = end;
+    }
+    record(&src[offset..]);
+    Some(format!("{:x}", hash.finalize()))
+}
 
 /// Compile a source fixture under the activity profile used by the bake.
 pub fn compile_activity(src: &str, activity: &Activity) -> Result<Plan, Vec<CompileError>> {

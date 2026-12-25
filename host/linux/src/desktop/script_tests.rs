@@ -6,11 +6,11 @@ fn seeded_collection_calls_settle_once_even_if_the_worker_stops() {
     let window = || {
         let (send, receive) = mpsc::sync_channel(1);
         let calls = CollectionCalls {
-            worker: Worker {
+            worker: Destination::Script(Worker {
                 send: Some(send),
                 thread: None,
                 _owner: Arc::new(()),
-            },
+            }),
             replies: Arc::default(),
             pending: HashMap::new(),
             next: 0,

@@ -120,6 +120,10 @@ component App:
     take_and_ack(&mut first);
     assert_eq!(text(&mut first), "Key");
 
+    let report = |window: &mut CoreEngine, focused, hidden, kept, count| {
+        let verdict = window.set_window_page(focused, hidden, kept, count);
+        assert_eq!(verdict, Verdict::Accepted);
+    };
     // A page without the field never subscribes, even with a live exactPage row.
     let unread = app(&SOURCE
         .replace("hasFocus: bool, ", "")
@@ -128,7 +132,7 @@ component App:
     idle.open("/").unwrap();
     take_and_ack(&mut idle);
     assert_eq!(idle.set_window_focus(false), Verdict::Accepted);
-    assert_eq!(idle.set_window_page(false, true, 2), Verdict::Accepted);
+    report(&mut idle, false, true, true, 2);
     assert!(idle.take_revision().unwrap().is_none());
     assert_eq!(text(&mut idle), "Key");
 
@@ -142,26 +146,26 @@ component App:
     text(`${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}`, testId="state")
 "#);
     let mut window = CoreEngine::new(observed.plan(), 4, host(600.0)).unwrap();
-    assert_eq!(window.set_window_page(true, true, 0), Verdict::Accepted);
+    report(&mut window, true, false, true, 0);
     window.open("/").unwrap();
     take_and_ack(&mut window);
     assert_eq!(text(&mut window), "hidden kept 0 idle");
-    for (kept, count, expected) in [
-        (false, 1, "visible live 1 key"),
-        (false, 4, "visible live 4 key"),
-        (true, u16::MAX, "hidden kept 65535 idle"),
-        (false, 0, "visible live 0 key"),
+    for (hidden, kept, count, expected) in [
+        (false, false, 1, "visible live 1 key"),
+        (true, false, 4, "hidden live 4 idle"),
+        (false, false, 4, "visible live 4 key"),
+        (true, true, u16::MAX, "hidden kept 65535 idle"),
+        (false, false, 0, "visible live 0 key"),
+        (false, false, 3, "visible live 3 key"),
     ] {
-        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        report(&mut window, true, hidden, kept, count);
         take_and_ack(&mut window);
         assert_eq!(text(&mut window), expected);
-        assert_eq!(window.set_window_page(true, kept, count), Verdict::Accepted);
+        report(&mut window, true, hidden, kept, count);
         assert!(window.take_revision().unwrap().is_none());
     }
 
     // Backgrounding preserves the restore count. A late focus sample must leave it hidden.
-    assert_eq!(window.set_window_page(true, false, 3), Verdict::Accepted);
-    take_and_ack(&mut window);
     for (focused, hidden, expected) in [
         (false, false, "visible live 3 idle"),
         (true, true, "hidden live 3 idle"),
@@ -527,6 +531,218 @@ component NotFound:
     text url
 "#;
 
+fn launch_actions() -> &'static str {
+    if exact_core_plan::host_facts::NATIVE_SHARE {
+        "    openURL(\"https://example.com\")\n    share(text=\"Private\")\n"
+    } else if exact_core_plan::ANDROID_URL_BRIDGE {
+        "    openURL(\"https://example.com\")\n"
+    } else {
+        ""
+    }
+}
+
+fn check_next_press(engine: &mut CoreEngine) {
+    let epoch = engine.navigation_epoch();
+    let node = find_node(engine, "again");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.navigation_epoch(), epoch);
+    assert!(matches!(
+        engine.take_window_intents().as_slice(),
+        [WindowIntent::Open { .. }]
+    ));
+    if !launch_actions().is_empty() {
+        check_launches(&engine.take_host_commands());
+    }
+}
+
+fn check_launches(commands: &[exact_core_engine::HostCommand]) {
+    use exact_core_engine::HostCommand::{OpenUrl, Share};
+    let [OpenUrl(url), rest @ ..] = commands else {
+        panic!("missing link: {commands:?}");
+    };
+    assert_eq!(url, "https://example.com");
+    if exact_core_plan::host_facts::NATIVE_SHARE {
+        assert!(matches!(rest, [Share(Some(request))] if request.text == "Private"));
+    } else {
+        assert!(rest.is_empty());
+    }
+}
+
+#[test]
+fn a_background_tab_reset_does_not_fence_the_next_press() {
+    let launches = launch_actions();
+    let source = format!(
+        r#"type Page = {{ hasFocus: bool }}
+routes nav:
+  tab home "/"
+  tab other "/other":
+    when page.hasFocus else redirect away
+  away "/away"
+
+component App:
+  resource page = exactPage() as shape Page
+  action again:
+{launches}    openWindow("/")
+  view:
+    button top(nav).name press=again testId="again"
+"#
+    );
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+    engine.attach_app(app.clone(), true, || {});
+    engine.open("/").unwrap();
+    take_and_ack(&mut engine);
+    let original = engine.slot_by_name("nav").unwrap().clone();
+    for focused in [false, true] {
+        assert_eq!(engine.set_window_focus(focused), Verdict::Accepted);
+    }
+    assert_ne!(engine.slot_by_name("nav"), Some(&original));
+    check_next_press(&mut engine);
+}
+
+#[test]
+fn a_queued_mutation_cannot_hide_a_sign_out_in_its_continuation() {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    let launches = launch_actions();
+    let source = format!(
+        r#"routes nav:
+  home "/":
+    secret "/secret":
+      when signedIn else redirect login
+  login "/login"
+
+component App:
+  state signedIn = true
+  mutation result as shape number queue then finish
+  action signOut:
+    send result = save(1)
+    send result = save(2)
+  action finish:
+{launches}    signedIn = false
+    nav = reset(nav, "/login")
+  action again:
+{launches}    openWindow("/")
+  view:
+    column:
+      if top(nav).name == "login":
+        button "Open" press=again testId="again"
+      else:
+        button "Sign Out" press=signOut testId="sign-out"
+"#
+    );
+    let unguarded = source.replace("      when signedIn else redirect login\n", "");
+    for (attached, guarded) in [(false, false), (false, true), (true, false), (true, true)] {
+        let plan = contract::compile(if guarded { &source } else { &unguarded }).unwrap();
+        assert_eq!(plan.route_guards.is_empty(), !guarded);
+        let app = ExactApp::new(plan);
+        let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+        if attached {
+            engine.attach_app(app.clone(), true, || {});
+        }
+        engine.open("/").unwrap();
+        take_and_ack(&mut engine);
+        let node = find_node(&mut engine, "sign-out");
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let [first] = engine.take_calls().try_into().ok().expect("first send");
+        let reply = Reply::Called(Ok(Value::Number(1.).to_bytes()));
+        assert_eq!(engine.deliver(&first.capability, reply), Verdict::Accepted);
+        assert_eq!(engine.take_calls().len(), 1, "next queue head");
+        assert_eq!(engine.url(), "/login");
+        let h = take_and_ack(&mut engine).header;
+        assert_eq!(engine.navigation_epoch(), 1);
+        assert_eq!(app.auth_epoch(), u64::from(attached && guarded));
+        if !launches.is_empty() {
+            let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+            let commands = engine.take_acknowledged_host_commands(ack);
+            if guarded {
+                assert!(commands.is_empty(), "attached={attached}: {commands:?}");
+            } else {
+                check_launches(&commands);
+            }
+        }
+        check_next_press(&mut engine);
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_later_continuation_in_the_same_reply_can_launch_after_sign_out() {
+    use exact_engine_api::{Calls, Deadlines};
+    use exact_plan::Value;
+
+    let source = r#"routes nav:
+  home "/":
+    secret "/secret":
+      when signedIn else redirect login
+  login "/login"
+
+component App:
+  state signedIn = true
+  state ticks = 0
+  mutation first as shape number then signOut
+  mutation second as shape number then launch
+  task spinner when pending(first):
+    every(10, tick, wait=update)
+  action tick:
+    ticks = ticks + 1
+  action sendBoth:
+    openURL("https://example.com/pending")
+    share(text="Pending")
+    send first = save(1)
+    send second = save(2)
+  action signOut:
+    openURL("https://example.com/old")
+    share(text="Old")
+    signedIn = false
+    nav = reset(nav, "/login")
+  action launch:
+    openURL("https://example.com/new")
+    share(text="New")
+  view:
+    button (pending(first) ? "Saving" : "Save") press=sendBoth testId="send"
+"#;
+    let app = ExactApp::new(contract::compile(source).unwrap());
+    let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+    engine.attach_app(app.clone(), true, || {});
+    engine.open("/").unwrap();
+    take_and_ack(&mut engine);
+    let node = find_node(&mut engine, "send");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let [first, second] = engine.take_calls().try_into().ok().expect("two sends");
+
+    // Hold the frame so the spinner waits. Completing `first` disarms
+    // the spinner and releases both continuations in declaration order.
+    let h = engine.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(engine.live_clock(Box::new(|| 20.)), Verdict::Accepted);
+    let reply = || Reply::Called(Ok(Value::Number(1.).to_bytes()));
+    assert_eq!(
+        engine.deliver(&second.capability, reply()),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.url(), "/");
+    assert_eq!(
+        engine.deliver(&first.capability, reply()),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.url(), "/login");
+    assert_eq!(app.auth_epoch(), 1);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    assert!(engine.take_acknowledged_host_commands(ack).is_empty());
+    use exact_core_engine::HostCommand::{OpenUrl, Share};
+    let commands = engine.take_host_commands();
+    assert!(
+        matches!(commands.as_slice(), [OpenUrl(url), Share(Some(request))]
+        if url == "https://example.com/new" && request.text == "New"),
+        "{commands:?}"
+    );
+}
+
 #[test]
 fn cross_window_auth_fence_rotates_replies_resets_siblings_without_deadlock_and_fences_snapshots() {
     let plan = contract::compile(GUARDED_MULTI_WINDOW_APP).expect("compiles");
@@ -659,7 +875,8 @@ component Home:
     text "Home"
 
 component Secret:
-  resource doc = loadSecret() as shape SecretDoc else empty()
+  state enabled = true
+  resource doc = loadSecret() when enabled as shape SecretDoc else empty()
   inject:
     kickOut: action
   view:
@@ -726,8 +943,9 @@ component NotFound:
     let _ = take_and_ack(&mut engine);
     let _child = find_node(&mut engine, "secret-child");
     let after_work = engine.take_work();
+    assert_eq!(after_work.len(), 1);
     assert!(
-        after_work.iter().any(|w| w.url.contains("/secret-doc")),
+        after_work[0].url.ends_with("/secret-doc"),
         "visit-owned resource fires once guard settles Allow: {after_work:?}"
     );
 
@@ -1139,6 +1357,27 @@ component NotFound
     let detail_x = if cfg!(exact_host_appkit) { 320.0 } else { 0.0 };
     assert_eq!(nodes[&placeholder.node], (detail_x, 0.0, 712.0, 800.0));
 
+    // UIKit can extend the detail controller under the primary column.
+    let node = placeholder.node;
+    let generation = rev
+        .nodes
+        .iter()
+        .find(|n| n.node == node)
+        .unwrap()
+        .generation;
+    let owner = exact_engine_api::ContentOwnerId { node, generation };
+    let mut allocation = exact_engine_api::OwnerSample {
+        width: 1032.,
+        height: 800.,
+        ..Default::default()
+    };
+    allocation.safe_area.left = 320.;
+    allocation.safe_area.top = 86.;
+    assert_eq!(eng.update_owner(owner, Some(allocation)), Verdict::Accepted);
+    let placed = take_and_ack(&mut eng);
+    let frame = placed.nodes.iter().find(|n| n.node == node).unwrap();
+    assert_eq!((frame.x, frame.y, frame.width), (320., 86., 712.));
+
     // The detail replaces its placeholder in the same column.
     let open1 = find_node(&mut eng, "open-1");
     assert_eq!(eng.post(Event::Press { node: open1 }), Verdict::Queued);
@@ -1207,5 +1446,54 @@ component NotFound
             viewer_node.height
         ),
         (0.0, 0.0, 1032.0, 800.0)
+    );
+}
+
+#[test]
+fn inbound_window_uses_front_order_opening_reservations_and_live_targets() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+  order "/open" ?source: string identity window=reuse
+  utility "/utility" ?source: string window=single
+  fresh "/new" window=new
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let link = "/open?source=orders-demo%3A%2F%2Forders%2F42";
+    let mut first = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
+    first.attach_app(app.clone(), true, || {});
+    first.open(link).unwrap();
+    let second = app.register_window(2, first.target_content_identifier(), || {});
+    let front = [(2, None), (1, None)];
+    assert_eq!(app.inbound_window(link, front).unwrap(), Some(2));
+    assert_eq!(app.inbound_window("/", front).unwrap(), Some(2));
+    assert_eq!(app.inbound_window("/new", front).unwrap(), None);
+    assert!(app.inbound_window("/unknown", front).is_err());
+    second.close();
+    assert_eq!(app.inbound_window(link, [(2, Some(link))]).unwrap(), None);
+    assert_eq!(app.inbound_window(link, front).unwrap(), Some(1));
+    let opening = [(3, Some("/utility?source=a")), (1, None)];
+    assert_eq!(
+        app.inbound_window("/utility?source=b", opening).unwrap(),
+        Some(3)
+    );
+    assert_eq!(
+        app.inbound_window(link, [(4, Some("/open?source=other"))])
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        app.inbound_window(
+            link,
+            [(4, Some("/open?source=orders-demo%3a%2f%2forders%2f42"))]
+        )
+        .unwrap(),
+        Some(4)
     );
 }

@@ -17,6 +17,9 @@ func closeClipboardWriter(_ view: SessionView) {
 
 @MainActor
 func drainClipboardWrites(_ view: SessionView) {
+  #if RESIDENT
+    guard argument("--host-socket") == nil else { return }
+  #endif
   guard let session = view.session, let header = view.snapshot?.header else { return }
   var writes: [String] = []
   withUnsafeMutablePointer(to: &writes) { pointer in

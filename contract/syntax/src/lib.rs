@@ -27,6 +27,7 @@ mod colours;
 pub mod cst;
 mod cst_build;
 mod dependencies;
+pub mod flex;
 pub mod fmt;
 pub mod fmt_slate;
 pub mod grammar_table;
@@ -68,7 +69,10 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use normalize_vnext::{normalize_merged, EXACT_RM_RESOURCE, EXACT_RM_SHAPE};
+pub use normalize_vnext::sizing::{check_style_name, sized_components};
+pub use normalize_vnext::{
+    normalize_merged, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_SHORTHANDS,
+};
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
@@ -77,7 +81,7 @@ pub use parser::{
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use test_steps::{CallFailure, FetchFailure};
+pub use test_steps::{CallFailure, FetchFailure, SecretValue, StreamEvent};
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
@@ -189,9 +193,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "openURL",
     "openWindow",
     "load",
-    // `requestFullscreen("id")`: the `video` with that HTML id takes the
-    // screen, as HTML's Element.requestFullscreen(); `fullscreenchange` says
-    // when it did and when it left.
+    // The browser reports entry and exit on the requested element through
+    // `fullscreenchange`, including when the user leaves with Escape.
     "requestFullscreen",
     // @ref LLP 1069.010 — `exitFullscreen()`: the document leaves full
     // screen, as the web's `document.exitFullscreen()`; on the Mac the
@@ -321,6 +324,16 @@ pub const HOST_COMMANDS: &[&str] = &[
     "requestMIDIAccess",
     "sendMIDI",
 ];
+
+/// `name`, `name2`, `name3`, … without the names that are `taken`.
+pub fn free_names<'a>(
+    name: &'a str,
+    taken: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    std::iter::once(name.to_owned())
+        .chain((2..).map(move |i| format!("{name}{i}")))
+        .filter(move |name| !taken(name))
+}
 
 /// A written type as the author writes it: `Item[]`, `option<number>`.
 impl std::fmt::Display for TypeExpr {

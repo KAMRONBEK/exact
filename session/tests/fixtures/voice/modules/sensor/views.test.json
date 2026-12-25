@@ -1,0 +1,9 @@
+{
+  "test-sensor": {
+    "name": "label",
+    "tap": {"event": "activated", "args": [true]},
+    "down": {"event": "started", "args": []},
+    "move": {"event": "moved", "args": [{"x": "$x", "y": "$y"}]},
+    "up": {"event": "finished", "args": []}
+  }
+}

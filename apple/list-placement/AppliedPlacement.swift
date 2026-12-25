@@ -34,16 +34,17 @@
   /// Wait for core to process the final position before applying a live
   /// displacement. The edit can predate delivery by several scroll samples.
   func take(
-    _ row: ListPlacementRow?, live: @autoclosure () -> Bool, leavingEnd: Bool = false
+    _ row: ListPlacementRow?, live: @autoclosure () -> Bool, leavingEnd: Bool = false,
+    superseded: Bool = false
   ) -> (shift: Double, end: Bool, answer: Answer)? {
     guard let row, row.sequence > sequence else { return nil }
     let toEnd = row.kind == 0
     let stale = toEnd && row.input_epoch < epoch
     if !stale && live() { return nil }
-    let cancelled = stale || (toEnd && leavingEnd)
+    let cancelled = superseded || stale || (toEnd && leavingEnd)
     sequence = row.sequence
     var shift = 0.0
-    if !toEnd {
+    if !toEnd && !cancelled {
       shift = remainder(row)
       (run, total) = (row.run, Double(row.total))
     }

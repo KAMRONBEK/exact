@@ -3,7 +3,7 @@
 //! `exact_schema::ControlKind` and `PropList` (LLP 1069.001, LLP 1116 D8).
 
 use crate::generated::{NodeType, PropId};
-use crate::props::{PropList, PropValue};
+use crate::props::PropList;
 pub use exact_schema::ControlKind;
 
 /// Classify a node as a [`ControlKind`], or `None` when it is not a `Control`.
@@ -106,7 +106,9 @@ impl Range {
             return clamped;
         };
         let tidy = |x: f64| (x * 1e9).round() / 1e9;
-        let mut snapped = self.min + ((clamped - self.min) / step + 0.5).floor() * step;
+        let ticks = (clamped - self.min) / step;
+        let error = f64::EPSILON * (clamped.abs().max(self.min.abs()) / step + ticks);
+        let mut snapped = self.min + (ticks + 0.5 + error.min(1e-7)).floor() * step;
         // Rounding can recover the last step only if it preserves the step and
         // its origin. Otherwise a small offset could disappear with the error.
         if snapped > self.max
@@ -158,18 +160,13 @@ impl Progress {
 
 /// HTML's maxlength applies to text field types and textarea, not number or controls.
 pub fn text_maxlength(props: &PropList) -> Option<usize> {
-    if props.str(PropId::SemanticTag) != Some("textarea")
-        && !matches!(
-            props.str(PropId::Type).unwrap_or("text"),
-            "text" | "search" | "url" | "tel" | "email" | "password"
-        )
-    {
-        return None;
-    }
-    props
-        .get(PropId::Maxlength)
-        .and_then(PropValue::as_int)
-        .and_then(|n| usize::try_from(n).ok())
+    let value = props.get(PropId::Maxlength)?.as_int()?;
+    let ty = if props.str(PropId::SemanticTag) == Some("textarea") {
+        "text"
+    } else {
+        props.str(PropId::Type).unwrap_or("text")
+    };
+    exact_schema::control::text_maxlength(ty, value)
 }
 
 /// A user-entered replacement truncated on a scalar boundary to the HTML UTF-16 limit.
@@ -194,6 +191,13 @@ mod tests {
 
     #[test]
     fn a_range_reaches_a_maximum_on_a_step() {
+        let offset = Range {
+            min: 5.0,
+            max: 50.0,
+            step: Some(0.1),
+        };
+        assert_eq!(offset.sanitize(5.049999), 5.0);
+        assert_eq!(offset.sanitize(5.05), 5.1);
         let largest = |min, max, step| {
             let step = Some(step);
             Range { min, max, step }.sanitize(max)

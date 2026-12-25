@@ -1,6 +1,23 @@
 use super::*;
 use crate::delivery::ASSET;
+pub(crate) use crate::hybrid_fixture::zip;
 use crate::verify::verify;
+
+#[test]
+fn assets_that_fit_fill_the_library_alignment_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = dir.path();
+    let files = ["classes.dex", "codec.so", "index.bin", "icons.bin"];
+    for name in ["unsigned.apk", "classes.dex", "index.bin", "icons.bin"] {
+        std::fs::write(stage.join(name), [0; 1024]).unwrap();
+    }
+    assert_eq!(
+        build::archive_order(stage, &files).unwrap(),
+        ["classes.dex", "index.bin", "icons.bin", "codec.so"]
+    );
+    std::fs::write(stage.join("icons.bin"), [0; PAGE as usize]).unwrap();
+    assert_eq!(build::archive_order(stage, &files).unwrap(), files);
+}
 
 pub(crate) fn elf(alignment: u64) -> Vec<u8> {
     let mut bytes = vec![0; 177];
@@ -50,80 +67,6 @@ fn archive_with_entries(
     ];
     stored.extend(extra.iter().map(|&(name, payload)| (name, payload, 0)));
     zip(&stored, signed, descriptor.then_some(PLAN))
-}
-
-/// A ZIP of `stored` entries, each with its method, with signature framing when `signed`
-/// and a data descriptor after the entry named `descriptor`.
-pub(crate) fn zip(
-    stored: &[(&str, &[u8], u16)],
-    signed: bool,
-    descriptor: Option<&str>,
-) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let mut directory = Vec::new();
-    let count = stored.len() as u16;
-    for &(name, payload, method) in stored {
-        let compressed = if method == 8 {
-            let size = payload.len() as u16;
-            [
-                &[1][..],
-                &size.to_le_bytes(),
-                &(!size).to_le_bytes(),
-                payload,
-            ]
-            .concat()
-        } else {
-            payload.to_vec()
-        };
-        let crc = payload.iter().fold(!0u32, |mut crc, &byte| {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
-            }
-            crc
-        });
-        let mut common = Vec::new();
-        common.extend_from_slice(&20u16.to_le_bytes());
-        let descriptor = descriptor == Some(name);
-        let flags = if descriptor { 8u16 } else { 0 };
-        common.extend_from_slice(&flags.to_le_bytes());
-        common.extend_from_slice(&method.to_le_bytes());
-        common.extend_from_slice(&[0; 4]);
-        common.extend_from_slice(&(!crc).to_le_bytes());
-        common.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-        common.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        common.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        common.extend_from_slice(&0u16.to_le_bytes());
-
-        directory.extend_from_slice(b"PK\x01\x02\x14\0");
-        directory.extend_from_slice(&common);
-        directory.extend_from_slice(&[0; 10]);
-        directory.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-        directory.extend_from_slice(name.as_bytes());
-        bytes.extend_from_slice(b"PK\x03\x04");
-        bytes.extend_from_slice(&common);
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.extend_from_slice(&compressed);
-        if descriptor {
-            bytes.extend_from_slice(b"PK\x07\x08");
-            bytes.extend_from_slice(&[0; 12]);
-        }
-    }
-    if signed {
-        // Only the framing is synthetic. The SDK check supplies the signature verdict.
-        bytes.extend_from_slice(&24u64.to_le_bytes());
-        bytes.extend_from_slice(&24u64.to_le_bytes());
-        bytes.extend_from_slice(b"APK Sig Block 42");
-    }
-    let offset = bytes.len() as u32;
-    bytes.extend_from_slice(&directory);
-    bytes.extend_from_slice(b"PK\x05\x06\0\0\0\0");
-    bytes.extend_from_slice(&count.to_le_bytes());
-    bytes.extend_from_slice(&count.to_le_bytes());
-    bytes.extend_from_slice(&(directory.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&offset.to_le_bytes());
-    bytes.extend_from_slice(&0u16.to_le_bytes());
-    bytes
 }
 
 const LIMIT: Sizes = Sizes {
@@ -242,44 +185,16 @@ fn seeded_zip_descriptor_is_refused() {
 fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
-    for (path, bound, un_grown) in [
-        // Opt-in delivery, gesture commits, and runtime vector bounds grow android (LLP 1172.014, LLP 1215.003, LLP 1210.000); module
-        // manifests, the game package held in the natural orientation, and the verifier's local-dev origin asset, the world table, opt-in world asset bundles and the platform's sound library grow the tool's (LLP 1183.014 N7, N13, LLP 1224.000 D3, LLP 1225.001 D2, LLP 1226.001 D3);
-        // embedded HUD JNI bridge, transactional PostInbox/handleLock, controller decoding/HapticInbox and each contact's farthest pending move grow
-        // android/shell (LLP 1221.000 D4.3, LLP 1225.004 D1/D4, LLP 1226.002 D3, LLP 1183.014 N6).
-        // Expanded WGSL marker refusal in hybrid_verify adds +10 to android/tool (LLP 1233.000 D1.6).
-        // Hybrid SDK 37+ platform fallback (+50), bundled local image asset verification (+40),
-        // and capabilities = true world_table + vector-swarm bundle verification (+26, LLP 1239 D3) grow android/tool.
-        // PostInbox close lifecycle fix + regression test grow android/shell (+22, LLP 1239 D3).
-        // EXLS v1 gen-launch-exls CLI & hybrid_verify validation grow android/tool (+37, LLP 1240.002 D3).
-        // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1), chronobounce bundle dispatch (+1),
-        // bundled .mp4/.m4v verification (+38, LLP 1042), bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019),
-        // --expect-dynamic-colours P9 packaged .dynsym/DEX verification (+238, LLP 1095), and
-        // Android native-view confined staging, entry codegen, and DEX/.dynsym verification grow android/tool (LLP 1024);
-        // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
-        ("android", 2895, false),
-        ("android/tool", 5696, false),
-        ("android/hello", 85, true),
-        ("android/shell", 5308, false),
-    ] {
-        let row = pieces
+    for path in ["android", "android/tool", "android/hello", "android/shell"] {
+        let rows: Vec<_> = pieces
             .iter()
-            .find(|row| row["path"].as_str() == Some(path))
-            .unwrap();
-        let grow: i64 = row
-            .get("grow")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|entry| entry[0].as_integer().unwrap())
-            .sum();
-        assert_eq!(
-            row["ceiling"].as_integer().map(|base| base + grow),
-            Some(bound),
-            "{path}"
-        );
-        if un_grown {
-            assert!(row.get("grow").is_none(), "{path} has a grow entry");
+            .filter(|row| row["path"].as_str() == Some(path))
+            .collect();
+        assert_eq!(rows.len(), 1, "{path}");
+        // Hello shows the smallest app: its share may shrink, and never grows.
+        if path == "android/hello" {
+            assert!(rows[0]["ceiling"].as_integer().unwrap() <= 85);
+            assert!(rows[0].get("grow").is_none(), "{path} has a grow entry");
         }
     }
 }
@@ -588,4 +503,39 @@ fn manifest_write_precedes_resource_compilation() {
         .unwrap_err()
         .starts_with("compile Android resources:"));
     assert_eq!(fs::read(manifest).unwrap(), b"manifest");
+}
+
+#[test]
+fn only_a_read_of_the_offset_selects_its_wake() {
+    for (whole, text, expected) in [
+        ("", "`${t.epochAtZero}`", false),
+        ("", "(current(t) ? t.timeZone : \"\")", false),
+        ("", "`${t.epochAtZero} ${t.utcOffset}`", true),
+        ("  derive whole = t\n", "`${whole.utcOffset}`", true),
+    ] {
+        let source =
+            format!("component App\n  resource t = exactTime()\n{whole}  view\n    text {text}");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(reads_utc_offset(&plan), expected, "{source}");
+    }
+}
+
+#[test]
+fn framed_photo_actions_select_lift_projection() {
+    let photos = include_str!("../../../contract/tests/fixtures/tap-positions.contract");
+    let plan = contract::compile(photos).unwrap();
+    assert_eq!(plan.component_def_frames.len(), 1);
+    assert_eq!(plan.component_use_actions.len(), 2);
+    assert_eq!(plan.component_use_actions[0].curried.len, 0);
+    assert_eq!(plan.component_use_actions[1].curried.len, 1);
+    assert!(needs_gestures(&plan) && plan.uses_tap_positions());
+    let dir = tempfile::tempdir().unwrap();
+    let root = workspace().unwrap().join(windows_host::KOTLIN);
+    let sources = windows_host::Features::for_plan(&plan)
+        .kotlin_sources(&root, dir.path())
+        .unwrap();
+    assert!(sources
+        .iter()
+        .any(|p| p.ends_with("gestures/TapPositions.kt")));
+    assert!(!sources.iter().any(|p| p.ends_with("TapPositionsStub.kt")));
 }

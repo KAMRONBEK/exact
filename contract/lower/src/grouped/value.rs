@@ -1,35 +1,12 @@
-//! A row's value goes under its title where the two do not fit side by side, as UIKit's
-//! value cell puts its secondary text (iOS 27: a title longer than its line at the
-//! default size, and every pair at the accessibility sizes, where
-//! `prefersSideBySideTextAndSecondaryText` is off), giving the title the row's width.
-//! Keeping the amount beside an overlong title can break the title into isolated
-//! letters. The title and its value are boxed in a row that wraps: the value keeps the
-//! far edge while both fit (on iOS through the largest standard size: the gap between
-//! them, `grouped-value-gap`, is wider than any line at the accessibility sizes), and
-//! below that starts under the title, at its leading edge, while a leading symbol or
-//! control and a trailing accessory stay centred in the row's height, as the cell's
-//! are. How the title is sized in the row (its `flex`, its `min-width`, the author's or
-//! the sheet's) and its margins move to the box, which now holds that place; a box
-//! whose title had no margins takes the cell's space above and below, as a stack of
-//! lines does, unless the row's author padded it (`lines`). In the box the title grows
-//! from its words' width, so the box wraps when its words and the value's do not fit
-//! one line, under an author's `flex=1` too. More texts after the value (a lap's time
-//! and its total) go in the box too, each wrapping under the one before, as a
-//! hand-built cell's stack of labels turns vertical at the accessibility sizes; beside
-//! them a bare title was squeezed to no width there. A title that is a bare text is
-//! boxed only in a swipe's row, which the platform's list carries as a custom row
-//! anyway, or before two or more values: elsewhere a row of two bare texts is the value
-//! cell itself, which the platform's list draws on iOS, and the box would make it
-//! custom. A title that is a `column` (one text, or a title over a subtitle) is custom
-//! already. The Mac's form keeps the two side by side (`grouped-value-wrap`). A value
-//! an `if` shows (one text, no `else`) is boxed the same way. A text followed by a
-//! worded `button` that ends the row (a message and its Try Again) is boxed the same
-//! way, as a hand-built cell switches its stack to vertical at the accessibility sizes
-//! (Apple's guidance for Dynamic Type): the text keeps at least `BUTTON_TITLE_BASIS`
-//! beside the button, and below that the button goes under it, at its leading edge.
-//! Without it a message beside Try Again at the largest size broke inside every word. A
-//! button holding only a symbol stays where it is: an info button is the row's
-//! accessory.
+//! Exact keeps a grouped row's direct title and value side by side. On iOS
+//! these are labels in an Exact row. UIKit does not mount a value cell.
+//! A column beside a value, a swiped pair or a title with several values
+//! gets a wrapping box. The title grows from its words' width and the
+//! value moves below it when the two no longer fit. The iOS accessibility
+//! gap forces that break. The Mac keeps the parts side by side.
+//! The title's sizing and margins move to the box so a leading symbol and
+//! trailing accessory stay centred. A trailing labelled button reserves
+//! space for the title before wrapping. A symbol button stays an accessory.
 
 use super::{attr, m, n, s, Count};
 use contract_syntax::{Attr, Expr, Node, Span};

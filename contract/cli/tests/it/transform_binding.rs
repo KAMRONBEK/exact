@@ -156,6 +156,24 @@ fn static_transform_geometry_failures_name_the_target_or_clip_and_repair() {
             "overflow-y=\"hidden\"",
         ),
         (
+            format!("{CLIP} padding-inline=1"),
+            FULL.into(),
+            "clip `viewport`",
+            "padding=0",
+        ),
+        (
+            CLIP.into(),
+            format!("{FULL} margin-inline=1"),
+            "target `photo`",
+            "margin=0",
+        ),
+        (
+            CLIP.into(),
+            format!("{FULL} padding-inline-end=1"),
+            "target `photo`",
+            "padding=0",
+        ),
+        (
             CLIP.into(),
             format!("{FULL} padding-left=1"),
             "target `photo`",

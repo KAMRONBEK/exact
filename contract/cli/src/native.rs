@@ -21,6 +21,35 @@ pub(crate) use packages::implementation_imports;
 pub use packages::{bound, plan_packages, rust_packages, write_desktop_packages, Bound};
 pub use slot::{native_slot, NativeSelection, NativeSlot};
 
+/// Resolve the URL a native host would deliver for each navigation scheme.
+pub fn check_protocol_routes(
+    plan: &exact_plan::Plan,
+    routes: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (scheme, template) in routes {
+        let refuse = |why: &str| {
+            format!(
+                "app.json protocol_handlers: {scheme} cannot open {template} ({why}). \
+                 Declare the destination in routes and pass %s in a string query parameter."
+            )
+        };
+        let example =
+            exact_core_route::encode_uri_component(&format!("{scheme}://example/item?x=1"));
+        let url = template.replace("%s", &example);
+        let route = exact_core_route::canonical_url(plan, Some(&url))
+            .map_err(|e| refuse(&format!("{:?}: {}", e.reason, e.detail)))?;
+        // A redirect can reach a declared route. A notfound fallback cannot.
+        if plan.routes.iter().any(|r| r.notfound)
+            && exact_core_route::route_table(plan)
+                .matches_pattern(&route)
+                .is_none()
+        {
+            return Err(refuse("only the notfound route matches"));
+        }
+    }
+    Ok(())
+}
+
 /// The roster in `manifest`, each name checked against the tag grammar.
 pub fn roster(manifest: &Manifest) -> Result<Vec<String>, String> {
     let Some(value) = manifest.json.get("modules") else {
@@ -34,7 +63,7 @@ pub fn roster(manifest: &Manifest) -> Result<Vec<String>, String> {
         .map(|name| match name.as_str() {
             Some(tag) if contract_lower::is_module_tag(tag) => Ok(tag.to_owned()),
             _ => Err(format!(
-                "app.json `modules`: {name} is not a lowercase custom-element name (LLP 1024 D1)"
+                "app.json `modules`: {name} is not a lowercase custom-element name"
             )),
         })
         .collect()
@@ -54,8 +83,7 @@ pub fn hatch_words(manifest: &Manifest) -> Result<Vec<String>, String> {
 }
 
 /// The platforms a hatch word may name (LLP 1075.003.000.001 §5).
-pub const HATCH_PLATFORMS: [&str; 7] =
-    ["ios", "tvos", "macos", "web", "linux", "windows", "android"];
+pub const HATCH_PLATFORMS: [&str; 7] = exact_plan::page::PLATFORMS;
 
 /// The words `platform`'s module handles (LLP 1075.003.000.001 §4.3, §5),
 /// sorted: every word of a plain list, and of the object form the words
@@ -525,7 +553,7 @@ fn hatch_table(manifest: &Manifest) -> Result<Vec<HatchRow>, String> {
         .map(|(word, on)| {
             if !contract_lower::dataset::is_word(word) {
                 return Err(format!(
-                    "app.json `hatches`: \"{word}\" is not a word: lowercase words of letters and digits joined by `-` (LLP 1075.003 Q2)"
+                    "app.json `hatches`: \"{word}\" is not a word: lowercase words of letters and digits joined by `-`"
                 ));
             }
             let listed = on.as_array().ok_or_else(|| {
@@ -601,10 +629,10 @@ fn words(manifest: &Manifest, kind: &Words) -> Result<Vec<String>, String> {
                 Ok(w.to_owned())
             }
             Some(w) if contract_lower::dataset::is_word(w) => Err(format!(
-                "app.json `{key}`: `{w}` is written by the web host on its own elements (LLP 1075.003 §3.3)"
+                "app.json `{key}`: `{w}` is written by the web host on its own elements"
             )),
             _ => Err(format!(
-                "app.json `{key}`: {word} is not a word: lowercase words of letters and digits joined by `-` (LLP 1075.003 Q2)"
+                "app.json `{key}`: {word} is not a word: lowercase words of letters and digits joined by `-`"
             )),
         })
         .collect()

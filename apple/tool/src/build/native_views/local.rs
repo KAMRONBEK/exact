@@ -2,7 +2,11 @@
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
-use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+use exact_apple_stamp::{
+    plist::{requires_healthkit, Entitlements},
+    SdkTarget,
+};
+pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +18,10 @@ use std::path::{Path, PathBuf};
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
+    pub(in crate::build) picked_files: bool,
+    safari_services: bool,
     pub apple_sign_in: bool,
+    healthkit: bool,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -36,6 +43,7 @@ pub struct Packages {
 }
 
 struct Provider {
+    package: String,
     bindings: String,
     module: String,
     directory: PathBuf,
@@ -52,6 +60,13 @@ pub fn has_views(plan: &Plan) -> bool {
     plan.views
         .iter()
         .any(|v| plan.str(v.package).starts_with("local/"))
+}
+
+/// The engine of a collection has no entry for the commands of a browser tab.
+pub fn has_browser(plan: &Plan) -> bool {
+    plan.views
+        .iter()
+        .any(|v| plan.str(v.package) == local::BROWSER_PROVIDER)
 }
 
 pub(crate) struct LegacyRequests<'a> {
@@ -120,6 +135,13 @@ pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Macos)
 }
 
+pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
+    match resolve(plan, app, target)?.receipt {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        None => local::inspect(app, plan, target),
+    }
+}
+
 fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
     check(plan, app, target).map_err(|errors| {
         errors
@@ -139,6 +161,7 @@ pub struct ViewRefusal {
 pub(crate) enum RefusalCause {
     MissingProvider,
     MissingPurpose(&'static str),
+    ProtocolHandler,
     Configuration,
 }
 
@@ -184,7 +207,7 @@ pub(crate) fn check_with_requests(
     let general = |message: String| vec![ViewRefusal::from(message)];
     let mut result = Packages {
         calls: has_calls(plan),
-        routes: local::protocol_routes(app).map_err(general)?,
+        routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
         ..Packages::default()
@@ -219,6 +242,18 @@ pub(crate) fn check_with_requests(
     resolve_packages(plan, app, target, result).map_err(|error| vec![error])
 }
 
+// Collection plans keep the public package ID because they have no Swift call provider.
+pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
+    if let Some((call, id)) =
+        local::standalone_apple_calls(plan).find(|(_, id)| !id.starts_with("local/"))
+    {
+        return Err(format!(
+            "Use {call} from {id} in a standalone app without collections."
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -226,28 +261,49 @@ fn resolve_packages(
     mut result: Packages,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
-    for id in plan
-        .package_extensions()
-        .into_values()
-        .filter(|id| id.starts_with("local/"))
-    {
-        let schemas = (exact_pkg_media::schema, exact_pkg_notifications::schema);
+    check_unbound_calls(plan)?;
+    let mut calls = vec![];
+    // App targets can import linked packages. Keep sibling imports in plan order.
+    let mut ids: Vec<_> = local::provider_ids(plan).collect();
+    ids.sort_by_key(|id| local::app_owned(id));
+    for id in ids {
+        let schemas = (
+            exact_pkg_media::schema,
+            exact_pkg_notifications::schema,
+            exact_pkg_in_app_browser::schema,
+            exact_pkg_location::schema,
+        );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
+        local::check_operation_modes(plan, &schema)?;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
-            && app == root().join("modules/packages/media/tests/ios")
+            && ["ios", "record-control"]
+                .iter()
+                .any(|name| app == root().join("modules/packages/media/tests").join(name))
         {
-            provider.sources.push(app.join("AudioInput.swift"));
+            provider
+                .sources
+                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
+            // The test reads its clips as an app's own provider would.
+            provider.picked_files = true;
         }
         let module = codegen::pascal_slug(&schema.package_id);
-        let provider_type = codegen::swift_provider(&module);
+        let mut provider_type = codegen::swift_provider(&module);
+        if schema.package_id == local::media::PACKAGE_ID && !schema.streams.is_empty() {
+            provider_type.insert_str(0, "Metered");
+        }
         if let Some(first) = seen.insert(module.clone(), id) {
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
+        result.healthkit |=
+            target == Target::Ios && access.names.iter().any(|name| requires_healthkit(name));
         result.temporary_files |= provider.temporary_files;
+        result.picked_files |= provider.picked_files;
+        result.safari_services |=
+            target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
         result.background_modes.extend(access.background_modes);
         result.callbacks.extend(access.schemes);
@@ -258,9 +314,12 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let mut bindings = String::new();
-        for slice in &schema.slices {
-            bindings
-                .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);
+        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+            bindings.push_str("typealias MapSurface = MapCamera\n");
+        }
+        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+            bindings.push_str(&file.content);
         }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
@@ -344,17 +403,36 @@ fn resolve_packages(
         }
         result.graph.select(&provider.directory)?;
         result.providers.push(Provider {
+            package: schema.package_id.clone(),
             module,
             sources: provider.sources,
             directory: provider.directory,
             bindings,
         });
+        if !provider.implementations.is_empty() {
+            calls.push((schema, provider.implementations));
+        }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
-    result.receipt = local::release(app, plan, target)?;
+    contract::native::check_protocol_routes(plan, &result.routes).map_err(|message| {
+        ViewRefusal {
+            node: None,
+            message,
+            cause: RefusalCause::ProtocolHandler,
+        }
+    })?;
+    if result.background_modes.contains("voip") {
+        exact_apple_stamp::classify::check_call_audio(plan)?;
+    }
+    if let Some(record) = local::release_record(app, plan, target, calls)? {
+        if record.background_audio {
+            result.background_modes.insert("audio".into());
+        }
+        result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
+    }
     Ok(result)
 }
 
@@ -390,6 +468,10 @@ fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     let mut flags = strings(&["-Osize"]);
     flags.extend(super::reuse::swift_cache_options(cache, help));
     flags
+}
+
+fn captures_source_location(text: &str) -> bool {
+    text.contains("#file") || text.contains("#sourceLocation")
 }
 
 fn swift_archive(out: &Path, name: &str) -> PathBuf {
@@ -492,6 +574,7 @@ impl Packages {
             self.views || self.calls,
             account,
         );
+        entitlements.healthkit = self.healthkit;
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
         }
@@ -516,6 +599,91 @@ impl Packages {
         self.installed_abi = true;
         self.calls = true;
         self.views = true;
+    }
+
+    pub(in crate::build) fn simulator_inputs(
+        &mut self,
+        app: &Path,
+        work: &Path,
+    ) -> crate::Result<Option<Vec<(String, String)>>> {
+        use exact_apple_stamp::host_manifest::sha256_hex;
+        if !self.can_reuse_host() {
+            return Ok(None);
+        }
+        for provider in &self.providers {
+            // Decide for the whole graph before redirecting any source to the snapshot.
+            if !provider.directory.starts_with(app)
+                || provider.sources.iter().any(|path| !path.starts_with(app))
+            {
+                return Ok(None);
+            }
+            for dir in ["Frameworks", "Resources"] {
+                let path = provider.directory.join(dir);
+                if path.is_symlink() || path.try_exists()? {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let mut inputs = Vec::new();
+        let snapshot = work.join("inputs");
+        let stage =
+            |path: &Path, inputs: &mut Vec<_>, library_source: bool| -> crate::Result<PathBuf> {
+                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+                let bytes = exact_apple_stamp::fs_confined::read_no_follow(path)
+                    .map_err(|e| e.to_string())?;
+                if library_source && captures_source_location(&String::from_utf8_lossy(&bytes)) {
+                    return Err("build this Swift library at its original path".into());
+                }
+                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+                // Compile the bytes we compared even if the author saves again.
+                let copy = snapshot.join(relative);
+                fs::create_dir_all(copy.parent().unwrap())?;
+                fs::write(&copy, bytes)?;
+                Ok(copy)
+            };
+        if self.graph.has_packages() {
+            if self.lock.is_symlink() {
+                return Ok(None);
+            }
+            let Some(manifest) = self
+                .graph
+                .stage_library(|path, source| stage(path, &mut inputs, source))
+            else {
+                if snapshot.try_exists()? {
+                    fs::remove_dir_all(&snapshot)?;
+                }
+                return Ok(None);
+            };
+            inputs.push(("Swift package manifest".into(), manifest));
+            if self.lock.try_exists()? {
+                stage(&self.lock, &mut inputs, false)?;
+            }
+        }
+        for provider in &mut self.providers {
+            for path in &mut provider.sources {
+                *path = stage(path, &mut inputs, false)?;
+            }
+            provider.directory = snapshot.join(
+                provider
+                    .directory
+                    .strip_prefix(app)
+                    .map_err(|e| e.to_string())?,
+            );
+            inputs.push((
+                format!("{} bindings", provider.module),
+                sha256_hex(provider.bindings.as_bytes()),
+            ));
+        }
+        self.lock = snapshot.join("modules/Package.resolved");
+        let mut registry = String::new();
+        self.register_routes(&mut registry);
+        self.emit_registration(&mut registry, Composition::Installed(work));
+        inputs.push((
+            "module registration".into(),
+            sha256_hex(registry.as_bytes()),
+        ));
+        Ok(Some(inputs))
     }
 
     /// Compile only the selected app code. The caller supplies the matching host
@@ -570,15 +738,18 @@ impl Packages {
             || self.purposes.contains_key("NSMicrophoneUsageDescription")
     }
 
-    /// The plan orders packages by extension name. Within a package prefer
-    /// platform sources over shared Apple sources, then sort by path.
-    pub(in crate::build) fn first_ios_source(&self, app: &Path) -> Option<&Path> {
-        self.providers.iter().find_map(|p| {
+    /// Within the first package, prefer platform sources over shared Apple sources.
+    /// Break ties by path.
+    /// Name a toolchain provider by package because its sources live outside the app.
+    pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
+        self.providers.first().map(|p| {
             p.sources
                 .iter()
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| p.package.clone())
         })
     }
 
@@ -598,7 +769,7 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
-        self.attach_swift(ctx, sources, None)
+        self.attach_swift(ctx, sources, None, false)
     }
 
     pub(in crate::build) fn simulator_jobs(
@@ -616,8 +787,7 @@ impl Packages {
                 // location. Keep the whole provider on real paths in that case.
                 for source in &self.legacy {
                     let text = fs::read_to_string(source)?;
-                    return_if!(text.contains("#file") || text.contains("#sourceLocation") =>
-                        Ok(None));
+                    return_if!(captures_source_location(&text) => Ok(None));
                 }
                 return Ok(Some(SimulatorJobs::share(cache, id, root, out)?));
             }
@@ -645,10 +815,10 @@ impl Packages {
     ) -> Result<Vec<String>, String> {
         return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
         let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
-        self.attach_swift(ctx, sources, Some(&help))
+        self.attach_swift(ctx, sources, Some(&help), false)
     }
 
-    fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
+    pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
         if let Some(bytes) = &self.receipt {
             fs::write(ctx.resources.join("ExactModules.json"), bytes).map_err(|e| e.to_string())?;
         }
@@ -755,6 +925,9 @@ impl Packages {
                 });
             }
         }
+        if self.safari_services {
+            args.extend(strings(&["-framework", "SafariServices"]));
+        }
         args.extend(libs);
         args.extend(frameworks);
         Ok((args, search))
@@ -797,6 +970,7 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
         development_help: Option<&str>,
+        mac_release: bool,
     ) -> Result<Vec<String>, String> {
         let development = development_help.filter(|_| self.can_reuse_host());
         let separate = development.is_some();
@@ -811,12 +985,30 @@ impl Packages {
         return_if!(!self.selected() => Ok(Vec::new()));
         let sdk = root().join("modules/apple-runtime");
         let mut args = Vec::new();
-        let (mode, mut flags) = match development {
-            Some(help) => (
-                Composition::Development,
-                development_flags(ctx.sdk_name, ctx.cache, help),
+        // Embedded release SDK modules link statically into one executable; app-owned
+        // provider archives keep reflection metadata so Mirror sees their stored fields.
+        let (mode, mut flags, sdk_product, sdk_flags) = match development {
+            Some(help) => {
+                let flags = development_flags(ctx.sdk_name, ctx.cache, help);
+                (
+                    Composition::Development,
+                    flags.clone(),
+                    Product::PublicAPI,
+                    flags,
+                )
+            }
+            None => (
+                Composition::Embedded,
+                strings(&["-Osize", "-Xfrontend", "-mergeable-traps"]),
+                Product::Archive,
+                strings(&[
+                    "-Osize",
+                    "-Xfrontend",
+                    "-disable-reflection-metadata",
+                    "-Xfrontend",
+                    "-mergeable-traps",
+                ]),
             ),
-            None => (Composition::Embedded, strings(&["-Osize"])),
         };
         if self.providers.is_empty() {
             sources.push(sdk.join("ExactAppModules.swift"));
@@ -826,8 +1018,8 @@ impl Packages {
                     "ExactModules",
                     &[sdk.join("ExactModules.swift")],
                     &[],
-                    Product::PublicAPI,
-                    &flags,
+                    sdk_product,
+                    &sdk_flags,
                 )?;
             }
             let mut runtime = vec![
@@ -842,16 +1034,22 @@ impl Packages {
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));
             }
+            if self.picked_files {
+                runtime.push(sdk.join("ExactPickedFiles.swift"));
+                runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
+            }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
             }
-            ctx.compile("ExactAppModules", &runtime, &[], Product::PublicAPI, &flags)?;
+            ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));
             if separate {
                 args.push("-lExactRegistration".into());
             }
         }
-        if ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some() {
+        if mac_release
+            || (ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some())
+        {
             flags.push("-gline-tables-only".into());
         }
         let (links, search) = self.compile_providers(ctx, mode, &flags, &mut registry)?;

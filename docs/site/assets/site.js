@@ -701,7 +701,7 @@
         return;
       }
       if (data.redirects[clean]) {
-        location.replace(`${data.redirects[clean]}?from=${encodeURIComponent(clean)}`);
+        location.replace(`${data.redirects[clean]}?from=${encodeURIComponent(clean)}${location.hash}`);
         return;
       }
       if (clean !== raw && data.pages.some(p => p.path === clean)) {

@@ -262,7 +262,7 @@ fn a_refused_turn_keeps_the_local_draft_until_the_next_save() {
   action append
     draft = draft + "A"
   action toggle
-    delayMs = 1 - delayMs
+    delayMs = 4294967297 - delayMs
   action count
     runs = runs + 1
   task preview when draft != "" key=draft

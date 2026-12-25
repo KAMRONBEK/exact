@@ -99,7 +99,7 @@ pub(super) unsafe fn check_scroll(
     let email = &children.fields[0];
     // Query both provider types against the same moving window.
     let plain = email.automation()?;
-    let secure = exact_windows_password::Element::new(email.hwnd, "Private code".into());
+    let secure = exact_windows_password::Element::new(email.hwnd, "Private code".into(), false);
     let check_visibility = |offscreen: bool| -> Result<()> {
         for provider in [&plain, secure.provider()] {
             assert_eq!(

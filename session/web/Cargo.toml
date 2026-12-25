@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+contract = { path = "../../contract/cli" }
 exact-diag = { path = "../../diag" }
 exact-session = { path = ".." }
 exact-session-host = { path = "../host" }

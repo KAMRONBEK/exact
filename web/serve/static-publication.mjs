@@ -80,8 +80,7 @@ function servesPattern(row, pattern, shapes) {
   return pattern === '' || matchesShape(patternShape(pattern), parts);
 }
 
-// The route-to-template manifest a continuation opens later routes by: its first statement,
-// a JSON object or, in a literal publication, a map of JSON pairs. Read at that one place.
+// The manifest starts the continuation or follows its address in the client shell.
 function continuationPaths(source) {
   const prefix = 'const regionPaths=', map = 'new Map(';
   if (!source.startsWith(prefix)) throw Error('The region continuation must begin with its template manifest');
@@ -182,13 +181,14 @@ export function staticPublication(dist) {
   const worker = result.reader_worker;
   if (worker !== undefined && (!reader || typeof worker !== 'string'
       || !/^[A-Za-z0-9_-]+\.mjs(?![\s\S])/.test(worker) || worker === 'index.mjs'
-      || !files.has('exact-app-modules/index.mjs') || !files.has('exact-app-modules/' + worker))) {
+      || ![...files.keys()].some(file => /^exact-app-modules\/([0-9a-f]{12}\/)?index\.mjs$/.test(file)
+        && files.has(file.replace('index.mjs', worker))))) {
     throw Error('Invalid recorded app worker');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !POLICY.test(policy)
-        || policy.includes("; worker-src 'self';") !== !!worker
+        || policy.includes("; worker-src 'self';") !== (!!worker || files.has('exact-pkg/notifications/push-worker.js'))
         || (worker && policy.includes(" blob:"))
         || policy.includes(" 'wasm-unsafe-eval'") !== !!reader) {
       throw Error('Invalid recorded policy for ' + file);
@@ -222,16 +222,23 @@ export function staticPublication(dist) {
   };
   const {continuation, templates = {}, patterns = {}, shared_url: sharedURL, press, entries} = result.regions ?? {};
   const templateURLs = new Set(Object.values(templates));
-  if (result.regions) {
-    moduleTarget(continuation, 'The region continuation');
-    for (const url of templateURLs) moduleTarget(url, 'A region template');
-    // Each route's template is the one the content-addressed continuation opens it with.
-    const opened = continuationPaths(checked(continuation.slice(1)).toString('utf8'));
+  const shell = result.regions?.client_shell === true;
+  const checkPaths = source => {
+    const opened = continuationPaths(source);
     for (const route of new Set([...opened.keys(), ...Object.keys(templates)])) {
       if (!opened.has(route) || templates[route] !== '/' + opened.get(route)) {
         throw Error('The region continuation opens ' + route + ' with another template than the envelope records');
       }
     }
+  };
+  if (result.regions) {
+    moduleTarget(continuation, 'The region continuation');
+    for (const url of templateURLs) moduleTarget(url, 'A region template');
+    if (shell) {
+      if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size !== 1) {
+        throw Error('Invalid shared client shell');
+      }
+    } else checkPaths(checked(continuation.slice(1)).toString('utf8'));
   }
 
   const table = routed ? JSON.parse(checked('routes.json')) : [];
@@ -266,7 +273,7 @@ export function staticPublication(dist) {
       const parts = patternShape(path);
       const key = JSON.stringify(parts);
       if (!parts.includes(null) && !paths.has(key)) paths.set(key, row);
-      shapes.push([parts, row]);
+      shapes.push([parts, row.redirect ? {...row, pattern: path} : row]);
     }
   }
   if (routed) inventoried(missing.document, 'The notfound document');
@@ -319,7 +326,25 @@ export function staticPublication(dist) {
           || typeof patterns[entry.route] !== 'string') {
         throw Error(source + ' names a template other than its route\'s');
       }
-      for (const row of servedBy.get(file) ?? []) {
+      if (shell) {
+        const boots = scripts.filter(({body}) => body.startsWith('{const regionContinuation='));
+        if (servedBy.size !== 1 || patterns[entry.route] !== '/' || boots.length !== 1
+            || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
+          throw Error('Invalid shared client shell for ' + file);
+        }
+        const {body} = boots[0];
+        checkPaths(body.slice(body.indexOf(';') + 1));
+        const expected = new Set(Object.entries(patterns).map(([name, pattern]) => {
+          if (!Object.hasOwn(templates, name)) throw Error('Missing client shell template for ' + name);
+          return pattern;
+        }));
+        for (const row of servedBy.get(file) ?? []) {
+          if (!expected.delete(row.notfound ? '' : row.pattern)) {
+            throw Error('The route table names a different client shell pattern');
+          }
+        }
+        if (expected.size) throw Error('The route table omits a client shell pattern');
+      } else for (const row of servedBy.get(file) ?? []) {
         if (!servesPattern(row, patterns[entry.route], shapes)) {
           throw Error('The route table serves ' + file + ' for a route other than ' + entry.route);
         }
@@ -380,12 +405,16 @@ export function staticPublication(dist) {
     if (row.redirect) {
       const source = segments(row.pattern);
       const names = new Map(row.param_map?.split(',').map(pair => pair.split('=')));
-      const target = segments(row.redirect).map(part => {
-        if (!part.startsWith(':')) return part;
+      const target = [];
+      for (const part of segments(row.redirect)) {
+        if (!part.startsWith(':')) {
+          target.push(part);
+          continue;
+        }
         const value = parts[source.indexOf(':' + names.get(part.slice(1)))];
-        if (value === undefined) throw Error('Missing redirect mapping for ' + part);
-        return enc(value, b => !/[A-Za-z0-9._~-]/.test(String.fromCharCode(b)));
-      });
+        if (value === undefined) return {status: 404};
+        target.push(enc(value, b => !/[A-Za-z0-9._~-]/.test(String.fromCharCode(b))));
+      }
       return {status: row.status ?? 308, redirect: canonical('/' + target.join('/')) + search};
     }
     const {document: file} = row;

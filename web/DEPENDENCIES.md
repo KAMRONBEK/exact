@@ -1,8 +1,8 @@
 # Emitter dependency closure
 
 Measured with `cargo tree -p exact-static-web --edges normal,build --prefix none`.
-These are build-tool dependencies. None of them is delivered to the browser.
-No `exact-web`, `exact-web-js` or scene crate occurs in the closure.
+These Rust crates run in the publisher. It emits the browser modules selected
+for each app.
 
 ## Repository crates
 
@@ -27,14 +27,11 @@ No `exact-web`, `exact-web-js` or scene crate occurs in the closure.
 | `exact-route` | Runner URL matching. |
 | `exact-core-engine` (`ssr`) | Build-time settlement and instantiated node identity. |
 | `exact-svg-file` | Compiler SVG asset parsing. |
+| `exact-web-sdui` | Browser modules and JavaScript emission for server-driven screens and widgets. |
 
-Direct dependencies are `contract`, `exact-diag`, `exact-op`, `exact-kernel`,
-`exact-plan`, `exact-route` (canonical URLs), `exact-core-engine`, `serde` (provenance records), `serde_json`
-(manifest and envelope data), and `sha2` (input and artifact identities).
-The copied compiler and runner account for the remaining repository crates.
-`exact-engine-api`, `exact-core-engine` and `exact-engine-slice` are test-only dependencies: they
-run the shared counter steps against the engine definition. They add nothing
-to the build tool's normal dependency closure or the delivered page.
+The [publisher manifest](Cargo.toml) lists direct dependencies separately
+from test dependencies. [`exact-web-sdui`](sdui/Cargo.toml) has no build or
+runtime dependencies. Only pages that use server-driven UI receive its modules.
 
 ## Registry crates
 

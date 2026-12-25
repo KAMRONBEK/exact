@@ -48,6 +48,33 @@ test "fresh install":
 }
 
 #[test]
+fn a_record_survives_reload_and_can_be_stored_before_a_test() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Game = { title: string, by: option<string> }
+component App:
+  state games: Game[4] = [] persist
+  derive told = games.map(g => `${g.title} ${g.by ?? "nobody"}`).join(",")
+  action add:
+    games = games.concat([Game(title="new", by=none)]).slice(0, 4)
+  view:
+    button "Add" press=add testId="add"
+
+test "records":
+  stored games [["old", "me"]]
+  expect state told == "old me"
+  tap "add"
+  reload
+  expect state told == "old me,new nobody"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn seeded_invalid_settings_fail_before_open_instead_of_taking_the_default() {
     let dir = Dir::fresh().unwrap();
     let limit = 256 * 1024;
@@ -75,7 +102,7 @@ test "at the limit":
   expect state draft == "{full}"
 "#
     );
-    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    std::fs::write(dir.0.join("app.contract"), &source).unwrap();
     let out = exact_test(&dir.0, "app.contract");
     assert_eq!(out.text, "6 tests, 5 failed", "{:?}", out.findings);
     let rows = failures(&out);
@@ -85,6 +112,9 @@ test "at the limit":
         .enumerate()
     {
         let error = &rows[i].1[0];
+        let at = out.findings[i].range.as_ref().unwrap();
+        assert_eq!(&source[at.start..at.end], "stored", "{error}");
+        assert_eq!(at.line, 9 + 2 * i);
         assert!(
             error.contains("stored") && error.contains(reason),
             "{error}"
@@ -105,16 +135,16 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 "#;
     std::fs::write(app.join("app.test.contract"), reload).unwrap();
     let tests = parse(app, reload, mode).unwrap();
-    let uncached = crate::startup::SuitePlan::new(false, Some(build));
-    let error = run_case(
-        (app, app),
-        crate::built_carrier(),
-        &tests[0],
-        mode,
-        Some(&uncached),
-        |_, _| Ok(()),
-    )
+    let plan = crate::startup::suite_source(app, mode).unwrap();
+    let mut uncached = SuitePlan::new(plan, true, Some(build));
+    uncached.build.cache = None;
+    let (at, error) = TestApp {
+        suite: Some(&uncached),
+        ..TestApp::new(app, &crate::built_carrier())
+    }
+    .run(&tests[0], mode, |_, _| Ok(()))
     .unwrap_err();
+    assert_eq!(at.line, 4);
     assert!(error.contains("missing items.ts"), "{error}");
 
     std::fs::write(app.join("items.ts"), items).unwrap();
@@ -131,7 +161,10 @@ fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instan
 component App:
   resource wall = exactTime() as shape Clock
   view:
-    text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+    column:
+      text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+      text `${utcOffsetAt(1772944200000, wall.timeZone) ?? 0} ${utcOffsetAt(1772955000000, wall.timeZone) ?? 0}` testId="history"
+      text formatDate(1772944200000, utcOffsetAt(1772944200000, wall.timeZone) ?? 0, "iso") testId="day"
 
 test "winter":
   epoch "2026-12-06T15:00:00Z"
@@ -139,6 +172,23 @@ test "winter":
   expect text "clock" == "1796569200000 -210 America/St_Johns"
   reload
   expect text "clock" == "1796569200000 -210 America/St_Johns"
+  clock +30000
+  reload
+  expect text "clock" == "1796569230000 -210 America/St_Johns"
+  clock +2.5
+  reload
+  expect text "clock" == "1796569230002.5 -210 America/St_Johns"
+test "cross the spring transition":
+  epoch "2026-03-08T06:59:59Z"
+  time-zone "America/New_York"
+  expect text "clock" == "1772953199000 -300 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
+  clock +1000
+  reload
+  expect text "clock" == "1772953200000 -240 America/New_York"
+  expect text "history" == "-300 -240"
+  expect text "day" == "2026-03-07"
 test "summer":
   time-zone "America/St_Johns"
   epoch 1782864000000
@@ -151,11 +201,14 @@ test "default instant":
   expect text "clock" == "0 330 Asia/Kolkata"
 test "unconfigured":
   expect text "clock" == "0 0 UTC"
+  clock +10
+  reload
+  expect text "clock" == "10 0 UTC"
 "#,
     )
     .unwrap();
     let out = exact_test(&dir.0, "app.contract");
-    assert_eq!(out.text, "5 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "6 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
@@ -201,6 +254,9 @@ test "fixed offset":
   prefer prefers-reduced-motion no-preference
   expect text "motion" == "Moving"
   expect text "clock" == "1000 540 Asia/Tokyo"
+  clock +30000
+  reload
+  expect text "clock" == "31000 540 Asia/Tokyo"
 test "collection setting":
   stored draft "old note"
 "#,
@@ -307,4 +363,194 @@ test "unknown name":
     assert_eq!(launch.lost.as_deref(), Some("Nothing ran."));
     assert!(launch.actual.is_none());
     assert_eq!(out.findings[3].lost.as_deref(), Some("The test failed."));
+}
+
+fn notes_app() -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action add:
+    write added = notes.add(Note(title="Saved"))
+  derive ready = current(notes) && !pending(added)
+  view:
+    column:
+      text "Notes" user-select="text" testId="heading"
+      button "Add" press=add testId="add"
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          text n.title testId=n.title
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn collection_tests_mount_selectable_text() {
+    let dir = notes_app();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "read the heading":
+  expect text "heading" == "Notes"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn collection_cases_and_reloads_share_the_compilation() {
+    let dir = notes_app();
+    let tests = contract::tests(
+        r#"test "a reload keeps the note":
+  clock until state ready == true within 10000
+  tap "add"
+  clock until state ready == true within 10000
+  expect text "Saved" == "Saved"
+  reload
+  clock until state ready == true within 10000
+  expect text "Saved" == "Saved"
+test "a new case starts empty":
+  clock until state ready == true within 10000
+  expect tree missing "Saved"
+"#,
+    )
+    .unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Authored).unwrap();
+    std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
+    for test in tests {
+        let (run, _) = app.authored(&test).unwrap();
+        assert!(
+            run.failures.is_empty() && run.assertions.is_empty() && run.unknown.is_none(),
+            "{run:?}"
+        );
+    }
+}
+
+#[test]
+fn seeded_secret_signs_the_first_request_and_stays_out_of_reports() {
+    let dir = Dir::fresh().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    for name in ["app.contract", "app.json"] {
+        std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+    }
+    let seed = r#"stored secret "auth.access_token" "fixture-canary""#;
+    let suite = format!(
+        r#"test "signed in":
+  {seed}
+  answer fetch "http://127.0.0.1:8787/api/me" with 200 {{"subject":"fixture"}}
+  open "/"
+  expect tree has "sign-out"
+  expect fetch "http://127.0.0.1:8787/api/me" has header "Authorization"
+  expect request GET "http://127.0.0.1:8787/api/me"
+  reload
+  expect fetch "http://127.0.0.1:8787/api/me" times == 2
+  tap "sign-out"
+  expect stored secret "auth.access_token" none
+  reload
+  expect tree has "sign-in"
+test "fresh":
+  expect tree has "sign-in"
+  expect no requests
+"#
+    );
+    let run = |source: &str| {
+        std::fs::write(dir.0.join("app.test.contract"), source).unwrap();
+        let out = exact_test(&dir.0, "app.test.contract");
+        let report = format!("{} {} {:?}", out.text, out.result, out.findings);
+        assert!(!report.contains("fixture-canary"));
+        report
+    };
+    let report = run(&suite);
+    assert!(report.contains("2 tests, 0 failed"), "{report}");
+    let missing = run(&suite.replace(seed, ""));
+    assert!(missing.contains("no HTTP requests"), "{missing}");
+    let wrong = run(&suite
+        .replace("request GET", "request POST")
+        .replace("tap \"sign-out\"", ""));
+    assert!(
+        wrong.contains("Authorization") && wrong.contains("<secret auth.access_token>"),
+        "{wrong}"
+    );
+    assert!(wrong.contains("still stored"), "{wrong}");
+    let undeclared = run(&suite.replace("auth.access_token", "missing.token"));
+    assert!(
+        undeclared.contains("missing.token") && undeclared.contains("secret.keep"),
+        "{undeclared}"
+    );
+    let cases = contract::tests(&suite).unwrap();
+    let json = contract::tests_json(&cases);
+    assert!(!format!("{cases:?}{json}").contains("fixture-canary"));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json[0]["steps"][0]["name"], "auth.access_token");
+}
+
+#[test]
+fn seeded_secret_grants_fill_headers_without_an_account() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path, text| std::fs::write(dir.0.join(path), text).unwrap();
+    write(
+        "app.ts",
+        r#"export const grants = "secret.keep app.session";"#,
+    );
+    write(
+        "app.contract",
+        r#"type Item = { title: string }
+source load(id: number) -> Item:
+  url "https://fixture.example/item"
+  header "Authorization" "Bearer {secret:app.session}"
+component App:
+  state id = 0
+  resource item = load(id) as shape Item else empty(title="Loading")
+  action next:
+    id = id + 1
+  view:
+    column:
+      text (failed(item) ? "Sign in" : item.title) testId="status"
+      button "Next" press=next testId="next"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"open "/"
+test "signed":
+  stored secret "app.session" "fixture-canary"
+  answer fetch "https://fixture.example/" with 200 {"title":"Soup"}
+  expect request GET "https://fixture.example/item"
+  expect text "status" == "Soup"
+test "absent":
+  expect no requests
+  expect text "status" == "Sign in"
+  expect no failures
+test "absent in a burst":
+  burst
+    tap "next"
+    tap "next"
+  expect text "status" == "Sign in"
+  expect no failures
+test "invalid header":
+  stored secret "app.session" "fixture-canary\n"
+  expect no requests
+  expect text "status" == "Sign in"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    assert!(!out.result.to_string().contains("fixture-canary"));
 }

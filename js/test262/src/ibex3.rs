@@ -702,7 +702,9 @@ impl JsRealm for Realm {
             allow_eval: false,
             ..VmConfig::default()
         })
-        .map(|mut vm| {
+        .and_then(|mut vm| {
+            ibex_vm::web_apis::normalize::install(&mut vm)
+                .map_err(|_| ibex_vm::VmError::OutOfMemory)?;
             let sink = printed.clone();
             vm.print_sink = Some(Box::new(move |line: &str| {
                 let mut out = sink.borrow_mut();
@@ -713,7 +715,7 @@ impl JsRealm for Realm {
                 called: called.clone(),
                 printed: printed.clone(),
             })));
-            vm
+            Ok(vm)
         })
         .map_err(|e| e.to_string());
         Self {

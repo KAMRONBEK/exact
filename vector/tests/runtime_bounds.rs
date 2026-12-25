@@ -134,6 +134,13 @@ fn seeded_dash_period_overflow_and_decode_runtime_header_tree_row_guards() {
     });
     assert!(validate_runtime_wire(&valid_empty).is_ok());
 
+    // A flag the runtime record does not define, clips (8) included.
+    for flags in [8, 16, 32, 64, 128] {
+        let mut unknown = valid_empty.clone();
+        unknown[0] = flags;
+        assert!(validate_runtime_wire(&unknown).is_err(), "flags {flags}");
+    }
+
     // Out-of-range align_byte (> 9).
     let mut bad_align = valid_empty.clone();
     bad_align[1] = 10;

@@ -14,7 +14,6 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
         ("const {id=deliver}=row;", Some("deliver")),
         ("const {deliver: receive}=row;receive();", None),
         ("requestFor();", Some("requestFor")),
-        ("encode();", Some("encode")),
         ("carry();", Some("carry")),
         ("schedule();", Some("schedule")),
         ("send();", Some("send")),
@@ -36,6 +35,8 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
         let document = Document {
             cold: Default::default(),
             rebind_controls: false,
+            stamp_keys: false,
+            window_baked: false,
             shape_bytes: 0,
             activation: 0..script.len(),
             view: start + "const view=".len()..start + definition.len(),

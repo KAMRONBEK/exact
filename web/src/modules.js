@@ -4,22 +4,24 @@
 // Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
 const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
 
-/*local{*/
+/*streams{*/const standardStreams = {};
+/*}else{*//*}streams*//*local{*/
 // Populate the browser module map with an integrity-checked response before
 // importing the exact same URL. No blob, eval, or mutable "latest" path.
+// WebKit ignores integrity on a modulepreload link but checks it on a script.
 export function pinned(url, integrity) {
   return new Promise((resolve, reject) => {
-    const link = document.createElement("link");
-    link.rel = "modulepreload";
-    if (!link.relList.supports("modulepreload")) return reject(new Error("modulepreload unavailable"));
-    link.integrity = integrity;
+    const script = document.createElement("script");
+    if (!("integrity" in script)) return reject(new Error("integrity unavailable"));
+    script.type = "module";
+    script.integrity = integrity;
     const asset = new URL(url, document.baseURI);
     if (asset.origin !== location.origin || !/\/exact-pkg\/local\/[a-z0-9-]+\/[a-f0-9]{64}\.mjs$/.test(asset.pathname))
       return reject(new Error("invalid provider URL"));
-    link.setAttribute("href", $href(asset.href));
-    link.onload = () => { link.remove(); resolve(import(link.href)); };
-    link.onerror = () => { link.remove(); reject(new Error("Provider missing or changed: " + url)); };
-    document.head.append(link);
+    script.src = asset.href;
+    script.onload = () => { script.remove(); resolve(import(script.src)); };
+    script.onerror = () => { script.remove(); reject(new Error("Provider missing or changed: " + url)); };
+    document.head.append(script);
   });
 }
 
@@ -28,8 +30,10 @@ function mapFields(api, fields, value, encode) {
     [name, convert(api, type, value?.[name], encode)]));
 }
 
-function convert(api, type, v, encode) {
+/*}else{*//*}local*//*typed{*/function convert(api, type, v, encode) {
   switch (type?.kind) {
+    case "float": if (!Number.isFinite(v)) throw Error("expected number"); break;
+    /*local{*/
     case "option": return v == null ? null : convert(api, type.inner, v, encode);
     case "named": return mapFields(api, api.types[type.name], v, encode);
     case "list":
@@ -37,7 +41,6 @@ function convert(api, type, v, encode) {
       return v.map(item => convert(api, type.item, item, encode));
     case "bool": if (typeof v !== "boolean") throw Error("expected boolean"); break;
     case "string": if (typeof v !== "string") throw Error("expected string"); break;
-    case "float": if (!Number.isFinite(v)) throw Error("expected number"); break;
     case "int": if (!Number.isSafeInteger(v)) throw Error("expected integer"); break;
     case "bytes":
       if (!encode) return Uint8Array.from(atob(v), c => c.charCodeAt(0));
@@ -45,6 +48,7 @@ function convert(api, type, v, encode) {
       let text = "";
       for (let i = 0; i < v.length; i += 16384) text += String.fromCharCode(...v.subarray(i, i + 16384));
       return btoa(text);
+    /*}else{*//*}local*/
   }
   return v;
 }
@@ -109,7 +113,7 @@ async function* latestValues(stream, clock, signal) {
   }
 }
 
-/*}else{*//*}local*/
+/*}else{*//*}typed*/
 function viewProps(mod, name, raw) {
   /*local{*/
   const api = mod?.__exact, schema = api?.props[name];
@@ -128,10 +132,10 @@ function viewProps(mod, name, raw) {
 export function modules(rows = {}, bound = {}, views = {}, events = {}, options = {}) {
   let mountRoot = null, destroyed = false, callQueue = Promise.resolve(), nonce = 0;
   const instances = new Map(), loading = new Map(), mountedViews = new Map();
-  /*local{*/
+  /*typed{*/
   const calls = new Set();
-  let presenting = false;
-  /*}else{*//*}local*/
+  /*local{*/let presenting = false;/*}else{*//*}local*/
+  /*}else{*//*}typed*/
   const configs = options.configs ?? {}, grants = options.grants ?? "";
   const onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
 
@@ -250,8 +254,14 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function mounted(root) { mountRoot = root ?? null; prime(); }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
-    /*local{*/
-    if (extension.startsWith("local/")) {
+    /*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      if (!entry || destroyed) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*//*typed{*/
+    if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();
       calls.add(lease);
@@ -265,7 +275,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         calls.delete(lease);
       });
     }
-    /*}else{*//*}local*/
+    /*}else{*//*}typed*/
     /*login{*/const login = extension === "app" && options.login?.();
     /*}else{*//*}login*/const run = callQueue.then(async () => {
       /*login{*/if (login) login.signal.throwIfAborted();
@@ -274,15 +284,17 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*}else{*//*}login*/if (!entry || destroyed) throw new Error("module-destroyed");
       const fn = entry.impl?.[op];
       if (typeof fn !== "function") throw new Error(`module-operation-missing: ${extension}.${op}`);
-      return args.length <= 1 ? fn(args[0]) : fn(...args);
+      // app.ts gave up on this call while it was queued.
+      signal?.throwIfAborted();
+      return signal ? fn(args[0], signal) : fn(...args);
     });
     callQueue = run.catch(() => {});
     return run;
   };
-  /*local{*/
+  /*typed{*/
   async function localCall(extension, op, options = {}, signal, command, sample) {
     const doc = mountRoot?.ownerDocument;
-    const activated = doc && !doc.hidden && doc.defaultView?.navigator?.userActivation?.isActive;
+    /*local{*/const activated = doc && !doc.hidden && doc.defaultView?.navigator?.userActivation?.isActive;
     let target;
     if (command) {
       const matches = [...mountedViews].filter(([node, s]) => node.isConnected &&
@@ -290,9 +302,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       if (matches.length !== 1) throw Error("missing or ambiguous view command target");
       target = [...matches[0], matches[0][1].revision];
     }
-    const entry = await ensure(extension);
+    /*}else{*//*}local*/const entry = await ensure(extension);
     if (!entry || destroyed || signal?.aborted) throw Error("module-cancelled");
-    if (target) {
+    /*local{*/if (target) {
       const [node, s, revision] = target;
       if (revision !== s.revision || !s.ready || s.destroyed || mountedViews.get(node) !== s || !node.isConnected ||
           node.closest("[inert],[hidden],[aria-hidden=true]") || !node.getClientRects().length)
@@ -302,13 +314,13 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       if (!schema) throw Error("unknown view command");
       return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
     }
-    const {impl, mod} = entry, api = mod.__exact;
-    const fn = impl?.[op], decl = api.ops[op];
+    /*}else{*//*}local*/const {impl, mod} = entry, api = mod.__exact/*streams{*/ ?? standardStreams[extension]/*}else{*//*}streams*/;
+    const fn = impl?.[op];
     if (Object.hasOwn(api.streams, op)) {
       if (!sample) throw Error("stream needs a resource");
       const [type, delivery] = api.streams[op];
       const stream = liveValues(fn.call(impl, Object.freeze({signal})), signal);
-      const values = delivery.kind === "latest-value" ? latestValues(stream, doc.defaultView, signal) : stream;
+      const values = delivery.kind === "latest-value" ? latestValues(stream, doc?.defaultView ?? globalThis, signal) : stream;
       let seen = false, last;
       // Ordered sources are backpressured by the synchronous commit.
       for await (const value of values) {
@@ -321,6 +333,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       if (!seen) throw Error("empty stream");
       return last;
     }
+    /*local{*/const decl = api.ops[op];
     if (Object.hasOwn(api.values, op)) {
       const value = typeof fn === "function" ? await fn.call(impl) : fn;
       return convert(api, api.values[op], value, true);
@@ -343,8 +356,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       // its slot until the original completion, even after cancellation.
       if (present) presenting = false;
     }
+    /*}else{*//*}local*/
   }
-  /*}else{*//*}local*/
+  /*}else{*//*}typed*/
   mounted.command = (extension, op, args = []) => {
     void mounted.call(extension, op, args).catch((error) => {
       if (typeof options.onError === "function") options.onError(error);
@@ -518,10 +532,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     if (destroyed) return;
     destroyed = true;
     /*files{*/files.clear();
-    /*}else{*//*}files*//*local{*/
+    /*}else{*//*}files*//*typed{*/
     for (const lease of calls) lease.abort();
     calls.clear();
-    /*}else{*//*}local*/
+    /*}else{*//*}typed*/
     for (const node of [...mountedViews.keys()]) mounted.unmountView(node);
     mountedViews.clear();
     for (const node of fallbacks.keys()) clearFallback(node);

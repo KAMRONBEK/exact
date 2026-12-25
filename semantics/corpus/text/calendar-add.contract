@@ -1,0 +1,40 @@
+component App:
+  state step = 0
+  action advance:
+    step = 1
+  view:
+    main:
+      text (calendarAdd("2028-02-28", step, "days") ?? "none") testId="leap"
+      text (calendarAdd("2027-01-01", -7 * step, "days") ?? "none") testId="week"
+      text (calendarAdd("2027-01-31", step, "months") ?? "none") testId="month"
+      text (calendarAdd("2028-02-29", step, "years") ?? "none") testId="year"
+      text (calendarAdd("2027-02-30", step, "days") ?? "none") testId="invalid"
+      text (calendarAdd("2027-02-28", step / 2, "days") ?? "none") testId="fraction"
+      text (calendarAdd("0000-01-01", -step, "days") ?? "none") testId="first"
+      text (calendarAdd("9999-12-31", step, "days") ?? "none") testId="last"
+      text (calendarAdd("0000-03-31", -step, "months") ?? "none") testId="zero"
+      text (calendarAdd("2026-03-09", -step, "days") ?? "none") testId="spring"
+      text (calendarAdd("2026-11-01", step, "days") ?? "none") testId="fall"
+      text (calendarAdd("0099-12-31", step, "days") ?? "none") testId="century"
+      text (calendarAdd("0000-01-01", step * 3652424, "days") ?? "none") testId="span"
+      text (calendarAdd("2027-01-31", step / (step - 1), "months") ?? "none") testId="infinite"
+      button "Advance" press=advance testId="run"
+
+test "step day keys":
+  expect text "first" == "0000-01-01"
+  expect text "last" == "9999-12-31"
+  tap "run"
+  expect text "leap" == "2028-02-29"
+  expect text "week" == "2026-12-25"
+  expect text "month" == "2027-02-28"
+  expect text "year" == "2029-02-28"
+  expect text "invalid" == "none"
+  expect text "fraction" == "none"
+  expect text "first" == "none"
+  expect text "last" == "none"
+  expect text "zero" == "0000-02-29"
+  expect text "spring" == "2026-03-08"
+  expect text "fall" == "2026-11-02"
+  expect text "century" == "0100-01-01"
+  expect text "span" == "9999-12-31"
+  expect text "infinite" == "none"

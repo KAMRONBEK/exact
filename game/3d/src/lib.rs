@@ -88,6 +88,7 @@ pub use shadow_quality::{
     HIGH_CASCADE_BLEND_FRAC, MAX_FILTER_RADIUS, MIN_FILTER_RADIUS, SHADOW_HIGH_CORE_WGSL,
 };
 mod shapes;
+pub use producer::surface::{SurfaceShader, SurfaceTexture};
 mod text;
 
 use exact_game_core::components;
@@ -189,6 +190,7 @@ pub struct Material {
     pub pattern_strength: f32,
     /// Backlit foliage subsurface translucency (`0.0..=1.0`, requires [`Solids::translucency`]).
     pub translucency: f32,
+    surface_tag: f32,
 }
 
 impl Material {
@@ -214,6 +216,7 @@ impl Material {
             pattern_scale: 1.0,
             pattern_strength: 0.0,
             translucency: 0.0,
+            surface_tag: 0.0,
         }
     }
 

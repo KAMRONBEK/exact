@@ -284,7 +284,7 @@ pub fn verify_directory(
     verify_walk(component, root, root, target, strict_host, &mut checked)?;
     if strict_host && component == AndroidBuilder && target == Target::WindowsX64.tag() {
         let dex = crate::component_entry(component, target);
-        let dirs = [root, &root.join("counter"), &root.join("card")];
+        let dirs = ["", "counter", "card", "editor"].map(|name| root.join(name));
         for host in dirs.into_iter().filter(|p| p.exists()) {
             for name in [dex, "unsigned.apk", "unstripped/libexact_android.so"] {
                 let entry = host.join(name).metadata();
@@ -446,14 +446,15 @@ fn verify_walk(
                     verify_ios_unsigned_binary(&read_all()?, rel, simulator)?;
                 }
             }
-            Core | AndroidBuilder | MacosHost | Javascript | WebBake | ManagedRust => {
+            Core | AndroidBuilder | MacosHost | Javascript | Typescript | WebBake | ManagedRust => {
                 let windows = target == Target::WindowsX64.tag();
                 let is_bin = match component {
                     ManagedRust => managed_command(rel, target),
+                    Typescript => crate::typescript_commands(target).contains(&rel),
                     WebBake => rel == crate::component_entry(component, target),
                     _ => rel.starts_with("bin/"),
                 };
-                if matches!(component, ManagedRust | WebBake)
+                if matches!(component, ManagedRust | WebBake | Typescript)
                     && is_bin
                     && strict_host
                     && !crate::archive_executable(&path, &meta, target)

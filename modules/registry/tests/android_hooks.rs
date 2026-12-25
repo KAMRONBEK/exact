@@ -1,6 +1,6 @@
 //! Every slice of the Beta roster is what its schema declares on Android: a served slice
 //! links through the closure solver, an adapter file of its own implements that slice's
-//! generated Kotlin interface, the closure asks for exactly the permissions the adapter's
+//! Kotlin interface or presentation entry point, the closure asks for exactly the permissions the adapter's
 //! platform calls need, and each class its manifest fragments register is declared by
 //! that adapter; a refused slice is refused by the solver with its declared reason, and
 //! no adapter implements it. An app that reaches no slice gains nothing (LLP 1172.008 E3,
@@ -26,17 +26,29 @@ enum Android {
     /// Served by the adapter file (in the package's `android/`) that implements the slice's
     /// generated interface, whose platform calls need these permissions.
     Served(&'static str, &'static [&'static str]),
+    /// The hybrid host generates calls to each presenting operation in this file.
+    Presentation(&'static str),
+    /// The hybrid host generates calls to each ordinary operation in this file, whose
+    /// platform calls need these permissions.
+    Called(&'static str, &'static [&'static str]),
     /// Refused with a declared reason that carries this phrase.
     Refused(&'static str),
 }
 
-use Android::{Refused, Served};
+use Android::{Called, Presentation, Refused, Served};
 
+const COARSE_LOCATION: &str = "android.permission.ACCESS_COARSE_LOCATION";
 const INTERNET: &str = "android.permission.INTERNET";
 const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
-const SLICES: [(&str, &str, Android); 20] = [
+const SLICES: &[(&str, &str, Android)] = &[
+    ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
+    (
+        "@exact/location",
+        "core",
+        Called("Location.kt", &[COARSE_LOCATION]),
+    ),
     (
         "@exact/auth-session",
         "core",
@@ -72,9 +84,15 @@ const SLICES: [(&str, &str, Android); 20] = [
             &["android.permission.POST_NOTIFICATIONS"],
         ),
     ),
+    ("@exact/notifications", "dismiss", Refused("cancelLocal")),
     (
         "@exact/notifications",
         "push",
+        Refused("push delivery has no Android adapter"),
+    ),
+    (
+        "@exact/notifications",
+        "events",
         Refused("push delivery has no Android adapter"),
     ),
     (
@@ -100,6 +118,7 @@ const SLICES: [(&str, &str, Android); 20] = [
         "partitioned",
         Served("ExactWebViewPartitioned.kt", &[]),
     ),
+    ("@exact/webview", "browser", Refused("standalone macOS app")),
     (
         "@exact/media",
         "audio",
@@ -110,6 +129,7 @@ const SLICES: [(&str, &str, Android); 20] = [
         "camera",
         Served("ExactMediaCamera.kt", &["android.permission.CAMERA"]),
     ),
+    ("@exact/media", "video", Refused("only in an iOS app.")),
     ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
     (
         "@exact/photos",
@@ -304,6 +324,7 @@ fn served_failures(
     slice: &str,
     adapter: &str,
     permissions: &[&str],
+    called_after_press: Option<bool>,
 ) -> Vec<String> {
     let schema = &package.schema;
     let subject = format!("{}:{slice}", schema.package_id);
@@ -325,8 +346,26 @@ fn served_failures(
         .collect::<Vec<_>>()
         .join(", ");
     let implements = selected_files.iter().any(|file| {
-        (package.sources.get(file.as_str()).into_iter())
-            .flat_map(|text| class_headers(text))
+        let Some(text) = package.sources.get(file) else {
+            return false;
+        };
+        if let Some(press) = called_after_press {
+            let ops: Vec<_> = schema
+                .operations
+                .iter()
+                .filter(|op| op.slice == slice)
+                .collect();
+            return !ops.is_empty()
+                && ops.iter().all(|op| {
+                    op.requires_user_activation == press
+                        && text.contains(&format!(
+                            "suspend fun {}(context: ExactModuleContext",
+                            op.name
+                        ))
+                });
+        }
+        class_headers(text)
+            .iter()
             .any(|(_, supertypes)| supertypes.contains(&interface))
     });
     if !implements {
@@ -456,12 +495,18 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
             }
         }
     }
-    for (id, slice, android) in &SLICES {
+    for (id, slice, android) in SLICES {
         let Some(package) = packages.iter().find(|p| p.schema.package_id == *id) else {
             continue;
         };
         failures.extend(match android {
-            Served(adapter, permissions) => served_failures(package, slice, adapter, permissions),
+            Served(adapter, permissions) => {
+                served_failures(package, slice, adapter, permissions, None)
+            }
+            Presentation(adapter) => served_failures(package, slice, adapter, &[], Some(true)),
+            Called(adapter, permissions) => {
+                served_failures(package, slice, adapter, permissions, Some(false))
+            }
             Refused(phrase) => refused_failures(package, slice, phrase),
         });
     }
@@ -473,7 +518,7 @@ fn every_beta_slice_is_served_or_refused_on_android_as_declared() {
     let packages = beta_packages();
     assert_eq!(packages.len(), BETA_ROSTER.len());
     assert_eq!(roster_failures(&packages), Vec::<String>::new());
-    let served = SLICES.iter().filter(|(_, _, a)| matches!(a, Served(..)));
+    let served = SLICES.iter().filter(|(_, _, a)| !matches!(a, Refused(_)));
     println!(
         "{} Beta slices: {} served, {} refused on Android",
         SLICES.len(),

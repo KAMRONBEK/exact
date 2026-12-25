@@ -54,6 +54,10 @@ pub(crate) struct Fetch {
     pub document: String,
     pub pointer: String,
     pub refusal: Option<String>,
+    /// Where `live` is written.
+    pub live: Option<Span>,
+    /// The most milliseconds one request may take.
+    pub timeout: Option<u32>,
     paging: Option<Paging>,
     /// The first kept secret a header names (`{secret:s}`), read by the template parser
     /// that checked it.
@@ -164,6 +168,8 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         document: String::new(),
         pointer: String::new(),
         refusal: None,
+        live: None,
+        timeout: None,
         paging: None,
         secret: None,
     };
@@ -203,6 +209,8 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         }
         Ok(())
     };
+    let message = SourceForm::Socket.word();
+    let socket = decl.is_socket();
     let serving = decl.lines.iter().any(|l| l.key == "origin");
     let mut method = None;
     for line in &decl.lines {
@@ -223,6 +231,15 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
             }
         }
         match key {
+            key if key == message => {
+                if let Some(target) = decl.socket_target() {
+                    // The socket method addresses a declared source by name.
+                    fetch.url = target.to_owned();
+                    method = Some(message.into());
+                } else {
+                    bad("Name the stream source after `socket`, as in `socket book`.".into());
+                }
+            }
             "origin" => {
                 if one().as_deref() != Some(exact_plan::Plan::SERVING_ORIGIN) {
                     bad("Use `origin serving` with a root-relative URL, or write an absolute URL without an origin line.".into());
@@ -233,7 +250,14 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    match (grant(&url, serving), template(&url, false)) {
+                    let destination = if socket && !serving {
+                        // Both transports use the same authority syntax and default ports.
+                        let http = url.to_ascii_lowercase().replacen("ws", "http", 1);
+                        origin(&http).map(|o| o.replacen("http", "ws", 1))
+                    } else {
+                        grant(&url, serving)
+                    };
+                    match (destination, template(&url, false)) {
                         (Ok(o), Ok(())) => fetch.origin = o,
                         (Err(why), _) | (_, Err(why)) => bad(why),
                     }
@@ -250,9 +274,11 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     let lower = field.to_ascii_lowercase();
                     if !token(field) {
                         bad(format!("`{field}` is not a header name"));
+                    } else if socket && (lower != "sec-websocket-protocol" || !token(value)) {
+                        bad(format!("WebSocket cannot set `{field}` here. Use one Sec-WebSocket-Protocol token for a subprotocol or a single-use ticket in the URL for authentication."));
                     } else if FORBIDDEN.contains(&lower.as_str())
                         || lower.starts_with("proxy-")
-                        || lower.starts_with("sec-")
+                        || (!socket && lower.starts_with("sec-"))
                     {
                         bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
@@ -294,6 +320,24 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     }
                 }
             }
+            key if key == SourceForm::Live.word() => {
+                if !line.words.is_empty() {
+                    bad("Write `live` alone on its line. Exact chooses when to ask again.".into());
+                } else if decl.profile != SourceProfile::Shape {
+                    bad("Use `live` only on an HTTP source that returns JSON.".into());
+                }
+                fetch.live = Some(at);
+            }
+            key if key == SourceForm::Timeout.word() => {
+                if decl.profile != SourceProfile::Shape {
+                    bad("Use `timeout` only on an HTTP source that returns JSON.".into());
+                } else {
+                    match line.timeout_ms(false) {
+                        Ok(ms) => fetch.timeout = ms,
+                        Err(why) => bad(why.into()),
+                    }
+                }
+            }
             "pointer" => match one() {
                 Some(p) if pointer_ok(&p) => fetch.pointer = p,
                 _ => bad("`pointer` takes a JSON Pointer in quotes (RFC 6901): `\"/data/items\"`, `\"\"` for the whole reply; `~` is written `~0` and `/` in a key `~1`".into()),
@@ -305,11 +349,19 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 at,
             )),
             other => bad(format!(
-                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer` and `refusal`"
+                "`{other}` is no line of a `source`: it takes `url`, `socket`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live` and `timeout`"
             )),
         }
     }
-    if !seen.contains_key("url") {
+    if seen.contains_key(message) {
+        if fetch.body != "json"
+            || seen.keys().any(|k| *k != message && *k != "body")
+            || !fetch.headers.is_empty()
+        {
+            let why = format!("Use only `socket` and `body json` on `{name}`. Remove `url`, `method`, `header` and other HTTP options.");
+            errors.push(fail("source-line", why, decl.span));
+        }
+    } else if !seen.contains_key("url") {
         errors.push(fail(
             "source-line",
             format!("`source {name}` needs a `url` line"),
@@ -348,6 +400,17 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         (Some(m), _) => m.clone(),
         (None, _) => "GET".into(),
     };
+    let asks = match fetch.body {
+        "graphql" => exact_plan::launch_set::is_readonly_graphql_document(&fetch.document),
+        _ => matches!(fetch.method.as_str(), "GET" | "POST"),
+    };
+    if let Some(at) = fetch.live.filter(|_| !asks) {
+        errors.push(fail(
+            "source-line",
+            format!("Remove `live` from `source {name}`. Exact sends a live request again and again, so it takes a `GET`, a `POST` that only reads, or a GraphQL query."),
+            at,
+        ));
+    }
     fetch.secret = (fetch.headers.iter())
         .filter_map(|(_, value)| expressions(value).ok())
         .flatten()
@@ -558,6 +621,13 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             };
+            if decl.socket_target().is_some() && shape != Ty::Bool {
+                let why = format!(
+                    "A socket send returns true when accepted. Declare `{name}` with `-> bool`."
+                );
+                errors.push(fail("source-line", why, decl.span));
+                continue;
+            }
             let Some((used, answers)) = sources.get(name) else {
                 continue;
             };
@@ -584,13 +654,19 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             }
+            if let Some((why, at)) = fetch.live.and_then(|_| not_live(file, name)) {
+                errors.push(fail("source-live-use", why, at));
+                continue;
+            }
             let fits = |used: &Ty, declared: &Ty| {
                 used.unify(declared).as_ref() == Some(declared)
                     || (*declared == Ty::String && matches!(used, Ty::Enum(_)))
             };
             let same = used.len() == params.len()
                 && used.iter().zip(&params).all(|(u, d)| fits(u, d))
-                && answers == &shape;
+                && (answers == &shape
+                    || decl.is_socket()
+                        && matches!(answers, Ty::Option(inner) if **inner == shape));
             if !same {
                 let list = |ts: &[Ty]| {
                     ts.iter()
@@ -618,6 +694,41 @@ impl crate::Lowerer<'_> {
             Err(errors)
         }
     }
+}
+
+/// The first use of live source `name` that is not a resource with one answer.
+fn not_live(file: &contract_syntax::File, name: &str) -> Option<(String, Span)> {
+    let again = "Declare a second source without `live` for it";
+    let resources = file.components.iter().flat_map(|c| &c.resources);
+    let resource = resources.filter_map(|r| {
+        let form = match (&r.placeholder, &r.each, &r.pages) {
+            (Some(p), ..) if p.source == name => {
+                return Some((
+                    format!("`{name}` is `live`, and a placeholder is asked once. {again}."),
+                    p.span,
+                ));
+            }
+            _ if r.source != name => return None,
+            (_, Some(each), _) => ("for", each.span),
+            (_, _, Some(pages)) => ("pages", pages.span),
+            _ => return None,
+        };
+        let why = format!("`{name}` is `live`, which works on a resource with one answer. Remove `live` from `{name}`, or `{}` from `{}`.", form.0, r.name);
+        Some((why, form.1))
+    });
+    let actions = file.components.iter().flat_map(|c| &c.actions);
+    let sends = actions
+        .filter_map(|a| send_using(&a.body, name, false))
+        .map(|at| (format!("`{name}` is `live`, so it is asked again and again, and a `send` must happen once. {again}."), at));
+    let served = file.collections().iter().filter_map(|c| {
+        let from = c.served.as_ref().filter(|f| f.source == name)?;
+        let why = format!(
+            "`{name}` is `live`, and collection `{}` reads its source once. {again}.",
+            c.name
+        );
+        Some((why, from.span))
+    });
+    resource.chain(sends).chain(served).next()
 }
 
 /// RFC 6901: empty, or `/` and reference tokens in which `~` is `~0` or `~1`.

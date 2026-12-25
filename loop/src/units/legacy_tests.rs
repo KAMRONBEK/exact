@@ -6,6 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Walk<'a>(pub(super) &'a Units);
 
+/// What each unit's package depends on, for `select`: a test calls it for thousands of paths.
+/// `report` computes it again for each path, because its count of that work is a seed.
+pub(super) type Closures<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+
 impl<'a> Walk<'a> {
     fn owner(&self, path: &str) -> Option<&'a str> {
         self.0
@@ -34,24 +38,42 @@ impl<'a> Walk<'a> {
         seen
     }
 
+    pub(super) fn closures(&self) -> Closures<'a> {
+        let packages = self.0.units.iter().filter_map(|unit| unit.package.as_deref());
+        packages.map(|name| (name, self.dependencies(name))).collect()
+    }
+
     fn reads(&self, unit: &Unit, path: &str) -> bool {
+        let dependencies = unit
+            .package
+            .as_deref()
+            .filter(|_| unit.block_on_dependency_change)
+            .map(|name| self.dependencies(name));
+        self.reads_from(unit, path, dependencies.as_ref(), || self.owner(path))
+    }
+
+    fn reads_from<'b>(
+        &self,
+        unit: &Unit,
+        path: &str,
+        dependencies: Option<&BTreeSet<&str>>,
+        owner: impl Fn() -> Option<&'b str>,
+    ) -> bool {
         if super::file_unit(path).is_some() {
             return unit.reads_unit_file(path);
         }
         if crate::hourly::timings::is_data(path) {
             return unit.paths.iter().any(|input| input == path);
         }
-        let mut packages: BTreeSet<_> = unit.package.as_deref().into_iter().collect();
-        if let Some(name) = unit.package.as_deref().filter(|_| unit.block_on_dependency_change) {
-            packages.extend(self.dependencies(name));
-        }
+        let packages = || {
+            unit.package.as_deref().into_iter().chain(dependencies.into_iter().flatten().copied())
+        };
         unit.paths
             .iter()
             .chain(
-                packages
-                    .iter()
+                packages()
                     .filter(|_| !unit.gate())
-                    .flat_map(|p| self.0.inputs.get(*p).into_iter().flatten()),
+                    .flat_map(|p| self.0.inputs.get(p).into_iter().flatten()),
             )
             .any(|prefix| {
                 self.0.work.path_checks(1);
@@ -62,7 +84,7 @@ impl<'a> Walk<'a> {
                 }
             })
             || unit.source.as_deref() == Some(path)
-            || self.owner(path).is_some_and(|name| packages.contains(name))
+            || owner().is_some_and(|name| packages().any(|package| package == name))
     }
 
     fn declared(&self, path: &str) -> bool {
@@ -83,6 +105,7 @@ impl<'a> Walk<'a> {
         &self,
         paths: &BTreeSet<String>,
         controls: Option<&BTreeMap<String, Vec<bool>>>,
+        closures: &Closures,
     ) -> Selection {
         let widened = paths
             .iter()
@@ -98,23 +121,25 @@ impl<'a> Walk<'a> {
                     format!("{path} is in no unit's paths and is not prose; declare its reader")
                 })
             });
-        let owners: Vec<_> = paths
+        let owned: Vec<_> = paths.iter().map(|path| (path, self.owner(path))).collect();
+        let owners: Vec<_> = owned
             .iter()
-            .filter(|path| !crate::hourly::timings::is_data(path))
-            .filter_map(|path| self.owner(path))
+            .filter(|(path, _)| !crate::hourly::timings::is_data(path))
+            .filter_map(|(_, owner)| *owner)
             .collect();
         let mut selection = Selection { gate: Vec::new(), hourly: Vec::new(), widened };
         for (i, unit) in self.0.units.iter().enumerate() {
-            let hit = paths.iter().any(|p| match controls.and_then(|m| m.get(p)) {
+            let dependencies = unit.package.as_deref().map(|name| &closures[name]);
+            let blocking = dependencies.filter(|_| unit.block_on_dependency_change);
+            let hit = owned.iter().any(|(p, owner)| match controls.and_then(|m| m.get(*p)) {
                 Some(rows) => rows[i],
-                None => self.reads(unit, p),
+                None => self.reads_from(unit, p, blocking, || *owner),
             });
             if hit && !unit.gate() {
                 selection.hourly.push((i, "declared gate = false".into()));
             } else if unit.gate() && (hit || selection.widened.is_some()) {
                 selection.gate.push(i);
-            } else if let Some(name) = unit.package.as_deref() {
-                let dependencies = self.dependencies(name);
+            } else if let Some(dependencies) = dependencies {
                 if let Some(owner) = owners.iter().find(|owner| dependencies.contains(*owner)) {
                     selection.hourly.push((
                         i,

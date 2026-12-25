@@ -35,7 +35,8 @@ pub fn compute_exact3_surface_summary(project_dir: &Path) -> Result<Exact3Surfac
             screen_count = file.components.len();
             for comp in &file.components {
                 state_count += comp.states.len();
-                action_count += comp.actions.len() + comp.mutations.len() + comp.tasks.len();
+                action_count += comp.actions.iter().filter(|a| a.is_authored()).count();
+                action_count += comp.mutations.len() + comp.tasks.len();
             }
         }
         Err(_) => {

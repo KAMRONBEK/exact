@@ -16,9 +16,18 @@ From the game's directory, build and check both releases:
 ```
 
 `./game ship` runs the game's tests, compares its native and WebAssembly runs,
-builds the page and prints the directory to publish, `web/dist` unless
-`page.mjs` sets `dist`. Upload that directory to a static host. Two things
-depend on the host:
+then builds the stable release and the pinned nightly release in that order.
+To build just one, run `./game ship --toolchain nightly` or
+`./game ship --toolchain stable`. Either choice keeps the tests, replay proof,
+byte budget and any requested browser check for that release. It leaves the
+other release's byte record alone.
+
+If stable exceeds its byte budget, try the pinned nightly toolchain. It uses
+a smaller standard library. Each build replaces the files in the output
+directory. Publish only the directory printed after a successful command,
+`web/dist` unless `page.mjs` sets `dist`.
+
+Upload that directory to a static host. Two things depend on the host:
 
 - **HTTPS.** Browsers offer WebGPU only to secure pages. `http://localhost`
   also counts as secure.
@@ -176,7 +185,10 @@ in a browser requires parentheses when `&&` and `||` mix, as in
 ./game ship --webgpu software   # Use SwiftShader, for example on CPU-only CI
 ```
 
-Both need full Chromium. The check uses the browser that the engine's
+To check only the pinned nightly page on a hardware adapter, run
+`./game ship --toolchain nightly --webgpu hardware`.
+
+Both adapter checks need full Chromium. The check uses the browser that the engine's
 Playwright version pins, or the executable that `CHROME` names. A missing
 browser or adapter fails the check. Plain `./game ship` starts no browser and
 reports that WebGPU was unchecked.

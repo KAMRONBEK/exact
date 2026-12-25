@@ -15,7 +15,9 @@ impl<
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
+        const W: usize,
+        const OWNERS: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
     fn producer<'a>(
         &self,
@@ -68,8 +70,10 @@ pub(super) fn order<
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
+    const OWNERS: usize,
 >(
-    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F>,
+    data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>,
     plan: &Plan,
     edits: &mut [(usize, Box<Edit>)],
     roots: &dyn Fn(usize) -> Option<RootReads<'a>>,

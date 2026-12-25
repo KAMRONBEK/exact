@@ -4,10 +4,16 @@ use super::*;
 #[path = "pickers.rs"]
 mod pickers;
 
+#[path = "captions.rs"]
+mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[path = "ground_fills.rs"]
+mod ground_fills;
 #[path = "row_program.rs"]
 mod row_program;
+#[path = "schemes.rs"]
+mod schemes;
 #[path = "semantics.rs"]
 mod semantics;
 
@@ -69,17 +75,20 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
 #[test]
 fn seeded_background_reuses_only_identical_presented_pixels() {
     let frame = crate::Frame::new(2, 3, 0x123456ff);
-    let fresh = background_bytes(&frame, None).unwrap();
+    let fresh = live::background_bytes(&frame, None).unwrap();
     assert_eq!(fresh.len(), 4);
     assert_eq!(&fresh[0..4], &0xff123456_u32.to_ne_bytes());
-    assert!(background_bytes(&frame, Some(&frame)).is_none());
+    assert!(live::background_bytes(&frame, Some(&frame)).is_none());
     let mut changed = frame.clone();
     changed.pixels[5] ^= 1;
-    let bytes = background_bytes(&changed, Some(&frame)).unwrap();
+    let bytes = live::background_bytes(&changed, Some(&frame)).unwrap();
     assert_eq!(bytes.len(), 24);
     assert_eq!(&bytes[20..24], &0xff123457_u32.to_ne_bytes());
     let resized = crate::Frame::new(3, 2, 0x123456ff);
-    assert_eq!(background_bytes(&resized, Some(&frame)).unwrap(), fresh);
+    assert_eq!(
+        live::background_bytes(&resized, Some(&frame)).unwrap(),
+        fresh
+    );
 }
 
 #[cfg(feature = "canvas-trial")]
@@ -190,11 +199,12 @@ fn seeded_square_fill_skips_css_and_restores_shaped_faces() {
     c.role = Role::Button;
     c.group = false;
     let (tx, _rx) = mpsc::channel();
-    let mut button = Native::create(
+    let mut button = Native::bind(
         c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
+        None,
         #[cfg(feature = "providers")]
         &views::Registry::default(),
     )
@@ -260,15 +270,18 @@ fn seeded_bare_caption_changes_keep_one_button() {
         .unwrap();
     c.kind = Kind::Pressable;
     c.role = Role::Button;
+    // A programmatic click on a pointer-aware button has no release sample.
+    c.meta.mouse_press = true;
     c.group = false;
     c.runs.clear();
     c.name.clear();
     let (tx, rx) = mpsc::channel();
-    let mut control = Native::create(
+    let mut control = Native::bind(
         c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
+        None,
         #[cfg(feature = "providers")]
         &views::Registry::default(),
     )
@@ -405,11 +418,12 @@ fn seeded_button_drops_its_pressed_state_when_toggle_ends() {
         .find(|c| c.target == target)
         .unwrap();
     let (tx, rx) = mpsc::channel();
-    let mut button = Native::create(
+    let mut button = Native::bind(
         c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
+        None,
         #[cfg(feature = "providers")]
         &Default::default(),
     )
@@ -455,7 +469,7 @@ fn seeded_ground_keeps_the_snapshot_node_and_paints_only_its_viewport() {
     let mut frame = crate::Frame::new(3, 2, 0x123456ff);
     for solid in [true, false, true] {
         frame.pixels[5] = if solid { 0xff123456 } else { 0xffef9721 };
-        let bytes = background_bytes(&frame, None).unwrap();
+        let bytes = live::background_bytes(&frame, None).unwrap();
         #[cfg(feature = "world-trial")]
         {
             let overlay = gtk4::Overlay::new();
@@ -640,10 +654,12 @@ fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        whole: false,
         opening: None,
         open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
         drain_on_close: options.drain_on_close,
+        settings: options.settings,
         system: Default::default(),
         entry: Default::default(),
         #[cfg(feature = "commands")]
@@ -662,7 +678,7 @@ fn worker_frames(
 }
 
 #[test]
-fn seeded_activation_only_marks_the_reply_to_an_accepted_press() {
+fn seeded_activation_advances_only_opening_and_accepted_replies() {
     let (host, target) = counter();
     let frames = replies(
         host,
@@ -681,11 +697,11 @@ fn seeded_activation_only_marks_the_reply_to_an_accepted_press() {
     );
     let turns: Vec<_> = frames
         .iter()
-        .map(|frame| (frame.size.0, frame.activation))
+        .map(|frame| (frame.size.0, frame.expedite))
         .collect();
     assert_eq!(
         turns,
-        [(240, false), (260, false), (260, true), (280, false)]
+        [(240, true), (260, false), (260, true), (280, false)]
     );
 }
 
@@ -764,7 +780,7 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         let mut surface = host.surface();
         let mut companion = surface.view.companion.clone();
         let root = surface.view.snapshot.roots()[0];
-        let marker = companion.nodes.entry(root).or_default();
+        let marker = std::sync::Arc::make_mut(companion.nodes.entry(root).or_default());
         marker.opacity = 1.;
         marker.id = Some("probe".into());
         surface.view.companion = &companion;
@@ -782,8 +798,8 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         )
         .unwrap();
         assert_eq!(controls.len(), usize::from(i >= 2));
-        assert_eq!(!fills.is_empty(), i == 1);
-        assert_eq!(staged.frame.pixels.is_empty(), i == 1);
+        assert_eq!(!fills.is_empty(), i < 3);
+        assert_eq!(staged.frame.pixels.is_empty(), i < 3);
         let mut actual = staged.frame.clone();
         if !fills.is_empty() {
             actual = crate::Frame::new(41, 34, paint::GROUND);
@@ -1024,239 +1040,6 @@ fn seeded_scroll_keeps_mounted_rows_over_the_viewport_until_refill() {
     assert_eq!(shown(), 0);
 }
 
-#[test]
-fn seeded_scheme_command_alone_repaints_the_retained_controls() {
-    let plan = contract::compile(
-        r##"component App:
-  action night:
-    setScheme("dark")
-  action day:
-    setScheme("light")
-  action auto:
-    setScheme("system")
-  view:
-    column:
-      button testId="night" appearance="none" background-color="light-dark(#ffffff, #223344)" press=night:
-        text "Night" color="light-dark(#102030, #fedcba)"
-      button "Day" testId="day" press=day
-      button "System" testId="auto" press=auto
-"##,
-    ).unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
-    let provider = ();
-    let host: Host<(), _> = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
-    let target = |name| {
-        let node = host.find(name).unwrap();
-        Target {
-            visit: 1,
-            node,
-            generation: host
-                .surface()
-                .view
-                .snapshot
-                .item(node)
-                .unwrap()
-                .node
-                .generation,
-        }
-    };
-    let night = target("night");
-    let day = target("day");
-    let auto = target("auto");
-    let frames = replies(
-        host,
-        [
-            Action::Presented(1),
-            Action::Press(night),
-            Action::Press(day),
-            Action::Presented(1),
-            Action::Presented(2),
-            Action::Appearance(appearance::System {
-                dark: true,
-                ..Default::default()
-            }),
-            Action::Presented(3),
-            Action::Press(auto),
-            Action::Presented(4),
-            Action::Appearance(Default::default()),
-            Action::End,
-        ],
-    );
-    let colors: Vec<_> = frames
-        .iter()
-        .map(|f| {
-            let button = f.controls.iter().find(|c| c.target == night).unwrap();
-            (button.background.unwrap().background_light, button.ink)
-        })
-        .collect();
-    let light = (0xffffffff, Some(0x102030ff));
-    let dark = (0x223344ff, Some(0xfedcbaff));
-    assert_eq!(colors, [light, dark, light, dark, light]);
-}
-
-#[test]
-fn seeded_local_scheme_repaints_a_passive_parent_and_resets_for_siblings() {
-    let plan = contract::compile(
-        r##"component App:
-  state scheme = "dark"
-  action toggle:
-    scheme = (scheme == "dark" ? "light" : "dark")
-  view:
-    column:
-      view color-scheme=scheme:
-        button testId="local" appearance="none" background-color="light-dark(#fefefe, #123456)" press=toggle:
-          text "Local" color="light-dark(#030405, #edcba9)"
-        view color-scheme="light":
-          button "Pinned" testId="pinned" appearance="none" background-color="light-dark(#fefefe, #123456)" press=toggle
-      button "Outside" testId="outside" appearance="none" background-color="light-dark(#fefefe, #123456)" press=toggle
-"##,
-    ).unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
-    let provider = ();
-    let host: Host<(), _> = Host::boot(plan, "/", (), provider, (300, 220)).unwrap();
-    let local = host.find("local").unwrap();
-    let pinned = host.find("pinned").unwrap();
-    let outside = host.find("outside").unwrap();
-    let target = Target {
-        visit: 1,
-        node: local,
-        generation: host
-            .surface()
-            .view
-            .snapshot
-            .item(local)
-            .unwrap()
-            .node
-            .generation,
-    };
-    let frames = replies(
-        host,
-        [
-            Action::Presented(1),
-            Action::Press(target),
-            Action::Presented(2),
-            Action::Appearance(appearance::System {
-                dark: true,
-                ..Default::default()
-            }),
-            Action::Presented(3),
-            Action::Press(target),
-            Action::End,
-        ],
-    );
-    let colors: Vec<_> = frames
-        .iter()
-        .map(|frame| {
-            let control = |node| {
-                frame
-                    .controls
-                    .iter()
-                    .find(|c| c.target.node == node)
-                    .unwrap()
-            };
-            let bg = |node| control(node).background.unwrap().background_light;
-            (bg(local), control(local).ink, bg(pinned), bg(outside))
-        })
-        .collect();
-    let (light, dark) = (0xfefefeff, 0x123456ff);
-    let (day, night) = (Some(0x030405ff), Some(0xedcba9ff));
-    assert_eq!(
-        colors,
-        [
-            (dark, night, light, light),
-            (light, day, light, light),
-            (light, day, light, dark),
-            (dark, night, light, dark)
-        ]
-    );
-}
-
-#[test]
-fn seeded_local_accent_resolves_in_the_readers_scheme_and_auto_stops_inheritance() {
-    let plan = contract::compile(
-        r##"component App:
-  view:
-    column accent-color="light-dark(#a92d21, #ff9b90)":
-      text "Day" color="AccentColor" testId="day"
-      view color-scheme="dark":
-        text "Night" color="AccentColor" testId="night"
-        view accent-color="auto":
-          text "System" color="AccentColor" testId="system"
-        text "Again" color="AccentColor" testId="again"
-        text "Dark ink" color="AccentColorText" testId="contrast"
-        view caret-color="light-dark(#123456, #6789ab)":
-          input aria-label="Search stations" testId="editor"
-"##,
-    )
-    .unwrap();
-    let mut host: Host =
-        Host::boot_product(plan, "/", (), (), (300, 200), api::desktop_links()).unwrap();
-    host.frame().unwrap();
-    let (_, controls, _) = project::<false>(
-        &mut Vec::new(),
-        &host.surface(),
-        None,
-        &Visits::default(),
-        false,
-        &HashMap::new(),
-        Pictures {
-            palette: paint::Palette {
-                system_accent: Some(0x5384d1ff),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-        #[cfg(feature = "world-trial")]
-        &mut Receipt::default(),
-    )
-    .unwrap();
-    let ink = |id| {
-        controls
-            .iter()
-            .find(|c| c.target.node == host.find(id).unwrap())
-            .unwrap()
-            .ink
-            .unwrap()
-    };
-    assert_eq!(ink("day"), 0xa92d21ff);
-    assert_eq!(ink("night"), 0xff9b90ff);
-    assert_eq!(ink("system"), 0x5384d1ff);
-    assert_eq!(ink("contrast"), 0x000000ff);
-    let editor = controls
-        .iter()
-        .find(|c| c.target.node == host.find("editor").unwrap())
-        .unwrap();
-    assert_eq!(
-        editor.palette.pick(editor.palette.caret.unwrap()),
-        0x6789abff
-    );
-    assert_eq!(ink("again"), 0xff9b90ff);
-}
-
-#[test]
-fn seeded_local_scheme_and_accent_survive_desktop_packaging() {
-    let source = r##"component App:
-  view:
-    column color-scheme="dark" accent-color="light-dark(#a92d21, #ff9b90)":
-      text "Tint" color="AccentColor"
-      input aria-label="Search stations" caret-color="light-dark(#123456, #6789ab)"
-"##;
-    let plan = contract::compile(source).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("app.json"),
-        r#"{"app":{"id":"test.colors","name":"Colors"}}"#,
-    )
-    .unwrap();
-    let app = api::describe(root.path(), &plan, false).unwrap();
-    let bytes = api::encode(&app, &plan).unwrap();
-    api::decode(&bytes).unwrap();
-}
-
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 #[allow(deprecated)]
@@ -1272,11 +1055,12 @@ fn seeded_local_caret_repaints_the_retained_editor_and_resets() {
     for multiline in [false, true] {
         c.multiline = multiline;
         let (tx, _rx) = mpsc::channel();
-        let mut field = Native::create(
+        let mut field = Native::bind(
             c,
             tx,
             Rc::new(Cell::new(0)),
             &Default::default(),
+            None,
             #[cfg(feature = "providers")]
             &views::Registry::default(),
         )

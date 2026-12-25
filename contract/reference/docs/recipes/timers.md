@@ -99,4 +99,4 @@ component Retrying:
 
 The first attempt runs after 250 ms. The key and delay change together, so the second attempt runs 500 ms later. The fifth attempt closes the gate.
 
-Use a whole number of milliseconds from 1 to 4,294,967,295. The compiler rejects invalid constants. An invalid delay at run time refuses the turn that would arm the task and keeps the previous deadline. The delay cannot read `performanceNow()`. Use literal intervals for `every` and `mount`.
+A computed delay rounds up to a whole millisecond, so the task never runs early. A delay below 1, such as `deadline - now` just after the deadline, runs at the soonest, as 1 does. A delay that is not finite, or is above 4,294,967,295, refuses the turn that would arm the task and keeps the previous deadline. A constant must be a whole number from 1 to 4,294,967,295, or the compiler refuses it. The delay cannot read `performanceNow()`. Write the elapsed time to state in an action, and read that state. Use literal intervals for `every` and `mount`.

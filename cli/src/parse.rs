@@ -45,9 +45,9 @@ pub(crate) fn argv_with_exact(args: &[String]) -> Vec<String> {
         let option = arg.strip_prefix("--").unwrap_or("");
         let inline = option.split_once(|c: char| c == '=' || c.is_whitespace());
         let declared_option = || {
-            let verb = args.iter().find(|s| !s.starts_with('-'));
-            let op = verb.and_then(|s| crate::operation(s));
-            declared(&crate::grammar(), op, arg)
+            let grammar = crate::grammar();
+            let op = operation(&grammar, args).map(|(_, op)| op);
+            declared(&grammar, op, arg)
         };
         argv.push(match inline {
             Some((key, value)) if exact_op::private_argument(key) => {
@@ -206,9 +206,20 @@ pub fn unknown_verb(grammar: &Grammar, line: &CommandLine, i: usize) -> Diagnost
     suggest(d, line, i, nearest(word, names)).fix(help_fix(None))
 }
 
+/// The row a command line names, as `parse` reads it: the longest declared verb,
+/// such as `studio declare`, also when the rest of the line is refused.
+pub(crate) fn verb(grammar: &Grammar, raw: &[String]) -> Option<&'static OpSpec> {
+    operation(grammar, &argv_with_exact(raw)[1..]).map(|(_, op)| op)
+}
+
+fn dashed(a: &str) -> bool {
+    a.starts_with('-') && a.len() > 1
+}
+
 /// Longest declared verb, including table-declared subcommands.
-fn operation(grammar: &Grammar, args: &[String], at: usize) -> Option<&'static OpSpec> {
-    grammar
+fn operation(grammar: &Grammar, args: &[String]) -> Option<(usize, &'static OpSpec)> {
+    let at = args.iter().position(|a| !dashed(a))?;
+    let op = grammar
         .ops
         .iter()
         .filter(|op| {
@@ -217,7 +228,8 @@ fn operation(grammar: &Grammar, args: &[String], at: usize) -> Option<&'static O
                 .enumerate()
                 .all(|(n, w)| args.get(at + n).is_some_and(|a| a == w))
         })
-        .max_by_key(|op| op.verb.len())
+        .max_by_key(|op| op.verb.len())?;
+    Some((at, op))
 }
 
 type ValueToken<'a> = (usize, usize, &'static ArgSpec, Option<&'a str>);
@@ -236,9 +248,7 @@ fn scan<'a>(
     Vec<usize>,
     Vec<ValueToken<'a>>,
 ) {
-    let dashed = |a: &str| a.starts_with('-') && a.len() > 1;
-    let verb_at = args.iter().position(|a| !dashed(a));
-    let op = verb_at.and_then(|v| operation(grammar, args, v));
+    let (verb_at, op) = operation(grammar, args).unzip();
     let (mut words, mut flags, mut values, mut i) = (Vec::new(), Vec::new(), Vec::new(), 0);
     while i < args.len() {
         let a = args[i].as_str();

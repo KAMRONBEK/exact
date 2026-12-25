@@ -1284,6 +1284,21 @@ component App:
     }
 
     #[test]
+    fn writing_mode_sizes_the_preview_in_hostless_layout() {
+        let plan = crate::compile(r#"component App:
+  view:
+    column width=300:
+      text "ABC" writing-mode="vertical-rl" align-self="flex-start" height=130 line-height="24px" testId="book"
+"#).unwrap();
+        let mut session = BakedSession::boot(plan, NoData, BootOptions::default()).unwrap();
+        session
+            .compute_layout(session.roots()[0], 300., 600.)
+            .unwrap();
+        let frame = session.frame(session.tree().find_by_test_id("book")[0]);
+        assert_eq!((frame.width, frame.height), (24., 130.));
+    }
+
+    #[test]
     fn bake_keeps_the_authored_percentage_until_the_basis_is_known() {
         let plan = crate::compile(
             r#"component App:
@@ -1292,6 +1307,9 @@ component App:
       view height="70%" testId="whole"
       view height="45.67%" testId="hundredths"
       view height="0.78125%" testId="finer"
+      view height="env(viewport-segment-height 1 0, 50%)" testId="fallback"
+      view height="env(viewport-segment-height 1 0)" testId="absent"
+        view height=30
 "#,
         )
         .unwrap();
@@ -1299,7 +1317,13 @@ component App:
         session
             .compute_layout(session.roots()[0], 200., 100.)
             .unwrap();
-        for (name, height) in [("whole", 7000.), ("hundredths", 4567.), ("finer", 78.125)] {
+        for (name, height) in [
+            ("whole", 7000.),
+            ("hundredths", 4567.),
+            ("finer", 78.125),
+            ("fallback", 5000.),
+            ("absent", 30.),
+        ] {
             let id = session.tree().find_by_test_id(name)[0];
             assert_eq!(session.frame(id).height, height, "{name}");
         }

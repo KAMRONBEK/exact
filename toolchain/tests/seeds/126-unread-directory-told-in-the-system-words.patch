@@ -3,12 +3,12 @@
 # expect: Permission denied (os error 13); remove this cache entry
 --- a/toolchain/src/cache.rs
 +++ b/toolchain/src/cache.rs
-@@ -106,7 +106,7 @@
-     }
+@@ -138,7 +138,7 @@
  }
+ #[cfg(unix)]
  fn stamps(root: &Path, dir: &Path, files: &mut BTreeMap<String, Stamp>) -> Result<()> {
 -    for entry in fs::read_dir(dir).map_err(|e| unread(dir, e))? {
 +    for entry in fs::read_dir(dir).map_err(io)? {
-         let path = entry.map_err(|e| unread(dir, e))?.path();
-         if path == root.join(".complete.json") {
+         let entry = entry.map_err(|e| unread(dir, e))?;
+         if dir == root && entry.file_name() == ".complete.json" {
              continue;

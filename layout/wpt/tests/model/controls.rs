@@ -106,6 +106,19 @@ pub(crate) fn select_size(multiple: bool, size: u16) -> Result<[LayoutUnit; 2], 
     Ok([LayoutUnit::ZERO, parity::unit(16. * f32::from(rows))])
 }
 
+fn native_select(node: &DomNode) -> Result<[LayoutUnit; 2], String> {
+    let size = node.size_or_cols().ok_or("select size")?;
+    select_size(node.attrs.contains_key("multiple"), size)
+}
+
+pub(super) fn contained_select(node: &DomNode, style: &mut super::BoxStyle) -> Result<(), String> {
+    let native = native_select(node)?;
+    let axes = style.size_containment_mut();
+    axes.inline.get_or_insert(native[0]);
+    axes.block.get_or_insert(native[1]);
+    Ok(())
+}
+
 pub(super) fn selects(
     doc: &Document<'_>,
     styles: &[Resolved],
@@ -152,14 +165,10 @@ pub(super) fn selects(
         {
             return Err("select context".into());
         }
-        let size = node.size_or_cols().ok_or("select size")?;
-        let natural = select_size(node.attrs.contains_key("multiple"), size)?;
         if styles[i].size_containment.is_some() {
-            let axes = computed[i].style.size_containment_mut();
-            axes.inline.get_or_insert(natural[0]);
-            axes.block.get_or_insert(natural[1]);
+            contained_select(node, &mut computed[i].style)?;
         } else {
-            leaves[i] = Some(Rc::new(LeafMetrics::fixed(natural)));
+            leaves[i] = Some(Rc::new(LeafMetrics::fixed(native_select(node)?)));
         }
     }
     Ok(BTreeSet::from([body]))

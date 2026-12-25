@@ -3,6 +3,11 @@ package exact.android
 import android.content.res.AssetManager
 import android.graphics.Typeface
 import android.graphics.fonts.Font
+import android.text.TextPaint
+
+internal const val FONT_LINES = false
+typealias LabelPaint = TextPaint
+internal fun LabelPaint.normalLine(density: Float): Float = 0f
 
 /**
  * Zero-cost stub linked when an Android APK uses no `font-family` or bundled fonts (`P9`).

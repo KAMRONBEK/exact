@@ -1,10 +1,10 @@
-//! Typed column recipes supplied only by a plan that declares a grid template.
+//! Typed track recipes supplied only by a plan that declares a grid template.
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use exact_core::layout_seam::LayoutDriver;
 use exact_layout::{AuthoredPercentage, GridAutoRepeat, GridTrackSize, LengthValue};
 
-pub(crate) type Columns =
+pub(crate) type Tracks =
     Box<dyn Fn(u32, f32) -> Option<(Vec<GridTrackSize>, Option<GridAutoRepeat>)>>;
 
 #[derive(Clone, Copy, Debug)]
@@ -95,10 +95,10 @@ fn resolve_tracks(tracks: &[Track], rem: f32) -> (Vec<GridTrackSize>, Option<Gri
 }
 
 impl super::CoreLayoutDriver {
-    /// This driver with a plan's column recipes, by template ID.
-    pub fn with_columns(mut self, rows: BTreeMap<u32, Vec<Track>>) -> Self {
-        self.columns = Some(Box::new(move |id, rem| {
-            rows.get(&id).map(|tracks| resolve_tracks(tracks, rem))
+    /// This driver with a plan's track recipes, by template ID.
+    pub fn with_tracks(mut self, templates: BTreeMap<u32, Vec<Track>>) -> Self {
+        self.tracks = Some(Box::new(move |id, rem| {
+            templates.get(&id).map(|tracks| resolve_tracks(tracks, rem))
         }));
         self
     }
@@ -106,10 +106,10 @@ impl super::CoreLayoutDriver {
 
 pub fn install(
     driver: Box<dyn LayoutDriver>,
-    rows: BTreeMap<u32, Vec<Track>>,
+    templates: BTreeMap<u32, Vec<Track>>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
     let driver = (driver as Box<dyn core::any::Any>)
         .downcast::<super::CoreLayoutDriver>()
         .map_err(|_| "grid templates require the core layout driver")?;
-    Ok(Box::new(driver.with_columns(rows)))
+    Ok(Box::new(driver.with_tracks(templates)))
 }

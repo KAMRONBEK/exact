@@ -226,7 +226,7 @@ function flatProbe(s,excess=false){
  s=once(s,'<script>(()=>{',"<script>(()=>{globalThis.flatWork={rows:0,scans:0,repairs:0,unrelated:0};const query=Element.prototype.querySelectorAll;Element.prototype.querySelectorAll=function(...args){const result=query.apply(this,args);flatWork.scans+=result.length;return result};");
  s=once(s,'let cursor=parent.firstElementChild;for(const row of rows){','let cursor=parent.firstElementChild;for(const row of rows){flatWork.rows++;');
  s=once(s,'function controlRepair(n,write=false){',"function controlRepair(n,write=false){flatWork.repairs++;if(n.dataset.testid==='retained')flatWork.unrelated++;");
- if(s.includes('const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));'))s=once(s,'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));','const old=new Map(Array.from(parent.children,n=>(flatWork.scans++,[n.dataset.k,n])));');else s=once(s,'for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);','for(const n of parent.children){flatWork.scans++;old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);}');
+ s=once(s,'for(const node of [...parent.children])','for(const node of [...parent.children].map(n=>(flatWork.scans++,n)))');
  if(excess)s=once(s,settlement(s),"for(const c of r.querySelectorAll('input'))controlRepair(c)");return s;
 }
 function flatFails(r){return r.rows>1||r.scans>1||r.repairs!==1||r.unrelated!==0}

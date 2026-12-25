@@ -1,0 +1,13 @@
+component App:
+  state count = 0
+  action change:
+    count = count + 1
+  view:
+    main:
+      head title=`Outer ${count}` description=`Outer description ${count}` robots=(count > 1 ? "noindex" : "all")
+      section:
+        head title=`Earlier ${count}` canonical=`/counts/${count}`
+        head title=`Count ${count}` image=(count % 2 == 0 ? "/even.png" : "/odd.png")
+        button press=change testId="change":
+          text "Change"
+        text `${count}`

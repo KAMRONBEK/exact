@@ -4,6 +4,9 @@ use exact_plan::collection::{
 };
 use std::path::{Path, PathBuf};
 
+#[path = "../../plan/tests/support/digests.rs"]
+mod digests;
+
 const SOURCE: &str = include_str!("fixtures/account/app.contract");
 const MANIFEST: &str = include_str!("fixtures/account/app.json");
 
@@ -152,7 +155,7 @@ fn hello_and_anonymous_notebook_plan_bytes_are_unchanged() {
                     .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
             })
             .collect();
-        assert_eq!(bytes, expected, "{name}");
+        assert_eq!(digests::without_digests(bytes.clone()), expected, "{name}");
         assert!(!bytes.windows(12).any(|window| window == b"exactAccount"));
         assert!(!bytes
             .windows(8)
@@ -170,7 +173,10 @@ fn seeded_account_shape_admits_access_token() {
     let app = App::new("token", &source, Some(MANIFEST));
     let refused = compile_path_collection_mapped(&app.source()).err().unwrap();
     assert!(
-        refused.message.contains("accessToken") && refused.message.contains("LLP 1172.009 E5"),
+        refused.message.contains("accessToken")
+            && refused
+                .message
+                .contains("secrets never enter Contract values"),
         "{refused:?}"
     );
     assert_eq!(refused.file.as_deref(), Some(app.source().as_path()));
@@ -284,7 +290,7 @@ fn account_declarations_refuse_unavailable_forms_before_output() {
             "mutation-token",
             "  retryable: bool,",
             "  retryable: bool,\n  refreshToken: string,",
-            "LLP 1172.009 E5",
+            "secrets never enter Contract values",
         ),
         (
             "secret-grant",

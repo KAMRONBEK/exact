@@ -342,7 +342,7 @@ internal class LiveRegionTracker(
     }
 
     companion object {
-        // Matches `apple/swift/Accessibility.swift` (`shouldAnnounceLiveText`, 0.35s).
+        // Matches `apple/accessibility/Accessibility.swift` (`shouldAnnounceLiveText`, 0.35s).
         const val LIVE_CADENCE_MS = 350L
 
         fun belongsToSurface(scene: SceneState, node: SceneNode, renderRootOverride: Int): Boolean {
@@ -443,7 +443,7 @@ internal class LiveRegionTracker(
          * revealed regions, settled flushes, sentence boundaries (`.`, `!`, `?`, trailing newline),
          * and updates past [LIVE_CADENCE_MS] announce immediately; rapid mid-sentence polite
          * updates wait for [LIVE_CADENCE_MS] (sharing the 350 ms window and sentence-boundary rule
-         * with `apple/swift/Accessibility.swift` `shouldAnnounceLiveText`, while Android
+         * with `apple/accessibility/Accessibility.swift` `shouldAnnounceLiveText`, while Android
          * additionally dispatches assertive updates immediately and flushes trailing updates).
          */
         fun shouldAnnounceLiveUpdate(

@@ -8,7 +8,7 @@
 //!   `async` `sdui/exact-stream.mjs` (`<= 512 B Br`), lazy opt-in SDUI ES modules with SHA-256 SRI,
 //!   and `sdui-csp.json` carrying strict hash-only HTTP `Content-Security-Policy` headers.
 
-use crate::chunk_api::{build_document_csp_v2, DocumentCspPolicy};
+use crate::chunk_api::{sdui_policy, DocumentCspPolicy};
 use crate::sanitize::tag_end;
 use crate::sdui::stream::{sha256_b64, EXACT_STREAM_MJS};
 use crate::sdui::webview::WEBVIEW_BRIDGE_MJS;
@@ -119,10 +119,9 @@ fn find_tag_attr(
     }
 }
 
-/// Hoist static HTML `style="..."` attributes into deduplicated `.x3s-N{...}` rules inside
-/// `<head><style>` so SDUI documents pass strict hash-only `style-src` CSP v2 with zero
-/// `'unsafe-inline'` and zero `'unsafe-hashes'` (`LLP 1210.000` D5.2).
-fn hoist_inline_styles(html: &str) -> String {
+/// SDUI permits hashed stylesheets and CSSOM writes (LLP 1210.000 D5.2).
+/// Only documents without custom properties can share a class across rows.
+fn document_styles(html: &str, custom: bool) -> String {
     let mut rules = BTreeMap::new();
     let mut sheet = String::new();
     let mut out = String::with_capacity(html.len());
@@ -155,6 +154,17 @@ fn hoist_inline_styles(html: &str) -> String {
             continue;
         };
         let decl = unescape_html_attr(tag[value].trim());
+        if custom {
+            // The hash-only policy requires a stylesheet even when each row
+            // needs its own rule. The first live comparison retires its marker.
+            let marker = format!(r#"data-exact-style="{}""#, sheet.len());
+            sheet.push_str(&format!("[{marker}]{{{decl}}}"));
+            out.push_str(&tag[..attr.start]);
+            out.push(' ');
+            out.push_str(&marker);
+            out.push_str(&tag[attr.end..]);
+            continue;
+        }
         let id = rules.len();
         let class = rules.entry(decl).or_insert_with_key(|decl| {
             let class = format!("x3s-{id}");
@@ -183,8 +193,51 @@ fn hoist_inline_styles(html: &str) -> String {
     out
 }
 
-/// Precedes the ordinary attribute guard in both DOM writers (LLP 1210.000 D5).
-pub(crate) const STYLE_WRITE: &str = "if(name==='style'){const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}}else ";
+// A compiled prefix can contain a long path or an asset URL. Only the live
+// suffix passes through the declaration filter.
+pub(crate) fn style_body(compiled: bool) -> String {
+    let (reset, live) = if compiled {
+        ("node.style.cssText=base||'';", "sv.slice(base?.length||0)")
+    } else {
+        (
+            "for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);",
+            "sv",
+        )
+    };
+    [
+        "const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;",
+        reset,
+        "for(const d of ",
+        live,
+        ".split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}",
+    ].concat()
+}
+
+pub(crate) fn shared_style(plan: &crate::plan::Plan) -> bool {
+    plan.facts.development || crate::expr::Helper::Custom.needed(plan)
+}
+
+pub(crate) const ROW_STYLE: &str =
+    "$sduiStyle(node,value,value.slice(0,row.attrs[$staticLength]||0));";
+
+/// Retire the markers selected by `document_styles` even if the only property
+/// folded to none and the document has no custom property writer.
+pub(crate) fn style_write(plan: &crate::plan::Plan) -> String {
+    let marked = crate::expr::dataset::has_custom_properties(plan);
+    let mut body = String::new();
+    if marked {
+        body.push_str("node.removeAttribute('data-exact-style');");
+    }
+    if marked && shared_style(plan) {
+        body.push_str(ROW_STYLE);
+    } else {
+        if marked {
+            body.push_str("const base=value.slice(0,row.attrs[$staticLength]||0);");
+        }
+        body.push_str(&style_body(marked));
+    }
+    format!("if(name==='style'){{{body}}}else ")
+}
 
 /// Hash inline blocks in document order, filtering on the opening tag's attributes.
 fn inline_hashes<'a>(
@@ -212,6 +265,7 @@ fn inline_hashes<'a>(
 pub(crate) fn attach(
     document_files: &BTreeSet<String>,
     files: &mut BTreeMap<String, Vec<u8>>,
+    custom: bool,
 ) -> Result<(), String> {
     let mut modules = BTreeMap::new();
     let mut module_meta = serde_json::Map::new();
@@ -242,6 +296,7 @@ pub(crate) fn attach(
     files.insert("sdui/exact-stream.mjs".into(), stream.into_bytes());
 
     let mut policies = serde_json::Map::new();
+    let push_worker = files.contains_key(crate::modules::PUSH_WORKER);
     for doc_file in document_files {
         let Some(raw) = files.get_mut(doc_file) else {
             continue;
@@ -249,7 +304,7 @@ pub(crate) fn attach(
         let Ok(raw_html) = std::str::from_utf8(raw) else {
             continue;
         };
-        let mut updated = hoist_inline_styles(raw_html);
+        let mut updated = document_styles(raw_html, custom);
         let Some(head_close) = updated.find("</head>") else {
             continue;
         };
@@ -266,13 +321,14 @@ pub(crate) fn attach(
         }
         let script_refs: Vec<&str> = script_hashes.iter().map(String::as_str).collect();
         let style_refs: Vec<&str> = style_hashes.iter().map(String::as_str).collect();
-        let csp = build_document_csp_v2(&DocumentCspPolicy {
+        let policy = DocumentCspPolicy {
             inline_script_digests: &script_refs,
             inline_style_digests: &style_refs,
             allow_self_scripts: true,
             ..Default::default()
-        })
-        .map_err(|e| format!("SDUI CSP policy error on {doc_file}: {e:?}"))?;
+        };
+        let csp = sdui_policy(&policy, push_worker)
+            .map_err(|e| format!("SDUI CSP policy error on {doc_file}: {e:?}"))?;
         policies.insert(doc_file.clone(), serde_json::Value::String(csp));
         *raw = updated.into_bytes();
     }

@@ -8,6 +8,7 @@ pub const AIRGAPPED_ORIGIN: &str = "EXACT_TOOLCHAIN_AIRGAPPED_ORIGIN";
 pub fn parts_for(usage: Use) -> &'static [&'static str] {
     match usage {
         Use::Hostless | Use::WebBuild => &[],
+        Use::WebTypescript => &["typescript"],
         Use::WebMotion => &["web-motion"],
         Use::WebBake => &["managed-rust", "web-bake"],
         Use::Browser => &["javascript", "browser"],
@@ -74,6 +75,11 @@ pub fn install_parts(
     let app = named.as_deref().unwrap_or(app);
     let airgapped =
         std::env::var_os(AIRGAPPED_ORIGIN).is_some_and(|origin| origin == f.origin.as_str());
+    // Windows has no `exact open web`. Every host has the check that fetches these tools.
+    let again = match usage {
+        Use::WebTypescript => "run `exact check web` with the origin reachable, which fetches both",
+        _ => OPEN,
+    };
     let mut installed = BTreeMap::new();
     let mut deadline = None;
     for name in requested {
@@ -93,7 +99,7 @@ pub fn install_parts(
             &f,
             app,
             false,
-            OPEN,
+            again,
             Some(part.archive_bytes),
             &mut deadline,
             airgapped,
@@ -103,13 +109,12 @@ pub fn install_parts(
             _ => error,
         })?;
         let m = manifest_for(&result.directory, &f.target)?;
-        let component = Component::from_part_name(name)
-            .filter(|component| *component != Component::Core)
+        let component = optional_part(name)
             .ok_or_else(|| refuse("toolchain.part-mismatch", format!("unknown part {name:?}")))?;
         if m.component != component
             || m.commit != core.commit
             || cache::archive_bytes(&result.directory)
-                .map_err(|e| of_entry(&result.directory, OPEN, e))?
+                .map_err(|e| of_entry(&result.directory, again, e))?
                 != part.archive_bytes
         {
             return Err(mismatch());
@@ -130,7 +135,7 @@ pub fn install_parts(
 pub fn part_directories(f: &Fetch, core: &Manifest) -> BTreeMap<String, PathBuf> {
     core.parts
         .iter()
-        .filter(|(name, _)| !matches!(name.as_str(), "web-motion" | "web-bake"))
+        .filter(|(name, _)| !matches!(name.as_str(), "web-motion" | "web-bake" | "typescript"))
         .filter(|(name, _)| f.target != Target::WindowsX64.tag() || *name != "android-builder")
         .map(|(name, p)| (name.clone(), f.cache.join(&p.sha256)))
         .filter(|(_, directory)| {

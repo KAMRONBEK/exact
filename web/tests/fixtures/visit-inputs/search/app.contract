@@ -1,0 +1,37 @@
+routes nav:
+  home "/" Home
+  search "/search" ?q: string = "" Search
+
+source lookup(term: string) -> string:
+  url "https://requests.example/hits?q={term}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    a "Search" href=path("search") testId="open"
+
+component Search:
+  props:
+    q: string
+    visitId: string
+  state query = q
+  state enabled = true
+  derive term = query
+  derive active = enabled
+  derive ready = active && term != ""
+  resource hits = lookup(term) when ready as shape string
+  action another:
+    nav = push(nav, path("search", q="second"))
+  action toggle:
+    enabled = !enabled
+  view:
+    column:
+      input bind=query aria-label="Search" testId=`input-${visitId}`
+      text query testId=`draft-${visitId}`
+      text hits testId=`hits-${visitId}`
+      button "Push" press=another testId=`push-${visitId}`
+      button "Toggle" press=toggle testId=`toggle-${visitId}`

@@ -1,0 +1,76 @@
+[package]
+name = "exact-windows-app"
+description = "The prebuilt programs that run a packaged app on Windows (LLP 1271.000)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+autobins = false
+
+[lib]
+test = false
+bench = false
+
+# Build each program alone. Cargo joins the features of targets it builds together.
+[[bin]]
+name = "exact-windows-plain"
+path = "src/plain.rs"
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-standard"
+path = "src/standard.rs"
+required-features = ["standard"]
+bench = false
+test = false
+
+[[bin]]
+name = "exact-windows-script"
+path = "src/script.rs"
+required-features = ["script"]
+bench = false
+test = false
+
+[features]
+# Link an app's native modules into a program of its own (LLP 1271.008).
+modules = ["standard", "exact-windows/modules", "exact-windows-api/modules", "dep:windows-sys"]
+script = ["standard", "exact-windows/script"]
+standard = ["exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/outside", "exact-windows/place", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
+
+[dependencies]
+exact-core-plan = { path = "../../../engine/core-plan", optional = true }
+exact-plan = { path = "../../../plan" }
+exact-plan-observe = { path = "../../../plan/observe", optional = true }
+exact-windows = { path = "..", features = ["appearance", "directwrite", "semantics", "shell"] }
+exact-windows-api = { path = "../api" }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true }
+
+[dev-dependencies]
+contract = { path = "../../../contract/cli" }
+exact-linux = { path = "../../linux" }
+exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
+exact-module-schema = { path = "../../../modules/schema" }
+exact-windows-editor = { path = "../editor" }
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,9 @@
+check = "cargo test -p exact-linux --features web-writes --lib reads::"
+
+gate = false
+
+package = "exact-linux"
+
+paths = ["host/linux/src"]
+
+reason = "The request carrier that the Linux and Windows hosts share waits as long as a source's `timeout` allows. No other unit builds its tests."

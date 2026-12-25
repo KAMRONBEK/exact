@@ -1,0 +1,16 @@
+component App:
+  state visible: number[256] = range(256)
+  state selected: number[256] = []
+  derive count = visible.filter(id => selected.includes(id)).length
+
+  action selectAll:
+    selected = visible
+  action page(start: number):
+    visible = range(256).map(id => id + start)
+
+  view:
+    column:
+      button "Select page" press=selectAll
+      button "Next page" press=page(256)
+      button "Back half a page" press=page(128)
+      text `${count} visible of ${selected.length} selected` testId="count"

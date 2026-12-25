@@ -87,6 +87,13 @@ import AppKit
     return editor?.isDescendant(of: owner) == true
   }
 
+  // An input method can replace the character before the caret without moving it.
+  // The same range then belongs to a new source string.
+  func edited() {
+    last = nil
+    selectionChanged()
+  }
+
   @objc func selectionChanged() {
     guard current, let editor else { return }
     guard !editor.hasMarkedText() else {

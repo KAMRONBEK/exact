@@ -19,7 +19,7 @@ pub struct AndroidApp {
 
 impl AndroidApp {
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
-        let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| e.to_string())?;
+        let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_root_settings))]
@@ -43,27 +43,106 @@ impl AndroidApp {
 /// the engine's refusal detail repeats the URL, so a refusal reports its
 /// reason and fix instead. The web host's `openURL` names it alike.
 pub(crate) fn url_named(url: &str) -> String {
-    let url = url.trim_start_matches(|c: char| c <= ' ');
-    let end = url
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-        .unwrap_or(url.len());
-    let scheme = &url[..end];
-    if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) || !url[end..].starts_with(':') {
-        "a URL with no scheme".to_owned()
-    } else if scheme.len() > 64 {
-        "a URL whose scheme is longer than 64 characters".to_owned()
-    } else {
-        format!("{}:", scheme.to_ascii_lowercase())
+    match url_scheme(url) {
+        None => "a URL with no scheme".to_owned(),
+        Some(scheme) if scheme.len() > 64 => {
+            "a URL whose scheme is longer than 64 characters".to_owned()
+        }
+        Some(scheme) => format!("{}:", scheme.to_ascii_lowercase()),
     }
+}
+
+pub(crate) fn url_scheme(url: &str) -> Option<&str> {
+    let url = url.trim_start_matches(|c: char| c <= ' ');
+    let end = url.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))?;
+    let named = url.starts_with(|c: char| c.is_ascii_alphabetic()) && url[end..].starts_with(':');
+    named.then_some(&url[..end])
 }
 
 #[cfg(test)]
 #[path = "window_url_tests.rs"]
 mod url_tests;
 
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
+fn tier2_hook(
+    app: &AndroidApp,
+    bridge: impl exact_text_android::AndroidShaperBridge + 'static,
+) -> impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String> {
+    let plan = app.app.plan().clone();
+    move |engine| {
+        crate::tier2_text::install_with_bridge(engine, Some(&plan), bridge);
+        Ok(())
+    }
+}
+
+// All four constructors share the window arguments. Kept answers and
+// bytecode precede the viewport, while the optional text bridge comes last.
+macro_rules! window_constructor {
+    ($(#[$attr:meta])* $name:ident($($input:ident: $ty:ty),*)
+        $(with $bridge:ident: $bound:path)?) => {
+        $(#[$attr])*
+        #[allow(clippy::too_many_arguments)]
+        pub fn $name<M: AndroidMeasure $(, B: $bound + 'static)?>(
+            app: &AndroidApp,
+            session_id: u64,
+            is_primary: bool,
+            rooted: bool,
+            initial_url: &str,
+            saved_nav: Option<&[u8]>,
+            $($input: $ty,)*
+            viewport: Viewport,
+            insets: SafeAreaInsets,
+            measure: M,
+            wake: impl Fn() + Send + Sync + 'static,
+            $($bridge: B,)?
+        ) -> Result<Self, String> {
+            Self::new_in_app_with_hook(
+                app,
+                session_id,
+                is_primary,
+                rooted,
+                initial_url,
+                saved_nav,
+                crate::BootInputs {
+                    $($input,)*
+                    ..Default::default()
+                },
+                viewport,
+                insets,
+                measure,
+                wake,
+                window_constructor!(@hook $(app, $bridge)?),
+            )
+        }
+    };
+    (@hook) => { |_| Ok(()) };
+    (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
+}
+
 impl Session {
+    /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
+    /// so the next report tries again. Returns whether the owner must drain.
+    #[cfg(any(test, exact_reduced_motion))]
+    pub(crate) fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) -> bool {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
+            return false;
+        }
+        self.update_preferences(preferences ^ 1, "reduced motion", now_ms);
+        true
+    }
+
+    // A reused task can receive its URL while the activity is still stopped.
+    #[cfg(any(test, exact_reduced_motion))]
+    pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
+        self.set_reduced_motion(reduced, now_ms);
+        (self.engine.viewport_sample().preferences & 1 != 0) == reduced
+            && self.open_url_at(url, now_ms)
+    }
+
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
+    #[cfg(any(test, target_os = "android", exact_android_open_url))]
     pub(crate) fn resize_window(
         &mut self,
         window: Viewport,
@@ -117,153 +196,39 @@ impl Session {
         Some(bottom)
     }
 
-    /// Boot a multi-window session attached to a shared `AndroidApp` instance (`LLP 1212.003` D3).
-    /// A refusal names which step refused: the plan at boot, or the window opening its URL.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::new_in_app_with_kept(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            None,
-            viewport,
-            insets,
-            measure,
-            wake,
-        )
+    window_constructor! {
+        /// Boot a multi-window session attached to a shared `AndroidApp` (LLP 1212.003 D3).
+        /// A refusal names whether the plan or the initial URL failed.
+        new_in_app()
     }
 
-    /// Boot a multi-window session with an optional persisted `EXKP` kept-answers image
-    /// (`LLP 1240.002` D4). Secondary/rooted windows ignore kept images (`P12`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app_with_kept<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        kept: Option<&[u8]>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::new_in_app_with_kept_and_ibc(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            kept,
-            None,
-            viewport,
-            insets,
-            measure,
-            wake,
-        )
+    window_constructor! {
+        /// Boot with optional persisted `EXKP` answers (LLP 1240.002 D4).
+        /// Secondary and rooted windows ignore kept answers (P12).
+        new_in_app_with_kept(kept: Option<&[u8]>)
     }
 
-    /// Boot a multi-window session with optional kept-answers and optional precompiled `app.ibc`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app_with_kept_and_ibc<M: AndroidMeasure>(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        kept: Option<&[u8]>,
-        ibc: Option<Vec<u8>>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::new_in_app_with_hook(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            crate::BootInputs {
-                kept,
-                ibc,
-                ..Default::default()
-            },
-            viewport,
-            insets,
-            measure,
-            wake,
-            |_| Ok(()),
-        )
+    window_constructor! {
+        /// Boot with optional kept answers and precompiled `app.ibc` bytecode.
+        new_in_app_with_kept_and_ibc(kept: Option<&[u8]>, ibc: Option<Vec<u8>>)
     }
 
-    /// Boot a multi-window Tier-2 session attached to a shared `AndroidApp` with an explicit
-    /// `AndroidShaperBridge`, installing Tier-2 before `engine.open` (`LLP 1236.000` D4).
-    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_in_app_tier2_with_bridge<
-        M: AndroidMeasure,
-        B: exact_text_android::AndroidShaperBridge + 'static,
-    >(
-        app: &AndroidApp,
-        session_id: u64,
-        is_primary: bool,
-        rooted: bool,
-        initial_url: &str,
-        saved_nav: Option<&[u8]>,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        wake: impl Fn() + Send + Sync + 'static,
-        bridge: B,
-    ) -> Result<Self, String> {
-        let app_plan = app.app.plan().clone();
-        Self::new_in_app_with_hook(
-            app,
-            session_id,
-            is_primary,
-            rooted,
-            initial_url,
-            saved_nav,
-            Default::default(),
-            viewport,
-            insets,
-            measure,
-            wake,
-            move |engine| {
-                crate::tier2_text::install_with_bridge(engine, Some(&app_plan), bridge);
-                Ok(())
-            },
-        )
+    window_constructor! {
+        /// Install the Tier-2 text bridge before opening the window (LLP 1236.000 D4).
+        #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+        new_in_app_tier2_with_bridge() with bridge: exact_text_android::AndroidShaperBridge
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_in_app_with_hook<M: AndroidMeasure>(
+    #[doc(hidden)]
+    pub fn new_in_app_with_hook<M: AndroidMeasure>(
         app: &AndroidApp,
         session_id: u64,
         is_primary: bool,
         rooted: bool,
         initial_url: &str,
         saved_nav: Option<&[u8]>,
-        inputs: crate::BootInputs<'_>,
+        mut inputs: crate::BootInputs<'_>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -280,60 +245,20 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
-        let crate::BootInputs { kept, ibc, .. } = inputs;
-        #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-        let wall_clock = crate::wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(any(test, exact_root_settings))]
         if let Some(settings) = &app.settings {
             engine.set_root_settings(settings.clone());
         }
-        #[cfg(exact_material_type)]
-        engine.stage_window_font(inputs.material);
         before_open(&mut engine)?;
-        #[cfg(feature = "ibex-carrier")]
-        let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;
-        #[cfg(not(feature = "ibex-carrier"))]
-        crate::core_engine::refuse_unlinked_ibc(&engine, ibc)?;
+        if !is_primary || rooted {
+            inputs.kept = None;
+        }
         let url = if initial_url.is_empty() {
             "/"
         } else {
             initial_url
         };
-        #[cfg(exact_native)]
-        if insets != SafeAreaInsets::default() {
-            let _ =
-                exact_engine_api::InsetViewport::resize_with_insets(&mut engine, viewport, insets);
-        }
-        #[cfg(not(exact_native))]
-        let _ = insets;
-        let open_res = match kept.filter(|b| is_primary && !rooted && !b.is_empty()) {
-            Some(bytes) => exact_engine_api::KeptAnswers::open_kept(&mut engine, url, bytes),
-            None => engine.open(url),
-        };
-        open_res.map_err(|r| {
-            #[cfg(exact_android_diagnostics)]
-            crate::log_warning(crate::style_warning("launch", &r.detail));
-            format!(
-                "the window refused to open {}: {:?} ({})",
-                url_named(url),
-                r.reason,
-                r.fix
-            )
-        })?;
-        if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
-            let _ = engine.restore_nav_snapshot(bytes);
-        }
-        let mut session = Self::from_engine(
-            engine,
-            #[cfg(any(exact_wall_clock, not(exact_core_product)))]
-            wall_clock,
-        );
-        #[cfg(feature = "ibex-carrier")]
-        {
-            session.ibex = carrier;
-        }
-        session.pump_loader(0);
-        Ok(session)
+        Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
     /// Drain the owner for changed subscriptions and report any refusal.

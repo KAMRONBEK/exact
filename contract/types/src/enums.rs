@@ -92,8 +92,14 @@ fn accepts(
             child(body, &inner)
         }
         _ => match (want, expr, have) {
-            (Ty::Enum(values), Expr::Str(value, _), _) => values.contains(value),
-            (Ty::Option(inner), Expr::Some(v, _), _) => {
+            (Ty::Enum(values), Expr::Str(value, span), _)
+                if !shapes.defaulted_inputs.contains_key(span) =>
+            {
+                values.contains(value)
+            }
+            (Ty::Option(inner), Expr::Some(v, _), _)
+                if !super::optional_chain::is_option(v, scope, shapes) =>
+            {
                 accepts(inner, v, None, scope, shapes, writer)
             }
             (Ty::BoundedList(_, n), Expr::List(xs, _), _) if xs.len() > *n as usize => false,
@@ -182,7 +188,9 @@ pub(super) fn compare_literal(ty: &Ty, expr: &Expr, shapes: &Shapes) -> Result<(
         {
             (values.iter()).try_for_each(|value| compare_literal(item, value, shapes))
         }
-        (Ty::Enum(members), Expr::Str(value, span)) if !members.contains(value) => {
+        (Ty::Enum(members), Expr::Str(value, span))
+            if !members.contains(value) && !shapes.defaulted_inputs.contains_key(span) =>
+        {
             // In the expanded root a child's body reads its props as the
             // use passed them: the comparison is judged where it was written.
             if let Some(candidate) = &shapes.expanded_comparison {
@@ -233,7 +241,7 @@ pub(super) fn check_authored_root(
         let scope = types.component_scope(&expanded.root, &types.components[0]);
         let index = super::uses::component_index(file);
         super::uses::walk_uses(&root.view, &scope, types, file, &index, true, &mut authored);
-        for b in &root.provides {
+        for b in root.provider_bindings() {
             authored.keep(infer(&b.expr, &scope, &types.shapes));
         }
         for error in authored.errors {

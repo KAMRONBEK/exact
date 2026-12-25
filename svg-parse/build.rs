@@ -101,7 +101,7 @@ impl PropId {
 
     let styles = schema["styles"].as_array().expect("styles array");
     out.push_str(
-        "#[repr(u8)]
+        "#[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StyleId {
 ",

@@ -1,7 +1,29 @@
-//! Stage 2 fills a call's omitted optional arguments the way the compiler does.
+//! Stage 2 resolves standard calls and fills their omitted arguments.
 
 use contract_validate::{validate_plan, BodyVerdict};
 use std::path::Path;
+
+#[test]
+fn an_app_function_named_like_a_standard_call_stays_outside_stage_two() {
+    let app = r#"component App:
+  state n = 2
+  derive value = log(n)
+  view:
+    text `${value}`
+"#;
+    let validate = |src: &str| {
+        let file = contract_syntax::parse(src).unwrap();
+        let expanded = contract_syntax::expand(&file).unwrap();
+        validate_plan(&file, &expanded, &contract::compile(src).unwrap())
+    };
+    let report = validate(&format!("fn log(x: number) -> number = x + 1\n{app}"));
+    assert!(
+        matches!(&report.verdicts[..], [BodyVerdict::Unknown { body, reason }]
+            if body == "derive value" && reason.contains("log")),
+        "{report:?}"
+    );
+    validate(app).require_all_validated().unwrap();
+}
 
 #[test]
 fn a_call_that_omits_an_optional_argument_matches_the_compiled_action() {

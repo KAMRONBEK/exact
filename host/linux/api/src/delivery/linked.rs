@@ -31,7 +31,7 @@ pub fn measure(mut file: impl std::io::Read) -> Result<[u8; 32], String> {
 }
 
 fn target(app: &App, plan: &Plan) -> Result<String, String> {
-    let bytes = crate::encode(app, &interface(plan)?)?;
+    let bytes = crate::encode_update(app, &interface(plan)?)?;
     let prefix = if live::receipt(app).is_some_and(|r| r.live_drawing()) {
         LIVE_PREFIX
     } else {
@@ -48,7 +48,7 @@ pub fn build(mut app: App, plan: &Plan, native: Native) -> Result<(String, Vec<u
         return Err("Expected a Linux drawing app with local activities.".into());
     };
     receipt.native = Some(Box::new(native));
-    let bytes = crate::encode(&app, plan)?;
+    let bytes = crate::encode_update(&app, plan)?;
     let profile = target(&app, plan)?;
     open(&bytes, &app.id, &profile)?;
     Ok((profile, bytes))

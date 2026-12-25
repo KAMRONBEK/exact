@@ -228,14 +228,14 @@ pub fn committed(book: &dyn Book, resource: usize, derive: usize) -> Option<&Val
 }
 
 pub(crate) fn read(
-    book: &dyn Book,
+    rows: &[crate::Resource],
     local_slots: usize,
     cell: usize,
     derive: usize,
     questions: Option<&BTreeMap<usize, Question>>,
 ) -> Option<Value> {
     let resource = resource_at(local_slots, cell)?;
-    let pages = book.resources().rows.get(resource)?.pages()?;
+    let pages = rows.get(resource)?.pages()?;
     let view = pages.projection.views.get(&derive)?;
     if let Some(change) = questions
         .and_then(|q| q.get(&resource))

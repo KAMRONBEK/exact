@@ -30,6 +30,10 @@ pub fn clears(text: &str) -> bool {
 
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
+    fn contains_fixed(&self, _declaration: u32) -> bool {
+        false
+    }
+
     fn get(
         &self,
         declaration: Option<u32>,
@@ -198,10 +202,8 @@ pub fn value_in(
         };
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));
     }
-    let signed = property.margin_side().is_some()
-        || matches!(property, P::LEFT | P::RIGHT | P::TOP | P::BOTTOM);
-    let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
-    let sizing = intrinsic || property.limit().is_some();
+    let signed = property.margin_side().is_some() || property.offset();
+    let sizing = property.sizing();
     let padding = property == P::PADDING || property.padding_side().is_some();
     match (property, value) {
         (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
@@ -239,15 +241,19 @@ pub fn value_in(
         }
         (P::POSITION, Literal::Str("absolute")) => Some(V::Keyword(2)),
         (P::POSITION, Literal::Str("sticky")) => Some(V::Keyword(3)),
+        (P::POSITION, Literal::Str("fixed")) => Some(V::Keyword(4)),
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }
-        (P::SHRINK | P::FLEX_GROW, Literal::Number(n))
-            if n == 0. || (1. / 1048576. ..=1048576.).contains(&n) =>
-        {
+        (P::SHRINK | P::FLEX_GROW, Literal::Number(n)) if n >= 0. && (n as f32).is_finite() => {
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),
+        (P::GAP | P::ROW_GAP | P::COLUMN_GAP, Literal::Str("-exact-system"))
+            if super::SYSTEM_SPACING =>
+        {
+            Some(V::SYSTEM_GAP)
+        }
         (_, value)
             if signed
                 || sizing
@@ -267,10 +273,16 @@ pub fn value_in(
                     let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
                     (n.is_finite() && (signed || n >= 0.)).then_some(V::Rem(n.to_bits()))
                 }
-                Literal::Str(s) if intrinsic && !s.ends_with("px") => {
+                Literal::Str(s) if sizing && !s.ends_with("px") => {
+                    let s = s.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+                    if matches!(property, P::MAX_WIDTH | P::MAX_HEIGHT)
+                        && s.eq_ignore_ascii_case("none")
+                    {
+                        return Some(V::Auto);
+                    }
                     ["min-content", "max-content", "fit-content"]
                         .iter()
-                        .position(|w| s.trim().eq_ignore_ascii_case(w))
+                        .position(|w| s.eq_ignore_ascii_case(w))
                         .map(|i| V::Keyword(i as u16))
                 }
                 Literal::Str(s) => length(property, s.strip_suffix("px")?.parse().ok()?, signed),
@@ -410,6 +422,7 @@ pub fn value_in(
             ],
         ),
         (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance"]),
+        (P::WRITING_MODE, Literal::Str(s)) => keyword(s, &["horizontal-tb", "vertical-rl"]),
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])
         }

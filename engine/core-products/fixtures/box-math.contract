@@ -1,0 +1,90 @@
+fn offset(n: number) -> string = `calc(50% - ${n}px)`
+type Row = { gap: number }
+fn choose(n: number, msg: string) -> string:
+  let x = n + 2
+  msg == "calc(2% - 2px)" ? "100px" : `calc(50% - ${x}px)`
+fn guarded(a: bool, b: bool, x: number) -> string = a && b ? `calc(51% - ${x}px)` : `calc(52% - ${x}px)`
+fn localGuard(n: number, a: bool, b: bool) -> string:
+  let x = n + 1
+  a && b ? `calc(53% - ${x}px)` : `calc(54% - ${x}px)`
+fn matched(n: number, opt: number?) -> string:
+  let x = n + 1
+  match opt { case some(v) => v > 0 && x > 0 ? `calc(55% - ${v}px)` : "12px", case none => `calc(56% - ${x}px)` }
+fn second(n: number, size: string) -> string = size
+fn nested(x: number) -> string:
+  let first = "10px"
+  let size = `calc(57% - ${x}px)`
+  size
+fn selected(size: string, a: bool, b: bool) -> string = a && b ? size : "10px"
+component App:
+  state rows: Row[2] = [Row(gap=2)]
+  state opt: number? = some(2)
+  state n = 9.2
+  state b = 5.7
+  state gap = 2
+  state saved = "calc(30% - 1px)"
+  state received = "10px"
+  action save(size: string):
+    received = size
+  derive size = `calc(25% - ${n}px)`
+  action update(next: number):
+    rows = [Row(gap=next)]
+    opt = some(next)
+    n = 141.7
+    b = 8.7
+    saved = `calc(40% - ${next}px)`
+    gap = 15
+  view:
+    main width=320 height=500 viewport-fit="cover" position="relative":
+      button "Update" testId="update" press=update(15)
+      view testId="third" width=`calc(33.333% - ${n}px)` height=12
+      view testId="eighth" width=`calc(15.625% - ${gap}px)` height=12
+      view testId="cap" width=`min(${n}px, 33.333%)` height=12
+      view testId="root" width=`calc(1rem - ${n}px)` height=12
+      view testId="first" width=`calc(${n}px + 50%)` height=12
+      view testId="after" width=`calc(50% - ${n}px - 8px)` height=12
+      view testId="derive" width=size height=12
+      view testId="call" position="absolute" left=offset(n) top=`calc(10.2px - ${n}px)` width=5 height=5
+      view testId="zero" width=`calc(0% + ${n}px)` height=`calc(0% + 10.3px + ${b}px)`
+      view testId="compare" width=`min(${n}px, 0%)` height=`max(${n}px, 0%)`
+      view testId="bounds" width=200 max-width=`min(${n}px, 33.333%)` height=1 min-height=`max(${gap}px, 8px)`
+      view testId="precision" width=`calc(10.2px - ${n}px)` height=12
+      view testId="saved" width=saved height=12
+      view testId="local" width=choose(gap, `calc(${gap}% - ${gap}px)`) height=10
+      view testId="option" width=(match opt { case some(v) => `calc(50% - ${v}px)`, case none => "10px" }) height=10
+      view testId="scale" width=(gap == 2 ? "calc(100% - space.md)" : `max(0px, ${gap}px)`) height=10
+      view testId="guard" width=guarded(gap < 10, gap > 0, gap) height=10
+      view testId="local-guard" width=localGuard(gap, gap > 0, gap < 10) height=10
+      view testId="matched" width=matched(gap, opt) height=10
+      view testId="second" width=second(gap, `calc(58% - ${gap}px)`) height=10
+      view testId="nested" width=nested(gap) height=10
+      view testId="selected" width=selected(`calc(59% - ${gap}px)`, gap < 10, gap > 0) height=10
+      for item in rows key=item.gap:
+        view testId="field" width=`calc(50% - ${item.gap}px)` height=10
+        button "Save" press=save(`calc(50% - ${item.gap}px)`) testId="save"
+        view testId="choice" width=(gap == 2 ? "calc(60% - 8px)" : `max(1rem, ${gap}px)`) height=12
+        Pane(w=`calc(62.5% - ${item.gap}px)`)
+        for child in rows.filter(r => r.gap == item.gap) key=child.gap:
+          view testId="child" width=`calc(75% - ${child.gap}px)` height=10
+      if gap == 0:
+        Pane(w="20px")
+      view testId="received" width=300 max-width=received height=10
+      for item in rows.filter(r => r.gap > 0) key=item.gap:
+        view testId="filtered" width=1 min-width=`calc(50% - ${item.gap}px)` height=10
+      match opt:
+        some(v):
+          view testId="bound" width=`calc(50% - ${v}px)` height=10
+        none:
+          view height=10
+      view width=320:
+        view testId="indefinite" width=40 height=`calc(0% + ${gap}px)`:
+          view height=32
+        view testId="title" width=40 height=`calc(0% + env(titlebar-area-width, 0px) + ${gap}px)`:
+          view height=32
+      column -exact-safe-area-padding="0 20px":
+        view testId="release" width=`calc(100% - ${gap}px)` height=12 -exact-safe-area-ignore="container left"
+        view testId="release-cap" width=`min(${n}px, 40%)` height=12 -exact-safe-area-ignore="container left"
+component Pane(w: string):
+  state size = w
+  view:
+    view testId="pane" width=size height=10

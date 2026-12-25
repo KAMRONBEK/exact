@@ -26,8 +26,8 @@
   other apps' audio. [Sessions](../reference.md#sounds).
 - **`app.id` and `app.name`** are set before the first build (`exact new --name --bundle-id`,
   [porting and release](porting-and-release.md)); `app.ts` takes the id from here.
-- **`host.ios.launchImage`** `{ "src": "assets/splash.png", "width": 276 }`: the launch
-  screen's PNG, `width` points wide, on `background_color`.
+- **`background_color`** `"#1a1040"`: the iOS launch screen's color. An app that follows
+  the device adds `"color_scheme_dark": { "background_color": "#0b0620" }` for dark mode.
 - **`host.ios.icon`** `"art/App.icon"`: an Icon Composer `.icon`; dark icons are `color_scheme_dark.icons`.
 - **`protocol_handlers`**: `sample://p/abc` is `/p/sample%3A%2F%2Fp%2Fabc` (whole at `%s`).
   Cold, it opens in its route's tab (declare `p "/p/:d"`); running, `go` pushes it on the
@@ -41,10 +41,10 @@
   ([a REST server](rest-backend.md)). **`host.web.head`**: [a website](website.md).
 - **`host.ios.appClip`** `{}`: an App Clip too (`id` `<app id>.Clip` by default; each
   `applinks:` domain is its `appclips:` one).
-- **Apple metadata:** grants derive keys, including
-  `device.photos-add purpose.savePhoto` for `NSPhotoLibraryAddUsageDescription`.
-  `host.ios` and `host.macos` dictionaries `infoPlist` and `entitlements` refuse
-  every key; see [bundle metadata](../reference.md#apple-bundle-metadata).
+- **Apple metadata:** packages add the usage text you write in `apple.permissions`.
+  `exact build ios` refuses the `infoPlist` and `entitlements` dictionaries under
+  `host.ios`, and `host.macos.infoPlist` has no effect. See
+  [privacy manifest and permission text](../../../../docs/site/pages/platforms/ios.md#privacy-manifest-and-permission-text).
 - **Binary inputs** (`app.json`, assets, native slices, grants, `appId`, canvas surfaces,
   fonts, strings) require rebuilding the target (`exact build ios`, `exact build macos`,
   `exact build android`, or `exact build web`). Other `.contract` and `app.ts` edits

@@ -96,7 +96,8 @@ pub(super) fn compile(bytes: &[u8]) -> Result<Vec<u8>, String> {
         sites.insert(id, site);
     }
     let plan = plan.finish().map_err(|e| format!("{e:?}"))?;
-    let (mut pictures, errors) = exact_vector::lower::lower_plan(&plan, None);
+    let (mut pictures, errors) =
+        exact_vector::lower::lower_catalogue(&plan, None, exact_vector::Catalogue::Desktop);
     if let Some(err) = errors.first() {
         return Err(err.what.clone());
     }

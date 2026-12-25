@@ -1,0 +1,33 @@
+routes nav:
+  home "/" split Shortcuts width=260 minWidth=700 minPane=200 maxPane=400 empty=Books:
+    book "/book" Book
+  notfound Missing
+component App:
+  action open:
+    nav = push(nav, "/book")
+  provide:
+    open = open
+  view:
+    main position="relative" height=400:
+      outlet
+component Shortcuts:
+  derive collapsed = splitCollapsed(nav, "home")
+  view:
+    column:
+      if collapsed:
+        Books()
+      else:
+        text "Shortcuts"
+component Books:
+  inject:
+    open: action
+  view:
+    button "Book list" press=open
+component Book:
+  view:
+    text "Book selected"
+component Missing:
+  props:
+    url: string
+  view:
+    text url

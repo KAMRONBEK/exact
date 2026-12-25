@@ -219,10 +219,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
     ] {
         assert!(line.contains(part), "{part} in {line}");
     }
-    assert!(
-        line.contains("(the first at line 12; LLP 1121 D9)"),
-        "{line}"
-    );
+    assert!(line.contains("(the first at line 12)"), "{line}");
     assert!(
         line.ends_with("; not shipping one? removing `linux` from `app.json` removes linux; otherwise delete its keys"),
         "{line}"
@@ -392,4 +389,85 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
         contrast(&app("accent-plain", "\"ios\": {}", pale, &plain)),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn search_placement_requires_one_editor_and_an_apple_presenter() {
+    let view = r#"component App:
+  state all = false
+  action toggle:
+    all = !all
+  view:
+    column:
+      input id="q" type="search" aria-label="Find"
+      button "All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=toggle
+"#;
+    let path = app("search", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    for host in ["ios", "macos"] {
+        check(host).unwrap();
+    }
+    let refused = |host| {
+        let errors = check(host).err().expect("unsupported search placement");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("toolbarPlacement") && e.span.line == 8),
+            "{errors:?}"
+        );
+    };
+    for host in ["android", "windows", "linux", "web"] {
+        refused(host);
+    }
+    for invalid in [
+        view.replace("aria-controls=\"q\"", ""),
+        view.replace("id=\"q\"", "id=\"other\""),
+        view.replace("type=\"search\"", "type=\"text\""),
+        view.replace("aria-pressed=all", ""),
+        format!("{view}      input id=\"q\" type=\"search\" aria-label=\"Other\"\n"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        refused("macos");
+    }
+    let bottom = view.replace(
+        r#"toolbarPlacement="search""#,
+        r#"toolbarPlacement=(all ? "bottom" : "")"#,
+    );
+    std::fs::write(&path, bottom).unwrap();
+    check("web").unwrap();
+    let scopes = r#"component App:
+  state scope = "one"
+  action choose(value: string):
+    scope = value
+  view:
+    column:
+      input id="q" type="search" aria-label="Find"
+      select value=scope change=choose aria-controls="q" aria-label="Search in" toolbarPlacement="search":
+        option "One" value="one"
+        option "All" value="all"
+"#;
+    std::fs::write(&path, scopes).unwrap();
+    for host in ["ios", "macos"] {
+        check(host).unwrap();
+    }
+    refused("web");
+    std::fs::write(
+        &path,
+        scopes.replace("value=scope change=choose", "bind=scope"),
+    )
+    .unwrap();
+    check("ios").unwrap();
+    refused("android");
+    for invalid in [
+        scopes.replace("value=\"one\"", "value=\"all\""),
+        scopes.replace("change=choose", ""),
+        scopes.replace(
+            r#"toolbarPlacement="search""#,
+            r#"toolbarPlacement=(scope == "one" ? "search" : "")"#,
+        ),
+        scopes.replace("select value", "select multiple=true value"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        refused("ios");
+    }
 }

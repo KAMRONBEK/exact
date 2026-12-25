@@ -413,7 +413,7 @@ async function coldResource(coldEdit, mutateHost = html => html) {
 test('an edit before open releases the first turn’s request exactly once',async()=>{
   await coldResource(true);
   await coldResource(false);
-  const firstTurn="const opened=hostOpen(hostURL());\n      if(opened.Err)throw Error(opened.Err.fix);";
+  const firstTurn='const opened=hostOpen(hostURL());if(opened.Err)throw Error(opened.Err.fix);';
   await expect(coldResource(true,html=>once(html,firstTurn,'prepared=view();commitView();')))
     .rejects.toThrow('cold edit releases the first turn request');
 });
@@ -636,7 +636,7 @@ test('an edit after a mode turn preserves native gates without touching child li
   await keepsGates();
   for (const cold of [true,false]) {
     await page('mode-edit','release-edited',async evaluate=>{
-      expect(await evaluate("document.querySelector('[data-testid=surface]').style.paddingTop")).toBe('16px');
+      expect(await evaluate("getComputedStyle(document.querySelector('[data-testid=surface]')).paddingTop")).toBe('16px');
       if (!cold) {
         await evaluate("document.querySelector('[data-testid=flip]').click()");
         expect(await evaluate('document.body.dataset.exactMode')).toBe('density=roomy');
@@ -865,7 +865,7 @@ test('a viewport edit preserves keyless nodes and row identity', async () => {
     });
     for (const cold of [true,false]) {
       await page(fixture,'release-edited',async evaluate=>{
-        expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>n.style.opacity)`))
+        expect(await evaluate(`[...document.querySelectorAll('[data-testid=viewport-row]')].map(n=>getComputedStyle(n).opacity)`))
           .toEqual(Array(size).fill('0.8'));
       },cold);
     }
@@ -1253,8 +1253,8 @@ test('hiding a subtree does not visit its style readers', async () => {
       },cold);
     }
   }
-  await expect(hideSubtree(64, html=>once(html,'for(const node of old.values())node.remove();',
-    'for(const node of old.values()){node.querySelectorAll("[data-site]");node.remove();}')))
+  await expect(hideSubtree(64, html=>once(html,'old.set(node.dataset.k,node);else node.remove();',
+    'old.set(node.dataset.k,node);else{node.querySelectorAll("[data-site]");node.remove();}')))
     .rejects.toThrow('hiding visits no removed style descendants');
 }, 30000);
 

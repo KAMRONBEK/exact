@@ -2,12 +2,12 @@
 
 An app can keep two kinds of data on the device: a small value, such as a setting or a draft, and a collection of records that the app adds, changes and removes. Each kind runs on a different set of hosts today.
 
-| Data | Declare it with | Web | iOS | Android | macOS | Linux |
-| --- | --- | --- | --- | --- | --- | --- |
-| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Not saved |
-| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved |
+| Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
+| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved | Refused |
 
-"Not saved" means that the host runs the app, but the value starts from its declared value at each launch. "Refused" means that `exact check <host>` stops at the declaration.
+"Refused" means that `exact check <host>` stops at the declaration.
 
 Data from elsewhere has its own guides:
 
@@ -32,10 +32,13 @@ component Settings:
       button "Imperial" press=choose("imperial")
 ```
 
-- A persisted state holds a number, a string, a bool, or an option or list of those. A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` or a record gets `type-persist-type`. Save the selected case as a string or each field as a separate state.
+- A persisted state holds a number, a string, a bool, a record, or an option or list of those, as in `state games: Game[50] = [] persist`. A record's fields follow the same rule. Give a list a maximum, because a value over the host's size limit is not saved.
+- When you change a saved record type, the state starts from its declared value on the next launch. This happens when a field is added, removed, renamed, moved or given another type. The old value is not converted, so keep records that people cannot lose in [a collection](#keep-records-in-a-collection).
+- A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` gets `type-persist-type`, also inside a record. Save the selected case as a string.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
-- The web keeps each value in the browser's `localStorage`. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to keep a value across publications.
-- iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). On iOS, macOS and Android, a value longer than 256 KiB once encoded is not saved.
+- The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to import or share a value.
+- iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). Linux keeps each value in a file in the `settings` folder of [the app's data directory](platforms/linux.md#run-and-build-the-app), which `exact dev linux` keeps apart from the built app's. `exact check linux` refuses `persist` without an `app.id`, and a persisted state whose name is longer than 250 bytes. While one copy of a Linux app is open, a second copy starts with the saved values but does not save changes. Its window title says so, as it does when the app cannot open its `settings` folder. On iOS, macOS, Android and Linux, a value longer than 256 KiB once encoded is not saved, and the last saved one stays.
+- On Linux, an app with a `collection`, a `canvas` drawer, a game trial or [signed updates](platforms/linux.md#signed-updates) runs, but the value starts from its declared value at each launch.
 
 ### Isolate a packaged macOS probe
 

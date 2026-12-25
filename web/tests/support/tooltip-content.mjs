@@ -42,6 +42,33 @@ export async function tooltipContent(page, url) {
   }
 }
 
+export async function intrinsicBounds(publish, visit) {
+  const fixture = ext => readFileSync(new URL(
+    `../../../engine/core-engine/tests/fixtures/intrinsic-bounds.${ext}`, import.meta.url), 'utf8');
+  await visit(publish('intrinsic-bounds', fixture('contract'), false), async (page, url) => {
+    await page.goto(url.href);
+    // Match the engine fixture's 8 px advances, 16 px lines and control metrics.
+    await page.addStyleTag({ content: `
+      body * { font: 0/16px monospace !important; letter-spacing: 8px !important }
+      input, button { appearance: none; padding: 0; border: 0 }
+      input { field-sizing: content }
+      button { padding-inline: 12px }
+      button, button * { line-height: 34px !important }
+    ` });
+    const frames = await page.locator('[data-testid]').evaluateAll(nodes =>
+      Object.fromEntries(nodes.map(node => {
+        const {x, y, width, height} = node.getBoundingClientRect();
+        const parent = node.parentElement.getBoundingClientRect();
+        return [node.dataset.testid, [x - parent.x, y - parent.y, width, height]];
+      })));
+    expect(frames).toEqual(JSON.parse(fixture('json')));
+    for (const width of [200, 128]) {
+      await page.getByTestId('toggle').click();
+      expect((await page.getByTestId('live').boundingBox()).width).toBe(width);
+    }
+  });
+}
+
 export async function intrinsicWidths(publish, visit) {
   const names = ['max-content', 'fit-content', 'min-content'];
   const row = (name, width) => `      view testId="${name}" ${width}:
@@ -75,5 +102,134 @@ export async function intrinsicWidths(publish, visit) {
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(page.viewportSize().width);
     expect(await hint.evaluate(node => node.style.width)).toBe('fit-content');
+  });
+}
+
+export async function interestHints(build, visit, engine, mounted) {
+  const source = `component App:
+  state rows: string[2] = ["a", "b"]
+  state saved = ""
+  action save(label: string):
+    saved = label
+    rows = ["b", "a"]
+  view:
+    main:
+      column height=52 overflow-y="scroll" width=240 testId="clip":
+        for label in rows key=label:
+          row:
+            button label interestfor="tip" width=100 height=24 press=save(label)
+            a "Help" href="https://example.org" interestfor="tip" width=80 height=24
+            text ("Save " + label) id="tip" popover="hint" padding=5
+        view height=80
+      text saved testId="saved"
+      button "Pin" interestfor="pin" popovertarget="pin"
+      text "Pinned" id="pin" popover="hint"
+`;
+  const {result, out} = build(`interest-${engine}-${mounted}`, source, false, {
+    'app.json': JSON.stringify({name: 'Hints', app: {id: 'dev.exact.hints', name: 'Hints'},
+      web_mounted_references: mounted, web_tooltips: {hover_delay_ms: 500}}),
+  });
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  await visit(readFileSync(out + '/index.html', 'utf8'), async (page, url) => {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    await page.goto(url.href);
+    const open = page.locator(':popover-open');
+    const second = page.getByRole('button', {name: 'b', exact: true});
+    // A browser can support popovers but reflect an unknown mode as manual.
+    await page.getByText('Save b').evaluate(tip => Object.defineProperty(tip, 'popover', {value: 'manual'}));
+    const moveTo = async target => {
+      const r = await target.boundingBox();
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    };
+    await page.mouse.move(400, 200);
+    await moveTo(second);
+    await page.clock.runFor(499);
+    expect(await open.count()).toBe(0);
+    await page.clock.runFor(1);
+    expect(await open.allTextContents()).toEqual(['Save b']);
+    expect(await open.evaluate(tip => getComputedStyle(tip).pointerEvents)).toBe('none');
+    const clip = await page.getByTestId('clip').boundingBox(), tip = await open.boundingBox();
+    expect(tip.y + tip.height).toBeGreaterThan(clip.y + clip.height);
+    await page.mouse.move(400, 200);
+    expect(await open.count()).toBe(0);
+    await moveTo(page.locator('a').first());
+    await page.clock.runFor(500);
+    expect(await open.allTextContents()).toEqual(['Save a']);
+    await page.mouse.move(400, 200);
+    await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    if (await page.getByTestId('clip').evaluate(el => el === document.activeElement))
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    await page.clock.runFor(180);
+    expect(await open.allTextContents()).toEqual(['Save a']);
+    await page.keyboard.press('Escape');
+    expect(await open.count()).toBe(0);
+    expect(await page.locator('button:focus').textContent({timeout: 1000})).toBe('a');
+    await page.keyboard.press('Enter');
+    expect(await page.getByTestId('saved').textContent()).toBe('a');
+    await second.dispatchEvent('pointerover', {pointerType: 'touch'});
+    await page.clock.runFor(500);
+    expect(await open.count()).toBe(0);
+    await moveTo(second);
+    await page.clock.runFor(500);
+    expect(await open.allTextContents()).toEqual(['Save b']);
+    const pin = page.getByRole('button', {name: 'Pin'});
+    await moveTo(pin);
+    await pin.evaluate(el => el.click());
+    await page.clock.runFor(500);
+    await page.mouse.move(400, 200);
+    expect(await open.allTextContents()).toEqual(['Pinned']);
+  });
+}
+
+export async function interestCopies(build, visit, mounted) {
+  const source = readFileSync(new URL('../../../engine/core-engine/tests/fixtures/interest-copies.contract', import.meta.url), 'utf8');
+  const {result, out} = build('interest-copies-' + mounted, source, false, {
+    'app.json': JSON.stringify({name: 'Hints', app: {id: 'dev.exact.hints', name: 'Hints'}, web_mounted_references: mounted}),
+  });
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await visit(readFileSync(out + '/index.html', 'utf8'), async (page, url) => {
+    await page.clock.install();
+    await page.goto(url.href);
+    for (const name of ['First', 'Second', 'Third', 'Fourth']) {
+      const button = page.getByTestId(name);
+      await button.dispatchEvent('pointerover');
+      await page.clock.runFor(380);
+      expect(await page.locator(':popover-open').allTextContents()).toEqual(['Help ' + name]);
+      if (name === 'First' || name === 'Second')
+        expect(await button.getAttribute('aria-describedby')).toBe(await page.getByTestId('tip' + name).getAttribute('id'));
+      await button.dispatchEvent('pointerout');
+    }
+  });
+}
+
+export async function keyboardPress(publish, visit) {
+  const source = `component App:
+  state count = 0
+  action save:
+    count = count + 1
+  view:
+    column:
+      button "Save" interestfor="tip" press=save
+      text "Save draft" id="tip" popover="hint"
+      button "Send" aria-describedby="manual" press=save
+      text "Send draft" id="manual" popover="manual" role="tooltip"
+      text count.toString() testId="count"
+`;
+  await visit(publish('keyboard-hints', source, false), async (page, url) => {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    await page.goto(url.href);
+    const open = page.locator(':popover-open');
+    for (const key of ['Enter', 'Space']) for (const delay of [0, 180]) for (const name of ['Save', 'Send']) {
+      await page.getByRole('button', {name}).focus();
+      await page.clock.runFor(delay);
+      expect(await open.count()).toBe(delay ? 1 : 0);
+      await page.keyboard.down(key);
+      await page.clock.runFor(180);
+      expect(await open.count(), name + ' ' + key + ' at ' + delay + ' ms').toBe(0);
+      await page.keyboard.up(key);
+    }
+    expect(await page.getByTestId('count').textContent()).toBe('8');
   });
 }

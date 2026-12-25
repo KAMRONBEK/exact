@@ -195,6 +195,8 @@ pub struct Renderer {
     pub(crate) seats: KeyMap<ViewKey, Seat>,
     pub(crate) gpu: Gpu,
     pub(crate) target_format_fixed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pass_names: Option<Vec<std::borrow::Cow<'static, str>>>,
     pub(crate) counters: RenderCounters,
     pub(crate) last_sync: u64,
     /// Reused by synchronization and frame sorts after their largest call.
@@ -284,6 +286,8 @@ impl Renderer {
                 crate::TARGET_FORMAT,
             ),
             target_format_fixed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pass_names: None,
             counters: RenderCounters::default(),
             last_sync: 0,
             sort: exact_game_core::data::SortScratch::new(),

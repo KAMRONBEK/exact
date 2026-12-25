@@ -45,7 +45,7 @@
     },
     "frame_health": {
       "type": "object",
-      "description": "Frame callback timing: core collects bounded counters on existing app clocks from launch, off never collects. Without a mode, a development build collects from launch and a production build only while the frame-health card shows. Presentation remains unobserved.",
+      "description": "The core mode counts late UIKit updates without drawing an overlay. It requires a standalone iOS app without collections, the direct profile and host.ios.minimumOS of 18.0 or later. Tap with four fingers to read, copy or clear the counts. Omit the mode or use off to leave the observer out.",
       "additionalProperties": false,
       "properties": {
         "mode": {
@@ -353,6 +353,7 @@
       "additionalProperties": false,
       "properties": {
         "client_shell": { "type": "boolean", "description": "Publish one shared document for client routes." },
+        "transition": { "type": "string", "const": "slide", "description": "Slide between visits in one web client shell stack on push, Back and Forward." },
         "external_paths": {
           "type": "array",
           "uniqueItems": true,
@@ -366,6 +367,12 @@
           "description": "Root-relative paths served by another site on this origin. Use / or the same segments as external_paths. Match the entire path before a query or fragment. A trailing slash changes the path."
         },
         "reserved_literals": { "type": "boolean", "description": "An earlier literal path reserves that URL. Two capture patterns may overlap if all literal segments in the table use only ASCII letters, digits, -, ., _ or ~. At the first position with a literal opposite a capture, the earlier row must have the literal. It owns every shared URL. Excludes typed parameters, redirects and static pages." },
+        "separate": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Names of routes that must load separately. The release build fails if another route's page carries or first loads a view that only a listed route draws."
+        },
         "preserve_query_order": { "type": "boolean", "description": "Retain the order of query keys in the browser." },
         "numbered_queries": {
           "type": "array",
@@ -510,7 +517,7 @@
           }
         }
       },
-      "description": "Root persisted settings with stable same-origin storage keys. The namespace defaults to app.id.",
+      "description": "Root persisted settings to import, share with another app on the origin or restart with a new version. The namespace defaults to app.id.",
       "x-ios-impact": "metadata-only"
     },
     "web_worlds": {
@@ -826,11 +833,11 @@
     "background_color": {
       "type": "string",
       "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
-      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS systemBackground, or the grouped background where the first route scrolls a grouped list; on Android the theme's surface.",
-      "x-ios-impact": "metadata-only"
+      "description": "The first-frame background, the web page's, the iOS launch screen's and the Android launch window's (its starting window from Android 12): #RGB, #RRGGBB or #RRGGBBAA, the forms the launch screen's colour set takes, so a colour the web accepts is one every host builds. Unset, each is the platform's: on iOS white, or black in a dark scheme; on Android the theme's surface. On iOS this colors the light launch screen and color_scheme_dark.background_color the dark one; where userInterfaceStyle is dark, this colors the dark one if no dark colour is set.",
+      "x-ios-impact": "stamp-payload"
     },
     "lang": {
-      "description": "The W3C manifest's language: a BCP 47 tag for the page's <html lang> and the web manifest. Absent is en.",
+      "description": "BCP 47 tag for the page's initial <html lang> and the macOS bundle's development region. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
       "type": "string",
       "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
       "x-ios-impact": "metadata-only"
@@ -897,6 +904,39 @@
         "$ref": "#/$defs/icon"
       },
       "x-ios-impact": "stamp-plist"
+    },
+    "controls": {
+      "description": "A standalone iOS 18 development app can offer one recording button with a built-in Live Activity. The intent requests no authentication. Grant the microphone in the app first.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["kind", "title", "symbol", "tool", "authentication"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "title": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"}},
+          "symbol": {"type": "string", "pattern": "^[a-zA-Z0-9.]+$"},
+          "tool": {"const": "startAudioRecording"},
+          "authentication": {"const": "always"}
+        }
+      },
+      "x-ios-impact": "native-binary"
+    },
+    "alternate_icons": {
+      "description": "Named iOS Home Screen icons. Supply a 1024x1024 PNG for each set and the primary icon. Names are unique ignoring case. AppIcon is reserved.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "icons"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,127}$" },
+          "icons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/icon" } }
+        }
+      },
+      "x-ios-impact": "stamp-payload"
     },
     "live_activities": {
       "type": "array",
@@ -972,6 +1012,26 @@
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "description": "The root of the watch entry (LLP 1126.002 D4): the first component of `source`, compiled to its own live plan, which the watch app boots."
+        },
+        "sync": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^_*[A-Za-z][A-Za-z0-9_-]*$"
+              },
+              "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
+            }
+          },
+          "description": "What the phone sends to the watch. Only the watchOS simulator trial carries it."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",
@@ -1503,7 +1563,7 @@
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. Files arrive as a token for `sharedFiles(entry, name)`. The published web manifest uses GET with text fields only. Omit `share_target` for iOS. Exact does not build an iOS share extension.",
+      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET.",
       "required": [
         "action",
         "params"
@@ -1513,6 +1573,11 @@
           "type": "string",
           "pattern": "^/",
           "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The function exported from share.ts that handles shared text inside a standalone iOS extension."
         },
         "method": {
           "enum": [
@@ -1578,7 +1643,7 @@
         },
         "apple": {
           "type": "object",
-          "description": "Share extension settings. Standalone iOS builds refuse `share_target` even when these settings are present.",
+          "description": "Omit these overrides for the standalone iOS text share extension.",
           "properties": {
             "NSExtensionActivationRule": {
               "oneOf": [
@@ -1699,13 +1764,13 @@
         "version": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The marketing version string (CFBundleShortVersionString on Apple, e.g. \"1.0.0\"). Defaults to \"1.0.0\".",
+          "description": "The marketing version string. Apple builds default to \"1.0.0\". Direct Android APKs omit versionName when unset.",
           "x-ios-impact": "stamp-plist"
         },
         "buildNumber": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Overridden per platform by host.<platform>.buildNumber; defaults to \"1\".",
+          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Use host.<platform>.buildNumber to override it. Direct APKs default to code 1 only when a version name is set.",
           "x-ios-impact": "stamp-plist"
         }
       },
@@ -1720,6 +1785,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "head": {
               "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",
               "type": "array",
@@ -1882,6 +1948,17 @@
               ],
               "x-ios-impact": "stamp-payload"
             },
+            "keychainGroups": {
+              "description": "Additional Keychain access groups for the iOS app and its extensions, in order after each bundle's own group.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use a name such as org.example.signin without the App ID prefix or a wildcard."
+              },
+              "x-ios-impact": "stamp-entitlements"
+            },
             "associatedDomains": {
               "description": "Associated domains entitlement (`com.apple.developer.associated-domains`), or false.",
               "oneOf": [
@@ -1915,7 +1992,7 @@
             },
             "launchImage": {
               "type": "object",
-              "description": "Launch screen image asset compiled into Assets.car on macOS.",
+              "description": "Launch screen image. iOS builds do not draw it yet.",
               "x-ios-impact": "native-binary"
             },
             "appClip": {
@@ -1945,6 +2022,20 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "resources": {
+              "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["from", "to"],
+                "additionalProperties": false,
+                "properties": {
+                  "from": { "type": "string", "minLength": 1 },
+                  "to": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "urlSchemes": {
               "type": "array",
               "items": {
@@ -1960,10 +2051,17 @@
           "type": "object",
           "description": "The Android host's settings.",
           "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "applicationId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
+            },
+            "buildNumber": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|2100000000)$",
+              "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
+              "description": "The version code for a direct APK. Overrides app.buildNumber."
             },
             "minSdkVersion": {
               "type": "integer",
@@ -1982,21 +2080,25 @@
         "linux": {
           "type": "object",
           "description": "The linux host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         },
         "windows": {
           "type": "object",
           "description": "The windows host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         },
         "tvos": {
           "type": "object",
           "description": "The tvos host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         },
         "watchos": {
           "type": "object",
           "description": "The watchos host's settings.",
+          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
           "x-ios-impact": "metadata-only"
         }
       },
@@ -2461,6 +2563,10 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "keychainGroupsOutsideIos": {
+      "not": {},
+      "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
     "spokenAppName": {
       "type": "string",
       "minLength": 1,

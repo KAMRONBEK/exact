@@ -4,6 +4,7 @@ use super::*;
 fn system_scheme_selects_an_appkit_sample_without_inset_reads() {
     for (field, ty, reads) in [
         ("prefersColorScheme", "string", true),
+        ("screenReader", "string", true),
         ("prefersContrast", "string", false),
         ("width", "number", false),
     ] {
@@ -34,9 +35,13 @@ component App:
             } else {
                 "exact_clock_shown_"
             };
-            let entry = format!("{prefix}resize_with_window_insets_and_scheme");
+            let entry = format!("{prefix}resize_with_window_insets_and_preferences");
             assert_eq!(header.contains(&entry), reads);
             assert_eq!(swift.contains(&entry), reads);
+            if reads {
+                let reader = field == "screenReader";
+                assert!(swift.contains(&format!("private let readsScreenReader = {reader}\n")));
+            }
             assert_eq!(swift.contains("NSApp.observe("), reads);
             assert_eq!(swift.contains("guard app.appearance == nil"), reads);
         }
@@ -62,7 +67,7 @@ component App:
         let (header, swift) = emit_links(&selected);
         let reads = field == "prefersColorScheme";
         let entry = if reads {
-            "exact_session_resize_with_window_insets_and_scheme"
+            "exact_session_resize_with_window_insets_and_preferences"
         } else {
             "exact_session_resize_with_window_insets"
         };
@@ -76,9 +81,18 @@ component App:
 #[test]
 fn shared_windows_defer_both_open_paths_for_the_first_scheme() {
     let mut config = MacosAppConfig::defaults_for("Windows");
-    for field in ["prefersColorScheme", "prefersContrast"] {
+    for (field, ty, reads) in [
+        ("prefersColorScheme", "string", true),
+        ("screenReader", "string", true),
+        ("prefersContrast", "string", false),
+        ("safeAreaTop", "number", true),
+        ("safeAreaRight", "number", true),
+        ("safeAreaBottom", "number", true),
+        ("safeAreaLeft", "number", true),
+        ("width", "number", false),
+    ] {
         let plan = contract::compile(&format!(
-            r#"type Sample = {{ {field}: string }}
+            r#"type Sample = {{ {field}: {ty} }}
 routes nav:
   home "/"
   note "/note" window=reuse
@@ -86,7 +100,7 @@ component App:
   resource vp = exactViewport() as shape Sample
   view:
     column:
-      text vp.{field}
+      text `${{vp.{field}}}`
       list virtualized=true height=200:
         for i in range(80) key=i:
           text i
@@ -99,8 +113,11 @@ component App:
             assert!(selected.multi_window && selected.captured.is_some());
             assert_eq!(selected.worker_engine, worker);
             let (_, swift) = emit_links(&selected);
-            let eager = !worker && field != "prefersColorScheme";
-            assert!(swift.contains(&format!("let macWindowOpensAtCreation = {eager}")));
+            let eager = !worker && !reads;
+            assert!(
+                swift.contains(&format!("let macWindowOpensAtCreation = {eager}")),
+                "{field}, worker {worker}"
+            );
             if !worker {
                 assert!(swift.contains("macWindowOpensAtCreation ? Array(url.utf8) : []"));
                 assert!(swift.contains("appLinks(macWindowOpensAtCreation)"));

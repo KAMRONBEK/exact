@@ -676,6 +676,15 @@ fn reply_at(
     operation: &str,
     now_ms: u64,
 ) -> (ReducerState, Vec<ReducerEffect>) {
+    call_at(state, operation, now_ms, BTreeMap::new())
+}
+
+fn call_at(
+    state: &ReducerState,
+    operation: &str,
+    now_ms: u64,
+    args: BTreeMap<String, Json>,
+) -> (ReducerState, Vec<ReducerEffect>) {
     let env = StepEnv {
         now_ms,
         target: Target::Ios,
@@ -686,9 +695,34 @@ fn reply_at(
     let call = ReducerInput::Call {
         request_id: now_ms,
         operation: operation.into(),
-        args: BTreeMap::new(),
+        args,
     };
     MediaReducer.step(state, &call, &env)
+}
+
+#[test]
+fn mute_changes_only_an_active_movie() {
+    let idle = MediaReducer.initial_state();
+    let mute = |state: &ReducerState, muted: bool, expected| {
+        let args = BTreeMap::from([("muted".into(), json!(muted))]);
+        let (next, replies) = call_at(state, MUTE_VIDEO, 2, args);
+        assert_eq!(
+            replies,
+            [ReducerEffect::Reply {
+                request_id: 2,
+                result: expected
+            }]
+        );
+        next
+    };
+    let audio = reply_at(&idle, START, 1).0;
+    for state in [&idle, &audio] {
+        assert_eq!(mute(state, true, Err("NotRecording".into())), *state);
+    }
+    let video = reply_at(&idle, START_VIDEO, 1).0;
+    let muted = mute(&video, true, Ok(Json::Null));
+    assert_eq!(muted.session["muted"], true);
+    assert_eq!(mute(&muted, false, Ok(Json::Null)), video);
 }
 
 #[test]
@@ -802,4 +836,74 @@ fn audio_files_declare_recording_output_and_camera_files_declare_no_media_type()
             );
         }
     }
+}
+
+#[test]
+fn video_needs_both_inputs_and_a_writer_on_the_target() {
+    let s = schema();
+    let video = s.slice("video").expect("separate video link unit");
+    for name in ["media.camera", "media.microphone"] {
+        assert!(video
+            .grants
+            .contains(&GrantSpec::Capability { name: name.into() }));
+    }
+    for target in &s.providers[0].targets {
+        let refusal = target.refusal_for_slice("video");
+        assert_eq!(refusal.is_none(), target.target == Target::Ios);
+        if let Some(reason) = refusal {
+            assert!(reason.contains("iOS"));
+            for name in [START_VIDEO, MUTE_VIDEO, STOP_VIDEO] {
+                assert_eq!(reason.contains(name), target.supported, "{reason}");
+            }
+        }
+    }
+    let (active, _) = reply_at(&MediaReducer.initial_state(), "startVideoRecording", 50);
+    let (still_active, _) = reply_at(&active, "stopAudioRecording", 80);
+    assert_eq!(active, still_active);
+    let (_, reply) = reply_at(&active, "stopVideoRecording", 125);
+    assert!(
+        matches!(reply.as_slice(), [ReducerEffect::Reply {result: Ok(v), ..}]
+        if v["durationMs"] == 75 && v["path"].as_str().unwrap().ends_with(".mp4"))
+    );
+}
+
+#[test]
+fn audio_level_coalesces_and_resets_between_recordings() {
+    let tick = |state| {
+        let (_, events) = step_pcm_reducer(
+            &MediaReducer,
+            state,
+            ReducerInput::StreamTick {
+                stream_name: LEVEL.into(),
+            },
+        );
+        let [ReducerEffect::EmitStream { stream_name, item }] = events.as_slice() else {
+            panic!("expected one peak, got {events:?}");
+        };
+        assert_eq!(stream_name, LEVEL);
+        item.as_f64().unwrap()
+    };
+    let peak = |state, value| {
+        step_pcm_reducer(
+            &MediaReducer,
+            state,
+            ReducerInput::Stimulus {
+                kind: "pcmChunk".into(),
+                payload: json!({"peak_permille": value}),
+            },
+        )
+        .0
+    };
+    let idle = MediaReducer.initial_state();
+    assert_eq!(tick(idle.clone()), 0.0);
+    let recording = reply_at(&idle, START, 1).0;
+    let half = peak(peak(recording, 125), 500);
+    assert_eq!(tick(half.clone()), 0.5);
+    let loud = peak(half, 1200);
+    assert_eq!(tick(loud.clone()), 1.0);
+    let stopped = reply_at(&loud, STOP, 120).0;
+    assert_eq!(tick(stopped.clone()), 0.0);
+    assert_eq!(tick(reply_at(&peak(stopped, 700), START, 121).0), 0.0);
+    let movie = reply_at(&idle, START_VIDEO, 1).0;
+    assert_eq!(tick(peak(movie, 500)), 0.0);
 }

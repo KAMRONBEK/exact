@@ -1,5 +1,6 @@
 //! The plan's portable wire type for bytes is a padded standard base64
-//! string. Generate conversions only at fields whose declared type needs one.
+//! string, and an absent option is null. Generate conversions only at fields
+//! whose declared type needs one.
 
 use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
 use std::collections::BTreeSet;
@@ -9,15 +10,20 @@ use std::fmt::Write;
 pub(super) struct Conversions {
     shapes: BTreeSet<String>,
     needed: bool,
+    /// Bytes cross as text.
+    text: bool,
 }
 
 impl Conversions {
-    pub(super) fn new(schema: &ModuleSchema) -> Self {
-        let mut codec = Self::default();
+    pub(super) fn new(schema: &ModuleSchema, text: bool) -> Self {
+        let mut codec = Self {
+            text,
+            ..Self::default()
+        };
         loop {
             let count = codec.shapes.len();
             for s in &schema.shapes {
-                if s.fields.iter().any(|f| codec.converts(&f.ty)) {
+                if s.fields.iter().any(|f| codec.field(f)) {
                     codec.shapes.insert(s.name.clone());
                 }
             }
@@ -26,9 +32,13 @@ impl Conversions {
             }
         }
     }
+    fn field(&self, f: &FieldDecl) -> bool {
+        f.optional || self.converts(&f.ty)
+    }
+
     fn converts(&self, t: &TypeRef) -> bool {
         match t {
-            TypeRef::Bytes { .. } => true,
+            TypeRef::Bytes { .. } => self.text,
             TypeRef::Option { inner } => self.converts(inner),
             TypeRef::List { item, .. } => self.converts(item),
             TypeRef::Named { name } => self.shapes.contains(name),
@@ -40,7 +50,6 @@ impl Conversions {
         if !self.needed {
             return;
         }
-        text.push_str(CODEC);
         for shape in schema
             .shapes
             .iter()
@@ -56,13 +65,16 @@ impl Conversions {
                 .unwrap();
             }
         }
+        if text.contains("codeBytes(") {
+            text.push_str(CODEC);
+        }
     }
 
     pub(super) fn args(&mut self, args: &[FieldDecl]) -> String {
         if args.is_empty() {
             return "{}".to_owned();
         }
-        if !args.iter().any(|f| self.converts(&f.ty)) {
+        if !args.iter().any(|f| self.field(f)) {
             return "options".to_owned();
         }
         self.needed = true;
@@ -81,11 +93,19 @@ impl Conversions {
     fn record(&self, fields: &[FieldDecl], value: &str, dir: &str) -> String {
         let members = fields
             .iter()
-            .filter(|f| self.converts(&f.ty))
+            .filter(|f| self.field(f))
             .map(|f| {
                 let field = &f.name;
-                let v = self.expression(&f.ty, &format!("{value}.{field}"), dir);
-                format!("{field}:{v}")
+                let v = format!("{value}.{field}");
+                let ty = present(f);
+                let held = self.converts(ty).then(|| self.expression(ty, &v, dir));
+                // TypeScript leaves an option out. The wire always names it.
+                let absent = if dir == "encode" { "null" } else { "undefined" };
+                match held {
+                    Some(held) if f.optional => format!("{field}:{v}==null?{absent}:{held}"),
+                    None => format!("{field}:{v}??{absent}"),
+                    Some(held) => format!("{field}:{held}"),
+                }
             })
             .collect::<Vec<_>>()
             .join(",");
@@ -105,6 +125,14 @@ impl Conversions {
             TypeRef::Named { name } => format!("${dir}Shape{name}({v})"),
             _ => v.to_owned(),
         }
+    }
+}
+
+/// The type of a field that has a value.
+pub(super) fn present(f: &FieldDecl) -> &TypeRef {
+    match &f.ty {
+        TypeRef::Option { inner } if f.optional => inner,
+        ty => ty,
     }
 }
 

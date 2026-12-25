@@ -162,7 +162,7 @@ fn a_serialized_check_report_uses_the_fixes_from_its_source_revision() {
 }
 
 #[test]
-fn list_bounds_point_to_each_render_after_top_level_declarations() {
+fn check_reports_an_open_list_bound_once_for_each_input_with_its_places() {
     let app = App::new("render-list-bounds");
     let path = app.write(
         "app.contract",
@@ -171,20 +171,31 @@ fn list_bounds_point_to_each_render_after_top_level_declarations() {
 
 component Bounds:
   resource items = entries() as shape number[] else empty()
+  resource more = entries() as shape number[] else empty()
   view:
     column:
       text `${items.map(n => n).length}`
       text `${items.map(n => n).length}`
+      text `${more.map(n => n).length}`
 "#,
     );
     let report = contract::check_path(&path);
     assert!(report.ok, "{:?}", report.diagnostics);
-    let mut lines: Vec<_> = report
-        .diagnostics
-        .iter()
-        .filter(|d| d.error.id == "lower-termination-bound")
-        .map(|d| d.error.span.line)
-        .collect();
-    lines.sort_unstable();
-    assert_eq!(lines, [8, 9]);
+    let bounds: Vec<_> = report.diagnostics.iter().map(|d| &d.error).collect();
+    let [items, more] = bounds.as_slice() else {
+        panic!("{bounds:#?}")
+    };
+    for (error, line) in [(items, 9), (more, 11)] {
+        assert_eq!(
+            (error.id.as_str(), error.span.line),
+            ("lower-termination-bound", line)
+        );
+        assert!(error.is_warning() && error.file.is_some());
+    }
+    assert!(
+        items.message.starts_with("The reply to `items`: nothing limits the resulting rows or list steps at 2 places: app.contract:9:"),
+        "{items}"
+    );
+    assert!(items.message.contains(", app.contract:10:"), "{items}");
+    assert!(more.message.contains(" at app.contract:11:"), "{more}");
 }

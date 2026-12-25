@@ -147,8 +147,11 @@ pub(crate) fn compose(
                 continue;
             }
             file
-        } else if let Some(binding) = source.strip_prefix("../node_modules/local/") {
-            *source = format!("node_modules/local/{binding}");
+        } else if let Some(binding) = source
+            .strip_prefix("../")
+            .filter(|path| path.starts_with("node_modules/"))
+        {
+            *source = binding.to_owned();
             continue;
         } else {
             source.as_str()

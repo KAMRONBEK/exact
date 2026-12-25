@@ -318,11 +318,16 @@ entry!(exact_account_view_back(v) -> bool {
     v.verdict("go back in the active account", |engine| engine.post(Event::Back), &[Verdict::Queued])
 });
 
-entry!(exact_account_view_dismiss_modal(v, modal_root_visit: u64, count: u32) -> bool {
-    (0..count.max(1)).all(|_| {
-        let event = if count > 1 { Event::Back } else { Event::DismissModal { modal_root_visit } };
-        v.verdict("dismiss the current modal", |engine| engine.post(event), &[Verdict::Queued])
-    })
+#[cfg(any(exact_native, target_os = "ios"))]
+entry!(exact_account_view_traverse(v, shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool {
+    let event = Event::Traverse { shown, outlet, source, destination };
+    v.verdict("return to a visit in the active account", |engine| engine.post(event), &[Verdict::Queued])
+});
+
+entry!(exact_account_view_dismiss_modal(v, modal_root_visit: u64, _count: u32) -> bool {
+    v.verdict("dismiss the current modal", |engine| {
+        engine.post(Event::DismissModal { modal_root_visit })
+    }, &[Verdict::Queued])
 });
 
 entry!(exact_account_view_set_modal_bounds(v, group: u32, width: f32, height: f32) -> i32 {

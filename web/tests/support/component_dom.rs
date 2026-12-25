@@ -13,7 +13,9 @@ pub fn extract_scripts(html: &str) -> String {
         let Some(end) = body.find("</script>") else {
             break;
         };
-        out.push_str(&body[..end]);
+        if !after_open[..gt].contains(r#"type="importmap""#) {
+            out.push_str(&body[..end]);
+        }
         rest = &body[end + "</script>".len()..];
     }
     out

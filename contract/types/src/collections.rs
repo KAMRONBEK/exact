@@ -165,11 +165,26 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
     };
     for decl in &checked.declarations {
         if !shapes.declared.contains(&decl.shape) {
+            let mut fields = vec![decl.key.as_str()];
+            fields.extend(decl.second_key.iter().map(|(key, _)| key.as_str()));
+            if !decl.order.is_empty() && !fields.contains(&decl.order.as_str()) {
+                fields.push(&decl.order);
+            }
+            let fields = fields.join(": string, ");
+            let shape = shapes.local_name(&decl.shape, decl.shape_span);
+            // A built-in type, an enum or a compiler's shape can already have the name.
+            let (not, name, write) = if !shapes.is_free(shape) {
+                let name = shapes.free_name("Row");
+                let write = format!(", write `{name}` for `{shape}`,");
+                (format!(", not `{shape}`"), name, write)
+            } else {
+                (String::new(), shape.to_owned(), String::new())
+            };
             return err(
                 "type-collection-shape",
                 format!(
-                    "`{}` needs a declared row shape; declare `shape {}`",
-                    decl.name, decl.shape
+                    "`{}` needs a declared row shape{not}; declare `type {name} = {{ {fields}: string }}`{write} and add the row's other fields",
+                    decl.name
                 ),
                 decl.shape_span,
             );
@@ -602,7 +617,7 @@ pub(super) fn check_write(
             || shapes.effects.contains(name)
             || contract_syntax::HOST_COMMANDS.contains(&name.as_str())
             || contract_syntax::scope::STATUS_CALLS.contains(&name.as_str())
-            || super::Stdlib::from_name(name).is_some()
+            || super::shadows::stdlib_reserves_name(name)
         {
             return result_name_error(name, *at);
         }

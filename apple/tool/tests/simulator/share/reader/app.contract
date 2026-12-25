@@ -1,0 +1,11 @@
+routes nav:
+  home "/"
+  inbox "/inbox"
+component App:
+  view:
+    main:
+      if top(nav).name == "inbox":
+        text searchParam(top(nav), "url")
+        text `Title: ${searchParam(top(nav), "title")}`
+      else:
+        text "Home"

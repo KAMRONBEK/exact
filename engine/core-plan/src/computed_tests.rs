@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn open_intrinsic_bounds_trim_only_css_whitespace() {
+    let plan = contract::compile(
+        "component App:\n  state v = \"max-content\"\n  view:\n    box min-width=v max-width=v\n",
+    )
+    .unwrap();
+    for key in [
+        exact_schema::StyleId::MinWidth,
+        exact_schema::StyleId::MaxWidth,
+    ] {
+        let row = plan.bindings.iter().find(|b| b.is_style(key)).unwrap();
+        let parse = |s: &str| crate::parse_scalar_open(&plan, &row, &Value::from(s));
+        assert!(parse("\t MAX-content\r").is_some());
+        assert!(parse("\u{a0}max-content").is_none());
+        assert!(parse("none\u{a0}").is_none());
+    }
+}
+
+#[test]
 fn open_paint_and_text_bindings_parse_runtime_values() {
     use crate::computed::{parse_scalar_open, Declaration};
     use crate::paint::{ShadowColour, VectorColor};
@@ -100,9 +118,17 @@ fn open_paint_and_text_bindings_parse_runtime_values() {
         Some(Declaration::Paint(_))
     ));
     assert!(parse("color_scheme", "sepia").is_none());
-    for raw in ["", "initial", "inherit", "unset", "revert", "revert-layer"] {
-        assert!(
-            matches!(parse("font_family", raw), Some(Declaration::Clear)),
+    for raw in ["", "inherit", "unset"] {
+        assert_eq!(
+            parse("font_family", raw),
+            Some(Declaration::Set(StyleValue::Auto)),
+            "{raw:?}"
+        );
+    }
+    for raw in ["initial", "revert", "revert-layer"] {
+        assert_eq!(
+            parse("font_family", raw),
+            Some(Declaration::Clear),
             "{raw:?}"
         );
     }

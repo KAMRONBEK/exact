@@ -407,6 +407,10 @@ func setNode(
   }
 }
 
+func rowRasterNeedsImageView(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  id == 6
+}
+
 func collectRasterHostViews(in root: UIView) -> [RasterRowHostView] {
   var result: [RasterRowHostView] = []
   func walk(_ v: UIView) {
@@ -434,6 +438,7 @@ struct RowRasterHostSimTests {
     //   Row 50: disqualified by SceneTable.gesture on child (51)
     //   Row 60: eligible box painted in a literal pair + text (61)
     //   Row 62: disqualified by the same pair marked as the accent + text (63)
+    //   Row 52: disqualified text (53) that takes a context click
     setNode(1, kind: .box, frame: CGRect(x: 0, y: 0, width: 390, height: 844), parent: -1)
     setNode(
       2, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges | SceneFlag.scrollCompletion,
@@ -492,9 +497,16 @@ struct RowRasterHostSimTests {
     )
     test_scene_set_paint(62, SceneTable.paint.rawValue, 0x0088ffff, SceneTable.borderpattern.rawValue)
 
+    setNode(52, kind: .box, frame: CGRect(x: 0, y: 504, width: 390, height: 72), parent: 2)
+    setNode(
+      53, kind: .text, flags: SceneFlag.nativeContextMenu,
+      frame: CGRect(x: 16, y: 524, width: 358, height: 24),
+      parent: 52, role: .text, text: "Context Row"
+    )
+
     setNode(3, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges, frame: .zero, parent: 1)
     setNode(4, kind: .box, flags: SceneFlag.scrolls, frame: .zero, parent: 1)
-    let allNodes: [UInt32] = [1, 2, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 60, 61, 62, 63, 3, 4]
+    let allNodes: [UInt32] = [1, 2, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 60, 61, 62, 63, 52, 53, 3, 4]
     allNodes.withUnsafeBufferPointer { ptr in
       test_scene_commit_revision(1, 1, ptr.baseAddress, ptr.count)
     }
@@ -529,6 +541,7 @@ struct RowRasterHostSimTests {
     check(view.views[10] == nil && view.views[11] == nil, "row 10 native views must be removed after tile install")
     check(view.views[20] == nil && view.views[21] == nil, "row 20 native views must be removed after tile install")
     check(view.views[31] is UILabel, "disqualified editable row 30 MUST stay native")
+    check(view.views[53] is UILabel, "row 52 with a context click must stay native")
     check(view.views[41] is UILabel, "disqualified side-table row 40 MUST stay native")
     check(view.views[51] is UILabel, "disqualified side-table row 50 MUST stay native")
 
@@ -958,6 +971,18 @@ struct RowRasterHostSimTests {
     (view.views[3], view.views[4]) = originals
     view.views[2] = saved
 
+    // A new image policy can keep the node generation while invalidating the old pixels.
+    let host = RowRasterHost.ensure(on: view)
+    let scene = view.snapshot!
+    let rect = CGRect(x: 0, y: 0, width: 80, height: 80)
+    setNode(5, kind: .box, frame: rect, parent: 2)
+    test_scene_set_node(6, 1, imageKind, 0, 0, 0, 80, 80, 5, 0, nil)
+    let thumb = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(rect) }
+    host.warmDecodedImages[5] = [6: (1, thumb.cgImage!, .fill, 0)]
+    let captured = host.captureRowIfEligible(
+      rowId: 5, rowNode: scene.node(5)!, view: view, snapshot: scene, scale: 1)
+    check(captured == nil, "cache-only row reused a smaller bitmap after a resize")
+
     // 5. Dispose tears down RowRasterHost cleanly.
     view.dispose()
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
@@ -987,7 +1012,14 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         fs::read_to_string(root().join("apple/swift/App.swift")).map_err(|e| e.to_string())?;
     fs::write(&app_swift_copy, app_src.replacen("@main\n", "", 1)).map_err(|e| e.to_string())?;
     fs::write(&stub_c, STUB_C).map_err(|e| e.to_string())?;
-    fs::write(&harness_swift, HARNESS_SWIFT).map_err(|e| e.to_string())?;
+    fs::write(
+        &harness_swift,
+        HARNESS_SWIFT.replace(
+            "imageKind",
+            &(exact_scene_images::Kind::Image as u32).to_string(),
+        ),
+    )
+    .map_err(|e| e.to_string())?;
     fs::write(dir.join("hello.plan"), b"stub").map_err(|e| e.to_string())?;
 
     let sdk_out = Command::new("xcrun")

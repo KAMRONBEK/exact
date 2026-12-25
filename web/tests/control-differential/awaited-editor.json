@@ -1,0 +1,18 @@
+[
+  ["composition begun before activation owns the live draft","development","activate","value","Beg候ta","Beta"],
+  ["composition begun before activation owns the live draft","development","activate","caret",[4,4],[2,2]],
+  ["composition begun before activation owns the live draft","development","continue composition","value","Beg候補ta","Be候補ta"],
+  ["composition begun before activation owns the live draft","development","keyup","value","Beg候補ta","Be候補ta"],
+  ["composition begun before activation owns the live draft","release","activate","value","Beg候ta","Beta"],
+  ["composition begun before activation owns the live draft","release","activate","caret",[4,4],[2,2]],
+  ["composition begun before activation owns the live draft","release","continue composition","value","Beg候補ta","Be候補ta"],
+  ["composition begun before activation owns the live draft","release","keyup","value","Beg候補ta","Be候補ta"],
+  ["a resource answer updates the attribute while the change editor composes","development","answer","attribute","Delivered","Beta"],
+  ["a resource answer updates the attribute while the change editor composes","release","answer","attribute","Delivered","Beta"],
+  ["an unread draft survives the activation frame","development","activate","value","Begta","Beta"],
+  ["an unread draft survives the activation frame","development","activate","caret",[3,3],[2,2]],
+  ["an unread draft survives the activation frame","development","bump","value","Begta","Beta"],
+  ["an unread draft survives the activation frame","release","activate","value","Begta","Beta"],
+  ["an unread draft survives the activation frame","release","activate","caret",[3,3],[2,2]],
+  ["an unread draft survives the activation frame","release","bump","value","Begta","Beta"]
+]

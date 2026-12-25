@@ -402,6 +402,8 @@ impl StagedSelection {
                 end: text.trim_end().len() as u32,
             },
             tokens: vec![],
+            header: None,
+            presenter: None,
             contract_revision: None,
             instance: None,
         };
@@ -982,6 +984,8 @@ impl SharedInstance {
             declaration: None,
             source: body,
             tokens: vec![],
+            header: None,
+            presenter: None,
             contract_revision: None,
             instance: Some(exact_engine_api::ComponentUseSource {
                 use_id,

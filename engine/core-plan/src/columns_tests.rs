@@ -112,6 +112,7 @@ fn binding_ordinals_select_the_named_rules_without_allocating() {
             }
             if kind == BindingKind::Style {
                 if let Some(style) = crate::vocab::StyleId::from_bit(id.into()) {
+                    assert_eq!(support::style_name(id), Some(style.name()));
                     let mut operand = None;
                     let count = allocations(|| operand = crate::style_operand(style));
                     assert_eq!(operand, expected.and_then(Lower::style), "{key}");
@@ -122,4 +123,59 @@ fn binding_ordinals_select_the_named_rules_without_allocating() {
         b.id = u16::MAX;
         assert_eq!(rule_of(&b, None), None);
     }
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn interestfor_tables_and_invoker_selection_follow_the_product() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      button "Help" interestfor="tip"
+      text "More" id="tip" popover="hint"
+"#,
+    )
+    .unwrap();
+    let id = exact_schema::PropId::Interestfor as u16;
+    let selected = cfg!(any(not(exact_core_product), exact_interest));
+    assert_eq!(
+        (
+            catalog::name(catalog::PROPS, id).is_some(),
+            support::carried(id).is_some(),
+            crate::native_tables::uses_invokers(&plan)
+        ),
+        (selected, selected, selected)
+    );
+}
+
+#[test]
+fn decoration_json_rejects_a_non_finite_offset_before_encoding() {
+    use exact_plan::Value;
+    let encode = |start, end| {
+        let span = Value::record(vec!["tag".into(), Value::Number(start), Value::Number(end)]);
+        decoration_json(&Value::record(vec!["🌊".into(), Value::list(vec![span])]))
+    };
+    assert_eq!(encode(-1., 2.5).as_deref(), Some(r#"["🌊",[["tag",0,2]]]"#));
+    assert_eq!(encode(f64::NAN, 2.), None);
+    assert_eq!(encode(0., f64::INFINITY), None);
+}
+
+#[test]
+fn faces_keep_their_written_fields_and_refuse_another_shape() {
+    use exact_plan::Value;
+    let face = |label: &str, name: &str| {
+        let fields = ["[1](rank:key)", label, "", "", "", "", "", name];
+        Value::record(fields.map(Value::from).to_vec())
+    };
+    let json = |faces| crate::atoms::faces_json(&Value::list(faces));
+    assert_eq!(json(vec![]).as_deref(), Some("[]"));
+    assert_eq!(
+        json(vec![face("a\"b", "Rank one"), face("", "")]).as_deref(),
+        Some(
+            r#"[{"source":"[1](rank:key)","label":"a\"b","ariaLabel":"Rank one"},{"source":"[1](rank:key)"}]"#
+        )
+    );
+    assert_eq!(json(vec![Value::record(vec!["one".into()])]), None);
+    assert_eq!(crate::atoms::faces_json(&"text".into()), None);
 }

@@ -1,0 +1,50 @@
+routes nav:
+  fragment EditorSteps():
+    sentence "sentence" Sentence
+    picker "picker" modal Picker
+  cards "/cards" Cards:
+    cardsEdit "/cards/:id: uint/edit" modal Editor:
+      EditorSteps()
+  archive "/archive" Archive:
+    archiveEdit "/archive/:id: uint/edit" modal Editor:
+      EditorSteps()
+  home "/" Cards
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Cards:
+  view:
+    text "Cards"
+
+component Archive:
+  view:
+    text "Archive"
+
+component Editor:
+  action pick:
+    nav = push(nav, path("./picker"))
+  action close:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0:
+      link "Sentence" href=path("./sentence")
+      button "Pick" press=pick testId="pick"
+      button "Close" press=close
+
+component Sentence(id: number):
+  action leave:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0:
+      text `Sentence ${id}`
+      button "Back" press=leave testId="back"
+
+component Picker:
+  action leave:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0:
+      button "Done" press=leave

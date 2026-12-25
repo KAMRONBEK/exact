@@ -157,13 +157,6 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
         }
     }
 
-    /// A paragraph can draw its descendants' glyphs. Only an independent label
-    /// can suppress its drawing and accessibility rows at its own site.
-    pub fn hidden_label(&self, node: &NodesRow) -> bool {
-        crate::visibility::passive_hidden_text(self.mounts.plan, node)
-            && self.mounts.independent(node)
-    }
-
     /// `Some(true)` means the host already honours the opt-out. For `Some(false)`,
     /// admission must find a presenter or refuse the value. Unselected and
     /// unrelated rows return `None`.
@@ -227,10 +220,16 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {
-    node.handlers
-        .iter()
-        .all(|h| p.handler(h).event == exact_plan::EventKind::Selectionchange)
-        && !binds_focus_or_link(p, node)
+    paragraph_handlers(p, node, false)
+}
+
+fn paragraph_handlers(p: &Plan, node: &NodesRow, menus: bool) -> bool {
+    use exact_plan::EventKind;
+    node.handlers.iter().all(|h| match p.handler(h).event {
+        EventKind::Selectionchange => true,
+        EventKind::Contextmenu => menus,
+        _ => false,
+    }) && !binds_focus_or_link(p, node)
 }
 
 pub fn binds_focus_or_link(p: &Plan, node: &NodesRow) -> bool {
@@ -264,8 +263,8 @@ pub fn uses_selection_group(p: &Plan) -> bool {
             .any(|n| selection_boundary(p, &n) == Some(true))
 }
 
-pub fn uses_selectable_paragraph(p: &Plan) -> bool {
-    (0..p.nodes.len()).any(|i| selectable_text::<{ u32::MAX }>(p, NodesId(i as u32)))
+pub fn uses_selectable_paragraph(p: &Plan, host: AdmissionHost) -> bool {
+    (0..p.nodes.len()).any(|i| selectable_text::<{ u32::MAX }>(p, NodesId(i as u32), host))
 }
 
 impl Links {
@@ -274,7 +273,7 @@ impl Links {
         support::unread_style::<SELECT>(StyleId::UserSelect as u16)
             && self.native.is_some_and(|n| n.selectable_paragraphs)
             && used.contains_key("style.user_select")
-            && uses_selectable_paragraph(p)
+            && uses_selectable_paragraph(p, AdmissionHost::CURRENT)
     }
 }
 
@@ -303,13 +302,43 @@ pub(super) fn selection_boundary(p: &Plan, node: &NodesRow) -> Option<bool> {
 }
 
 /// Whether a native text row should present a read-only selectable paragraph.
-pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId) -> bool {
+pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: AdmissionHost) -> bool {
     support::unread_style::<SELECT>(StyleId::UserSelect as u16) && {
         let node = p.node(id);
         node.node_type == NodeType::Text as u8
             && requests_text_selection(p, &node)
-            && passive(p, &node)
+            && paragraph_handlers(p, &node, host == AdmissionHost::AppKit && PARAGRAPH_MENUS)
     }
+}
+
+pub fn paragraph_context_menu(p: &Plan, node: &NodesRow) -> bool {
+    text_context_menu(p, node) && requests_text_selection(p, node)
+}
+
+pub fn text_context_menu(p: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Text as u8
+        && (crate::handles(p, node, exact_plan::EventKind::Contextmenu)
+            || node_bindings(p, node).any(|b| b.is_prop(PropId::ContextPopover)))
+}
+
+pub const PARAGRAPH_MENUS: bool = cfg!(any(not(exact_core_product), exact_mac_paragraph_menus));
+
+/// A named popover can be unmounted. The text menu still needs a static decision.
+pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
+    let Some(handler) = node
+        .handlers
+        .iter()
+        .map(|id| p.handler(id))
+        .find(|h| h.event == exact_plan::EventKind::Contextmenu)
+    else {
+        return Some(false);
+    };
+    crate::wheel_consumption(p, handler.action)
+}
+
+/// Whether the text of this paragraph comes from its runs alone.
+pub fn reads_runs(p: &Plan, id: NodesId) -> bool {
+    !node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::Text) || b.is_prop(PropId::Datetime))
 }
 
 fn literal_none(p: &Plan, b: &BindingsRow) -> bool {
@@ -341,8 +370,9 @@ pub fn suppress_focus_ring<const SELECT: u32>(p: &Plan, node: &NodesRow) -> bool
         && !(node.node_type == NodeType::Text as u8 && passive(p, node))
 }
 
-fn grid_binding(b: &BindingsRow) -> bool {
+pub fn grid_binding(b: &BindingsRow) -> bool {
     b.is_style(StyleId::GridTemplateColumns)
+        || (cfg!(exact_grid_rows) && b.is_style(StyleId::GridTemplateRows))
 }
 
 /// Whether a grid or list binding can read the frame that owns its guard.
@@ -404,15 +434,15 @@ pub fn grid_template_id<const CHOICES: bool>(p: &Plan, b: &BindingsRow, word: &s
     grid_templates::<CHOICES>(p, b).find_map(|(id, s)| (s == word).then_some(id))
 }
 
-/// The fewest columns need the most rows. Every alternative must be linked.
-pub fn grid_column_count<const CHOICES: bool>(
+/// The fewest tracks a binding can choose. Every alternative must be linked.
+pub fn grid_track_count<const CHOICES: bool>(
     p: &Plan,
     b: &BindingsRow,
-    columns: fn(&str) -> Option<usize>,
+    tracks: fn(&str) -> Option<usize>,
 ) -> Option<usize> {
     let mut templates = grid_templates::<CHOICES>(p, b);
-    let first = columns(templates.next()?.1)?;
-    templates.try_fold(first, |count, (_, word)| Some(count.min(columns(word)?)))
+    let first = tracks(templates.next()?.1)?;
+    templates.try_fold(first, |count, (_, word)| Some(count.min(tracks(word)?)))
 }
 
 pub(super) fn centered_caption<'a>(
@@ -466,7 +496,7 @@ impl Positions {
         use crate::{Declaration, StyleValue};
         let parse = styles?.parse;
         let keyword = |value: &Value| match parse(p, b, value)? {
-            Declaration::Set(StyleValue::Keyword(k @ 0..=3)) => Some(1u8 << k),
+            Declaration::Set(StyleValue::Keyword(k @ 0..=4)) => Some(1u8 << k),
             Declaration::Clear => Some(1),
             _ => None,
         };
@@ -508,8 +538,9 @@ pub(super) fn solver_gaps(
         |node| {
             let grid = styles?.grid?;
             let n = plan.node(NodesId(node as u32));
-            let binding = node_bindings(plan, &n).filter(grid_binding).last()?;
-            (grid.columns)(plan, &binding)
+            let columns = |b: &BindingsRow| b.is_style(StyleId::GridTemplateColumns);
+            let binding = node_bindings(plan, &n).filter(columns).last()?;
+            (grid.tracks)(plan, &binding)
         },
         positions,
         gap,
@@ -523,7 +554,7 @@ pub fn measures_typography(plan: &Plan) -> bool {
         .any(|binding| typography_style(&binding))
 }
 
-pub(super) fn typography_style(b: &BindingsRow) -> bool {
+pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
     matches!(
         b.style_id(),
@@ -535,6 +566,7 @@ pub(super) fn typography_style(b: &BindingsRow) -> bool {
                 | OverflowWrap
                 | Hyphens
                 | TextWrapStyle
+                | WritingMode
                 | TextBoxTrim
                 | TextBoxEdge
         )
@@ -675,6 +707,46 @@ fn root_view(root: &NodesRow) -> bool {
         && root.node_type == NodeType::View as u8
 }
 
+/// A component body can have callers with different heights. Only a document
+/// root can resolve a percentage against the viewport at build time.
+pub(super) fn definite_image_height(p: &Plan, mut node: NodesRow) -> bool {
+    use exact_core::style_ir::StylePropId;
+    loop {
+        let mut height = None;
+        let mut in_flow = true;
+        for b in node_bindings(p, &node) {
+            if b.is_prop(PropId::Popover)
+                || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
+            {
+                return false;
+            }
+            match b.style_id() {
+                Some(StyleId::Height) if height.is_none() => height = Some(b),
+                Some(StyleId::Height) => return false,
+                Some(StyleId::PositionType) => {
+                    in_flow &= unthemed_literal(p, &b).is_some_and(|v| {
+                        matches!(v.as_str(), Some("static" | "relative" | "sticky"))
+                    });
+                }
+                _ => {}
+            }
+        }
+        let Some(height) = height
+            .and_then(|b| unthemed_literal(p, &b))
+            .and_then(|v| crate::baked::scalar(StylePropId::HEIGHT, &v, None))
+        else {
+            return false;
+        };
+        if let Some(definite) = height.definite_image_height(in_flow) {
+            return definite;
+        }
+        let Some(parent) = crate::sites::enclosing_row(p, &node) else {
+            return node.arm.is_none() && node.surface.is_none();
+        };
+        node = p.node(parent);
+    }
+}
+
 /// Only block flow is proven here. A grid item resolves against its grid area.
 fn definite_root_height(p: &Plan, parent: NodesId, parse: StyleLink, terminal: bool) -> bool {
     let root = p.node(parent);
@@ -723,11 +795,13 @@ pub fn needs_paint_order(counts: &Counts) -> bool {
 }
 
 pub(super) fn binding_name(b: &BindingsRow) -> String {
-    let (kind, rows) = match b.kind {
-        BindingKind::Prop => ("prop", crate::catalog::PROPS),
-        BindingKind::Style => ("style", crate::catalog::STYLES),
-    };
-    ordinal(kind, rows, b.id)
+    match b.kind {
+        BindingKind::Prop => ordinal("prop", crate::catalog::PROPS, b.id),
+        BindingKind::Style => match support::style_name(b.id) {
+            Some(name) => crate::catalog::qualified("style.", name),
+            None => format!("style.unknown-{}", b.id),
+        },
+    }
 }
 
 pub(super) fn ordinal(kind: &str, rows: &[(u16, &'static str)], id: u16) -> String {
@@ -750,7 +824,7 @@ fn is_terminal_dialog(p: &Plan, links: Links, declaration: NodesId) -> bool {
 
 pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geometry";
 
-fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<Value> {
+pub(super) fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<Value> {
     crate::literal_value(p, b).filter(|v| {
         v.as_str()
             .is_none_or(|s| crate::theme::any_token(p, s).is_none())
@@ -925,7 +999,7 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
                     projected[node].set_position(if mask & 4 != 0 { 2 } else { 1 });
                 }
                 let mut at = layout_parent(node);
-                for _ in 0..=MAX_LAYOUT_DEPTH {
+                for _ in 0..boxes.len() {
                     let Some(id) = at else { break };
                     if let Some(c) = choice(id) {
                         projected[id].set_position(u8::from(c.possible(key) & 1 == 0));

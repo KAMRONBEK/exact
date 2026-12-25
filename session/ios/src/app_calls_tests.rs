@@ -51,6 +51,10 @@ fn resident_app_calls() {
             idle_carrier_presents_without_input,
         ),
         (
+            "live_timer_calls_arrive_without_input",
+            live_timer_calls_arrive_without_input,
+        ),
+        (
             "relaunch_refuses_replies_to_reused_tickets",
             relaunch_refuses_replies_to_reused_tickets,
         ),
@@ -239,6 +243,15 @@ impl CallsSession {
         };
         serde_json::from_value(answer).unwrap()
     }
+
+    /// The host is busy until its open handle is done.
+    fn opened(&self, handle: String, within_ms: u64) {
+        let opened = self.client.call(Op::WaitHandle { handle, within_ms });
+        assert!(
+            matches!(&opened, Ok(Said::OpenDone(done)) if done.findings.is_empty()),
+            "{opened:?}"
+        );
+    }
 }
 
 impl Drop for CallsSession {
@@ -312,18 +325,14 @@ fn idle_carrier_presents_without_input(device: &str) {
             elapsed >= Duration::from_secs(3) && elapsed <= BOUND,
             "{elapsed:?}"
         );
-        let seen = session.send(Record::Texts("next".into()));
-        assert!(matches!(seen.result, Ok(Answered::Texts(texts)) if texts == [expected]));
         if let Some(handle) = handle {
-            let opened = session
-                .client
-                .call(Op::WaitHandle {
-                    handle,
-                    within_ms: 0,
-                })
-                .unwrap();
-            assert!(matches!(opened, Said::OpenDone(done) if done.findings.is_empty()));
+            session.opened(handle, 5_000);
         }
+        let seen = session.send(Record::Texts("next".into()));
+        assert!(
+            matches!(&seen.result, Ok(Answered::Texts(texts)) if texts == &[expected]),
+            "{seen:?}"
+        );
         let wakes = probe.wakes.load(Relaxed) - before;
         if retained == 2 || retained == 16 {
             eprintln!("{retained} retained replies: two presented deliveries, {wakes} owner wakes, {elapsed:?}");
@@ -399,6 +408,77 @@ fn idle_carrier_presents_without_input(device: &str) {
         before,
         "the rejected UIKit inspect hid an accepted carrier delivery"
     );
+}
+
+fn live_timer_calls_arrive_without_input(device: &str) {
+    use exact_session::api::{Code, Until};
+
+    const PERIOD: Duration = Duration::from_secs(6);
+    let fixture = staged_fixture("live-timer");
+    let source = fixture.0.join("app/app.contract");
+    let still = fs::read_to_string(&source).unwrap();
+    let timed = still.replace(
+        "  view:\n",
+        "  task timer mount:\n    every(6000, replace)\n  view:\n",
+    );
+    assert_ne!(still, timed);
+    fs::write(&source, timed).unwrap();
+    let scratch = caltrain::Scratch::new();
+    let (output, presented) = std::sync::mpsc::channel();
+    let probe = std::sync::Arc::new(carrier::IdleProbe {
+        presented: output,
+        wakes: Default::default(),
+        seed: Default::default(),
+    });
+    let session = CallsSession::start(
+        &scratch,
+        &fixture,
+        "live-timer",
+        device,
+        ("EXACT_TEST_GREET_DELAY_MS", "2000".into()),
+        move |carrier| carrier.idle = Some(probe.clone()),
+    );
+    let Ok(Said::Handle(handle)) = session.client.call(Op::StartLiveOpen {
+        host: "ios".into(),
+        url: "/".into(),
+    }) else {
+        panic!("expected the open handle")
+    };
+    // The first open on a machine also builds the fixture and its carrier.
+    session.opened(handle.handle, 1_800_000);
+    // The open and each timer turn release `greet`, whose answer releases `nearest`.
+    let mut answers = 0;
+    let started = Instant::now();
+    while answers < 6 {
+        presented
+            .recv_timeout((PERIOD * 3).saturating_sub(started.elapsed()))
+            .unwrap_or_else(|_| panic!("{answers} answers reached the app without an operation"));
+        answers += 1;
+    }
+
+    let shows = |id: &str, text: &str, within_ms| {
+        let started = Instant::now();
+        let held = session.client.call(Op::Wait {
+            until: Until::Shows {
+                test_id: id.into(),
+                text: text.into(),
+            },
+            within_ms,
+            host: Some("ios".into()),
+        });
+        (held, started.elapsed())
+    };
+    let (waiting, _) = shows("first", "Waiting", 7_000);
+    assert!(matches!(waiting, Ok(Said::Held(_))), "{waiting:?}");
+    let (early, elapsed) = shows("first", "Hello Replacement", 300);
+    assert!(
+        matches!(&early, Err(refused) if refused.code == Code::Missed),
+        "{early:?}"
+    );
+    assert!(elapsed < Duration::from_millis(900), "{elapsed:?}");
+    // The timer alternates two names, so this one arrives within the next period.
+    let (answered, _) = shows("first", "Hello Replacement", 9_000);
+    assert!(matches!(answered, Ok(Said::Held(_))), "{answered:?}");
 }
 
 fn checkpoint_reuses_answers(device: &str) {
@@ -865,6 +945,10 @@ fn check_listener_work(host: &mut Ios, _scratch: &caltrain::Scratch) {
     host.seed = "app-calls-scan-history".into();
     host.restart(None).unwrap();
     changed_calls(host, "First", true);
+    // The seed visits every retained call, so retain more than any bound admits.
+    for name in ["Replacement", "First"].into_iter().cycle().take(8) {
+        changed_calls(host, name, false);
+    }
     let before = inspect(host);
     let started = Instant::now();
     let seeded = changed_calls(host, "Replacement", false);

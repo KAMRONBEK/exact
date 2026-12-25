@@ -14,6 +14,7 @@ use contract_syntax::{Attr, BinOp, Expr, File, Span, TemplatePart};
 use exact_motion::animation::LONGHANDS;
 use exact_motion::{Animation, Animations, Keyframes, Property};
 use std::cell::Cell;
+use std::collections::btree_map::Entry;
 
 /// The filter primitives and their children (LLP 1055.000 D14), each a
 /// `SvgFe` node whose `fe` prop is its tag.
@@ -157,7 +158,7 @@ pub(crate) fn is_length_prop(attr: &str) -> bool {
 }
 
 /// A filter primitive's attributes, as props holding authored text.
-const FE_ATTRS: [&str; 47] = [
+const FE_ATTRS: [&str; 48] = [
     "in",
     "in2",
     "result",
@@ -187,6 +188,7 @@ const FE_ATTRS: [&str; 47] = [
     "yChannelSelector",
     "feOrder",
     "kernelMatrix",
+    "kernelUnitLength",
     "divisor",
     "bias",
     "targetX",
@@ -336,16 +338,16 @@ fn shared(attr: &str) -> bool {
 pub(crate) fn refused_tag(tag: &str) -> Option<&'static str> {
     Some(match tag {
         "textPath" => {
-            "`textPath` (text on a path) is not in exact3's SVG yet \
-             (LLP 1055.000 §4, stage 11); use `text` with `x` and `y` inside `svg`, \
+            "`textPath` (text on a path) is not in exact3's SVG yet; \
+             use `text` with `x` and `y` inside `svg`, \
              with `tspan` for runs"
         }
-        "feImage" => "not in exact3's SVG yet: LLP 1055.000 §4 builds it in a later stage",
+        "feImage" => "not in exact3's SVG yet: a later stage builds it",
         "hatch" | "hatchpath" | "mesh" | "meshgradient" | "solidcolor" => {
-            "refused (LLP 1055.000 §7): Chrome does not implement it"
+            "refused: Chrome does not implement it"
         }
         "animate" | "animateTransform" | "animateMotion" | "set" => {
-            "SMIL is refused (LLP 1055 D12): declare `keyframes` and set `animation`"
+            "SMIL is refused: declare `keyframes` and set `animation`"
         }
         _ => return None,
     })
@@ -359,16 +361,19 @@ impl Lowerer<'_> {
         // A keyframe takes any colour a row does (`values.rs` links them for rows).
         exact_kernel_style::style::link_wide_colors();
         for decl in &file.keyframes {
-            if self.keyframes.contains_key(&decl.name) {
+            let Entry::Vacant(entry) = self.keyframes.entry(decl.name.clone()) else {
                 errors.push(LowerError {
                     id: "lower-keyframes-duplicate",
                     message: format!("`keyframes {}` is declared twice", decl.name),
                     span: decl.span,
                 });
                 continue;
-            }
+            };
+            // Keep the name if lowering fails so uses don't report it as undeclared.
+            let properties = entry.insert(Vec::new());
             let mut css = String::new();
             let mut ok = true;
+            let mut pair = None;
             for frame in &decl.frames {
                 let selectors: Vec<String> = frame
                     .selectors
@@ -397,7 +402,7 @@ impl Lowerer<'_> {
                         ok = false;
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
-                            message: format!("`{}` is spelled `{new}` (LLP 1081)", a.name),
+                            message: format!("`{}` is spelled `{new}`", a.name),
                             span: a.span,
                         });
                         continue;
@@ -407,7 +412,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function (LLP 1055.000 D6, D15; LLP 1062 D9; LLP 1019 §13 D10)",
+                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
                                 a.name
                             ),
                             span: a.span,
@@ -446,14 +451,8 @@ impl Lowerer<'_> {
                         Property::from_author_name(n)
                             .is_some_and(|p| p.is_color() || p == Property::BoxShadow)
                     });
-                    if a.name == "scale" && value.split_whitespace().nth(1).is_some() {
-                        ok = false;
-                        errors.push(LowerError {
-                            id: "lower-keyframes",
-                            message: format!("`scale=\"{value}\"` in `keyframes {}`: exact3's `scale` is one factor for both axes, here and on a row; a per-axis scale is not built. A bar can grow by `translate` inside a box that clips (`overflow=\"hidden\"`)", decl.name),
-                            span: a.span,
-                        });
-                        continue;
+                    if a.name == "scale" && Keyframes::is_scale_pair(&value) {
+                        pair.get_or_insert(a.span);
                     }
                     // A design token is the colour it stands for (LLP 1121 D3).
                     let value = match colour.then(|| crate::keyframes::tokens(&value, &self.theme))
@@ -470,8 +469,11 @@ impl Lowerer<'_> {
                             continue;
                         }
                     };
-                    let hint = crate::style_names::renamed_token(&value, rows)
-                        .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                    let hint = crate::keyframes::separator(&value)
+                        .or_else(|| {
+                            crate::style_names::renamed_token(&value, rows)
+                                .map(|(old, new)| format!("`{old}` is spelled `{new}`"))
+                        })
                         .or_else(|| {
                             colour
                                 .then(|| crate::edits::role_hint(&value, true))
@@ -501,8 +503,11 @@ impl Lowerer<'_> {
             }
             match Keyframes::parse(&css) {
                 Ok(rule) => {
+                    if let Some(sites) = self.sites.as_mut().filter(|_| rule.has_scale_pair()) {
+                        sites.scale_pair.get_or_insert(pair.unwrap_or(decl.span));
+                    }
                     self.b.keyframes(&decl.name, &rule.css());
-                    self.keyframes.insert(decl.name.clone(), rule.properties());
+                    *properties = rule.properties();
                 }
                 Err(e) => errors.push(LowerError {
                     id: "lower-keyframes",
@@ -587,7 +592,7 @@ impl Lowerer<'_> {
                     return err(
                         "lower-timeline-endless",
                         format!(
-                            "`{}` repeats forever, and this `animation` follows an `animation-timeline`: a timeline spans an animation's whole length, so it must end (LLP 1057.003)",
+                            "`{}` repeats forever, and this `animation` follows an `animation-timeline`: a timeline spans an animation's whole length, so it must end",
                             a.name
                         ),
                         span,
@@ -608,7 +613,7 @@ impl Lowerer<'_> {
                     return err(
                         "lower-timeline-row",
                         format!(
-                            "`keyframes {}` animates `{}`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry (LLP 1057.003 Q1)",
+                            "`keyframes {}` animates `{}`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry",
                             a.name,
                             p.name()
                         ),
@@ -850,7 +855,7 @@ fn check_svg_attrs_with(
         if matches!(tag, "text" | "tspan") && element && a.name == "rotate" {
             return err(
                 "lower-svg-attr",
-                "per-glyph `rotate` on SVG text is a later stage (LLP 1055.000 §4); rotate the `text` with `transform`",
+                "per-glyph `rotate` on SVG text is a later stage; rotate the `text` with `transform`",
                 a.span,
             );
         }
@@ -860,7 +865,7 @@ fn check_svg_attrs_with(
             return err(
                 "lower-attr-tag",
                 format!(
-                    "`{}` applies to SVG elements (LLP 1055.000 D19); boxes do not blend yet",
+                    "`{}` applies to SVG elements; boxes do not blend yet",
                     a.name
                 ),
                 a.span,
@@ -920,12 +925,12 @@ fn check_svg_attrs_with(
                 tags::attr(&a.name),
                 Some(tags::AttrTarget::Handler("press"))
             ) {
-                "a definition handles no events: it renders only where it is referenced (LLP 1055.000 D17)"
+                "a definition handles no events: it renders only where it is referenced"
             } else if matches!(
                 tags::attr_valued(&a.name, &a.value),
                 Some(tags::AttrTarget::Handler(_))
             ) {
-                "an SVG element takes `press` so far; its other handlers are a later stage (LLP 1055.000 D17)"
+                "an SVG element takes `press` so far; its other handlers are a later stage"
             } else {
                 "it does not apply to an SVG element"
             };
@@ -1199,7 +1204,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     let refuse = |value: &str| {
         err(
             "lower-svg-length",
-            format!("`{value}` on SVG `{name}` is refused (LLP 1055.000 D4): use user units (unitless), px, in, cm, mm, pt, pc or %"),
+            format!("`{value}` on SVG `{name}` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit"),
             span,
         )
     };
@@ -1211,6 +1216,11 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
         return refuse(&format!("{}()", &before[start..]));
     }
     for word in text.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
+        // Apart from its number a unit is no length (CSS Values 4 §6), and draws at 0.
+        let alone = |(unit, _): &(&str, f32)| !unit.is_empty() && word.eq_ignore_ascii_case(unit);
+        if word == "%" || Length::ABSOLUTE_UNITS.iter().any(alone) {
+            return refuse(&format!(" {word}"));
+        }
         let mut fragments = word.split('\0').peekable();
         let mut after_unknown = false;
         while let Some(fragment) = fragments.next() {
@@ -1336,7 +1346,7 @@ fn coerce(tag: &str, in_svg: bool, attrs: &[Attr]) -> Option<Vec<Attr>> {
         svg && matches!(
             a.name.as_str(),
             "x" | "y" | "rx" | "ry" | "cx" | "cy" | "r" | "width" | "height"
-        ) && matches!(&a.value, Expr::Str(t, _) if exact_num::parse_f64(t.trim()).is_ok_and(f64::is_finite))
+        ) && matches!(&a.value, Expr::Str(t, _) if exact_num::css_f64(t.trim()).is_some())
     };
     if !attrs
         .iter()
@@ -1353,7 +1363,7 @@ fn coerce(tag: &str, in_svg: bool, attrs: &[Attr]) -> Option<Vec<Attr>> {
                         unreachable!("unitless is a string")
                     };
                     return Attr {
-                        value: Expr::Number(exact_num::parse_f64(t.trim()).unwrap_or(0.0), *span),
+                        value: Expr::Number(exact_num::css_f64(t.trim()).unwrap_or(0.0), *span),
                         ..a.clone()
                     };
                 }

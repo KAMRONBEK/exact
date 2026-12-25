@@ -8,6 +8,7 @@ mod static_web;
 mod tui;
 
 fn main() {
+    contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 1);
     if let Err(error) = parts() {
         std::process::exit(refused(error));
     }
@@ -47,6 +48,12 @@ fn parts() -> exact_toolchain::Result<()> {
     let opening = std::env::current_dir()
         .ok()
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok())
+        .map(|(op, mut r)| {
+            if r.verb == "verify" {
+                r.cwd.extend(r.target.take());
+            }
+            (op, r)
+        })
         .filter(|(_, r)| {
             ["open", "studio declare", "verify", "dev", "build"].contains(&r.verb)
                 && (r.verb != "build" || !r.flag("plan"))
@@ -59,7 +66,9 @@ fn parts() -> exact_toolchain::Result<()> {
     let usage = if (args.first().is_some_and(|s| s == "--static-web")
         && static_web::parse(&args[1..]).is_ok())
         || opening.as_ref().is_some_and(|(_, r)| {
-            (r.verb == "dev" && r.host != Some("macos"))
+            (r.verb == "dev"
+                && r.host != Some("macos")
+                && !(r.host == Some("ios") && r.flag("once")))
                 || (r.verb == "build" && matches!(r.host, None | Some("web")))
         }) {
         Use::WebBuild

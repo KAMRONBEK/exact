@@ -1,4 +1,4 @@
-//! Universal Mach-O containers and the iOS host template rule (LLP 1214.002 D2, LLP 1242 D3).
+//! Mach-O containers, host templates and Mac helpers (LLP 1214.002 D2, LLP 1242 D3, LLP 1252 D1).
 
 use crate::invalid_payload as bad;
 use std::path::{Component, Path, PathBuf};
@@ -232,19 +232,41 @@ pub fn visit_slices<E>(
     Ok(())
 }
 
+/// Only a thin little-endian helper needs its load commands read. Leave the
+/// rest of the executable on disk even when the entry point is far into it.
+pub fn mac_helper_header(mut file: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, Read};
+    let mut bytes = Vec::new();
+    file.by_ref().take(32).read_to_end(&mut bytes)?;
+    if bytes.len() == 32 && magic(&bytes) == Some(0xcffa_edfe) {
+        let size = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
+        if size > 1 << 20 {
+            return Err(Error::other(
+                "supply an arm64 macOS executable with at most 1 MiB of load commands",
+            ));
+        }
+        file.take(size.into()).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
 const MH_OBJECT: u32 = 1;
 const MH_EXECUTE: u32 = 2;
+const LC_LOAD_DYLINKER: u32 = 0xe;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_CODE_SIGNATURE: u32 = 0x1D;
 const LC_VERSION_MIN_MACOSX: u32 = 0x24;
 const LC_VERSION_MIN_IPHONEOS: u32 = 0x25;
+const LC_MAIN: u32 = 0x8000_0028;
 const LC_BUILD_VERSION: u32 = 0x32;
+const PLATFORM_MACOS: u32 = 1;
 const PLATFORM_IOS: u32 = 2;
 const PLATFORM_IOSSIMULATOR: u32 = 7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MachoPolicy {
     MacHost,
+    MacHelper { minimum_os: [u32; 3], file_len: u64 },
     IosArchiveOrBinary,
     IosObject { simulator: bool },
     IosUnsigned { simulator: bool },
@@ -252,18 +274,17 @@ pub enum MachoPolicy {
     Stamp,
 }
 
-/// Apply the template rule to every slice. The catalogue also checks the ARM64
-/// platform, while a direct stamp only needs a reusable executable.
+/// Verify one slice against the CPU and packaging policy selected by the caller.
 pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> crate::Result<()> {
     use MachoPolicy::*;
-    let template = matches!(policy, IosTemplate { .. } | Stamp);
+    let executable = matches!(policy, IosTemplate { .. } | Stamp | MacHelper { .. });
     let fix = "rebuild the Mach-O binary for the listed architecture with the matching Apple SDK";
     if bytes.len() < 32 {
         return Err(bad(path, "truncated 64-bit Mach-O header", fix));
     }
     let word = match bytes[..4] {
         [0xcf, 0xfa, 0xed, 0xfe] => u32::from_le_bytes,
-        [0xfe, 0xed, 0xfa, 0xcf] if !template => u32::from_be_bytes,
+        [0xfe, 0xed, 0xfa, 0xcf] if !executable => u32::from_be_bytes,
         _ => return Err(bad(path, "not a 64-bit Mach-O binary", fix)),
     };
     let read = |data: &[u8], at: usize| word(data[at..at + 4].try_into().unwrap());
@@ -277,14 +298,14 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
         .ok_or_else(|| bad(path, "Mach-O load commands exceed file bounds", fix))?;
     let simulator = match policy {
         MacHost => return Ok(()),
-        IosArchiveOrBinary | Stamp => false,
+        IosArchiveOrBinary | Stamp | MacHelper { .. } => false,
         IosObject { simulator } | IosUnsigned { simulator } | IosTemplate { simulator } => {
             simulator
         }
     };
     let object = matches!(policy, IosObject { .. });
     let platform_required = cpu == CPU_TYPE_ARM64 && policy != Stamp;
-    if template && read(bytes, 12) != MH_EXECUTE {
+    if executable && read(bytes, 12) != MH_EXECUTE {
         return Err(bad(path, "expected a Mach-O executable", fix));
     }
     if object && read(bytes, 12) != MH_OBJECT {
@@ -292,25 +313,27 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
     }
     let rust_device_object = !simulator && object && path == "apple/modules/libExactSession.a";
     let mut found_platform = false;
+    let mut found_entry = false;
+    let mut loaders = 0u32;
     for _ in 0..read(bytes, 16) {
         if commands.len() < 8 {
             return Err(bad(path, "truncated Mach-O load command", fix));
         }
         let cmd = read(commands, 0);
         let cmdsize = read(commands, 4) as usize;
-        if !(8..=commands.len()).contains(&cmdsize) || (template && !cmdsize.is_multiple_of(8)) {
+        if !(8..=commands.len()).contains(&cmdsize) || (executable && !cmdsize.is_multiple_of(8)) {
             return Err(bad(path, "invalid Mach-O load command size", fix));
         }
         let (command, rest) = commands.split_at(cmdsize);
         commands = rest;
-        if policy != IosArchiveOrBinary && cmd == LC_CODE_SIGNATURE {
+        if cmd == LC_CODE_SIGNATURE && !matches!(policy, IosArchiveOrBinary | MacHelper { .. }) {
             return Err(bad(
                 path,
                 "prebuilt iOS host binary carries LC_CODE_SIGNATURE",
                 "link prebuilt iOS host binaries unsigned with -no_adhoc_codesign and skip codesign before packing",
             ));
         }
-        if template && cmd == LC_SEGMENT_64 {
+        if executable && cmd == LC_SEGMENT_64 {
             // LC_SEGMENT_64 holds 80 bytes per section after its 72-byte header.
             if cmdsize < 72 || read(command, 64).checked_mul(80) != Some((cmdsize - 72) as u32) {
                 return Err(bad(path, "invalid Mach-O section table", fix));
@@ -318,9 +341,71 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
             for section in command[72..].chunks_exact(80) {
                 if section.starts_with(b"__entitlements\0") || section.starts_with(b"__ents_der\0")
                 {
-                    let remedy = "link the template without entitlement sections";
+                    let remedy = "link the executable without entitlement sections";
                     return Err(bad(path, "embedded host entitlements", remedy));
                 }
+            }
+        }
+        if let MacHelper { file_len, .. } = policy {
+            let name = |minimum| {
+                (cmdsize >= minimum)
+                    .then(|| read(command, 8) as usize)
+                    .filter(|&offset| offset >= minimum)
+                    .and_then(|offset| command.get(offset..))
+                    .and_then(|s| std::ffi::CStr::from_bytes_until_nul(s).ok())
+                    .and_then(|s| s.to_str().ok())
+            };
+            match cmd {
+                LC_LOAD_DYLINKER if name(12) != Some("/usr/lib/dyld") => {
+                    return Err(bad(
+                        path,
+                        "invalid LC_LOAD_DYLINKER",
+                        "link with /usr/lib/dyld",
+                    ));
+                }
+                LC_LOAD_DYLINKER => loaders += 1,
+                0x27 => {
+                    return Err(bad(
+                        path,
+                        "unexpected LC_DYLD_ENVIRONMENT",
+                        "remove linker environment settings",
+                    ))
+                }
+                0x5 => {
+                    return Err(bad(
+                        path,
+                        "unexpected LC_UNIXTHREAD",
+                        "use LC_MAIN for the entry point",
+                    ))
+                }
+                LC_MAIN => {
+                    if found_entry
+                        || cmdsize != 24
+                        || read(command, 12) != 0
+                        || !(32 + u64::from(read(bytes, 20))..file_len)
+                            .contains(&u64::from(read(command, 8)))
+                    {
+                        return Err(bad(path, "invalid helper entry point", fix));
+                    }
+                    found_entry = true;
+                }
+                // dylib_command covers ordinary, weak, re-exported, lazy and upward loads.
+                0xc | 0x8000_0018 | 0x8000_001f | 0x20 | 0x8000_0023 => {
+                    let library = name(24).ok_or_else(|| bad(path, "invalid library name", fix))?;
+                    if !library.starts_with("/usr/lib/") && !library.starts_with("/System/Library/")
+                        || library.split('/').any(|p| p == "..")
+                    {
+                        return Err(bad(
+                            path,
+                            format!("helper loads {library:?}"),
+                            "link non-system dependencies statically",
+                        ));
+                    }
+                }
+                0x2f | 0x30 => {
+                    return Err(bad(path, "unexpected legacy deployment target", fix));
+                }
+                _ => {}
             }
         }
         if !platform_required {
@@ -350,7 +435,20 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
                 return Err(bad(path, "truncated LC_BUILD_VERSION command", fix));
             }
             let platform = read(command, 8);
-            let (expected, remedy) = if simulator {
+            let (expected, remedy) = if let MacHelper { minimum_os, .. } = policy {
+                if cmdsize < 24 || read(command, 20).checked_mul(8) != Some((cmdsize - 24) as u32) {
+                    return Err(bad(path, "invalid Mach-O build version", fix));
+                }
+                let os = read(command, 12);
+                if [os >> 16, os >> 8 & 255, os & 255] > minimum_os {
+                    return Err(bad(
+                        path,
+                        "helper needs a newer macOS than the app",
+                        "rebuild the helper for host.macos.minimumOS",
+                    ));
+                }
+                (PLATFORM_MACOS, "compile for macOS (aarch64-apple-darwin)")
+            } else if simulator {
                 (
                     PLATFORM_IOSSIMULATOR,
                     "compile for iphonesimulator (aarch64-apple-ios-sim)",
@@ -365,7 +463,19 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
             found_platform = true;
         }
     }
-    if (template || matches!(policy, IosUnsigned { .. }))
+    if matches!(policy, MacHelper { .. }) {
+        if !found_entry {
+            return Err(bad(path, "missing helper entry point", fix));
+        }
+        if loaders != 1 {
+            return Err(bad(
+                path,
+                "expected exactly one LC_LOAD_DYLINKER",
+                "link with /usr/lib/dyld",
+            ));
+        }
+    }
+    if (executable || matches!(policy, IosUnsigned { .. }))
         && (read(bytes, 16) == 0 || !commands.is_empty())
     {
         return Err(bad(path, "invalid Mach-O load command count", fix));

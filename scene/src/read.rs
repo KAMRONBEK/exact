@@ -78,6 +78,11 @@ impl Snapshot {
         &self.roots
     }
 
+    /// The padding edge in the displayed border box.
+    pub fn padding_edge(&self, node: u32) -> [f64; 2] {
+        self.row::<Paint>(node).map_or([0.; 2], |(paint, _)| [paint.left.into(), paint.top.into()])
+    }
+
     /// The node's parent; none for a root.
     pub fn parent(&self, node: u32) -> Option<u32> {
         self.parents.get(&node).copied()
@@ -177,6 +182,11 @@ impl Snapshot {
         Some(self.sides.tier(node, host, Kind::of(n.kind)?.tier(host, n.flags)))
     }
 
+    /// Whether the node is `display: none`: it and its subtree draw nothing.
+    pub fn display_none(&self, node: u32) -> bool {
+        self.row::<Authored>(node).is_some_and(|(r, _)| r.state & state::DISPLAYNONE != 0)
+    }
+
     /// The accessible name: the authored label, else, for a role named by its content, its
     /// text in reading order. Paragraphs are separated by spaces, inline runs carry their own.
     pub fn name(&self, node: u32) -> Option<String> {
@@ -200,9 +210,9 @@ impl Snapshot {
         let mut in_paragraph = false;
         self.walk_preorder(node, live, &mut |_| {}, &mut |item| {
             let id = item.node.node;
-            if id != node
-                && self.row::<Authored>(id).is_some_and(|(r, _)| r.state & state::HIDDEN != 0)
-            {
+            let hidden =
+                |(r, _): &(Authored, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) != 0;
+            if id != node && self.row::<Authored>(id).is_some_and(hidden) {
                 return false;
             }
             let text = item.node.kind == Kind::Text as u32;
@@ -367,7 +377,13 @@ impl Snapshot {
                 if let Some((chrome, _)) =
                     input_read(facts, || self.row::<crate::Chrome>(item.route))
                 {
-                    let bar_visible = chrome.bar != 2 && chrome.header == item.header;
+                    let bar_visible = if item.flags & (1 << 6) != 0 {
+                        item.flags & (1 << 7) == 0
+                            && input_read(facts, || self.parent(item.header)) == Some(item.route)
+                            && input_read(facts, || self.role(item.header)) == Some(Role::Toolbar)
+                    } else {
+                        chrome.bar != 2 && chrome.header == item.header
+                    };
                     let enabled = item.flags & (1 << 1) == 0;
                     let readout = item.flags & (1 << 5) != 0;
                     if !bar_visible || (!enabled && !allow_disabled) || readout {
@@ -738,6 +754,32 @@ impl Snapshot {
         self.target_refusal(target, None, None).is_none()
     }
 
+    /// A platform Back button represents the named control without a ChromeItem.
+    /// Only the cover of its own visible header can be crossed.
+    #[cfg(exact_native)]
+    pub fn accepts_back_target(&self, target: &Target) -> bool {
+        let id = target.node;
+        match self.target_refusal(target, None, None) {
+            None => true,
+            Some(TargetRefusal::Inert) if self.item(id).is_some_and(|i| takes(i.node.flags)) => {
+                self.rows::<Chrome>().values().any(|(bar, _)| {
+                    bar.back == id
+                        && bar.bar != 2
+                        && bar.header != 0
+                        && (!self.presenter_blocked() || self.modals.contains(&bar.node))
+                        && !self.inert_reading_skipping(
+                            id,
+                            None,
+                            self.has_authored_inert(),
+                            true,
+                            Some(bar.header),
+                        )
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn target_refusal(
         &self,
         target: &Target,
@@ -787,6 +829,19 @@ pub(crate) enum TargetRefusal {
 
 pub(crate) fn takes(flags: u32) -> bool {
     flags & (flag::PRESSABLE | flag::EDITABLE) != 0 && flags & flag::DISABLED == 0
+}
+
+impl Node {
+    /// `opacity` as a host draws it. A pressable box has no platform look, so it fades while
+    /// it is disabled, unless its author drew that state (`styled`, the `DisabledStyled` mark).
+    pub fn drawn_opacity(&self, opacity: f32, styled: bool) -> f32 {
+        let disabled = self.kind == Kind::Pressable as u32 && self.flags & flag::DISABLED != 0;
+        if disabled && !styled && opacity == 1. {
+            0.45
+        } else {
+            opacity
+        }
+    }
 }
 
 #[cfg(exact_scene_colours)]

@@ -93,9 +93,10 @@ def copy_package(source, workspace):
 
 def prepare(workspace, environment):
     copy_package(ROOT / "layout/corpus", workspace)
-    effects = Path("layout/parity/tests/suite/effects.rs")
-    (workspace / effects).parent.mkdir(parents=True)
-    shutil.copyfile(ROOT / effects, workspace / effects)
+    # The corpus sources include these two files from another package.
+    for path in ("layout/parity/tests/suite/effects.rs", "layout/parity/replaced-clamp-contexts.tsv"):
+        (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, workspace / path)
     package = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]
     (workspace / "Cargo.toml").write_text(
         '[workspace]\nresolver = "2"\nmembers = ["layout/corpus"]\n\n[workspace.package]\n'

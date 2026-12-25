@@ -234,6 +234,30 @@ fn transitive_derives_share_without_a_direct_view_read() {
     );
 }
 
+/// The prop is computed from the caller's row, and the derive reads it inside a callback
+/// and once more outside it.
+#[test]
+fn a_row_childs_derive_with_a_computed_prop_has_one_body() {
+    let source = "component App:\n  state n = 1\n  view:\n    column:\n      for r in range(3) key=r:\n        Child(n=n + r)\ncomponent Child(n: number):\n  derive low = range(9).filter(k => k >= n).length + n\n  view:\n    column:\n      text `${low}`\n      for i in range(4) key=i:\n        text `${low + i} of ${n}`\n";
+    for input in ["n + r", "floor(n + r)"] {
+        let source = source.replace("n + r", input);
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+        let filters = |code: &[u8]| {
+            instructions(code)
+                .filter(|ins| ins.as_ref().unwrap().op == Opcode::Filter)
+                .count()
+        };
+        assert_eq!(filters(&plan.code), 1, "{input}");
+        let low = (plan.derives.iter())
+            .position(|d| d.unsettled && filters(plan.code(d.body)) == 1)
+            .expect("the view reads the derive's own row");
+        let reads = instructions(&plan.code)
+            .map(Result::unwrap)
+            .filter(|ins| ins.op == Opcode::LoadDerive && ins.args[0] as usize == low);
+        assert_eq!(reads.count(), 2);
+    }
+}
+
 #[test]
 fn equivalent_aliases_keep_their_style_on_the_runner() {
     let runner = Runner::boot(
@@ -343,4 +367,59 @@ fn executable_call_limit_names_the_load_instruction() {
         refusal.detail,
         format!("binding {text}: CallLimit {{ pc: {pc} }}")
     );
+}
+
+#[test]
+fn a_derive_too_deep_to_bind_its_props_compiles_until_the_view_reads_it() {
+    let source = |depth: usize, view: &str| {
+        let chain: String = (1..depth)
+            .map(|i| format!("  derive d{i} = d{} + 1\n", i - 1))
+            .collect();
+        format!(
+            "component App:\n  state m = 1\n  view:\n    Child(n=m * 2 + 1, a=m * 3, b=m * 4, c=m * 5)\n\ncomponent Child(n: number, a: number, b: number, c: number):\n  state out = 0\n  derive d0 = (n + n) + (a + a) + (b + b) + (c + c)\n{chain}  action read:\n    out = d{}\n  view:\n    column:\n      button \"Read\" press=read\n      text `${{{view}}}`\n",
+            depth - 1
+        )
+    };
+    // The compiler's main thread has room for this depth; a test thread does not.
+    let check = move || {
+        contract::compile(&source(94, "out")).unwrap();
+        let refusal = contract::compile(&source(94, "d93")).unwrap_err();
+        assert!(
+            format!("{refusal:?}").contains("syntax-derive-depth"),
+            "{refusal:?}"
+        );
+        contract::compile(&source(92, "d91")).unwrap();
+    };
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(check)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn one_binding_can_read_a_large_computed_prop_directly_and_through_a_derive() {
+    for label in ["count + values.length", "count + count", "count + after"] {
+        let source = format!(
+            "component App:\n  state n = 40000\n  view:\n    Child(values=range(n))\ncomponent Child(values: number[]):\n  derive count = values.length\n  derive after = values.length + 1\n  view:\n    text `${{{label}}}` testId=\"size\"\n"
+        );
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+        let runner = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let key = runner.kernel().find_by_test_id("size")[0];
+        let node = runner.kernel().node_by_key(key).unwrap();
+        let expected = if label.ends_with("after") {
+            "80001"
+        } else {
+            "80000"
+        };
+        assert_eq!(node.props.str(PropId::Text), Some(expected), "{label}");
+    }
 }

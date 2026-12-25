@@ -2,6 +2,15 @@ import {test,expect} from 'bun:test';
 import {countDoors} from '../route-loading/literal-browser.mjs';
 import {fixtureReady,frozenDocument} from './browser.mjs';
 
+// The next deadline of the page is refused, and the page counts the reports of it in `reports`.
+export function rejectTimer(focus=true){
+ const refused=new TypeError('timer refused'),set=exactClock.set,log=console.error;
+ window.reports=0;
+ console.error=error=>{if(error===refused)reports++;else log(error)};
+ exactClock.set=()=>{exactClock.set=set;throw refused};
+ if(focus)get('modal-blur').focus();
+}
+
 export function blurRedirectTests(page,once){
  function watchEdit(kind){
   if(kind==='back')click('push');
@@ -211,7 +220,7 @@ export function blurRedirectTests(page,once){
     [['pushState','/other','initial',false]],[['/other','initial']],[]]);
    const [lost]=await run('push',s=>once(
     once(s,'routePaint();const old=published','const old=published'),
-    'function commitView(){routeCommit();','function commitView(){routePaint();routeCommit();'));
+    'routeCommit();if(!routeBlur.undo){','routePaint();routeCommit();if(!routeBlur.undo){'));
    expect([lost[1],lost[3],lost[7],lost[8]]).toEqual(['/detail','initial',[],[]]);
   });
  }
@@ -584,7 +593,7 @@ export function blurRedirectTests(page,once){
  for(const name of ['blur-coldview-release','blur-coldflat-release']){
   test(name+' settles a browser arrival when the blur destination fails to load',async()=>{
    const run=(kind,mutate=s=>s)=>page(name,e=>e(`(${failedImport})(${JSON.stringify(kind)})`),
-    s=>once(mutate(s),'load=import(regionPaths[name])',"load=(name==='redirected'?window.redirectLoad:import(regionPaths[name]))"),
+    s=>once(mutate(s),'import(regionPaths[name])',"(name==='redirected'?window.redirectLoad:import(regionPaths[name]))"),
     "!!navigation.currentEntry?.getState()?.router");
    const view=path=>[path,path,path,'0',false];
    const home=view('/'),detail=view('/detail'),other=view('/other');
@@ -627,8 +636,8 @@ export function blurRedirectTests(page,once){
     await e(`holds.${route}.resolve()`);
     await fixtureReady({evaluate:e},name,`__exactLoaded.has('${route}')`);
    },send);
-  },s=>once(mutate(s),'load=import(regionPaths[name])',
-   "load=(window.holds?.[name]?(window.waiting=name,holds[name].promise):Promise.resolve()).then(()=>import(regionPaths[name]))"),
+  },s=>once(mutate(s),'import(regionPaths[name])',
+   "(window.holds?.[name]?(window.waiting=name,holds[name].promise):Promise.resolve()).then(()=>import(regionPaths[name]))"),
   "globalThis.navigation ? !!navigation.currentEntry?.getState()?.router : !!history.state?.router",init,options);
  }
  for(const kind of ['back','link','link-replace','fallback']){
@@ -725,6 +734,24 @@ export function blurRedirectTests(page,once){
   });
  }
 
+ test('a settled guard replaces the held visit in release',async()=>{
+  const name='blur-guard-reader-release';
+  const entries=await page(name,async evaluate=>{
+   await evaluate("document.body.style.minHeight='2400px';click('visit')");
+   await fixtureReady({evaluate},name,"!!get('waiting')");
+   await frame(evaluate);
+   const read=()=>evaluate("[scrollY,navigation.currentEntry.getState().router.stack.map(e=>e[1]),pageErrors]");
+   await evaluate('scrollTo(0,600)');
+   const held=await read();
+   await evaluate('reply.resolve(Response.json({ok:false}))');
+   await fixtureReady({evaluate},name,"!!get('login')");
+   await frame(evaluate);
+   return [held,await read()];
+  },undefined,"!!document.querySelector('[data-testid=home]')",
+   "window.reply=Promise.withResolvers();window.fetch=()=>reply.promise");
+  expect(entries).toEqual([[600,['home','detail'],[]],[0,['home','login'],[]]]);
+ });
+
  test('an intercepted link places the scroller only after a held redirect commits',async()=>{
   const name='blur-scroll-release';
   const run=mutate=>heldRoutes(name,async(e,release)=>{
@@ -747,7 +774,7 @@ export function blurRedirectTests(page,once){
   expect(await run()).toEqual([before(230),after(0)]);
   const early=await run(s=>once(s,"regionWait(p,slot,token);","regionWait(p,slot,token);routeScrollRestore(false);"));
   expect(early).toEqual([before(0),after(0)]);
-  const stale=await run(s=>once(s,"if(changed&&traversing==='link')routeScrollRestore(false);",""));
+  const stale=await run(s=>once(s,"routeScrollRestore(!published&&!foreign);","if(traversing!=='link')routeScrollRestore(!published&&!foreign);"));
   expect(stale).toEqual([before(230),after(180)]);
  });
  test('a stalled import releases each superseded field edit and its outer action',async()=>{
@@ -1087,7 +1114,7 @@ export function blurRedirectTests(page,once){
     await e(`(${focusWhileLoading})()`);
     await fixtureReady({evaluate:e},name,"__exactLoaded.has('redirected')");
     return e('afterLoad()');
-   },s=>once(mutate(s),'load=import(regionPaths[name])',"load=(name==='redirected'?window.allow:Promise.resolve()).then(()=>import(regionPaths[name]))"),
+   },s=>once(mutate(s),'import(regionPaths[name])',"(name==='redirected'?window.allow:Promise.resolve()).then(()=>import(regionPaths[name]))"),
    "!!navigation.currentEntry?.getState()?.router");
    const expected=[[true,'/'],'/redirect','1',true,[['/redirect',false,1]],['/'],['/redirect'],[]];
    expect(await run(s=>s)).toEqual(expected);

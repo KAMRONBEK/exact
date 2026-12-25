@@ -131,7 +131,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -345,6 +345,7 @@ final class Snapshot {
 
 final class ModalState {
   var navigation: [UInt32: UINavigationController] = [:]
+  func holdsEditor(_ body: UIView, under root: UIView) -> Bool { false }
 }
 final class PlatformBox: UIView {}
 final class PlatformLabel: UILabel {}
@@ -380,13 +381,16 @@ typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 @MainActor func applyTextSelection(
   _ host: SessionView, _ id: UInt32, _ view: UIView, _ enabled: Bool
 ) {}
-@MainActor func refreshFitDetents(_ host: SessionView, _ geometry: [UInt32]) {}
+@MainActor func refreshFitDetents(
+  _ host: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>
+) {}
 @MainActor func addVectorTouched(_ touched: inout Set<UInt32>, _ rev: Revision, _ snap: Snapshot) {}
 @MainActor func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ rev: Revision) {}
 @MainActor func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
+@MainActor func refreshButtonMenus(_ host: SessionView) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
 
 struct ScrollPositionWrites {
@@ -422,6 +426,7 @@ final class SessionView: UIView {
   var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
   var presentedStates: [UInt32: UInt32] = [:]
   var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+  var liveRegionHeld: Set<UInt32> = []
   var containerAccess: Set<ObjectIdentifier> = []
   var openModal: UInt32?
   var failure: UIView?
@@ -476,8 +481,9 @@ final class SessionView: UIView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     onAppearance?()
   }
-  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
-  func applyButtonHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32], _: Bool, _: [UInt32]) {}
+  func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
+  func applyControlHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }

@@ -33,8 +33,14 @@ extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 mod components;
+mod defaults;
+mod family_name;
+mod fetch_body;
+mod functions;
+mod lives;
 mod mutation_failures;
 mod sheets;
+mod timeouts;
 mod timers;
 
 pub mod asm;
@@ -54,11 +60,42 @@ pub mod units;
 mod unsettled;
 pub use code_pool::CodeSlice;
 pub use entry::entry_identifier;
+pub use family_name::is_css_family_name;
 pub use units::Units;
 pub use unsettled::is_literal;
+
+impl Plan {
+    /// Whether any code counts the scalars of a string.
+    pub fn counts_scalars(&self) -> bool {
+        #[cfg(exact_count_scalars)]
+        {
+            !self.scalar_counts.is_empty()
+        }
+        #[cfg(not(exact_count_scalars))]
+        {
+            false
+        }
+    }
+
+    /// Whether any code formats a standalone month or weekday name.
+    pub fn has_date_styles(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            !self.date_styles.is_empty()
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
+}
+
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).
 /// `routes.pages_args` holds a `Value::List` of strings. Authored identifiers exclude `@`.
 pub const STATIC_PAGES: &str = "@static";
+
+/// Commands drained together after a successful turn (LLP 1096).
+pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
 
 /// Prefix of the trailing argument that identifies a declared view event.
 pub const EVENT_MARKER: &str = "exact:event:";
@@ -332,7 +369,7 @@ pub enum PlanError {
     TimerDelay {
         timer: u32,
     },
-    /// A mutation's result slot is row-owned, but mutation results are global.
+    /// A mutation's result slot must have at most one live owner.
     MutationSlotOwned {
         mutation: u32,
         slot: u32,
@@ -481,6 +518,8 @@ impl Plan {
         self.validate_base_semantics_in(&mut code)?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
+        #[cfg(exact_functions)]
+        self.validate_functions_in(&mut code)?;
         self.validate_components()
     }
 
@@ -544,6 +583,7 @@ impl Plan {
     ) -> Result<(), PlanError> {
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
+        self.validate_page_target()?;
         self.validate_sheet_routes()?;
         let activity = !self.activity_slots.is_empty();
         if self.snapshot_entry.is_empty() {
@@ -622,8 +662,7 @@ impl Plan {
             }
         }
         // A late slot is a root slot: an owned one is its instance's. A
-        // persisted one is an authored root slot of a small setting (LLP
-        // 1116 D5).
+        // persisted one is an authored root slot (LLP 1116 D5).
         for (i, slot) in self.slots.iter().enumerate() {
             let here = Some(SlotsId(i as u32));
             if slot.late && (slot.owner.is_some() || self.locale == here) {
@@ -692,7 +731,7 @@ impl Plan {
                     || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
                     || resource.initial.len != 0
                     || resource.placeholder.is_some()
-                    || resource.context != 0)
+                    || resource.context != 0 && !self.visit_resource(resource))
             {
                 return Err(PlanError::BadReference {
                     table: "resources",
@@ -939,18 +978,23 @@ impl Plan {
         Ok(())
     }
 
-    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): a number,
-    /// string or bool, or an option or list of one.
+    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): no part of it is `unit`.
+    /// The type table may still hold a cycle here, so each type is read once.
     pub fn persistable(&self, ty: TypesId) -> bool {
-        let scalar = |t: TypesId| {
-            matches!(
-                self.type_(t).kind,
-                TypeKind::Number | TypeKind::String | TypeKind::Bool
-            )
-        };
-        let t = self.type_(ty);
-        scalar(ty)
-            || (matches!(t.kind, TypeKind::Option | TypeKind::List) && t.elem.is_some_and(scalar))
+        let mut seen = vec![false; self.types.len()];
+        let mut next = vec![ty];
+        while let Some(t) = next.pop() {
+            if core::mem::replace(&mut seen[t.0 as usize], true) {
+                continue;
+            }
+            let row = self.type_(t);
+            if row.kind == TypeKind::Unit {
+                return false;
+            }
+            next.extend(row.elem);
+            next.extend(row.fields.iter().map(|f| self.field(f).ty));
+        }
+        true
     }
 
     /// The region whose instance frame holds an owned slot's value: its
@@ -963,7 +1007,7 @@ impl Plan {
     pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
         let row = self.mutation(mutation);
         let slot = self.slot(row.slot);
-        if slot.owner.is_some() {
+        if !self.single_mutation_owner(slot.owner) {
             return Err(PlanError::MutationSlotOwned {
                 mutation: mutation.0,
                 slot: row.slot.0,
@@ -1049,90 +1093,6 @@ pub fn is_portable_asset_path(source: &str) -> bool {
     source
         .split('/')
         .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
-}
-
-/// Whether `member`, one unquoted member of a `font-family` list, is a
-/// family name as CSS parses it (CSS Fonts 4 §2.1 `<custom-ident>+`): CSS
-/// identifiers separated by whitespace. A lone identifier may not be a
-/// CSS-wide keyword or `default`, and a complete generic family may not
-/// begin a longer name. Chrome, Firefox and WebKit agree on each case
-/// (`CSS.supports("font-family", …)`, 2026-10-12); compiled literals and
-/// run-time strings are checked by this one rule.
-pub fn is_css_family_name(member: &str) -> bool {
-    const SPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
-    let start = |c: char| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii();
-    let escape =
-        |rest: &str| rest.starts_with('\\') && !rest[1..].starts_with(['\n', '\r', '\x0c']);
-    let mut idents = Vec::new();
-    let mut rest = member.trim_matches(SPACE);
-    while !rest.is_empty() {
-        let mut chars = rest.chars();
-        let first = chars.next().unwrap();
-        let second = chars.as_str();
-        let begins = if first == '-' {
-            second.starts_with('-') || second.starts_with(start) || escape(second)
-        } else {
-            start(first) || escape(rest)
-        };
-        if !begins {
-            return false;
-        }
-        let mut i = 0;
-        while i < rest.len() {
-            let tail = &rest[i..];
-            if escape(tail) {
-                // `\` then up to six hex digits and one whitespace, or any
-                // one other character; at the end, U+FFFD.
-                let hex = tail[1..]
-                    .bytes()
-                    .take(6)
-                    .take_while(u8::is_ascii_hexdigit)
-                    .count();
-                i += 1 + match hex {
-                    0 => tail[1..].chars().next().map_or(0, char::len_utf8),
-                    n => n + usize::from(tail[1 + n..].starts_with(SPACE)),
-                };
-                continue;
-            }
-            let c = tail.chars().next().unwrap();
-            if start(c) || c.is_ascii_digit() || c == '-' {
-                i += c.len_utf8();
-            } else if SPACE.contains(&c) {
-                break;
-            } else {
-                return false;
-            }
-        }
-        idents.push(&rest[..i]);
-        rest = rest[i..].trim_start_matches(SPACE);
-    }
-    let is = |ident: &str, words: &[&str]| words.iter().any(|w| ident.eq_ignore_ascii_case(w));
-    match idents.as_slice() {
-        [] => false,
-        [one] => !is(
-            one,
-            &[
-                "inherit",
-                "initial",
-                "unset",
-                "revert",
-                "revert-layer",
-                "default",
-            ],
-        ),
-        [first, ..] => !is(
-            first,
-            &[
-                "serif",
-                "sans-serif",
-                "cursive",
-                "fantasy",
-                "monospace",
-                "system-ui",
-                "math",
-            ],
-        ),
-    }
 }
 
 impl core::fmt::Display for PlanError {
@@ -1235,7 +1195,7 @@ impl Plan {
     /// The bit a platform holds in a `hatches` row's mask (LLP
     /// 1075.003.000.001 §4.3), in the order the manifest's names are listed.
     pub fn hatch_platform_bit(platform: &str) -> u16 {
-        ["ios", "tvos", "macos", "web", "linux", "windows", "android"]
+        page::PLATFORMS
             .iter()
             .position(|p| *p == platform)
             .map_or(0, |i| 1 << i)
@@ -1376,6 +1336,32 @@ impl Plan {
                 id
             }
         }
+    }
+
+    /// Whether an HTTP request can be repeated by a change to its trailing arguments.
+    pub fn has_http_context(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|row| row.context != 0 && self.fetch_named(self.str(row.source)).is_some())
+    }
+
+    // The compiler lifts a route read over the router's visits, keyed by Entry.id.
+    fn visit_resource(&self, row: &ResourcesRow) -> bool {
+        let (Some(router), Some((list, key))) = (self.router, self.resource_each(row)) else {
+            return false;
+        };
+        let Some(list) = self.code.range(list) else {
+            return false;
+        };
+        let first = bytecode::instructions(&list).next();
+        let mut id = asm::Asm::new();
+        id.load_param(0).field(0);
+        self.str(row.name).contains('#')
+            && matches!(first, Some(Ok(op)) if op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0))
+            && self
+                .code
+                .range(key)
+                .is_some_and(|code| *code == id.finish())
     }
 
     /// A resource over a list's list and key codes (LLP 1017.000 P4c);

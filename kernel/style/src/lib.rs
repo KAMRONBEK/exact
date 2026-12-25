@@ -12,8 +12,8 @@
 extern crate alloc;
 
 pub use exact_schema::{
-    apple_symbol_name, bars, confirmation, detents, safe_area, symbol_path, symbol_path_in,
-    ControlKind, Icon, SymbolPath, SymbolSet,
+    apple_symbol_name, bars, confirmation, detents, safe_area, spacing, symbol_path,
+    symbol_path_in, ControlKind, Icon, SymbolPath, SymbolSet,
 };
 
 /// Grouped-list row box predicates re-exported from `exact-schema`.
@@ -29,7 +29,11 @@ pub mod time {
 pub mod clip;
 pub mod control;
 pub mod corner;
-pub mod decorations;
+pub use exact_schema::decorations;
+#[cfg(feature = "decoration-styles")]
+mod decoration_styles;
+#[cfg(feature = "decoration-styles")]
+pub use decoration_styles::StyleTable;
 pub mod error;
 pub mod generated;
 pub mod gradient;

@@ -1,0 +1,134 @@
+type Item = { title: string }
+type Page = { items: string[], next: string? }
+
+api items:
+  url "https://items.example"
+  timeout 20000
+  source read() -> Item:
+    get "/read"
+  source page(after: string) -> Page:
+    get "/page?after={after}"
+    header "X-Client" "limits"
+  source chat(seq: number) -> Item:
+    get "/chat"
+  source write(title: string) -> Item:
+    post "/write"
+    body json
+  source upload(title: string) -> Item:
+    post "/upload"
+    body json
+    timeout none
+
+source watch() -> Item:
+  url "https://items.example/watch"
+  live
+  timeout 5000
+
+component App:
+  state reading = false
+  state feeding = false
+  state writing = false
+  state watching = false
+  state note = ""
+  state landed = 0
+  state chatting = false
+  state seq = 0
+  resource item = items.read() when reading as shape Item else empty(title="none")
+  resource watched = watch() when watching as shape Item else empty(title="none")
+  resource talk = items.chat() with seq when chatting as shape Item else empty(title="none")
+  mutation saved as shape Item refreshes item then land
+    on failed(e):
+      note = e.code
+  mutation queued as shape Item queue
+    on failed(e):
+      note = e.code
+  mutation both as shape Item parallel
+    on failed(e):
+      note = e.code
+  mutation uploaded as shape Item
+  action land:
+    landed = landed + 1
+  action read:
+    reading = true
+  action watchIt:
+    watching = true
+  action openChat:
+    chatting = true
+  action hearEvent:
+    seq = seq + 1
+  action openFeed:
+    feeding = true
+  action openForm:
+    writing = !writing
+  action hear(code: string):
+    note = code
+  action again:
+    refresh item
+  action save:
+    send saved = items.write("a")
+  action queue:
+    send queued = items.write("a")
+  action sendBoth:
+    send both = items.write("a")
+  action uploadIt:
+    send uploaded = items.upload("a")
+  view:
+    column:
+      text item.title testId="item"
+      text (pending(item) ? "pending" : failed(item) ? "failed" : "still") testId="item-state"
+      text (match failure(item) { case some(f) => f.code, case none => "" }) testId="item-code"
+      text watched.title testId="watched"
+      text (pending(watched) ? "pending" : failed(watched) ? "failed" : "still") testId="watched-state"
+      text talk.title testId="talk"
+      text (failed(talk) ? "failed" : pending(talk) ? "pending" : "still") testId="talk-state"
+      text (match failure(talk) { case some(f) => f.code, case none => "" }) testId="talk-code"
+      text (match saved { case some(s) => s.title, case none => "" }) testId="saved"
+      text (pending(saved) ? "pending" : failed(saved) ? "failed" : "still") testId="saved-state"
+      text (match queued { case some(s) => s.title, case none => "" }) testId="queued"
+      text (pending(queued) ? "pending" : failed(queued) ? "failed" : "still") testId="queued-state"
+      text (match both { case some(s) => s.title, case none => "" }) testId="both"
+      text (pending(both) ? "pending" : failed(both) ? "failed" : "still") testId="both-state"
+      text (pending(uploaded) ? "pending" : failed(uploaded) ? "failed" : "still") testId="uploaded-state"
+      text note testId="note"
+      text `${landed}` testId="landed"
+      button "Read" press=read testId="read"
+      button "Again" press=again testId="again"
+      button "Watch" press=watchIt testId="watch"
+      button "Chat" press=openChat testId="chat"
+      button "Event" press=hearEvent testId="event"
+      button "Feed" press=openFeed testId="open-feed"
+      button "Save" press=save testId="save"
+      button "Queue" press=queue testId="queue"
+      button "Both" press=sendBoth testId="send-both"
+      button "Upload" press=uploadIt testId="upload"
+      button "Form" press=openForm testId="form"
+      if writing:
+        Form(say=hear)
+      if feeding:
+        Feed()
+
+component Form(say: action(string)):
+  mutation added as shape Item
+    on failed(e):
+      say(e.code)
+  action add:
+    send added = items.write("a")
+  view:
+    button "Add" press=add testId="add"
+
+component Feed:
+  resource feed = items.page(cursor ?? "")
+    pages cursor: string
+    next page => page.next
+    limit 10
+  derive rows = feed.slice(0, 10).map(page => page.items.slice(0, 10)).flat()
+  action loadMore:
+    more feed
+  action again:
+    retry feed
+  view:
+    column:
+      text rows.join(",") testId="feed"
+      text (pending(feed) || pendingMore(feed) ? "pending" : failed(feed) ? "failed" : failedMore(feed) ? "failed more" : "still") testId="feed-state"
+      button "More" press=loadMore testId="more"
+      button "Retry" press=again testId="retry"

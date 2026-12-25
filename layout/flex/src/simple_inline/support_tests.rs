@@ -5,25 +5,18 @@ fn a_keyword_basis_stretch_size_or_intrinsic_limit_requires_general_sizing() {
     use LengthValue::{Auto, Keyword, Px};
     let stretch = Keyword(SizeKeyword::Stretch);
     let allowed = ALLOW_BLOCK | ALLOW_GRID | ALLOW_LEAF;
-    for (width, min, max, basis, simple) in [
-        (Px(100.), Auto, Auto, Auto, true),
-        (stretch, Auto, Auto, Auto, false),
-        (Px(100.), stretch, Auto, Auto, false),
-        (
-            Px(100.),
-            Keyword(SizeKeyword::MinContent),
-            Auto,
-            Auto,
-            false,
-        ),
-        (Px(100.), Auto, stretch, Auto, false),
-        (Px(100.), Auto, Auto, stretch, false),
-        (Px(100.), Auto, Auto, Keyword(SizeKeyword::Content), false),
+    for (min, max, basis) in [
+        (Auto, Auto, Auto),
+        (stretch, Auto, Auto),
+        (Keyword(SizeKeyword::MinContent), Auto, Auto),
+        (Auto, stretch, Auto),
+        (Auto, Auto, stretch),
+        (Auto, Auto, Keyword(SizeKeyword::Content)),
     ] {
         let mut tree = SimpleTree::default();
         let flex = BoxStyle {
             display: Display::Flex,
-            size: [width, Px(40.)],
+            size: [Px(100.), Px(40.)],
             ..Default::default()
         };
         let root = tree.insert(None, flex.clone());
@@ -45,37 +38,58 @@ fn a_keyword_basis_stretch_size_or_intrinsic_limit_requires_general_sizing() {
                 ..Default::default()
             },
         );
-        let arena = FragmentArena::default();
-        let generation = tree.natural_gen().unwrap();
-        let result = can_simple_flex_subtree(&tree, &arena, root, MAX_INLINE_DEPTH, allowed);
-        assert_eq!(
-            matches!(result, SubtreeCheck::Yes(_)),
-            simple,
-            "{width:?} {min:?} {max:?} {basis:?}"
-        );
-        assert_eq!(
-            arena.natural_flag(root, generation, SIMPLE_FLEX_SLOT),
-            Some(simple)
-        );
         for node in [root, inner] {
-            let validated = validate_flex_children(
-                &tree,
-                &arena,
-                node,
-                tree.style(node),
-                0,
-                tree.children(node),
-                None,
-                MAX_INLINE_DEPTH,
-                allowed,
-                true,
-            );
-            let eligible = if node == root {
+            let arena = FragmentArena::default();
+            let simple = if node == root {
                 min == Auto && basis == Auto
             } else {
                 max == Auto
             };
-            assert_eq!(validated.is_some(), eligible);
+            // The second time, by the mark of the first.
+            for _ in 0..2 {
+                let kids = tree.children(node);
+                let style = tree.style(node);
+                let found =
+                    validate_flex_children(&tree, &arena, node, style, 0, kids, allowed, true);
+                assert_eq!(found.is_some(), simple, "{min:?} {max:?} {basis:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn simple_flex_limits_match_the_general_solver_with_an_indefinite_height() {
+    use LengthValue::{Calc, Percent, Px};
+    let mut calc = CalcTable::default();
+    let limit = Calc(calc.insert(CalcExpression {
+        px: 13.,
+        percent: "10".parse().unwrap(),
+        ..Default::default()
+    }));
+    for box_sizing in [BoxSizing::ContentBox, BoxSizing::BorderBox] {
+        let style = BoxStyle {
+            display: Display::Flex,
+            box_sizing,
+            size: [Percent(0.5), LengthValue::Auto],
+            min_size: [limit, limit],
+            max_size: [Px(74.), Percent(0.75)],
+            padding: [Px(2.), Percent(0.05), Px(4.), Px(1.)],
+            ..Default::default()
+        };
+        for ignore_own_bounds in [[false, false], [false, true], [true, false]] {
+            let space = ConstraintSpace {
+                percent_basis: [Some(U::from_raw(100 * U::SCALE)), None],
+                ignore_own_bounds,
+                ..Default::default()
+            };
+            let mut simple = SimpleBox::default();
+            simple.resolve_container(&style, &space, &calc).unwrap();
+            let fresh = Container::new(&style, &space, &calc).unwrap().metrics;
+            assert_eq!(simple.padding, side_array(fresh.padding));
+            assert_eq!(simple.edges, fresh.edges);
+            assert_eq!(simple.size, fresh.size);
+            assert_eq!(simple.min, fresh.min);
+            assert_eq!(simple.max, fresh.max);
         }
     }
 }

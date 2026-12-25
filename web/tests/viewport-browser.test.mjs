@@ -158,6 +158,22 @@ async function layoutAcceptance(seed=s=>s,scrollbar=16){
  },seed);
 }
 test('layout viewport includes classic scrollbars and ignores document CSS widths',async()=>{await layoutAcceptance();},60000);
+test('a height change evaluates only the height reader on a large release page', async () => {
+  await onePage('field-readers', 800, async (evaluate, send) => {
+    expect(await evaluate('work.every(n => n > 0)')).toBe(true);
+    await evaluate('work.fill(0)');
+    await send('Emulation.setDeviceMetricsOverride', {width:800, height:700, deviceScaleFactor:1, mobile:false});
+    await fixtureReady({evaluate}, 'height', 'document.querySelector("[data-testid=height]").textContent === "Height 700"');
+    expect(await evaluate('work')).toEqual([0, 1]);
+    await evaluate('work.fill(0)');
+    await send('Emulation.setDeviceMetricsOverride', {width:820, height:700, deviceScaleFactor:1, mobile:false});
+    await fixtureReady({evaluate}, 'width', 'document.body.innerText.includes("Width 820")');
+    expect(await evaluate('work')).toEqual([1, 0]);
+  }, html => {
+    html = once(html, '"Width "+', '(work[0]++,"Width ")+');
+    return once(html, '"Height "+', '(work[1]++,"Height ")+');
+  }, {inject:'globalThis.work = [0, 0]'});
+});
 test('content-box measurement seed fails the same viewport acceptance',async()=>{
  await refuses(layoutAcceptance,s=>once(s,'read:()=>[Math.round(innerWidth),Math.round(innerHeight)]','read:()=>[document.documentElement.clientWidth,document.documentElement.clientHeight]'));
  await expect(layoutAcceptance(s=>s,0)).rejects.toThrow();
@@ -311,7 +327,8 @@ const primitiveProbe=`globalThis.primitiveWork={turns:0,bindings:0,rows:0,sample
 function countPrimitives(s){
  s=once(s,'function turn(body){','function turn(body){primitiveWork.turns++;');
  s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){const uncounted=compute;compute=(...args)=>{if(id.startsWith("binding:"))primitiveWork.bindings++;return uncounted(...args);};');
- s=once(s,'rows.flatMap(v=>{','rows.flatMap(v=>{primitiveWork.rows++;');
+ const row=s.includes('rows.flatMap(v=>{')?'rows.flatMap(v=>{':'for(let i=0;i<rows.length;i++){';
+ s=once(s,row,row+'primitiveWork.rows++;');
  return once(s,'function platformRead(row){','function platformRead(row){primitiveWork.samples++;');
 }
 async function costAcceptance(seed=s=>s){
@@ -425,16 +442,18 @@ test('using a foreign sibling as the range cursor fails the same scalar and cros
 },60000);
 
 async function rowAdoptionAcceptance(seed=s=>s,focus=false,nested=false,foreignTag='aside'){
+ // A focused row stays where it is, so the focus runs hold the second row: the first must still be placed.
+ const original=`document.querySelectorAll('[data-testid=adopt-row]')[${focus?1:0}]`;
  streaming=true;
  try {for(const size of [8,64])for(const suffix of ['', '-dev'])await page('adopt-'+(nested?'nested-':'')+size+suffix,480,async e=>{
   expect(await e('viewportErrors')).toEqual([]);
-  expect(await e(`originalRow===document.querySelector('[data-testid=adopt-row]')`)).toBe(true);
+  expect(await e(`originalRow===${original}`)).toBe(true);
   expect(await e('originalRow.value')).toBe('Draft before activation');
   expect(await e('adoptionWork.created')).toBe(0);
   if(focus){expect(await e('adoptionWork.moves')).toBe(0);expect(await e('document.activeElement===originalRow')).toBe(true);expect(await e('hostAside.isConnected')).toBe(true);}
  },seed,{inject:`globalThis.adoptionWork={created:0,moves:0};const create=document.createElement.bind(document);document.createElement=(tag,...args)=>{if(tag==='input')adoptionWork.created++;return create(tag,...args);};const insert=Node.prototype.insertBefore;Node.prototype.insertBefore=function(node,before){if(node.isConnected&&node.nodeType===1){adoptionWork.moves++;(adoptionWork.moved??=[]).push(node.tagName+':'+node.dataset.k);}return insert.call(this,node,before);};`,beforeActivate:async(e,send)=>{
   await fixtureReady({evaluate:e},'streamed rows',`document.querySelectorAll('[data-testid=adopt-row]').length===${size}`);
-  await e(`globalThis.originalRow=document.querySelector('[data-testid=adopt-row]');originalRow.focus();`);
+  await e(`globalThis.originalRow=${original};originalRow.focus();`);
   expect(await e('document.activeElement===originalRow')).toBe(true);
   await send('Input.insertText',{text:'Draft before activation'});
   if(focus)await e(`globalThis.hostAside=document.createElement(${JSON.stringify(foreignTag)});hostAside.textContent='Host';originalRow.before(hostAside);adoptionWork.created=0;`);

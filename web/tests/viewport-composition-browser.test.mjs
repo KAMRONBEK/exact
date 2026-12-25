@@ -8,12 +8,12 @@ import {webPublisher} from './support/browser.mjs';
 const root = resolve(import.meta.dir, '../..');
 const fixture = name => readFileSync(resolve(import.meta.dir, 'fixtures/viewport', name + '.contract'), 'utf8');
 
-async function publications(source, manifest, run, appTs) {
+async function publications(source, manifest, run, files = {}) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-viewport-'));
   let site, browser, server;
   try {
     writeFileSync(resolve(app, 'app.contract'), source);
-    if (appTs) writeFileSync(resolve(app, 'app.ts'), appTs);
+    for (const [name, text] of Object.entries(files)) writeFileSync(resolve(app, name), text);
     writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Viewport', app:{id:'dev.exact.viewport',name:'Viewport'}, ...manifest}));
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
       const path = new URL(request.url).pathname;
@@ -31,6 +31,43 @@ async function publications(source, manifest, run, appTs) {
   } finally { await browser?.close(); server?.stop(true); rmSync(app,{recursive:true,force:true}); }
 }
 
+test('a derive refuses a comparison when a saved zero makes its slot infinite on reload', async () => {
+  const source = `type Device = { width: number }
+component App:
+  resource device = exactViewport() as shape Device
+  state denom = 1 persist
+  state rate = 10 / denom
+  state compared = false
+  state high = false
+  derive reading = rate
+  action decrement:
+    denom = denom - 1
+  action compare:
+    compared = true
+    high = reading > 100
+  view:
+    column:
+      text \`\${device.width} / \${denom}\`
+      text (compared ? (high ? "High" : "Low") : "Unchecked") testId="result"
+      button "Decrement" press=decrement
+      button "Compare" press=compare
+`;
+  await publications(source, {}, async (page, url) => {
+    const compare = page.getByRole('button', {name:'Compare'});
+    const result = page.getByTestId('result');
+    const zero = page.getByText(`${page.viewportSize().width} / 0`, {exact:true});
+    await page.goto(url);
+    await compare.click();
+    expect(await result.textContent()).toBe('Low');
+    await page.getByRole('button', {name:'Decrement'}).click();
+    await zero.waitFor();
+    await page.reload();
+    await zero.waitFor();
+    await compare.click();
+    expect(await result.textContent()).toBe('Unchecked');
+  });
+}, 30000);
+
 test('a routed TypeScript read follows a viewport declared after it', async () => {
   const appTs = 'export async function label(width: number, url: string) { return url + " at " + width }';
   await publications(fixture('routed-source'), {}, async (page, url) => {
@@ -42,7 +79,52 @@ test('a routed TypeScript read follows a viewport declared after it', async () =
     await page.setViewportSize({width:720, height:480});
     await link('/ at 720').click();
     await link('/detail at 720').waitFor();
-  }, appTs);
+  }, {'app.ts': appTs});
+}, 30000);
+
+test('a resize keeps the final scroll before removing a pane and a virtualized list', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state offset = 0
+  state first = ""
+  state reports = 0
+  action moved(x: number, y: number):
+    offset = y
+    reports = reports + 1
+  action listed(x: number, y: number, e: ScrollEvent):
+    first = \`\${e.firstVisibleKey ?? "-"} at \${e.firstVisibleOffset}\`
+    reports = reports + 1
+  view:
+    column:
+      if viewport.width >= 640:
+        scroll id="pane" height=100 scrollTop=offset scroll=moved:
+          box height=500 flex-shrink=0
+        list id="items" virtualized=true listStyle="none" height=100 scroll=listed:
+          for i in range(32) key=i:
+            row height=20:
+              text i.toString()
+      else:
+        text \`\${first} (\${reports})\` id="narrow"
+`, {}, async (page, url) => {
+    const wide = {width:800, height:600};
+    await page.setViewportSize(wide);
+    await page.goto(url);
+    await page.locator('#items [aria-posinset="1"]').waitFor();
+    const resize = async (target, y) => {
+      await page.locator(target).evaluate((node, y) => {
+        addEventListener('resize', () => node.scrollTop = y, {once:true});
+      }, y);
+      await page.setViewportSize({width:480, height:600});
+      const report = await page.locator('#narrow').textContent();
+      await page.setViewportSize(wide);
+      return report;
+    };
+    // A move under 35% of the list height waits for the next band update.
+    expect(await resize('#items', 25)).toBe('1 at 5 (1)');
+    expect(await resize('#pane', 75)).toBe('1 at 5 (2)');
+    expect(await page.locator('#pane').evaluate(node => node.scrollTop)).toBe(75);
+  });
 }, 30000);
 
 test('world and platform observations stay mounted alongside a declared fetch', async () => {
@@ -218,5 +300,213 @@ test('a page without a canvas observes fractional display density independently 
     expect(html).not.toContain('watchViewportResolution');
     await page.goto(url);
     await page.waitForFunction(() => Number(document.querySelector('[data-testid=width]').textContent) === window.innerWidth);
+  });
+}, 30000);
+
+test("the body takes the color of the app's root", async () => {
+  // Enough script for a release to leave the session out until the first press.
+  const lines = Array.from({length:60}, (_, i) => `        text \`Line ${i}: \${night ? "dark" : "light"}\``);
+  await publications(`routes nav:
+  home "/"
+  about "/about"
+
+component App:
+  state night = false
+  action follow(url: string):
+    nav = go(nav, url)
+  action flip:
+    night = !night
+  view:
+    column testId="root" navigationKey=\`\${top(nav).id}\` navigate=follow color-scheme=(night ? "dark" : "light") background-color=(night ? "#102a43" : "#f0b429"):
+      if top(nav).name == "home":
+        link "About" href="/about"
+${lines.join('\n')}
+      if top(nav).name == "about":
+        text "About us"
+      button "Change" press=flip
+`, {}, async (page, url) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(10000);
+    const colors = () => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')].map(n => {
+      const {backgroundColor, colorScheme} = getComputedStyle(n);
+      return backgroundColor + ' ' + colorScheme;
+    }));
+    const day = 'rgb(240, 180, 41) light', night = 'rgb(16, 42, 67) dark';
+    await page.goto(url);
+    expect(await colors()).toEqual([day, day]);
+    await page.getByRole('button', {name:'Change'}).click();
+    await page.getByText('Line 0: dark').waitFor();
+    expect(await colors()).toEqual([night, night]);
+    await page.getByRole('link', {name:'About'}).click();
+    await page.getByText('About us').waitFor();
+    expect(await colors()).toEqual([night, night]);
+    await page.getByRole('button', {name:'Change'}).click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid=root]')).colorScheme === 'light');
+    expect(await colors()).toEqual([day, day]);
+    expect(errors).toEqual([]);
+  });
+}, 30000);
+
+const groundTheme = `forma ground
+
+axes
+  tone = day | night
+
+theme
+  paper = #f0b429 scheme=fixed
+    when tone=night: #102a43
+`;
+
+const backgrounds = page => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')]
+  .map(node => getComputedStyle(node).backgroundColor));
+
+test('the page resolves the background in the root’s own mode', async () => {
+  await publications(`component App:
+  state night = false
+  action flip:
+    night = !night
+  view:
+    column testId="root" -exact-mode=(night ? "tone=night" : "tone=day") background-color="paper":
+      button "Change" press=flip
+      text (night ? "Night" : "Day")
+      column background-color="paper":
+        text "First"
+      column background-color="paper":
+        text "Second"
+`, {}, async (page, url) => {
+    await page.goto(url);
+    expect(await backgrounds(page)).toEqual(['rgb(240, 180, 41)', 'rgb(240, 180, 41)']);
+    for (const [label, color] of [['Night', 'rgb(16, 42, 67)'], ['Day', 'rgb(240, 180, 41)']]) {
+      await page.getByRole('button').click();
+      await page.getByText(label).waitFor();
+      expect(await backgrounds(page)).toEqual([color, color]);
+    }
+    await page.addStyleTag({content:'body{background-color:#123456}'});
+    await page.getByRole('button').click();
+    await page.getByText('Night').waitFor();
+    expect(await backgrounds(page)).toEqual(['rgb(18, 52, 86)', 'rgb(16, 42, 67)']);
+  }, {'app.forma':groundTheme});
+}, 30000);
+
+test('a window mode changes the page background with a full-width root', async () => {
+  await publications(`component App:
+  action flip:
+    setMode("tone", "night")
+  view:
+    column width="100%" testId="root" background-color="paper":
+      button "Change" press=flip
+`, {}, async (page, url, site, development) => {
+    if (!development) expect(readFileSync(resolve(site, 'index.html'), 'utf8')).not.toContain('MutationObserver');
+    await page.goto(url);
+    await page.getByRole('button').click();
+    await page.waitForFunction(() => document.body.dataset.exactMode === 'tone=night');
+    expect(await backgrounds(page)).toEqual(['rgb(16, 42, 67)', 'rgb(16, 42, 67)']);
+  }, {'app.forma':groundTheme});
+}, 30000);
+
+const clear = 'rgba(0, 0, 0, 0)';
+
+test('a pinned root can clear and restore a system background', async () => {
+  await publications(`component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column testId="root" -exact-mode=(on ? "tone=night" : "tone=day") background-color=(on ? "transparent" : "-exact-grouped-background"):
+      button (on ? "Restore" : "Clear") press=flip color="light-dark(#000, #fff)"
+`, {}, async (page, url) => {
+    await page.emulateMedia({colorScheme:'light'});
+    await page.goto(url);
+    const light = 'rgb(242, 242, 247)';
+    expect(await backgrounds(page)).toEqual([light, light]);
+    await page.getByRole('button', {name:'Clear'}).click();
+    const restore = page.getByRole('button', {name:'Restore'});
+    await restore.waitFor();
+    expect(await backgrounds(page)).toEqual([clear, clear]);
+    await restore.click();
+    await page.getByRole('button', {name:'Clear'}).waitFor();
+    expect(await backgrounds(page)).toEqual([light, light]);
+    await page.emulateMedia({colorScheme:'dark'});
+    expect(await backgrounds(page)).toEqual(['rgb(0, 0, 0)', 'rgb(0, 0, 0)']);
+  }, {'app.forma':groundTheme});
+}, 30000);
+
+for (const [what, styles, first, last] of [
+  ['color', 'background-color=(on ? "" : "#102a43")', 'rgb(16, 42, 67)', clear],
+  ['scheme', 'class=(on ? Plain : Dark) background-color="light-dark(#fff, #102a43)"', 'rgb(16, 42, 67)', 'rgb(255, 255, 255)'],
+]) test(`a root that clears its ${what} leaves none on the page`, async () => {
+  await publications(`style Dark:
+  color-scheme="dark"
+
+style Plain:
+  padding=4
+
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column testId="root" ${styles}:
+      button (on ? "Restore" : "Clear") press=flip
+`, {}, async (page, url) => {
+    await page.emulateMedia({colorScheme:'light'});
+    await page.goto(url);
+    expect(await backgrounds(page)).toEqual([first, first]);
+    for (const [press, next, color] of [['Clear', 'Restore', last], ['Restore', 'Clear', first]]) {
+      await page.getByRole('button', {name:press}).click();
+      await page.getByRole('button', {name:next}).waitFor();
+      expect(await backgrounds(page)).toEqual([color, color]);
+    }
+  });
+}, 30000);
+
+test('a route background stays inside its pane after navigation', async () => {
+  await publications(`routes nav:
+  home "/"
+  about "/about"
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        column testId="root" background-color="#102a43":
+          link "Next" href="/about"
+      else:
+        column testId="root" background-color="#f0b429":
+          text "About"
+`, {}, async (page, url) => {
+    await page.goto(url);
+    expect(await backgrounds(page)).toEqual([clear, 'rgb(16, 42, 67)']);
+    await page.getByRole('link').click();
+    await page.getByText('About').waitFor();
+    expect(await backgrounds(page)).toEqual([clear, 'rgb(240, 180, 41)']);
+  });
+}, 30000);
+
+test('the page follows a development paint edit without adding an adoption row', async () => {
+  await publications(`component App:
+  state value = ""
+  action change(s: string):
+    value = s
+  view:
+    column testId="root" background-color="#102a43":
+      input value=value input=change aria-label="Name"
+`, {}, async (page, url, site, development) => {
+    if (development) await page.addInitScript(() => { globalThis.exactSessionCold = true; });
+    await page.goto(url);
+    expect(await backgrounds(page)).toEqual(['rgb(16, 42, 67)', 'rgb(16, 42, 67)']);
+    if (development) {
+      expect(await page.locator('body > *').count()).toBe(1);
+      await page.evaluate(() => {
+        const host = document.body.sessionHost;
+        const root = host.inspect('root');
+        host.setTokens({0:'display:flex;flex-direction:column;background-color:#f0b429ff;'}, [root]);
+        host.inspect('root');
+      });
+      expect(await backgrounds(page)).toEqual(['rgb(240, 180, 41)', 'rgb(240, 180, 41)']);
+    }
   });
 }, 30000);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Static publication server for `exact --static-web build` (LLP 1172.011, LLP 1241 D1).
-// Usage: bun web/serve/serve.mjs --publication <dir> [--port <n>] [--loopback|--lan]
+// Usage: bun web/serve/serve.mjs --publication <dir> [--page-data <origin>] [--port <n>] [--loopback|--lan]
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { realpathSync, statSync } from 'node:fs';
@@ -9,35 +9,13 @@ import { networkInterfaces } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptsHTML, appDocumentPath, webRequestURL } from '../../tools/browser/origin.mjs';
-import { acceptedEncodings, bodyDigest, COMPRESSIBLE, compressionCache, matchesETag } from './compression.mjs';
+import { acceptedEncodings, bodyDigest, COMPRESSIBLE, compressionCache, encodeNow, matchesETag } from './compression.mjs';
+import { openingAnswers } from './opening-answers.mjs';
+import CONTENT_TYPES from './content-types.json' with { type: 'json' };
 import { staticPublication } from './static-publication.mjs';
 
 const REGION_TEMPLATE = /^\/regions\/(?:[0-9a-f]{64}|[\w-]{43})\.js$/;
 const HASHED_ASSET = /^\/assets\/.+\.([0-9a-f]{12})(?:\.[a-z0-9]+)?$/i;
-
-const CONTENT_TYPES = {
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-  '.xml': 'application/xml',
-  '.wasm': 'application/wasm',
-  '.plan': 'application/vnd.exact.plan',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.ttf': 'font/ttf',
-  '.woff2': 'font/woff2',
-  '.ico': 'image/x-icon',
-};
 
 export function webContentType(route) {
   if (route === '/manifest.json') return 'application/manifest+json';
@@ -125,7 +103,7 @@ async function readDirectoryFile(dist, pathname, accept = '') {
   return { found, index };
 }
 
-export async function serveStatic(dist, req, res, _listener = null, compression = null, publication = null) {
+export async function serveStatic(dist, req, res, _listener = null, compression = null, publication = null, answers = null) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'cache-control': 'no-store' }).end();
     return;
@@ -153,14 +131,17 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
     res.writeHead(404, { 'cache-control': 'no-store', ...(index ? { vary: 'Accept' } : {}) }).end();
     return;
   }
+  const type = webContentType(found.route);
+  const made = answers && status === 200 && type === 'text/html' ? await answers(req, found).catch(() => null) : null;
+  if (made) found = { route: found.route, ...made };
   const body = Buffer.isBuffer(found.body) ? found.body : Buffer.from(found.body);
-  const type = webContentType(found.route), digest = found.hash?.toString('base64url', 0, 24) ?? bodyDigest(body);
+  const digest = found.hash?.toString('base64url', 0, 24) ?? bodyDigest(body);
   const compressed = compression && COMPRESSIBLE.has(type);
   let encoding = null;
   if (compressed) {
     const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = ['br', 'gzip'].find((name) => accepted.has(name) && compression.get(digest, name)) ?? null;
-    void compression.warm(digest, body);
+    encoding = ['br', 'gzip'].find((name) => accepted.has(name) && (made || compression.get(digest, name))) ?? null;
+    if (!made) void compression.warm(digest, body);
   }
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
   const headers = {
@@ -178,7 +159,13 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
     res.writeHead(304, validators).end();
     return;
   }
-  sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers, status);
+  let encoded = encoding ? made ? await encodeNow(body, encoding).catch(() => null) : compression.get(digest, encoding) : body;
+  if (!encoded) {
+    encoded = body;
+    delete headers['content-encoding'];
+    headers.etag = `"${digest}"`;
+  }
+  sendStaticBody(req, res, encoded, headers, status);
 }
 
 export async function servePublication(args = process.argv.slice(2)) {
@@ -192,10 +179,14 @@ export async function servePublication(args = process.argv.slice(2)) {
     }
     return argv.splice(at, 2)[1];
   };
-  const published = value('--publication'), portFlag = value('--port');
+  const published = value('--publication'), portFlag = value('--port'), site = value('--page-data');
   const named = argv.filter(a => a !== '--lan' && a !== '--loopback');
   if (named.length !== (published ? 0 : 1) || named.some(a => a.startsWith('--'))) {
     console.error('serve: pass --publication <dir> or one static directory, with optional --port <n>, --loopback or --lan');
+    return 2;
+  }
+  if (site && (!published || !/^https?:/.test(site) || !URL.canParse(site) || new URL(site).origin !== site)) {
+    console.error('serve: --page-data takes the origin visitors open the site at, such as https://example.com, and needs --publication');
     return 2;
   }
   const dist = resolve(published ?? named[0]);
@@ -215,7 +206,8 @@ export async function servePublication(args = process.argv.slice(2)) {
   const host = argv.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
   // Explicit loopback runs share the browser's CPU. Skip background Brotli there.
   const compression = argv.includes('--loopback') ? null : compressionCache();
-  const server = createServer((req, res) => serveStatic(dist, req, res, { host, port }, compression, publication));
+  const answers = site && openingAnswers(site);
+  const server = createServer((req, res) => serveStatic(dist, req, res, { host, port }, compression, publication, answers));
   server.on('error', (error) => {
     console.error(error.code === 'EADDRINUSE' ? `serve: port ${port} is in use; --port <n> names another` : `serve: ${error.message}`);
     process.exit(1);

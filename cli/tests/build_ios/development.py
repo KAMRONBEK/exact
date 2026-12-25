@@ -26,6 +26,7 @@ PHONE = "TEST-PHONE"
 ID = "org.example.test"
 DOMAIN = "com.apple.developer.associated-domains"
 SIGN_IN = "com.apple.developer.applesignin"
+HEALTH = "com.apple.developer.healthkit"
 GROUPS = "keychain-access-groups"
 TASK = "get-task-allow"
 REQUIRED = {dev.APP: dev.PREFIX + ID, dev.TEAM: "$(TeamIdentifier)", TASK: True,
@@ -128,7 +129,10 @@ class Publication(Identity):
                     host_bytes=binary.stat().st_size)
         (pack / "apple/manifest.json").write_text(json.dumps(manifest))
         (self.root / "app.contract").write_text('component Test\n  view\n    text "Test"\n')
-        (self.root / "app.json").write_text(json.dumps({"app": {"name": "Test", "id": ID}}))
+        shared = "org.example.signin"
+        (self.root / "app.json").write_text(json.dumps({
+            "app": {"name": "Test", "id": ID}, "host": {"ios": {"keychainGroups": [shared]}}
+        }))
         ios = self.root / ".exact/build/ios"
         signed, unsigned = ios / "device-signed", ios / "device"
 
@@ -165,9 +169,18 @@ class Publication(Identity):
         tool("codesign", "-d", "--extract-certificates=" + str(self.root / "leaf"), bundle)
         self.assertEqual((self.root / "leaf0").read_bytes(), self.profile["DeveloperCertificates"][0])
         grants = tool("codesign", "-d", "--entitlements", "-", "--xml", bundle)
-        self.assertEqual(plistlib.loads(grants), {dev.APP: PREFIX + "." + ID, dev.TEAM: TEAM, TASK: True})
+        self.assertEqual(plistlib.loads(grants), {
+            dev.APP: PREFIX + "." + ID, dev.TEAM: TEAM, TASK: True,
+            GROUPS: [PREFIX + "." + ID, PREFIX + "." + shared]
+        })
         self.assertTrue((bundle / "embedded.mobileprovision").read_bytes() == self.path.read_bytes())
         prior = files(signed)
+        with patch.dict(self.profile["Entitlements"], {GROUPS: [PREFIX + "." + ID]}):
+            limited = self.root / "limited.mobileprovision"
+            limited.write_bytes(self.cms(plistlib.dumps(self.profile)))
+            refusal = build("--sign-identity", self.pin, "--provisioning-profile", str(limited))
+            self.assertIn("host.ios.keychainGroups", refusal["findings"][0]["message"])
+            self.assertEqual(files(signed), prior)
         for args, field in [([*pair, "--bundle-id", "com.example.other"], dev.APP),
                             (["--unsigned", "--out", str(signed)], "separate --out")]:
             refusal = build(*args)
@@ -364,9 +377,18 @@ component App:
             return data
 
         with patch.object(dev, "run", local):
-            snapshot = dev.prepare(self.root / "new", self.root / "unsigned", self.path,
-                                   self.pin, REQUIRED, PHONE.lower())
-            self.assertEqual(snapshot["entitlements"], {**REQUIRED, dev.APP: PREFIX + "." + ID,
+            required = {**REQUIRED, HEALTH: True}
+            for allowed in (None, False, 1, True):
+                profile = self.root / "health.mobileprovision"
+                with patch.dict(self.profile["Entitlements"], {} if allowed is None else {HEALTH: allowed}):
+                    profile.write_bytes(self.cms(plistlib.dumps(self.profile)))
+                # A missing purpose during linking must still precede a HealthKit refusal.
+                snapshot = dev.prepare(self.root / "new", self.root / "unsigned", profile,
+                                       self.pin, required, PHONE.lower())
+                if allowed is not True:
+                    with self.assertRaisesRegex(dev.Refusal, HEALTH):
+                        dev.sign(self.root / "unlinked", [], snapshot)
+            self.assertEqual(snapshot["entitlements"], {**required, dev.APP: PREFIX + "." + ID,
                              dev.TEAM: TEAM, GROUPS: [PREFIX + "." + ID]})
             template = self.root / "Test.app"
             framework = template / "Frameworks/Kit.framework"
@@ -388,7 +410,7 @@ component App:
                     else:
                         dev.sign(app, paths, snapshot)
                         self.assertEqual(order, ["Kit.framework", "Test.app"])
-                        self.assertEqual((app / "embedded.mobileprovision").read_bytes(), self.path.read_bytes())
+                        self.assertEqual((app / "embedded.mobileprovision").read_bytes(), profile.read_bytes())
 
 
 class Domains(Identity):

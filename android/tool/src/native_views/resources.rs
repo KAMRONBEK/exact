@@ -10,34 +10,39 @@ use std::process::Command;
 #[derive(Default)]
 pub(super) struct Resources(pub(super) BTreeMap<String, super::libraries::Pin>);
 
+#[derive(Default)]
+pub(super) struct Linked {
+    pub(super) inventory: Option<Vec<u8>>,
+    pub(super) components: Option<[u8; 32]>,
+}
+
 impl Resources {
-    pub(super) fn link(&self, dir: &Path, release: &[u8]) -> Result<Option<Vec<u8>>> {
-        if self.0.is_empty() {
-            return Ok(None);
+    pub(super) fn link(&self, dir: &Path, release: &[u8], components: bool) -> Result<Linked> {
+        if self.0.is_empty() && !components {
+            return Ok(Linked::default());
         }
         let origins = self.0.values().map(|a| a.via.as_str());
         let names = origins.collect::<Vec<_>>().join(", ");
-        self.build(dir, release)
-            .map(Some)
-            .map_err(|e| format!("Android resources in {names}: {e}"))
+        self.build(dir, release, components).map_err(|e| {
+            if names.is_empty() {
+                format!("Android manifest: {e}")
+            } else {
+                format!("Android resources in {names}: {e}")
+            }
+        })
     }
 
-    fn build(&self, dir: &Path, release: &[u8]) -> Result<Vec<u8>> {
+    fn build(&self, dir: &Path, release: &[u8], components: bool) -> Result<Linked> {
         let aapt2 = std::env::var_os("EXACT_AAPT2")
             .ok_or("expected the SDK aapt2 from the Android builder")?;
         let android = std::env::var_os("EXACT_ANDROID_JAR").ok_or("missing android.jar")?;
-        let package =
-            std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
-        if !package
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-        {
-            return Err("invalid Android package".into());
-        }
+        let package = crate::hybrid_verify::build_package()?;
         let tmp = dir.join(".resources");
         let resources = tmp.join("res");
-        for (idx, archive) in self.0.values().enumerate() {
-            let input = tmp.join(&archive.digest).join("res");
+        let archives = self.0.values().map(|a| tmp.join(&a.digest).join("res"));
+        // Without a library's resources, the builder compiles the icon itself.
+        let icon = std::env::var_os("EXACT_ANDROID_ICON").filter(|_| !self.0.is_empty());
+        for (idx, input) in archives.chain(icon.map(Into::into)).enumerate() {
             for kind in fs::read_dir(&input).map_err(io)? {
                 let kind = kind.map_err(io)?.file_name();
                 let folder = resources.join(&kind);
@@ -58,35 +63,57 @@ impl Resources {
             }
         }
         let archive = dir.join("resources.zip");
-        run(Command::new(&aapt2)
-            .args(["compile", "--dir"])
-            .arg(&resources)
-            .arg("-o")
-            .arg(&archive))?;
+        fs::create_dir_all(&tmp).map_err(io)?;
         let xml = tmp.join("AndroidManifest.xml");
         let manifest = fs::read_to_string(dir.join("AndroidManifest.xml")).map_err(io)?;
-        fs::write(&xml, manifest.replace("EXACT_PACKAGE", &package)).map_err(io)?;
+        fs::write(
+            &xml,
+            manifest.replace("\"EXACT_PACKAGE\"", &format!("\"{package}\"")),
+        )
+        .map_err(io)?;
         let preview = tmp.join("preview.apk");
         let java = tmp.join("java");
-        let packages = self.0.keys().cloned().collect::<Vec<_>>().join(":");
-        let mut link = Command::new(aapt2);
+        let mut link = Command::new(&aapt2);
         link.args(["link", "-I"])
             .arg(android)
             .arg("--manifest")
             .arg(xml)
-            .arg("--java")
-            .arg(&java)
-            .arg("--extra-packages")
-            .arg(packages)
-            .arg("--emit-ids")
-            .arg(dir.join("resource-ids.txt"))
             .arg("-o")
-            .arg(&preview)
-            .arg(archive);
-        for ext in [".json", ".ttf", ".otf"] {
-            link.args(["-0", ext]);
+            .arg(&preview);
+        if !self.0.is_empty() {
+            run(Command::new(&aapt2)
+                .args(["compile", "--dir"])
+                .arg(&resources)
+                .arg("-o")
+                .arg(&archive))?;
+            let packages = self.0.keys().cloned().collect::<Vec<_>>().join(":");
+            link.arg("--java")
+                .arg(&java)
+                .arg("--extra-packages")
+                .arg(packages)
+                .arg("--emit-ids")
+                .arg(dir.join("resource-ids.txt"))
+                .arg(archive);
+            for ext in [".json", ".ttf", ".otf"] {
+                link.args(["-0", ext]);
+            }
         }
         run(&mut link)?;
+        let mut linked = Linked::default();
+        if components {
+            let dump = super::output(
+                Command::new(aapt2)
+                    .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+                    .arg(&preview),
+                "inspect Android components",
+            )?;
+            let tree = std::str::from_utf8(&dump).map_err(|e| e.to_string())?;
+            linked.components = Some(crate::hybrid_verify::component_tree(tree).0.ok_or("Missing approved components in Android manifest preview. Check the SDK build tools.")?);
+        }
+        if self.0.is_empty() {
+            fs::remove_dir_all(tmp).map_err(io)?;
+            return Ok(linked);
+        }
         let classes = tmp.join("classes");
         fs::create_dir(&classes).map_err(io)?;
         let mut compiler = Command::new("javac");
@@ -105,7 +132,8 @@ impl Resources {
         let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
         fs::write(dir.join("ExactResources.json"), &bytes).map_err(io)?;
         fs::remove_dir_all(tmp).map_err(io)?;
-        Ok(bytes)
+        linked.inventory = Some(bytes);
+        Ok(linked)
     }
 }
 
@@ -156,6 +184,8 @@ impl Receipt {
                 let Some((folder, file)) = rest.split_once('/') else {
                     return false;
                 };
+                let raw =
+                    folder == "raw" || folder.strip_prefix("raw-").is_some_and(|q| !q.is_empty());
                 !folder.is_empty()
                     && !file.is_empty()
                     && !file.starts_with('.')
@@ -165,10 +195,11 @@ impl Receipt {
                     && file
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-                    && file
-                        .rsplit('.')
-                        .next()
-                        .is_some_and(|ext| EXTENSIONS.contains(&ext))
+                    && match file.rsplit_once('.') {
+                        None => raw,
+                        Some((stem, "binarypb")) => raw && !stem.contains('.'),
+                        Some((_, ext)) => EXTENSIONS.contains(&ext),
+                    }
             })
         {
             bail!("unsupported Android APK resource {}", item.name);
@@ -185,7 +216,8 @@ impl Receipt {
 
     pub(crate) fn verify(mut self, manifest: Option<&[u8]>, modules: Option<&[u8]>) -> Result<()> {
         let Some(bytes) = manifest else {
-            if self.files.len() > 1 {
+            let own = |name: &String| name == "resources.arsc" || name.contains("/exact_app_icon.");
+            if !self.files.keys().all(own) {
                 return Err("Android library resources require ExactResources.json".into());
             }
             return Ok(());

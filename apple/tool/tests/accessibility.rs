@@ -16,6 +16,8 @@ use std::fs;
 
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
+#[path = "accessibility/press_point.rs"]
+mod press_point;
 
 #[test]
 #[ignore = "checks the ink and touch target of a standalone text button on the simulator"]
@@ -55,6 +57,26 @@ fn text_buttons_draw_and_press_with_and_without_inline_links() -> Result<()> {
 }
 
 #[test]
+#[ignore = "toggles button titles in two languages and text sizes on a simulator"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/sizing-titles.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "sizing-titles", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("sizing-titles-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/SizingTitles.swift")
+        .replace("sizing-titles", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "SizingTitles")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "samples UIKit controls in light and dark appearances on a simulator"]
 fn forma_accent_tints_native_controls() -> Result<()> {
     let product = build::build_app_core_from(
@@ -77,30 +99,112 @@ fn forma_accent_tints_native_controls() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps a grouped setting through its label and its UIKit control"]
+fn setting_labels_activate_native_controls() -> Result<()> {
+    observe_controls(
+        "setting-labels",
+        "apps/navigation-forms/app.contract",
+        false,
+        include_str!("accessibility/SettingLabels.swift"),
+        "Settings",
+    )
+}
+
+#[test]
+#[ignore = "focuses an unstyled field from its title through XCTest"]
+fn a_plain_label_focuses_its_field() -> Result<()> {
+    observe_controls(
+        "plain-label",
+        "apple/tool/tests/accessibility/plain-label.contract",
+        false,
+        include_str!("accessibility/PlainLabel.swift"),
+        "PlainLabel",
+    )
+}
+
+#[test]
+#[ignore = "scrolls from the title of a grouped control through XCTest"]
+fn scrolling_a_label_cancels_its_press() -> Result<()> {
+    observe_controls(
+        "label-scroll",
+        "apple/tool/tests/accessibility/label-scroll.contract",
+        false,
+        include_str!("accessibility/LabelScroll.swift"),
+        "LabelScroll",
+    )
+}
+
+#[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
+    observe_controls(
+        "radio-access",
+        "apple/tool/tests/accessibility/radio.contract",
+        true,
+        include_str!("accessibility/RadioSnapshot.swift"),
+        "Radio",
+    )
+}
+
+fn observe_controls(
+    name: &str,
+    entry: &str,
+    development: bool,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development,
+            reference: false,
+        },
+        name,
+        &root().join(entry),
+    )?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let observe = observer.replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, prefix)?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "reads the fields owned by a search bar and an alert on a simulator"]
+fn native_editors_keep_their_descriptions() -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: true,
             reference: false,
         },
-        "radio-access",
-        &root().join("apple/tool/tests/accessibility/radio.contract"),
+        "editor-hints",
+        &root().join("apple/tool/tests/accessibility/editor-hints.contract"),
     )?;
-    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut device =
-        Simulator::named_for_automation(&format!("radio-access-{}", std::process::id()))?;
-    let result = (|| -> Result<()> {
-        inline_observer::install(&device.id, &product.bundle)?;
-        let observe = include_str!("accessibility/RadioSnapshot.swift")
-            .replace("BUNDLE_ID", &product.identifier);
-        inline_observer::observe(&device.id, out.path(), &observe, "Radio")?;
-        Ok(())
-    })();
-    let deleted = device.delete();
-    result?;
-    deleted
+        Simulator::named_for_automation(&format!("editor-hints-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--editor-hints"],
+    )?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        report["steps"],
+        serde_json::json!([
+            {"text": "Bags", "hint": "Find products"},
+            {"text": "Blue", "hint": "Enter a color"}
+        ])
+    );
+    device.delete()
 }
 
 #[test]
@@ -129,7 +233,7 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         let report = report?;
         eprintln!("{report}");
         assert_eq!(report["failures"], serde_json::json!([]), "{report}");
-        assert_eq!(report["steps"].as_array().unwrap().len(), 2, "{report}");
+        assert_eq!(report["steps"].as_array().unwrap().len(), 3, "{report}");
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
@@ -329,7 +433,6 @@ fn open_resident(_pid: i32, fixture: &str) -> Result<std::os::unix::net::UnixStr
 #[test]
 #[ignore = "presents an image inside a tab panel in release and in the shared development host"]
 fn images_and_accessibility_share_the_published_state() -> Result<()> {
-    hourly::catalogue(true)?;
     let source = mixed_source()?;
     let release = build::build_app_from(
         Options {
@@ -712,6 +815,7 @@ final class SessionView: UIView {
     var presentedStates: [UInt32: UInt32] = [:]
     var containerAccess = Set<ObjectIdentifier>()
     var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+    var liveRegionHeld: Set<UInt32> = []
     var openModal: UInt32?
     var announcements: [[String: Any]] = []
     var testIdentifiers = TestIdentifiers()
@@ -721,6 +825,72 @@ final class SessionView: UIView {
     func placement(_ id: UInt32) -> (UIView, CGRect)? {
         snapshot?.node(id).map { (self, $0.frame) }
     }
+    func accessibleContent(_ root: UInt32?) -> [Any] { accessibleTree(root) }
+}
+
+nonisolated(unsafe) var suggestions: [NSObject] = []
+extension UIAccessibility {
+    // Swift prefers this overload to UIKit's where the element is not optional.
+    static func post(notification: UIAccessibility.Notification, argument: Any) {
+        if notification == .screenChanged { suggestions.append(argument as! NSObject) }
+    }
+}
+
+/// A window suggests its first marked element that VoiceOver can reach, once (LLP 1172.015 E3).
+@MainActor func checkDefaultFocus(_ rootView: UIView) async -> [String] {
+    var failures: [String] = []
+    func check(_ made: [NSObject], _ message: String) async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        if !suggestions.elementsEqual(made, by: ===) { failures.append("\(message): \(suggestions)") }
+        suggestions = []
+    }
+    func scene(_ host: SessionView, _ question: String) -> UILabel {
+        let marked = SceneState.defaultFocus
+        let s = Snapshot()
+        s.add(1, parent: -1, role: .none)
+        s.add(2, parent: 1, role: .button, name: "Next", kind: .button)
+        s.add(3, parent: 1, role: .none, state: marked | SceneState.hidden)
+        s.add(4, parent: 3, role: .text, text: "Hidden", kind: .text)
+        s.add(5, parent: 1, role: .none, state: marked)
+        s.add(6, parent: 5, role: .text, text: question, kind: .text)
+        s.add(7, parent: 1, role: .text, text: "Hint", state: marked, kind: .text)
+        host.snapshot = s
+        func label(_ text: String) -> UILabel {
+            let label = UILabel()
+            (label.text, label.isAccessibilityElement) = (text, true)
+            return label
+        }
+        host.views = [2: UIButton(type: .system), 4: label("Hidden"), 6: label(question), 7: label("Hint")]
+        return host.views[6] as! UILabel
+    }
+    let active = NotificationCenter.default.notifications(named: UIScene.didActivateNotification)
+    if rootView.window?.windowScene?.activationState != .foregroundActive {
+        for await _ in active { break }
+    }
+    let first = SessionView(), second = SessionView()
+    var question = scene(first, "Question 0")
+    offerDefaultFocus(first)
+    await check([], "a session outside a window")
+    rootView.addSubview(first)
+    offerDefaultFocus(first)
+    await check([question], "the first scene")
+    question = scene(first, "Question 1")
+    offerDefaultFocus(first)
+    await check([], "the next question")
+    question = scene(second, "Question 0")
+    rootView.addSubview(second)
+    offerDefaultFocus(second)
+    await check([question], "a second window")
+    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: rootView.window?.windowScene)
+    await check([], "returning to a window")
+    let modal = SessionView()
+    _ = scene(modal, "Behind")
+    modal.openModal = 9
+    rootView.addSubview(modal)
+    offerDefaultFocus(modal)
+    await check([], "a question behind a modal")
+    [first, second, modal].forEach { $0.removeFromSuperview() }
+    return failures
 }
 
 // UIKit may return accessibilityElements in place of the assigned automation children.
@@ -968,8 +1138,18 @@ func runChecks(_ rootView: UIView) -> [String] {
                 let footer = UIButton(type: .system); footer.accessibilityLabel = "Footer"; footer.isAccessibilityElement = true
                 host.views = [2: header, 4: insideBefore, 6: msg, 7: cancel, 8: insideAfter, 9: footer]
                 if containerHasView {
+                    _ = host.accessibleTree(nil)
+                    _ = host.accessibleTree(nil, forAutomation: true)
+                    guard let old = host.accessObjects[3]?.1 else {
+                        failures.append("\(tag): missing viewless container")
+                        continue
+                    }
                     let cv = UIView(); cv.accessibilityLabel = "Section"
                     host.views[3] = cv; host.presentAccess(cv, 3)
+                    check(host.accessObjects[3] == nil && !host.containerAccess.contains(ObjectIdentifier(old)),
+                          "\(tag): retained viewless container after mounting a view")
+                    check(old.accessibilityElements == nil, "\(tag): retired container retained children")
+                    checkAutomation(old, [], "\(tag): retired container")
                 }
                 if dialogHasView {
                     let dv = UIView(); dv.accessibilityLabel = "Delete item?"
@@ -1153,9 +1333,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         w.makeKeyAndVisible()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             let failures = runChecks(vc.view)
-            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let data = try! JSONSerialization.data(withJSONObject: ["failures": failures])
-            try! data.write(to: docs.appendingPathComponent("result.json"), options: .atomic)
+            Task { @MainActor in
+                let all = failures + (await checkDefaultFocus(vc.view))
+                let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                let data = try! JSONSerialization.data(withJSONObject: ["failures": all])
+                try! data.write(to: docs.appendingPathComponent("result.json"), options: .atomic)
+            }
         }
     }
 }
@@ -1212,14 +1395,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             dir.join("Scene.swift").display().to_string(),
             dir.join("SceneAccessibility.swift").display().to_string(),
             build::seed_patches::stage_file(
-                &root().join("apple/swift/Accessibility.swift"),
+                &root().join("apple/accessibility/Accessibility.swift"),
                 &dir.join("seeded_swift"),
                 build::seed_patches::SeedSelection::All,
             )?
             .display()
             .to_string(),
             root()
-                .join("apple/swift/TestIdentifiers.swift")
+                .join("apple/accessibility/TestIdentifiers.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/accessibility/DefaultFocus.swift")
                 .display()
                 .to_string(),
             dir.join("ProbeApp.swift").display().to_string(),

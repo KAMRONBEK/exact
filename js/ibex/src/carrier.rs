@@ -9,7 +9,7 @@ use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
-use exact_plan::{Plan, TypesId};
+use exact_plan::{Plan, TypesId, Value};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -17,6 +17,8 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
 pub(crate) mod local;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use local::HostlessReplies;
 pub use local::{LocalCall, LocalRequest};
 
 struct SourceSpec {
@@ -26,7 +28,8 @@ struct SourceSpec {
 
 // Keep the resolver out of hosts that only run local operations.
 type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
-type LocalAllowedMap = BTreeMap<String, (Option<Shape>, Shape)>;
+/// By import and operation: the package the plan links, the options and the reply.
+type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
 pub struct IbexAppCarrier {
@@ -74,6 +77,17 @@ fn one_shot(target: Option<(&str, Kind)>) -> Option<&str> {
     }
 }
 
+/// Send a reply of the wrong shape on as a value its declared type refuses. The engine then
+/// spends the ticket and prints the value, which says what was wrong.
+fn refused_reply(declared: Option<&Shape>, why: String) -> Vec<u8> {
+    let why = Value::from(why);
+    // Only a declared string accepts a bare string, and none accepts a present option.
+    match declared {
+        Some(Shape::String) => Value::some(why).to_bytes(),
+        _ => why.to_bytes(),
+    }
+}
+
 impl IbexAppCarrier {
     /// Open a carrier from encoded `plan_bytes` and precompiled `ibc_bytes`.
     pub fn from_bytes(
@@ -87,6 +101,7 @@ impl IbexAppCarrier {
 
     /// Open a carrier from a decoded [`Plan`] and precompiled `ibc_bytes`.
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
+        crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
         let mut shapes = PlanShapes::new(&plan);
@@ -278,13 +293,12 @@ impl IbexAppCarrier {
         if replaced {
             self.retire_replacements += 1;
         }
-        // A shape failure reaches the session door as an invalid plan value so it spends the ticket.
         let outcome = self.engine.exec_rooted(
             crate::ModuleRef::Carrier(&self.bytecode),
             source_name,
             crate::ArgsInput::ValidatedBytes(args_bytes),
             Some(&source.signature),
-            |_| Ok(Vec::new()),
+            |why| Ok(refused_reply(source.signature.result.as_ref(), why)),
             None,
             target,
         )?;
@@ -406,7 +420,7 @@ mod tests {
     use super::*;
     use exact_js_api::{CallSignature, JsEngine};
     use exact_js_value::Shape;
-    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    use exact_plan::{builder::PlanBuilder, TypeKind};
 
     #[test]
     fn carrier_bound_cache_isolates_foreign_stateless_calls() {

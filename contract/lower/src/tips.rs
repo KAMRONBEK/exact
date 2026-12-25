@@ -18,10 +18,7 @@ pub(crate) fn check(
         if let Some(part) = attrs.iter().find(|a| PARTS.contains(&a.name.as_str())) {
             return err(
                 "lower-tip-parts",
-                format!(
-                    "`{}` belongs beside a `tip`, the tip's title (LLP 1035.006.000 D1)",
-                    part.name
-                ),
+                format!("`{}` belongs beside a `tip`, the tip's title", part.name),
                 part.span,
             );
         }
@@ -30,7 +27,7 @@ pub(crate) fn check(
     if !attrs.iter().any(|a| a.name == "id") {
         return err(
             "lower-tip-id",
-            "a tip needs its element's `id`: the platform remembers by it whether the person has seen or done the tip, across launches and whatever the title's language (LLP 1035.006.000 D1)",
+            "a tip needs its element's `id`: the platform remembers by it whether the person has seen or done the tip, across launches and whatever the title's language",
             tip.map_or(span, |a| a.span),
         );
     }

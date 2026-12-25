@@ -266,11 +266,21 @@ fn a_legend_keeps_its_selector_position_and_logical_padding() {
 
 #[test]
 fn rendered_legend_alignment_uses_its_text_alignment() {
-    for (align, x) in [("start", 50), ("center", 60), ("right", 70), ("end", 50)] {
+    for (direction, align, x) in [
+        ("ltr", "start", 50),
+        ("ltr", "center", 60),
+        ("ltr", "right", 70),
+        ("ltr", "end", 50),
+        ("ltr", "-webkit-center", 50),
+        ("ltr", "-webkit-right", 50),
+        ("rtl", "-webkit-left", 286),
+        ("rtl", "-webkit-center", 286),
+    ] {
         let page = format!(
             r#"<style>
-            #t {{display:flex;align-items:baseline;position:relative;line-height:0}}
-            fieldset {{margin:0;padding:10px;border:10px solid;font-size:44px;text-align:{align}}}
+            #t {{display:flex;width:360px;direction:{direction};align-items:baseline;position:relative;line-height:0}}
+            fieldset {{margin:0;padding:10px;border:10px solid;font-size:44px}}
+            fieldset {{text-align:{align}}}
             span {{display:inline-block;width:1em;height:1em}}
             </style><div id="t">
             <div style="font-size:30px"><span></span></div>
@@ -278,6 +288,10 @@ fn rendered_legend_alignment_uses_its_text_alignment() {
                 <span></span></legend><span></span></fieldset></div>"#
         );
         admit(&page, CHECK);
+        admit(
+            &page.replace("fieldset {text-align:", "legend {text-align:"),
+            CHECK,
+        );
     }
 }
 
@@ -364,6 +378,53 @@ fn fieldset_admission_requires_a_single_in_flow_legend_and_independent_lines() {
         document.getElementById('t').style.display='grid';checkLayout('#t');</script>"#,
         "fieldset context",
     );
+}
+
+#[test]
+fn a_legendless_fieldset_sizes_its_flex_content_box() {
+    admit(FLEX_FIELDSET, CHECK);
+    admit(&FLEX_FIELDSET.replace("column", "row"), CHECK);
+    let definite = FLEX_FIELDSET
+        .replace("min-height", "height")
+        .replace("data-offset-y=\"0\"", "data-offset-y=\"50\"");
+    admit(&definite, CHECK);
+    admit(
+        &FLEX_FIELDSET.replace("height:100px", "height:100px;flex-grow:1"),
+        CHECK,
+    );
+}
+
+#[test]
+fn flex_fieldset_admission_requires_a_plain_body_and_no_legend() {
+    for page in [
+        format!("<body style='width:400px'>{FLEX_FIELDSET}"),
+        format!("<div>{FLEX_FIELDSET}</div>"),
+        FLEX_FIELDSET.replace("data-expected-height", "data-expected-client-height"),
+        FLEX_FIELDSET.replace("<div ", "<legend></legend><div "),
+    ] {
+        refuse(&page, CHECK, "fieldset context");
+    }
+    for page in [
+        FLEX_FIELDSET.replace("padding:0", "padding:1px"),
+        FLEX_FIELDSET.replace("relative", "absolute"),
+    ] {
+        refuse(&page, CHECK, "fieldset box");
+    }
+}
+
+#[test]
+fn fieldset_explanation_with_a_plain_break_must_leave_the_checks_independent() {
+    let page = format!("<p>First line<br>Second line</p>{FLEX_FIELDSET}");
+    admit(&page, CHECK);
+    for dependent in [
+        page.replace("<p>", "<p data-expected-height='36'>"),
+        page.replace("position:relative", "position:static"),
+    ] {
+        refuse(&dependent, CHECK, "font");
+    }
+    for br in ["<br><br>", "<br clear='both'>"] {
+        refuse(&page.replace("<br>", br), CHECK, "br context");
+    }
 }
 
 #[test]

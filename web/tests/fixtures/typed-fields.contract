@@ -1,0 +1,35 @@
+component App:
+  state time = "18:00"
+  state date = "2026-12-24"
+  state local = "2026-12-24T18:00"
+  state late = "2026-12-24"
+  state end = "18:00"
+  state count = 7
+  action keepTime(value: string):
+    if value != "":
+      time = value
+  action keepDate(value: string):
+    if value != "":
+      date = value
+  action keepLocal(value: string):
+    if value != "":
+      local = value
+  action keepLate(value: string):
+    if value != "":
+      late = value
+  action setEnd(value: string):
+    end = value < "14:00" ? "14:00" : value
+  action setCount(value: string):
+    count = parseNumber(value) ?? 7
+  action reset:
+    end = "20:00"
+  view:
+    column gap=8:
+      input type="time" value=time input=keepTime aria-label="Time"
+      input type="date" value=date input=keepDate aria-label="Date"
+      input type="datetime-local" value=local input=keepLocal aria-label="Local"
+      input type="date" value=late change=keepLate aria-label="Late"
+      input type="time" value=end input=setEnd aria-label="End"
+      input type="number" value=count.toString() input=setCount aria-label="Count"
+      button "Reset" press=reset
+      text `${time} ${date} ${local} ${late} ${end} ${count}` role="status"

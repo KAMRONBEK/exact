@@ -15,6 +15,7 @@ public class Path {
     public boolean opApplied;
 
     public Path() {}
+    public void rewind() { reset(); }
     public void reset() {
         lastRoundRect = null;
         lastRadii = null;

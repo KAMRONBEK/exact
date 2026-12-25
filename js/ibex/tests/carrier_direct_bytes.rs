@@ -142,12 +142,166 @@ fn direct_carrier_bytes_roundtrip_all_plan_types_and_zero_args() {
     let (ping_bytes, _) = carrier.invoke_bytes("ping", &empty).expect("ping succeeds");
     assert_eq!(Value::from_bytes(&ping_bytes).unwrap(), Value::Number(42.0));
 
-    // 4. Non-finite return preserves `Ok(Vec::new())` shape-refusal ticket contract.
+    // 4. A non-finite return still answers, with a value its declared type refuses.
     let zero_arg = Value::list(vec![Value::Number(0.0)]).to_bytes();
     let (bad_reply, _) = carrier
         .invoke_bytes("badReply", &zero_arg)
-        .expect("shape refusal yields empty bytes");
-    assert!(bad_reply.is_empty());
+        .expect("shape refusal answers");
+    assert_eq!(
+        Value::from_bytes(&bad_reply).unwrap(),
+        Value::str("expected a number, got the non-finite number NaN")
+    );
+}
+
+/// The engine refuses a reply only when its value does not conform, so the reason must not
+/// conform either, whatever type the source declares.
+#[test]
+fn a_wrong_reply_names_its_place_and_conforms_to_no_declared_type() {
+    let mut b = PlanBuilder::new(0, 0);
+    let number = b.primitive(TypeKind::Number);
+    let flag = b.primitive(TypeKind::Bool);
+    let text = b.primitive(TypeKind::String);
+    let unit = b.primitive(TypeKind::Unit);
+    let level = b.string_enum(&["low".into(), "high".into()]);
+    let some_text = b.option(text);
+    let some_number = b.option(number);
+    let texts = b.list(text);
+    let numbers = b.list(number);
+    let grid = b.list(numbers);
+    let price = b.record("Price", &[("amount", some_number), ("tags", texts)]);
+    let prices = b.list(price);
+    let cart = b.record("Cart", &[("rows", prices), ("total", number)]);
+    let wordy = b.record("Wordy", &[(&"field".repeat(80), price)]);
+    let outer = b.record("Outer", &[("rows", wordy)]);
+    let cases = [
+        (
+            outer,
+            "{ rows: { [\"field\".repeat(80)]: { amount: 'secret', tags: [] } } }",
+            "….amount: expected a number, got a string",
+        ),
+        (number, "'5'", "expected a number, got a string"),
+        (number, "undefined", "expected a number, got undefined"),
+        (number, "null", "expected a number, got null"),
+        (number, "10n", "expected a number, got a bigint"),
+        (
+            number,
+            "-1 / 0",
+            "expected a number, got the non-finite number -Infinity",
+        ),
+        (flag, "1", "expected a bool, got a number"),
+        (text, "7", "expected a string, got a number"),
+        (text, "Symbol('s')", "expected a string, got a symbol"),
+        (level, "true", "expected a string, got a bool"),
+        (
+            unit,
+            "() => 1",
+            "expected null or undefined, got a function",
+        ),
+        (some_text, "7", "expected a string, got a number"),
+        (some_text, "['a']", "expected a string, got an array"),
+        (texts, "'a'", "expected an array, got a string"),
+        (texts, "new Set(['a'])", "expected an array, got a Set"),
+        (
+            texts,
+            "['a', Promise.resolve('b')]",
+            "[1]: expected a string, got a Promise",
+        ),
+        (
+            texts,
+            "['a', , 'c']",
+            "[1]: expected a string, got undefined",
+        ),
+        (
+            grid,
+            "[[1], [2, '3']]",
+            "[1][1]: expected a number, got a string",
+        ),
+        (cart, "[]", "expected an object, got an array"),
+        (cart, "new Map()", "expected an object, got a Map"),
+        (cart, "/a/", "expected an object, got a built-in object"),
+        (
+            cart,
+            "{ rows: [] }",
+            "total: expected a number, got undefined",
+        ),
+        (
+            cart,
+            "{ rows: [{ tags: [] }, { amount: 'secret', tags: [] }], total: 1 }",
+            "rows[1].amount: expected a number, got a string",
+        ),
+        (
+            cart,
+            "{ rows: [{ amount: null, tags: ['a', 2] }], total: 1 }",
+            "rows[0].tags[1]: expected a string, got a number",
+        ),
+    ];
+    let mut module = String::new();
+    for (index, (declared, answer, _)) in cases.iter().enumerate() {
+        b.source(&format!("answer{index}"), &[], *declared);
+        module += &format!("export function answer{index}(): any {{ return ({answer}); }}\n");
+    }
+    let plan = b.finish().unwrap();
+    let ibc = compile_module("wrong_replies.ts", &module).unwrap().bytes;
+    let mut carrier = IbexAppCarrier::from_plan(plan, ibc, EngineConfig::default()).unwrap();
+    let no_args = Value::list(vec![]).to_bytes();
+    for (index, (declared, answer, why)) in cases.into_iter().enumerate() {
+        let (reply, _) = carrier
+            .invoke_bytes(&format!("answer{index}"), &no_args)
+            .unwrap_or_else(|fault| panic!("{answer} did not answer: {fault}"));
+        let value = Value::from_bytes(&reply).unwrap_or_else(|e| panic!("{answer}: {e}"));
+        assert!(
+            !value.conforms(carrier.plan(), declared),
+            "{answer}: {value:?}"
+        );
+        let mut shown = String::new();
+        exact_plan::value::untyped_json(&value, &mut shown);
+        assert_eq!(shown, format!("\"{why}\""), "{answer}");
+    }
+}
+
+#[test]
+fn reply_defaults_fill_missing_fields_and_preserve_zero_and_null_checks() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let number = builder.primitive(TypeKind::Number);
+    let flag = builder.primitive(TypeKind::Bool);
+    let title = builder.primitive(TypeKind::String);
+    let note = builder.option(title);
+    let row = builder.record("Row", &[("count", number), ("pin", flag), ("note", note)]);
+    builder.field_default(exact_plan::FieldsId(0), TypeKind::Number, "3");
+    builder.field_default(exact_plan::FieldsId(1), TypeKind::Bool, "true");
+    builder.field_default(exact_plan::FieldsId(2), TypeKind::String, "x");
+    builder.source("load", &[number], row);
+    let plan = Plan::decode(&builder.finish().unwrap().encode()).unwrap();
+    let source = r#"
+        export function load(index: number) {
+            if (index === 0) return {};
+            return { count: index === 1 ? 0 : null, pin: false, note: null };
+        }
+    "#;
+    let module = compile_module("load.ts", source).unwrap();
+    let mut carrier =
+        IbexAppCarrier::from_plan(plan, module.bytes, EngineConfig::default()).unwrap();
+    let mut load = |index| {
+        let args = Value::list(vec![Value::Number(index)]).to_bytes();
+        carrier.invoke_bytes("load", &args).unwrap().0
+    };
+    assert_eq!(
+        load(0.0),
+        Value::record(vec![
+            Value::Number(3.0),
+            Value::Bool(true),
+            Value::some(Value::str("x"))
+        ])
+        .to_bytes()
+    );
+    assert_eq!(
+        load(1.0),
+        Value::record(vec![Value::Number(0.0), Value::Bool(false), Value::NONE]).to_bytes()
+    );
+    assert_eq!(
+        load(2.0),
+        Value::str("count: expected a number, got null").to_bytes()
+    );
 }
 
 #[test]
@@ -437,6 +591,7 @@ fn carrier_and_signatures_share_reused_nested_record_dag_before_first_call() {
                     }
                 }
                 Shape::Option(inner) | Shape::List(inner) => walk(inner, seen),
+                Shape::Default(inner, _) => walk(inner, seen),
                 _ => {}
             }
         }
@@ -470,4 +625,50 @@ fn carrier_and_signatures_share_reused_nested_record_dag_before_first_call() {
         Value::from_bytes(&reply_bytes).unwrap(),
         Value::Option(None)
     );
+}
+
+#[test]
+fn field_defaults_use_own_properties_without_reading_the_prototype() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let number = builder.primitive(TypeKind::Number);
+    let text = builder.primitive(TypeKind::String);
+    let names = ["__proto__", "constructor", "toString", "label"];
+    let row = builder.record("Row", &names.map(|name| (name, text)));
+    for (i, name) in names.iter().enumerate() {
+        builder.field_default(exact_plan::FieldsId(i as u32), TypeKind::String, name);
+    }
+    builder.source("load", &[number], row);
+    let source = r#"
+        export function load(index: number) {
+            if (index === 0) return {};
+            if (index === 1) return Object.create({ get label() { throw Error("inherited") } });
+            let reads = 0;
+            const row = {
+                ["__proto__"]: "own",
+                get label() { return String(++reads); }
+            };
+            return index === 2 ? row : new Proxy(row, {});
+        }
+    "#;
+    let module = compile_module("load.ts", source).unwrap();
+    let mut carrier = IbexAppCarrier::from_plan(
+        builder.finish().unwrap(),
+        module.bytes,
+        EngineConfig::default(),
+    )
+    .unwrap();
+    for index in 0..4 {
+        let args = Value::list(vec![Value::Number(index as f64)]).to_bytes();
+        let reply = carrier.invoke_bytes("load", &args).unwrap().0;
+        let expected = if index < 2 {
+            names
+        } else {
+            ["own", "constructor", "toString", "1"]
+        };
+        assert_eq!(
+            reply,
+            Value::record(expected.map(Value::str).to_vec()).to_bytes(),
+            "case {index}"
+        );
+    }
 }

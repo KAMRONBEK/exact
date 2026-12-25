@@ -1,0 +1,29 @@
+use SoundCue, TransportPosition, scheduleSounds, transportTime, stopTransport from "local/audio"
+
+data samples: string[] from "./samples.json"
+
+component Practice:
+  mutation take as shape number
+  mutation clock as shape TransportPosition then show
+  state status = "Ready"
+  action start:
+    send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+      SoundCue(sample=0, atMs=250, gain=1),
+      SoundCue(sample=0, atMs=750, gain=0.5)
+    ])
+  action read:
+    send clock = transportTime()
+  action show:
+    match clock:
+      some(p):
+        status = `Take ${p.take} at ${p.timeMs} ms`
+      none:
+        status = "Clock unavailable"
+  action stop:
+    stopTransport()
+  view:
+    column padding=48 gap=20:
+      button "Start" press=start
+      button "Read clock" press=read
+      button "Stop" press=stop
+      text (failed(take) ? "Cannot play" : status)

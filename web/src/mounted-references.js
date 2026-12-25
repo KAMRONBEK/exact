@@ -1,40 +1,37 @@
-const refNames=['aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'];
+const refNames=['aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
 const refAttrs=refNames.map(name=>'data-exact-ref-'+name);
 const refSelector=refAttrs.map(name=>'['+name+']').join(',');
 
-// Covered visits keep their own fields. Unscoped commands and public IDs
-// belong to a single live mount, even if Back still owns hidden copies.
-function liveTargets(nodes){
-  if(nodes.size<2)return nodes;
-  return new Set([...nodes].filter(node=>!node.closest('[data-route-top="false"][inert]')));
-}
-function mountedTarget(id,key){
+function mountedTarget(id,key,command){
   const group=focusTargets.get(id);
   if(!group||!r.isConnected)return;
-  const targets=focusRowTargets(group.rows,key)??liveTargets(group.nodes);
+  const targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
   if(targets.size!==1)return;
   const node=targets.values().next().value;
-  if(r.getRootNode().getElementById(node.id)===node)return node;
+  /*covered{*/if(command&&inCoveredPage(node))return;
+  /*}else{*//*}covered*/if(r.getRootNode().getElementById(node.id)===node)return node;
 }
 function mountedDialog([command,id],key){
   refreshFocusRecords(focusObserver.takeRecords());
-  const node=mountedTarget(id,key);
+  const node=mountedTarget(id,key,true);
   if(!(node instanceof HTMLDialogElement)||node.matches(':popover-open'))return;
-  if(command==='showModal'&&!node.open)node.showModal();
-  else if(command==='close'&&node.open)node.close();
+  /*exits{*/if(command==='showModal')node.dispatchEvent(new Event('exact-open'));
+  /*}else{*//*}exits*/if(command==='showModal'&&!node.open)node.showModal();
+  else if(command==='close'&&node.open/*exits{*/&&node.dispatchEvent(new Event('exact-close',{cancelable:true}))/*}else{*//*}exits*/)node.close();
 }
 
 // Public IDs address unique mounts. Keep the row ID for when a second copy appears.
 const scopedIds=new WeakMap();
 function mountedIds(){
   const root=r.getRootNode();
-  for(const [id,{nodes}] of focusTargets){
-    const live=liveTargets(nodes);
+  for(const [/*form{*/name/*}else{*/id/*}form*/,{nodes}] of focusTargets){
+    const live=/*covered{*/liveTargets(nodes)/*}else{*/nodes/*}covered*/;
     const target=live.size===1?live.values().next().value:null;
     for(const node of nodes){
       const scoped=scopedIds.get(node);
       if(scoped&&node!==target){node.id=scoped;scopedIds.delete(node);}
-    }
+    }/*form{*/
+    const id=target?.form?name.replace(/^(?:FIELD_NAMES)$/,'$&@field'):name;/*}else{*//*}form*/
     if(target&&focusRows.get(target)?.[0]&&target.id!==id&&!root.getElementById(id)){
       scopedIds.set(target,target.id);
       target.id=id;
@@ -68,5 +65,5 @@ function mountedReferences(records){
     if(index>=0&&!target.hasAttribute(attributeName))target.removeAttribute(refNames[index]);
   }
 }
-new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributes:true,attributeFilter:['id','inert','data-route-top',...refAttrs]});
+new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributes:true,attributeFilter:['id','inert','data-route-top',/*covered{*/'data-route-pane',/*}else{*//*}covered*/...refAttrs]});
 mountedReferences([]);

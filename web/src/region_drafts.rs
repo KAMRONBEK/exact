@@ -2,12 +2,12 @@
 use super::press::{press_rows, PressRows};
 use super::{
     chunk, codes_for, cold, cold_timers, continuation, included, literal, loader, navigation,
-    needs_router, quote_rows, route_name, scalar, selection, stack_views, template_selection,
-    writes_router, Document, Files, Handoff, GUARD,
+    needs_router, quote_rows, refusable, route_name, scalar, selection, stack_views,
+    template_selection, writes_router, Document, Files, Handoff, GUARD,
 };
 use crate::control_emission::optional;
 use crate::events::Template;
-use crate::{active, census::Census, plan::Plan, projection, resource};
+use crate::{census::Census, plan::Plan, projection, resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn split_drafts(
@@ -95,14 +95,24 @@ pub(super) fn split_drafts(
         if !local.refusals.is_empty() {
             return Err(format!("Route {name} region: {:?}", local.refusals));
         }
+        outcome.file_mask |= page.boot.rows.file_mask;
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
-        let helpers = page.view_helpers.definitions(false, true)?;
+        let mut helpers = page.view_helpers.definitions(&selected_plan, false, true)?;
         let row_tables = crate::markup::row::tables(&mut local);
         let tables = local.member_tables.as_deref().unwrap_or_default();
         let code = &local.region_view_code;
-        let view = format!("(()=>{{{tables}{row_tables}{helpers}{code}return ({view});}})()");
+        // A route can have arithmetic where the continuation, which defines `finite`, has none.
+        let calls = [helpers.as_str(), code.as_str(), view].map(|text| text.contains("finite("));
+        if calls.contains(&true) && !crate::resource::guarded(plan, None) {
+            helpers.push_str(include_str!("finite.js"));
+        }
+        let rules = projection::props::install_rules(&selected_plan);
+        let login = crate::control::submit::split_guard(&selected_plan);
+        let view = format!(
+            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{code}return ({view});}})()"
+        );
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }
@@ -121,17 +131,18 @@ pub(super) fn split_drafts(
     let factory = crate::routes::select_template(&factory, "redirect", redirects);
     let factory = crate::routes::select_template(&factory, "literal", literal_build);
     let factory: String = factory.lines().map(str::trim).collect();
-    let routed_press = active::walk(plan, codes_for(plan, true, &BTreeSet::new()))
-        .iter()
-        .any(|op| writes_router(plan, op));
+    let moves = !plan.route_guards.is_empty()
+        || plan.any_instruction(codes_for(plan, true, &BTreeSet::new()), |op| {
+            writes_router(plan, op)
+        });
     let view_for = |context: &str| {
         let factory =
             format!("let regionScope;const regionContext=()=>regionScope??={context};{factory}");
         if literal_build {
             return literal::continuation_view(&factory);
         }
-        let view = if routed_press {
-            // A routed press can reach a view that a link has not requested.
+        let view = if moves {
+            // A press or a guard can reach a view that a link has not requested.
             format!("()=>{{const local=regionViews.get(routeTop()[1]);return local?local():({full_view})();}}")
         } else {
             "()=>{const name=routeTop()[1];if(!regionViews.has(name))throw Error('Region not loaded: '+name);return regionViews.get(name)();}".into()
@@ -226,7 +237,8 @@ pub(super) fn split_drafts(
             kept()?;
             continue;
         }
-        let needs_entry = needs_router(&selected_plan, timers, &stack_views);
+        let needs_entry =
+            refusable(plan, &name) || needs_router(&selected_plan, timers, &stack_views);
         if literal_build && (dynamic_url || needs_entry) {
             return Err("The document needs the full route entry".into());
         }

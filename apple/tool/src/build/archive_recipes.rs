@@ -1,5 +1,7 @@
 // Both flavors use Cargo's release profile. Only development hosts select this fact.
 const IOS_DEVELOPMENT: &str = "exact_ios_development";
+/// Layout without the distances of SwiftUI's stacks, for a plan that asks for none.
+const NO_SYSTEM_SPACING: &str = "exact_no_system_spacing";
 
 fn rust_archive_in(target: &str, directory: &str, package: &str) -> Vec<String> {
     let mut args = strings(&["rustc", "--locked"]);
@@ -47,27 +49,39 @@ fn catalogue_flags(flags: &mut Vec<&str>, catalogue: &str, images: bool) {
 
 // Both flavors use Cargo's release profile. Only shipping archives trade
 // extra code generation time for a smaller executable (LLP 1258.002 D3).
-// The device wrapper exempts crates built for speed from forced outlining.
-fn macos_release_flags(target: &str, development: bool) -> &'static [&'static str] {
-    const FLAGS: &[&str] = &[
-        "-Cpasses=mergefunc",
-        "-Cllvm-args=-mergefunc-use-aliases",
-        "-Cllvm-args=-tail-merge-size=2",
-        "-Cllvm-args=-enable-machine-outliner=always",
-        "-Cllvm-args=-machine-outliner-reruns=2",
-    ];
-    match (development, target) {
-        (false, "aarch64-apple-darwin") => FLAGS,
-        (false, t) if t.ends_with("-apple-darwin") => &FLAGS[..3],
-        _ => &[],
+fn release_size_flags(target: &str, development: bool) -> &'static [&'static str] {
+    const FLAGS: &[&str] = &["-Cpasses=mergefunc", "-Cllvm-args=-mergefunc-use-aliases"];
+    if !development && (target == "aarch64-apple-ios" || target.ends_with("-apple-darwin")) {
+        FLAGS
+    } else {
+        &[]
     }
 }
 
 fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
     if !flags.is_empty() {
-        args.push("--config".into());
-        args.push(format!("build.rustflags=['{}']", flags.join("','")));
+        args.extend([
+            "--config".into(),
+            format!("build.rustflags=['{}']", flags.join("','")),
+        ]);
     }
+}
+
+fn session_readers(
+    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles]: [bool; 8],
+) -> Vec<&'static str> {
+    cfgs([
+        (true, "exact_literal_timers"),
+        (!field_defaults, "exact_no_field_defaults"),
+        (!functions, "exact_no_functions"),
+        (!live_reads, "exact_no_live_reads"),
+        (!system_spacing, NO_SYSTEM_SPACING),
+        (!rereads, "exact_no_rereads"),
+        (!timeouts, "exact_no_timeouts"),
+        (!scalars, "exact_no_count_scalars"),
+        (!date_styles, "exact_no_date_styles"),
+    ])
+    .collect()
 }
 
 #[cfg(any(unix, test))]
@@ -84,15 +98,18 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
         for &package in packages {
             let mut args = rust_archive_in(target, &directory, &format!("exact-apple-{package}"));
             if catalogue == "rust" && package == "session" {
-                let mut fixed = Vec::new();
-                for cfg in ["exact_core_product", "exact_core_no_std", "exact_text_root"] {
-                    fixed.extend(["--cfg", cfg]);
-                }
+                let fixed: Vec<_> = cfgs([
+                    (true, "exact_core_product"),
+                    (true, "exact_core_no_std"),
+                    (true, "exact_text_root"),
+                ])
+                .collect();
                 push_rustflags(&mut args, &fixed);
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &["--cfg", "exact_literal_timers"]);
+            push_rustflags(&mut args, &session_readers([false; 8]));
+            push_rustflags(&mut args, release_size_flags(target, false));
             recipes.push(args);
         }
     };
@@ -104,36 +121,16 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
     }
     let native = [
         "transport",
+        "inputs",
         "session",
         "images",
-        "inputs",
         "image-reports",
         "shown",
         "images-shown",
     ];
     add("rust-native", &native);
     add("rust-admission", &native);
-    add(
-        "rust-typography",
-        &[
-            "session",
-            "images",
-            "image-reports",
-            "shown",
-            "images-shown",
-        ],
-    );
-    add(
-        "rust",
-        &[
-            "images",
-            "inputs",
-            "transport",
-            "session",
-            "image-reports",
-            "shown",
-            "images-shown",
-        ],
-    );
+    add("rust-typography", &native[2..]);
+    add("rust", &native);
     recipes
 }

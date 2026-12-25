@@ -34,6 +34,8 @@ pub(crate) enum Event {
     #[cfg(feature = "documents")]
     Save,
     #[cfg(feature = "documents")]
+    Deactivate,
+    #[cfg(feature = "documents")]
     SaveAs(std::path::PathBuf),
     Close,
 }

@@ -31,6 +31,7 @@ const REQUIRED_NATIVE_CFGS: &[&str] = &[
     "exact_typography",
     "exact_canvas_images",
     "exact_video",
+    "exact_audio",
     "exact_dialogs",
 ];
 

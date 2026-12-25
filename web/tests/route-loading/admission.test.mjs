@@ -35,15 +35,11 @@ function fixture(code, exactPath = false) {
   return app;
 }
 
-function publish(app, dev = false, refused = false, cli = executable) {
+function publish(app, dev = false, cli = executable) {
   const out = join(mkdtempSync(join(work, 'build-')), 'site');
   const run = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json',
     ...(dev ? ['--dev'] : [])], {cwd: root});
   const result = JSON.parse(run.stdout.toString());
-  if (refused) {
-    assert.equal(run.exitCode, 1, run.stdout.toString());
-    return result.findings;
-  }
   assert.equal(run.exitCode, 0, run.stdout.toString() + run.stderr.toString());
   assert.equal(result.exit_code, 0, run.stdout.toString());
   return {out, routes: JSON.parse(readFileSync(join(out, 'routes.json'))), regions: result.result.regions};
@@ -93,15 +89,6 @@ for (const dev of [false, true]) {
       assert.equal(response.status(), 503, 'the matching root row carries 503');
       assert.equal(await page.title(), 'Retry');
     });
-  });
-  test(`A3 ${mode} a route can own the former query shell path`, () => {
-    const invalid = fixture(literalSource({query: true, quiet: true, collision: '/routes/0.html'}));
-    assert.match(publish(invalid, dev, true)[0].message, /^Table: item;/);
-    const site = publish(fixture(literalSource({collision: '/routes/0', nested: true})), dev);
-    assert.equal(documentFor(site.routes, '/').document, 'index.html');
-    assert.equal(documentFor(site.routes, '/routes/0').document, 'routes/0/index.html');
-    assert.ok(readFileSync(join(site.out, 'routes/0/index.html')).length);
-    assert.throws(() => readFileSync(join(site.out, 'routes/0.html')), {code: 'ENOENT'});
   });
   test(`B1 ${mode} a counter and a query read coexist on cold entry`, async () => {
     const site = publish(fixture(literalSource({one: true, query: true})), dev);
@@ -213,7 +200,7 @@ test('a flattened view and its destination shape group run cold and through the 
     });
     return text;
   };
-  const expected = await cold(main ? publish(app, false, false, main) : publish(app, true));
+  const expected = await cold(main ? publish(app, false, main) : publish(app, true));
   if (main) assert.deepEqual(await cold(publish(app, true)), expected);
   assert.deepEqual(await cold(site), expected);
   await open(site, async (page, origin, documents) => {

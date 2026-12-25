@@ -10,6 +10,7 @@
   "name": "@exact/local-auth",
   "operations": [
     {
+      "activation": true,
       "answers": "bool",
       "grants": [
         {

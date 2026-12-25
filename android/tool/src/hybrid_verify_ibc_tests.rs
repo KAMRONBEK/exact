@@ -25,6 +25,7 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
     let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
     let dex_ibex = minimal_dex("Lexact/android/IbexNative;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.ibc".into(),
         min_sdk: 29,
         world: None,

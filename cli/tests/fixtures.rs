@@ -127,7 +127,7 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 ("platforms/android-36/android.jar", b""),
                 (
                     "android/hybrid/build.sh",
-                    b"cat android-stderr >&2\nexit 1\n",
+                    b"command -v java >/dev/null || exit 1\ncat android-stderr >&2\nexit 1\n",
                 ),
             ]);
             let root = &scratch.0;
@@ -153,6 +153,13 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             std::fs::write(&file, format!("compiler log\nexact-android-tool: {report}")).unwrap();
             let long: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
             assert_eq!(long["findings"][0]["message"], report.trim_end());
+            let error =
+                "error[E0599]: no variant named `Image`\n  --> android/hybrid/src/lib.rs:872:15";
+            let warning = "warning: unused dependency\n".repeat(30);
+            std::fs::write(&file, format!("{warning}{error}\n\n{warning}")).unwrap();
+            let failed: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
+            let message = failed["findings"][0]["message"].as_str().unwrap();
+            assert!(message.ends_with(error), "{message}");
             std::fs::write(file, stderr).unwrap();
             (scratch, Verdict::Findings)
         } else {
@@ -231,8 +238,20 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             ("modules/probe/ios/Probe.swift", b""),
         ]),
     ]);
+    // A fixture's files hold no link.
+    #[cfg(unix)]
+    let linked = (name == "fix.io-failed").then(|| {
+        let source = b"component App:\n  view:\n      text \"Hi\"\n";
+        let scratch = Scratch::new(&[("app.contract", source)]);
+        let name = |name| scratch.0.join(name);
+        std::fs::hard_link(name("app.contract"), name("other.contract")).unwrap();
+        exact_cli::run(&["fmt".into()], &scratch.0)
+    });
+    #[cfg(not(unix))]
+    let linked = None;
     for envelope in envelope
         .into_iter()
+        .chain(linked)
         .chain(extra.into_iter().flatten())
         .chain(lines.map(|line| run(line, &files(entry.input))))
     {
@@ -282,6 +301,8 @@ fn every_cli_id_is_produced_by_its_fixture() {
     let mut emitted = BTreeSet::new();
     let supported = |name: &str| match name {
         "build.android-refused" => !cfg!(windows), // Injects Unix shell builder stderr.
+        // Windows refuses an iOS build before stamping it.
+        "build.stamp-refused" => !cfg!(windows),
         "build.entitlements-conflict" => cfg!(target_os = "macos"),
         _ => true,
     };
@@ -296,6 +317,8 @@ fn every_cli_id_is_produced_by_its_fixture() {
     for op in exact_cli::table::OPERATIONS {
         for id in op.refusals.iter().filter(|id| {
             supported(id.name)
+                // Windows gives no link count, so `fmt` has no case to run there.
+                && !(cfg!(windows) && op.verb == "fmt" && id.name == "fix.io-failed")
                 && !["session.", "studio.", "verify."]
                     .iter()
                     .any(|p| id.name.starts_with(p))
@@ -309,4 +332,120 @@ fn every_cli_id_is_produced_by_its_fixture() {
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+fn explain(id: &str) -> Envelope {
+    let args = ["explain", id].map(String::from);
+    exact_cli::run(&args, std::path::Path::new("."))
+}
+
+fn compiler_ids() -> impl Iterator<Item = &'static str> {
+    include_str!("../../contract/reference/DIAGNOSTICS.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix("### `")?.strip_suffix('`'))
+}
+
+#[test]
+fn explain_lists_each_id_once_in_text_and_json() {
+    let list = run("exact explain", &[]);
+    let expected: BTreeSet<_> = ENTRIES
+        .iter()
+        .map(|entry| entry.id.name)
+        .chain(compiler_ids())
+        .collect();
+    let entries = list.result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), expected.len());
+    let ids = entries.iter().map(|entry| entry["id"].as_str().unwrap());
+    assert!(ids.clone().eq(list
+        .text
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap())));
+    assert_eq!(ids.collect::<BTreeSet<_>>(), expected);
+}
+
+#[test]
+fn explain_reports_severity_only_for_examples() {
+    let warning = explain("lower-header-no-bar");
+    let entry = &warning.result["entries"][0];
+    assert_eq!(entry["severity"], "warning");
+    assert!(!warning.text.contains("Failing input"));
+    assert!(entry.get("failing").is_none());
+    assert!(entry["example"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("header"));
+    let message = explain("warn-open-window-activation");
+    let entry = &message.result["entries"][0];
+    assert!(entry.get("severity").is_none());
+    assert!(entry["messages"][0].is_string());
+}
+
+#[test]
+fn explain_shows_the_provider_version_remedy_from_preflight() {
+    let answer = explain("bake-implementation-mismatch");
+    assert_eq!(answer.verdict, Verdict::Pass);
+    assert!(answer.text.contains("write `…@<range>`"), "{}", answer.text);
+}
+
+#[test]
+fn explain_answers_every_compiler_id_within_its_schema() {
+    let schema = exact_cli::schema::output(exact_cli::operation("explain").unwrap());
+    let mut answered = 0;
+    for id in compiler_ids() {
+        let envelope = explain(id);
+        assert_eq!(envelope.verdict, Verdict::Pass, "{id}");
+        let json = serde_json::to_value(&envelope).unwrap();
+        let errors = validate(&schema, &json);
+        assert!(errors.is_empty(), "{id}: {errors:?}");
+        let shown = &json["result"]["entries"][0];
+        assert_eq!(shown["id"], id);
+        assert!(
+            shown["messages"][0].is_string() || shown["note"].is_string(),
+            "{id}"
+        );
+        let input = if shown["severity"] == "warning" {
+            "example"
+        } else {
+            "failing"
+        };
+        if let Some(source) = shown[input][0]["text"].as_str() {
+            assert!(!source.contains("```"), "{id}: {source}");
+            let report = shown["messages"][0].as_str().unwrap();
+            assert!(report.contains(&format!("[{id}]")), "{report}");
+            assert!(shown["severity"].is_string(), "{id}");
+        }
+        answered += 1;
+    }
+    assert!(answered >= 1000, "{answered} compiler ids");
+}
+
+#[test]
+fn explain_refuses_an_unknown_id_and_names_the_nearest() {
+    for (id, expected, nearest) in [
+        (
+            "type-unknown-nam",
+            "a diagnostic id",
+            Some("type-unknown-name"),
+        ),
+        (
+            "cli.unknown-verbb",
+            "a diagnostic id",
+            Some("cli.unknown-verb"),
+        ),
+        ("web.static-required", "web/REFERENCE.md#refusals", None),
+        ("type-projection-fallback", "a diagnostic id", None),
+    ] {
+        let envelope = explain(id);
+        assert_eq!(envelope.verdict, Verdict::Usage);
+        let json = serde_json::to_value(&envelope).unwrap();
+        let finding = &json["findings"][0];
+        assert_eq!(finding["id"], "explain.unknown-id");
+        let said = finding["expected"].as_str().unwrap();
+        assert!(said.contains(expected), "{id}: {said}");
+        let fixes = finding["fixes"].to_string();
+        match nearest {
+            Some(guess) => assert!(fixes.contains(guess), "{finding}"),
+            None => assert!(!fixes.contains("Did you mean"), "{finding}"),
+        }
+    }
 }

@@ -38,7 +38,7 @@ internal class ImageSizesStub {
         widthPx: Int,
         heightPx: Int,
         cache: LruCache<ImageCacheKey, Decoded>,
-        files: AppImages<ImageCacheKey, Decoded>,
+        files: Any,
     ) = key
     fun flush() {}
 }

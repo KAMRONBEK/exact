@@ -39,7 +39,10 @@ struct ExactSceneNode {
   var frame: CGRect
 }
 
+enum SceneRole { case none, listitem }
 final class Snapshot {
+  var windowed = false
+  func role(_ id: UInt32) -> SceneRole { id == 11 ? .listitem : .none }
   var raw: Snapshot { self }
   let visit = UInt64.max - 7
   var path = "/one"
@@ -52,7 +55,8 @@ final class Snapshot {
     switch id {
     case 9:
       reads += 1
-      return [8]
+      return windowed ? [12, 11] : [8]
+    case 11: return [8]
     case 8: return [1]
     case 1: return rows
     case 2: return arrow ? [7, 5] : [5]
@@ -250,6 +254,11 @@ final class SessionView: UIView {
       precondition(host.backgrounds == [1: 1, 9: 1, 10: 1])
       precondition(!host.views[5]!.isHidden && fill.sublayers?.count == 1)
 
+      scene.windowed = true
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(second.accessibilityTraits.contains(.selected) && host.views[5]!.isHidden)
+      refreshSidebar(host, primary, nil, force: false)
+
       // A single-row card has no separator layer. The view still needs a live system color.
       scene.rows = [2]
       host.layers[1] = nil
@@ -265,6 +274,9 @@ final class SessionView: UIView {
       host.style(1)
       precondition(card.subviews.first?.backgroundColor == .secondarySystemGroupedBackground)
       precondition(card.subviews.first === cardPlate && card.subviews.count == 1)
+      scene.windowed = false
+      refreshInspectorCards(host, 9, force: true)
+      precondition(card.subviews.first === cardPlate)
       let attachedReads = scene.reads
       refreshInspectorCards(host, 9)
       painter.apply(host, scene, [9], [10])

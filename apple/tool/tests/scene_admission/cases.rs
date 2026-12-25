@@ -17,7 +17,6 @@ const AWAITED_TRANSITIONS: &[&str] = &[
     "open alert refuses action and projection changes together",
     "sheet and action menu keep live authored appearance",
     "fractional tint role names its refusal and repair",
-    PRESS_BEFORE_VIEWPORT,
 ];
 
 fn transition(name: &str, findings: Vec<String>) -> Result<()> {

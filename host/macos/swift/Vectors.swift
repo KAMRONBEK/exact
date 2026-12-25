@@ -84,7 +84,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   private var site: UInt32 = 0, label = ""
   var axHidden: Bool = false
 
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { padHit(point) }
 
   private func display(_ image: CGImage?) {
     layer?.contents = image
@@ -206,8 +206,13 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   override func updateLayer() { repaint() }
 
   override func repaint() {
+    if isHiddenOrHasHiddenAncestor { clearDisplay() } else { drawLayers() }
+  }
+
+  /// Draws a hidden view too. A status item takes its picture from one.
+  func drawLayers() {
     guard let store, let layer else { return }
-    guard !isHiddenOrHasHiddenAncestor, !bounds.isEmpty else { return clearDisplay() }
+    guard !bounds.isEmpty else { return clearDisplay() }
     let appearance = macViewAppearance(self)
     let (dark, scale) = (macAppearanceIsDark(appearance), rasterScale)
     let tint = current.map { dark ? $0.1 : $0.0 }

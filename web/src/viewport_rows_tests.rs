@@ -116,3 +116,54 @@ fn data_bake_cannot_turn_a_viewport_declaration_into_a_store_reader() {
     assert_eq!(plan.resources[0], before);
     platform_row(&Plan::new(&plan), &plan.resources[0]).unwrap();
 }
+
+#[test]
+fn viewport_reads_by_resource_separates_declarations_and_matches_merged() {
+    let src = r#"type Size = { width: number }
+type Scheme = { prefersColorScheme: string }
+component App:
+  resource size = exactViewport() as shape Size
+  resource scheme = exactViewport() as shape Scheme
+  derive wide = size.width >= 800
+  view:
+    column
+      text (wide ? "wide" : "narrow")
+      text scheme.prefersColorScheme
+"#;
+    let compiled = contract::compile(src).unwrap();
+    let plan = Plan::new(&compiled);
+    let merged = plan.viewport_reads();
+    let by_res = plan.viewport_reads_by_resource();
+    assert_eq!(by_res.len(), 2);
+    let size_id = compiled
+        .resources
+        .iter()
+        .position(|r| compiled.str(r.name) == "size")
+        .map(|i| ResourcesId(i as u32))
+        .unwrap();
+    let scheme_id = compiled
+        .resources
+        .iter()
+        .position(|r| compiled.str(r.name) == "scheme")
+        .map(|i| ResourcesId(i as u32))
+        .unwrap();
+    let size_reads = &by_res[&size_id];
+    let scheme_reads = &by_res[&scheme_id];
+    let row = &compiled.resources[size_id.0 as usize];
+    assert!(std::ptr::eq(
+        declaration_reads(&plan, row).unwrap(),
+        size_reads
+    ));
+    let width = size_reads.comparisons_for("width").unwrap();
+    assert_eq!(width.len(), 1, "size.width >= 800 is its only comparison");
+    assert!(size_reads.media().is_some() && !size_reads.reads("prefersColorScheme"));
+    assert!(!scheme_reads.reads("width"));
+    assert!(
+        scheme_reads.media().is_none(),
+        "scheme.prefersColorScheme read directly is Whole"
+    );
+    assert!(
+        merged.media().is_none(),
+        "merged reads must preserve Whole from scheme"
+    );
+}

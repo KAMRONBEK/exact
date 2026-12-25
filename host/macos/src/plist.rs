@@ -5,6 +5,9 @@ use exact_apple_tool::build::native_views::local::Packages;
 use exact_apple_tool::build::xml_escape;
 use std::fmt::Write;
 
+/// The app's icon under `Resources`.
+pub(crate) const ICON: &str = "ExactAppIcon.icns";
+
 fn string_entry(xml: &mut String, key: &str, value: &str) {
     let key = xml_escape(key);
     let value = xml_escape(value);
@@ -33,6 +36,7 @@ pub(crate) fn render_plan_plist(
     plan: &exact_plan::Plan,
     packages: &Packages,
     digest: Option<&str>,
+    icon: bool,
 ) -> Result<String, String> {
     use exact_plan::BindingKind::Prop;
     use exact_schema::PropId;
@@ -40,6 +44,9 @@ pub(crate) fn render_plan_plist(
     if let Some(digest) = digest {
         let key = "ExactPlanSHA256";
         writeln!(menus, "  <key>{key}</key><string>{digest}</string>").unwrap();
+    }
+    if icon {
+        string_entry(&mut menus, "CFBundleIconFile", ICON);
     }
     if !packages.callbacks.is_empty() {
         menus.push_str("  <key>ExactAuthenticationSchemes</key><array>\n");
@@ -76,7 +83,7 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
 "#,
     );
     for (key, value) in [
-        ("CFBundleDevelopmentRegion", "en"),
+        ("CFBundleDevelopmentRegion", config.lang.as_str()),
         ("CFBundleDisplayName", &config.name),
         ("CFBundleExecutable", &config.executable_name()),
         ("CFBundleIdentifier", &config.bundle_id),
@@ -101,6 +108,14 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
     flag(&mut xml, otp, config.explicit_otp_autofill, "  ");
     if has_bundled_fonts {
         string_entry(&mut xml, "ATSApplicationFontsPath", "assets/fonts");
+    }
+    let titles = crate::menu_titles::for_language(&config.lang);
+    if !titles.is_empty() {
+        xml.push_str("  <key>ExactMenuTitles</key>\n  <dict>\n");
+        for (name, title) in titles {
+            string_entry(&mut xml, name, title);
+        }
+        xml.push_str("  </dict>\n");
     }
     if let Some(workspace) = &config.workspace {
         let json = serde_json::to_string(workspace).map_err(|e| e.to_string())?;
@@ -139,6 +154,10 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
     let window = &config.window;
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
+    flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
+    if let Some([light, dark]) = window.background {
+        writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
+    }
     for (key, value) in window.dimensions() {
         writeln!(xml, "    <key>{key}</key>\n    <real>{value}</real>").unwrap();
     }

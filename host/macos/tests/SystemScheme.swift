@@ -5,24 +5,31 @@ private let macLaunchAppearance: NSAppearance? = nil
 private let readsWindowContent = false
 private let readsScreen = false
 private let readsNativeChain = false
+private let readsScreenReader = true
+@MainActor private var readers: [Bool] = []
 
 struct ExactWindowRect {
   let x, y, width, height: Float
 }
+let readsAuxiliary = false
 struct ExactWindowFrames {
   let session, content, display: ExactWindowRect
   let content_safe: ExactSafeAreaInsets
   let page_zoom: Double
+  let auxiliary: (ExactWindowRect, ExactWindowRect)
+  let reads_auxiliary: Bool
 }
 
 @MainActor func reportWindowInsets(
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
 ) -> Int32 {
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   if hasScheme { view.schemes.append(dark) }
+  precondition(hasReader, "the reader is known in the first report")
+  readers.append(reader)
   return exact_session_resize_with_insets(raw, width, height, font, insets)
 }
 
@@ -75,6 +82,7 @@ MainActor.assumeIsolated {
   host.layoutSubtreeIfNeeded()
   precondition(host.schemes.count == 4 && host.samples.last?.top == 8)
   precondition(host.bounds.size == frame.size)
+  precondition(Set(readers) == [NSWorkspace.shared.isVoiceOverEnabled])
   host.viewport.stop()
   system.appearance = light
   precondition(!host.needsLayout)

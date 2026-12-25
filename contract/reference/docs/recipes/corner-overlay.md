@@ -9,7 +9,7 @@ positioned view. Place the badge button itself at the corner. The two buttons
 are siblings, so a tap on the exposed picture and a tap on the badge can
 perform different actions.
 
-**Targets** Web
+**Targets** Web, iOS, Android, macOS, Linux
 
 ```contract
 component App:
@@ -23,7 +23,7 @@ component App:
       view align-self="flex-start" position="relative":
         button press=openProfile aria-label="Open profile" display="block" padding=0 border-width=0:
           image "assets/profile.png" alt="" display="block" width=96 height=96
-        button press=openUpdates aria-label="Open updates" position="absolute" inset-block-start=0 inset-inline-end=8:
+        button press=openUpdates aria-label="Open updates" position="absolute" top=0 inset-inline-end=8:
           text "3"
       text selected
 ```
@@ -34,12 +34,9 @@ picture's width to move the corner. The badge can grow without resizing the
 picture. The image has empty alternate text because its button supplies the
 accessible name.
 
-In horizontal writing, `inset-block-start=0` puts the badge at the top.
-`inset-inline-end=8` leaves 8 pixels on the right in a left-to-right subtree
-and on the left in a right-to-left subtree. iOS, Android, macOS and Linux
-refuse these two properties: write `top=0 right=8` there. That corner stays on
-the physical right in both directions. Use one coordinate system for
-declarations that could set the same edge.
+`top=0` puts the badge at the top. `inset-inline-end=8` leaves 8 pixels
+on the right in a left-to-right subtree and on the left in a right-to-left
+subtree. Use `right=8` instead if the badge should always stay on the right.
 
 ## When both items should size the stack
 

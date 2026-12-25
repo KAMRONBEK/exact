@@ -41,6 +41,15 @@ function blockedScroller(blocked) {
 export class RouteNode extends Node {
   scrollLeft = 0;
   scrollTop = 0;
+  style = {};
+  appendChild(node) {
+    this.insertBefore(node, null);
+    return node;
+  }
+  scrollTo({left, top}) {
+    this.scrollLeft = left;
+    this.scrollTop = top;
+  }
   get isConnected() { return this.document.body.contains(this); }
   setAttribute(name, value) {
     super.setAttribute(name, value);
@@ -60,6 +69,7 @@ export class RouteNode extends Node {
     for(let n=this;n;n=n.parentElement)if(n.inert||n.getAttribute('inert')!==null||n.getAttribute('hidden')!==null||n.getAttribute('aria-hidden')==='true')return n;return null;
   }
   getClientRects(){return this.closest()?[]:[{}];}
+  checkVisibility(){return !this.closest();}
   querySelectorAll(selector){
     if (selector.startsWith(':is([data-k')) {
       const sections = /^:is\(([^)]*)\):not\((.*),:scope :is\(\2\) \*\)$/.exec(selector);
@@ -145,9 +155,10 @@ export async function compareRoute(p,path,skip=()=>false,crypto=globalThis.crypt
   document={head:{insertAdjacentHTML(){}},title:html.match(/<title>(.*?)<\/title>/)?.[1],createElement(tag){return new RouteNode(tag,this)},activeElement:null};
   root=document.body=new RouteNode('body',document);document.currentScript=null;
   // A browser rejects an aborted fetch with AbortError; the reply itself is scheduled by the history.
+  // Nothing has a size here, so every page is outside the flow and none is measured.
   context=vm.createContext({document,location,history,navigation,Element:RouteNode,CSS:routeCSS,matchMedia:routeMedia,
     MutationObserver:class{observe(){}disconnect(){}takeRecords(){return [];}},
-    scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible'}),console,crypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
+    scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
     addEventListener(name,f){if(!events.has(name))events.set(name,[]);events.get(name).push(f)},
     removeEventListener(name,f){events.set(name,(events.get(name)||[]).filter(g=>g!==f));},
     fetch(url,options){fetches.push({url,options});return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError'))));},
@@ -164,7 +175,7 @@ export async function compareRoute(p,path,skip=()=>false,crypto=globalThis.crypt
   for(let i=0;i<p.expected.length;i++)try{
     if(i){const s=p.steps[i-1];
       if(s.op==='reload'){for(const f of events.get('pagehide')||[])f({persisted:false});await settle();fetches=[];boot();}
-      else if(s.op==='back'||s.op==='forward')history.go(s.op==='back'?-1:1);
+      else if(s.op==='back'||s.op==='forward')history.go(s.op==='back'?-(s.by??1):1);
       else if(s.op==='reply')x.reply(s.ticket,replyFor(s,p.expected[i]));
       else if(s.op==='land')root.exact.land();
       else if(s.op==='quiet'){}

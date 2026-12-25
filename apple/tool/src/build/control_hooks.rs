@@ -6,7 +6,7 @@ pub fn text_input_hints(selection: bool) -> String {
     guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
 "#.to_owned();
     out.when(selection, r"    if let field = input as? UITextField {
-      let observer = r.selection_change == 0 ? nil : textAreaSelections
+      let observer = r.editor_events & 1 == 0 ? nil : textAreaSelections
       objc_setAssociatedObject(field, TextAreaSelections.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 ");
@@ -53,6 +53,32 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
+    pub(super) fn emit_press_activation(&self, out: &mut String) {
+        return_if!(!self.press_detail);
+        let control = swift(
+            self.appearance,
+            "extension SceneControl",
+            "final class PressControl: SceneControlBase",
+        );
+        for declaration in [
+            Some(control),
+            self.button.then_some("extension SceneButton"),
+            self.text_controls.then_some("extension TextControl"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = writeln!(out, "{declaration} {{");
+            out.push_str(r#"  override func accessibilityActivate() -> Bool {
+    guard isEnabled, allControlEvents.contains(.touchUpInside) else { return super.accessibilityActivate() }
+    sendActions(for: .touchUpInside)
+    return true
+  }
+}
+"#);
+        }
+    }
+
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         out.when(self.header_search && self.field_selection, HEADER_SELECTION);
         out.when(
@@ -84,21 +110,42 @@ impl SwiftHooks {
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
             self.slider => [&flag("SliderText", self.slider_text)];
+            self.select_control => [&flag("LiveOptions", self.live_options)];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {
   @inline(__always) func dispose() {}
 }
 "#];
         }
+        if self.file_picker {
+            out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
+            out.method(
+                "@MainActor @inline(__always) ",
+                "registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int)",
+                swift(self.picked_files, r"
+    guard let view = picker.host else { return }
+    let host = AppModuleHost.owned(by: view)
+    let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
+    host.services = services
+    services.registerPickedFiles(files.directory, count: count)
+", ""),
+            );
+        }
+        let scopes = self.select_control && (self.owner.search_controls || self.owner.reloadable);
         if self.select_control {
-            let deliver = if self.captured_shown || self.canvas_field_events {
-                "guard let shown = snapshot.shown(target) else { return }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true) }"
+            let reset = if scopes {
+                "(child as? SearchSegments)?.removeOptions()"
             } else {
-                "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted()"
+                ""
+            };
+            let deliver = if self.captured_shown || self.canvas_field_events {
+                "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+            } else {
+                "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted(completion: completion)\n    return true"
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child) }}\n                 extension SessionView {{ func deliverSelectValue(_ id: UInt32, _ value: String) {{ guard let session, let snapshot, let n = snapshot.node(id), !snapshot.inert(n.node), n.flags & SceneFlag.disabled == 0 else {{ return }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver} }} }}"
+                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child)\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
             );
         }
         enum Face {
@@ -123,6 +170,11 @@ impl SwiftHooks {
         let mut factories = String::new();
         let mut faces = String::new();
         let mut pickers = Vec::new();
+        if scopes {
+            types.push_str("  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == 256: return SearchSegments.self\n");
+            factories.push_str("  if type == SearchSegments.self { return SearchSegments() }\n");
+            faces.push_str("  case SceneKind.select.rawValue where view.views[id] is SearchSegments: (view.views[id] as? SearchSegments)?.apply(view, id)\n");
+        }
         for (_, kind, class, args, face) in controls.into_iter().filter(|row| row.0) {
             let case = format!("  case SceneKind.{kind}.rawValue:");
             let _ = writeln!(types, "{case} return Scene{class}.self");
@@ -146,6 +198,9 @@ impl SwiftHooks {
             };
             let _ = writeln!(faces, "{case} {call}");
         }
+        if self.control_label {
+            types.push_str("  case SceneKind.box.rawValue: return (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?) == nil ? nil : SceneControlLabel.self\n");
+        }
         if self.text_controls {
             types.push_str("  case SceneKind.text.rawValue: return node.flags & SceneFlag.pressable != 0 ? TextControl.self : nil\n");
             faces.push_str("  case SceneKind.text.rawValue: (view.views[id] as? TextControl)?.apply(view, id)\n");
@@ -153,6 +208,12 @@ impl SwiftHooks {
         if self.field {
             types.push_str("  case SceneKind.field.rawValue:\n");
             let base = swift(self.growing_textarea, "GrowingTextArea", "SceneTextArea");
+            let base = if self.field_decorations {
+                let _ = writeln!(out, "typealias DecoratedTextAreaBase = {base}");
+                "DecoratedTextArea"
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }

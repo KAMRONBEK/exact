@@ -17,6 +17,10 @@ export function versionPrefix(id: string): string {
   return id === LATEST_VERSION ? '/docs' : `/docs/${id}`;
 }
 
+export function cliCommand(version: string): string {
+  return version === 'exact2' ? 'bun exact.mjs' : 'exact';
+}
+
 export function versionOfPath(path: string, versions: readonly ArchivedVersion[] = archivedVersions): string {
   for (const version of versions) {
     const prefix = `/docs/${version.id}`;

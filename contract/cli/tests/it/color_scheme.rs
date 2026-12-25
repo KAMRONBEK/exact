@@ -1,7 +1,7 @@
 //! LLP 1034 §8: `color-scheme` on a subtree.
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_plan::Value;
 
 struct NoData;
@@ -56,7 +56,10 @@ fn only_light_and_dark_are_written() {
     for value in ["normal", "light dark", "only dark", "dim"] {
         let src = format!("component App\n  view\n    column color-scheme=\"{value}\"\n");
         let error = contract::compile(&src).unwrap_err().to_string();
-        assert!(error.contains("LLP 1034 §8"), "{value}: {error}");
+        assert!(
+            error.contains("leave it off to follow the surrounding scheme"),
+            "{value}: {error}"
+        );
     }
     for value in ["light", "dark"] {
         let src = format!("component App\n  view\n    column color-scheme=\"{value}\"\n");

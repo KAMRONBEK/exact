@@ -1,9 +1,11 @@
 //! Test-only selectors and the typed replies they deliver to the session.
 use contract_syntax::{
-    CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Step,
+    CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Span, Step,
 };
-use exact_engine_api::{CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Work};
-use std::collections::{BTreeMap, HashMap};
+use exact_engine_api::{
+    CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -72,7 +74,7 @@ pub enum Release<'a> {
 
 struct Armed {
     word: String,
-    unmet_line: Option<u32>,
+    unmet: Option<Span>,
     reply: Result<Reply, Failure>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
@@ -89,12 +91,13 @@ impl Armed {
 
     fn accept(&mut self) {
         self.left = self.left.map(|n| n - 1);
-        self.unmet_line = None;
+        self.unmet = None;
     }
 
-    fn unmet(&self) -> Option<String> {
-        let line = self.unmet_line?;
-        Some(format!("line {line}: `{}` matched no release", self.word))
+    fn unmet(&self) -> Option<(Span, String)> {
+        let span = self.unmet?;
+        let why = format!("line {}: `{}` matched no release", span.line, self.word);
+        Some((span, why))
     }
 }
 
@@ -180,12 +183,40 @@ pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>
     Ok(replies)
 }
 
+/// The remedy for a function that calls the global `fetch`, which `app.ts` has on no host
+/// (LLP 1209.001 D1).
+pub(super) fn import_fetch(message: &str) -> &'static str {
+    if message.contains("ReferenceError: fetch is not defined") {
+        ". app.ts has no global `fetch`. Use `import { fetch } from \"exact:http\"` in a function that an action calls with `send`, and grant its origin"
+    } else {
+        ""
+    }
+}
+
 pub(super) fn local_modules(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = &exact_plan::ModulesRow> {
     plan.modules
         .iter()
         .filter(|m| !m.live && plan.str(m.package).starts_with("local/"))
+}
+
+/// The calls TypeScript can make while it answers a source.
+pub(super) fn imported_modules(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = &exact_plan::ModulesRow> {
+    plan.modules.iter().filter(|m| {
+        m.send
+            && !m.live
+            && ["local/", "@exact/"]
+                .iter()
+                .any(|scope| plan.str(m.package).starts_with(scope))
+    })
+}
+
+pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
+    plan.module_named(source)
+        .is_some_and(|m| m.live && !m.send && plan.str(m.package).starts_with("local/"))
 }
 
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
@@ -200,32 +231,93 @@ pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = Stri
 #[derive(Clone, Default)]
 pub(crate) struct Faults(Arc<Mutex<Table>>);
 
+/// Unlike source fixtures, these replies belong to one engine launch. Only the
+/// session thread can hold or release an answer against its live capabilities.
+/// A key is a declared name. Each use of a component numbers its own slot, as in `saved#2`.
+#[derive(Default)]
+pub(crate) struct DeferredSends(BTreeMap<String, Vec<(CapabilityInfo, Reply)>>);
+
+impl DeferredSends {
+    pub fn defer(&mut self, slot: String) -> Result<(), String> {
+        if self.0.contains_key(&slot) {
+            return Err(format!(
+                "Already deferring `{slot}`. Use `release send {slot}` first."
+            ));
+        }
+        self.0.insert(slot, Vec::new());
+        Ok(())
+    }
+
+    pub fn release(&mut self, slot: &str) -> Result<Vec<(CapabilityInfo, Reply)>, String> {
+        let why = || format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.");
+        self.0.remove(slot).ok_or_else(why)
+    }
+
+    pub fn replies(&mut self, slot: &str) -> Option<&mut Vec<(CapabilityInfo, Reply)>> {
+        self.0.get_mut(slot.split('#').next()?)
+    }
+
+    pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
+        self.0
+            .get(work.target.split('#').next().unwrap_or_default())
+            .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
+    }
+
+    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, mut retire: impl FnMut(Ticket, Reply)) {
+        for ready in self.0.values_mut() {
+            for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
+                retire(cap.ticket, reply);
+            }
+        }
+    }
+
+    pub fn counts(&self) -> BTreeMap<String, usize> {
+        self.0
+            .iter()
+            .filter(|(_, ready)| !ready.is_empty())
+            .map(|(slot, ready)| (slot.clone(), ready.len()))
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Table {
     fetch: Prefixes,
+    pub streams: HashMap<String, crate::state::streams::Fixture>,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
     permission: Option<contract::test_permission::Permission>,
     call_shapes: HashMap<String, Option<exact_js_value::Shape>>,
     granted: Option<bool>,
     accounts: HashMap<String, Reply>,
+    signed_in: Option<Reply>,
+    pub secrets: crate::test_driver::secrets::Secrets,
+    pub secret_headers: BTreeMap<Ticket, String>,
+    /// Requests this launch refused because the case's store lacks their secret.
+    pub unsigned: BTreeSet<Ticket>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
+    /// Requests TypeScript made since the session last took them, in order.
+    pub sent: Vec<Work<CapabilityInfo>>,
+    /// The target and error of the last failed app call, until that target succeeds.
+    pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
-    pub active_step: Option<contract_syntax::Span>,
+    pub active_step: Span,
     pub unpresented_command: Option<String>,
     pub watch_failures: bool,
     pub before_data: bool,
+    pub hold_browser: bool,
     pub carrier_asks: usize,
-    pub errors: Vec<String>,
+    pub errors: Vec<(Span, String)>,
     #[cfg(test)]
     counts: tests::Counts,
 }
 
 impl Faults {
-    pub fn watching(steps: &[Step]) -> Self {
+    pub fn watching(test: &contract_syntax::TestDecl) -> Self {
         let mut table = Table::default();
-        for step in steps {
+        for step in &test.steps {
+            table.hold_browser |= matches!(step, Step::DismissBrowser { .. });
             if let Step::AnswerCall { source, .. } = step {
                 table.call_shapes.insert(source.clone(), None);
             }
@@ -241,6 +333,7 @@ impl Faults {
                 table.watch_failures = true;
             }
         }
+        table.active_step = test.span;
         Self(Arc::new(Mutex::new(table)))
     }
 
@@ -250,9 +343,14 @@ impl Faults {
 }
 
 impl Table {
+    /// An error belongs to the step running when it arises.
+    pub fn error(&mut self, why: String) {
+        self.errors.push((self.active_step, why));
+    }
+
     fn missing_module(&mut self, source: &str) -> String {
         let why = format!("No double for {source:?}. Add an answer call or fail call step.");
-        self.errors.push(why.clone());
+        self.error(why.clone());
         why
     }
 
@@ -269,7 +367,63 @@ impl Table {
         result.map_err(|failure| failure.message)
     }
 
+    /// Reply to a request TypeScript made while it answered a call. The call waits for the
+    /// reply, so a request with none always fails the test.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn send(&mut self, work: Work<CapabilityInfo>) -> Result<Reply, String> {
+        self.sent.push(work.clone());
+        let Some((armed, name)) = self.lookup(Release::Fetch(&work)) else {
+            return Err(self.missing_reply(&work));
+        };
+        let reply = armed.reply(name);
+        armed.accept();
+        if let Reply::Failed {
+            kind: kind @ (FailureKind::Status | FailureKind::Decode),
+            ..
+        } = &reply
+        {
+            let word = format!("{kind:?}").to_lowercase();
+            self.error(format!(
+                "app.ts reads the response to {} {} itself, so `fail fetch` cannot fail it `as {word}`. Give the response with `answer fetch`.",
+                work.method, work.url
+            ));
+        }
+        self.hits.push(Hit {
+            work,
+            reply: reply.clone(),
+        });
+        Ok(reply)
+    }
+
+    fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
+        let (method, url) = (&work.method, &work.url);
+        let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
+        self.error(why.clone());
+        why
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn called(&mut self, target: String, result: &Result<Vec<u8>, CallFailure>) {
+        match result {
+            Err(failure) => self.failed_call = Some((target, failure.message.clone())),
+            Ok(_) => drop(self.failed_call.take_if(|(failed, _)| *failed == target)),
+        }
+    }
+
+    /// Why an expected request may not have left: what stopped the last failed app call.
+    pub fn unsent(&self) -> String {
+        let Some((_, message)) = &self.failed_call else {
+            return String::new();
+        };
+        let first = message.lines().next().unwrap_or_default();
+        format!(
+            ". The last failed app call: {first}{}",
+            import_fetch(message)
+        )
+    }
+
     pub fn check_fetch(&mut self, assertion: &FetchAssertion) -> Option<String> {
+        let unsent = self.unsent();
         let prefix = &assertion.prefix;
         let filter = &self.fetch.filters(prefix)[&assertion.method];
         let actual = filter.releases;
@@ -279,9 +433,12 @@ impl Table {
         };
         match &assertion.check {
             FetchCheck::Times(n) if actual != u64::from(*n) => {
-                Some(format!("{} expected {n}, got {actual}", target()))
+                let why = if actual < u64::from(*n) { &*unsent } else { "" };
+                Some(format!("{} expected {n}, got {actual}{why}", target()))
             }
-            FetchCheck::HasHeader(_) if actual == 0 => Some(format!("no matching {}", target())),
+            FetchCheck::HasHeader(_) if actual == 0 => {
+                Some(format!("no matching {}{unsent}", target()))
+            }
             FetchCheck::HasHeader(name) if !filter.headers[name] => {
                 Some(format!("last {} missing header {name:?}", target()))
             }
@@ -290,9 +447,34 @@ impl Table {
     }
 
     pub fn prepare_calls(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
+        use exact_js_value::Shape;
+        self.hold_browser = self.hold_browser
+            && plan.sources.iter().any(|s| {
+                let result = plan.type_(s.ty);
+                plan.str(s.name) == "openBrowser"
+                    && plan.str(result.name) == "BrowserResult"
+                    && s.params.len == 1
+                    && plan
+                        .type_(plan.source_params[s.params.start as usize].ty)
+                        .kind
+                        == exact_plan::TypeKind::String
+                    && Shape::from_plan(plan, s.ty)
+                        == Ok(Shape::record(vec![("action".into(), Shape::String)]))
+            });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
         self.accounts = offline_account(plan)?;
+        self.secret_headers.clear();
+        self.unsigned.clear();
+        let mut sources = plan.sources.iter();
+        if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
+            if self.secrets.signed_in()? {
+                let shape = Shape::from_plan(plan, row.ty)?;
+                let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
+                let answer = exact_js_value::from_json_text(json, &shape)?;
+                self.signed_in = Some(Reply::Called(Ok(answer.to_bytes())));
+            }
+        }
         for (name, shape) in &mut self.call_shapes {
             let row = plan
                 .sources
@@ -311,8 +493,7 @@ impl Table {
                     "granted" => Some(true),
                     "denied" => Some(false),
                     _ => {
-                        self.errors
-                            .push(format!("{span}: {name} takes granted or denied"));
+                        self.error(format!("{span}: {name} takes granted or denied"));
                         None
                     }
                 };
@@ -321,7 +502,7 @@ impl Table {
         }
         let armed = |word, reply, left: Option<u32>| Armed {
             word,
-            unmet_line: left.map(|_| step.span().line),
+            unmet: left.map(|_| step.span()),
             reply,
             left,
         };
@@ -334,17 +515,21 @@ impl Table {
             }
         };
         let prior = match step {
+            Step::AnswerEvents {
+                resource, events, ..
+            } => {
+                self.arm_stream(resource, events);
+                return true;
+            }
             Step::AnswerCall { source, body, span } => {
                 let Some(Some(shape)) = self.call_shapes.get(source) else {
-                    self.errors
-                        .push(format!("{span}: no ordinary source for {source}"));
+                    self.error(format!("{span}: no ordinary source for {source}"));
                     return true;
                 };
                 let value = match exact_js_value::from_json_text(body, shape) {
                     Ok(value) => value,
                     Err(why) => {
-                        self.errors
-                            .push(format!("{span}: answer call {source:?}: {why}"));
+                        self.error(format!("{span}: answer call {source:?}: {why}"));
                         return true;
                     }
                 };
@@ -416,15 +601,15 @@ impl Table {
         true
     }
 
-    pub fn cancelled(&mut self, work: &Work<CapabilityInfo>) {
+    pub fn observe_fetch(&mut self, work: &Work<CapabilityInfo>) {
         self.fetch.release(work);
     }
 
-    /// A held response records its hit on delivery. A refused fault stays armed.
+    /// `before data` records a held response on delivery. A refused fault stays armed.
     pub fn deliver(
         &mut self,
         release: Release<'_>,
-        door: impl FnOnce(Reply) -> Result<Option<Work<CapabilityInfo>>, String>,
+        door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
@@ -442,45 +627,56 @@ impl Table {
                                 permission.denial,
                             ))
                         };
-                        if let Err(why) = door(Reply::Called(answer)) {
-                            self.errors.push(why);
+                        if let Err(why) = door(Reply::Called(answer), false) {
+                            self.error(why);
                         }
                         return true;
                     }
                 }
                 if let Some(reply) = self.accounts.get(source) {
-                    if let Err(why) = door(reply.clone()) {
-                        self.errors.push(why);
+                    let reply = match source {
+                        "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
+                        "exactSignOut" => {
+                            if let Err(why) = self.secrets.sign_out() {
+                                self.error(why);
+                                return true;
+                            }
+                            self.signed_in = None;
+                            reply
+                        }
+                        _ => reply,
+                    };
+                    if let Err(why) = door(reply.clone(), false) {
+                        self.error(why);
                     }
                     return true;
                 }
                 if self.modules.iter().any(|n| n == source) {
                     let why = self.missing_module(source);
-                    let _ = door(Reply::Called(Err(CallFailure::new(
-                        CallFailureKind::Unavailable,
-                        why,
-                    ))));
+                    let _ = door(
+                        Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why))),
+                        false,
+                    );
                     return true;
                 }
             }
             if let (Release::Fetch(work), true) = (release, self.active_answers > 0) {
-                let (method, url) = (&work.method, &work.url);
-                self.errors.push(format!(
-                    "No reply for {method} {url}. Add `answer fetch` or `fail fetch`."
-                ));
+                self.missing_reply(work);
             }
             return false;
         };
         let reply = armed.reply(name);
-        match door(reply.clone()) {
-            Ok(None) => {}
-            Ok(Some(work)) => {
+        match door(reply.clone(), true) {
+            Ok(work) => {
+                // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
-                self.hits.push(Hit { work, reply });
+                if let Some(work) = work {
+                    self.hits.push(Hit { work, reply });
+                }
             }
             Err(why) => {
                 let refusal = format!("{}: {why}", armed.word);
-                self.errors.push(refusal);
+                self.error(refusal);
             }
         }
         true
@@ -495,12 +691,12 @@ impl Table {
         }
     }
 
-    pub fn unmet(&self) -> Vec<String> {
+    pub fn unmet(&self) -> Vec<(Span, String)> {
         let filters = self.fetch.entries.iter().flat_map(BTreeMap::values);
         let fetches = filters.filter_map(|filter| filter.rule.as_ref());
         let rules = fetches.chain(self.calls.values());
         let mut out: Vec<_> = rules.filter_map(Armed::unmet).collect();
-        out.sort();
+        out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
 }

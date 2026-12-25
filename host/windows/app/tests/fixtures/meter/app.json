@@ -1,0 +1,5 @@
+{
+  "app": { "id": "test.exact.meter", "name": "Meter" },
+  "packages": ["local/meter"],
+  "grants": ["clipboard.write", "device.meter"]
+}

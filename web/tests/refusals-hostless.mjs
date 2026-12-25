@@ -120,7 +120,9 @@ export async function run(p,html,door){
     go(url);
     for(const handler of [...handlers,interception.handler].filter(Boolean))await handler();
   }
-  const context=vm.createContext({document,navigation,requestAnimationFrame(){},scrollTo(){},console,crypto,AbortController,DOMException,structuredClone,performance,
+  // Nothing has a size here, so every page is outside the flow and none is measured.
+  const context=vm.createContext({document,navigation,requestAnimationFrame(){},scrollTo(){},
+    getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto,AbortController,DOMException,structuredClone,performance,
     location,URL,URLSearchParams,history:{state:null,length:1,pushState(state,_,url){this.state=state;this.length++;go(url);},replaceState(state,_,url){this.state=state;go(url);},back(){},forward(){},go(){}},
     addEventListener(name,f){listeners.set(name,f);},
     removeEventListener(name,f){if(listeners.get(name)===f)listeners.delete(name);},

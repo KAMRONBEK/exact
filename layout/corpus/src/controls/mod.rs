@@ -69,6 +69,8 @@ mod grid_block_constraint;
 #[cfg(test)]
 mod grid_fractions;
 #[cfg(test)]
+mod grid_in_flex;
+#[cfg(test)]
 mod grid_positioned_padded;
 #[cfg(test)]
 mod grid_ratio_heights;
@@ -207,8 +209,8 @@ impl Extra {
             }
             Self::FlexIntrinsic(dimension, keyword) => dimension.apply(keyword, style),
             Self::AutoRatio(w, h) => {
-                style.aspect_ratio = Some(exact_layout::AspectRatio::new(w.into(), h.into()));
-                style.aspect_ratio_content_box = true;
+                style.aspect_ratio =
+                    Some(exact_layout::AspectRatio::new(w.into(), h.into()).with_auto(true));
             }
             Self::FlexFactor(true, v) => style.flex_grow = v,
             Self::FlexFactor(false, v) => style.flex_shrink = v,

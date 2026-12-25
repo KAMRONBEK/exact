@@ -14,7 +14,9 @@
 //! A close ends a host and the session forgets it, so the next record aimed at it launches
 //! it fresh. The host's directory, which the session keyed, goes once the host has closed.
 use crate::api::{self, Answer as Said, Code, Refused, Until};
+use crate::condition::presented_on;
 use crate::edit::WriteError;
+use crate::waiting::{recheck, Waiting};
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_session_host::selection::{Identity, Query, Selection};
 use exact_session_host::{
@@ -31,6 +33,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc, Arc,
 };
+use std::time::Instant;
 
 mod journal;
 mod replay;
@@ -179,6 +182,8 @@ struct ReplayScope {
 
 pub(crate) struct Held {
     host: Launched,
+    /// This host's name, once it runs on live time.
+    live: Option<String>,
     launch: ReplayLaunch,
     replay_dir: Option<tempfile::TempDir>,
     at: Revisions,
@@ -394,6 +399,9 @@ impl Held {
     }
 
     fn note_answers(&mut self) -> Result<bool, String> {
+        if self.live.is_some() {
+            return Ok(false);
+        }
         if let Some(scope) = &self.replay {
             let replay = self.host.calls().expect("scoped replay host");
             if scope
@@ -638,6 +646,9 @@ impl Held {
     }
 
     fn checkpoint(&self, n: usize) -> String {
+        if self.live.is_some() {
+            return "live".into();
+        }
         api::checkpoint(n as u64, self.points[n].0)
     }
 
@@ -650,6 +661,7 @@ impl Held {
         record: Record,
         permit: Option<&crate::paint_requests::Permit>,
     ) -> Result<Said, Refused> {
+        self.require_replay("set-token", Code::EditRefused)?;
         let (Record::SetToken { name, value, range }, None) = (&record, self.refuses(&record))
         else {
             return host_said(self.send(record));
@@ -905,7 +917,8 @@ impl Running {
         self.owner.as_ref().expect("resident session owner").clone()
     }
 
-    pub fn hear(&mut self, name: &str, key: &Arc<()>) {
+    /// Handle a carrier notice. A live host journals no answer, so its waits are due at once.
+    pub fn hear(&mut self, name: &str, key: &Arc<()>, waiting: &mut [Waiting]) {
         let Some(held) = self.held.get_mut(name) else {
             return;
         };
@@ -926,6 +939,9 @@ impl Running {
             eprintln!(
                 "{name} carrier notice refused: {error}. Inspect the host or reopen its checkpoint."
             );
+        }
+        if held.live.is_some() {
+            recheck(waiting, name);
         }
     }
 
@@ -989,6 +1005,7 @@ impl Running {
             };
             let mut held = Held {
                 host,
+                live: None,
                 launch,
                 replay_dir: None,
                 at,
@@ -1157,12 +1174,16 @@ impl Running {
     }
 
     pub(crate) fn drive(&mut self, name: &str, record: Record) -> Result<Answer, Refused> {
+        if matches!(record, Record::OpenLive(_)) || record.needs_live_host() || self.live(name) {
+            return self.drive_live(name, record);
+        }
         let held = self.get(name)?;
         let mut read = None;
         let answer = match record {
             Record::Relaunch | Record::Close => Err("the session relaunches hosts".into()),
             Record::Open(_)
             | Record::Press(_)
+            | Record::Enter(_)
             | Record::Type { .. }
             | Record::Back
             | Record::Scroll { .. }
@@ -1206,6 +1227,7 @@ impl Running {
         }
         let held = self.held.get_mut(name).expect("held");
         let not = |message: String| Refused::new(Code::NotReproduced, message);
+        held.require_replay("reopen", Code::NotReproduced)?;
         let known = |held: &Held| {
             (api::parse_checkpoint(id).map(|c| c.0 as usize))
                 .filter(|&n| n <= held.journal.len() && held.checkpoint(n) == id)
@@ -1268,7 +1290,13 @@ impl Running {
     }
 
     /// Refuse unsupported observations before starting a wait; freeze its default revision.
-    pub fn admit_wait(&mut self, name: &str, until: &mut Until) -> Result<(), Refused> {
+    /// On live time a reading made here is the wait's first, met or not: the app can change
+    /// before another one.
+    pub fn admit_wait(
+        &mut self,
+        name: &str,
+        until: &mut Until,
+    ) -> Result<Option<Result<String, String>>, Refused> {
         if matches!(until, Until::TestData | Until::TestState { .. }) {
             return Err(Refused::new(
                 Code::Malformed,
@@ -1276,12 +1304,17 @@ impl Running {
             ));
         }
         let held = self.get(name)?;
+        let live = held.live.is_some();
+        let mut first = None;
         let admitted = (|| {
             match until {
                 Until::Presented(wanted) if wanted.is_none() => {
                     let answer = held.send(Record::Revisions);
                     match answer.result {
-                        Ok(Answered::Revisions) => *wanted = Some(answer.at.applied),
+                        Ok(Answered::Revisions) => {
+                            *wanted = Some(answer.at.applied);
+                            first = Some(presented_on(answer.at, answer.at.applied));
+                        }
                         other => {
                             return Err(Refused::new(
                                 Code::Busy,
@@ -1297,11 +1330,11 @@ impl Running {
                             "{other:?}; install a host that answers state reads"
                         )),
                     };
-                    if let Err(e) = crate::condition::values(until, answer) {
-                        return Err(Refused::new(
-                            Code::Busy,
-                            format!("state wait on `{name}`: {e}"),
-                        ));
+                    let values = crate::condition::values(until, answer).map_err(|e| {
+                        Refused::new(Code::Busy, format!("state wait on `{name}`: {e}"))
+                    })?;
+                    if let Until::State { expression, .. } = &*until {
+                        first = Some(crate::condition::observation(expression, values));
                     }
                 }
                 _ => {}
@@ -1314,12 +1347,13 @@ impl Running {
         if progress? {
             self.sent += 1;
         }
-        admitted
+        admitted.map(|()| first.filter(|_| live))
     }
 
     /// Whether a wait's condition holds on the named host: what satisfied it, the last
     /// value seen, or a refusal when the host is no longer held. Never launches an absent host.
-    pub fn holds(&mut self, name: &str, until: &Until) -> Hold {
+    /// An app on live time changes while it is read, so there a reading must end `by` the bound.
+    pub fn holds(&mut self, name: &str, until: &Until, by: Option<Instant>) -> Hold {
         let Some(held) = self.held.get_mut(name) else {
             return Hold::Refused(Refused::new(
                 Code::NoHost,
@@ -1327,12 +1361,14 @@ impl Running {
             ));
         };
         let result = Self::observe_condition(held, until);
+        let late = held.live.is_some() && by.is_some_and(|by| Instant::now() > by);
         match held.note_answers() {
             Ok(true) => self.sent += 1,
             Ok(false) => {}
             Err(message) => return Hold::Pending(message),
         }
         match result {
+            Ok(seen) if late => Hold::Pending(format!("{seen}, read after the bound")),
             Ok(seen) => Hold::Met(seen),
             Err(last) => Hold::Pending(last),
         }
@@ -1351,14 +1387,10 @@ impl Running {
                 return crate::condition::evaluate(until, answer);
             }
             Until::Presented(wanted) => {
-                let at = held.send(Record::Revisions).at;
-                return crate::condition::presented(
-                    at.applied,
-                    at.applied,
-                    at.presented,
-                    wanted.unwrap_or(at.applied),
-                    false,
-                );
+                let answer = held.send(Record::Revisions);
+                answer.result.map_err(|refused| refused.message)?;
+                let at = answer.at;
+                return presented_on(at, wanted.unwrap_or(at.applied));
             }
             Until::Settled(ticket) => (Record::Requests, *ticket),
             Until::Shows { test_id, .. } => (Record::Texts(test_id.clone()), 0),

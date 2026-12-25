@@ -247,17 +247,17 @@ impl<'a> Walk<'a> {
                                 format!("send once, make the sends arms of one `if … else if`, use a mutation per request, or declare `mutation {target} … queue` to run both in order")
                             };
                             format!(
-                                "`{action}` sends `{target}` twice on one path, {both}: every `if` is read as one that can run, unless the two sends are arms of one `if`/`else` or `match`, or sit in `if`s testing one unchanged name against different literals. Only the last send's reply reaches {reaches} (LLP 1016 D5): {fix}"
+                                "`{action}` sends `{target}` twice on one path, {both}: every `if` is read as one that can run, unless the two sends are arms of one `if`/`else` or `match`, or sit in `if`s testing one unchanged name against different literals. Only the last send's reply reaches {reaches}: {fix}"
                             )
                         } else if frame.is_none() && self.frame.is_none() {
                             let mut fix = fix;
                             fix[..1].make_ascii_uppercase();
                             format!(
-                                "`{action}` sends `{target}` twice; only the last send's reply reaches {reaches} (LLP 1016 D5). {fix}"
+                                "`{action}` sends `{target}` twice; only the last send's reply reaches {reaches}. {fix}"
                             )
                         } else {
                             format!(
-                                "`{action}` sends `{target}` twice on one path: {} and {}. Only the last send's reply reaches {reaches} (LLP 1016 D5): {fix}",
+                                "`{action}` sends `{target}` twice on one path: {} and {}. Only the last send's reply reaches {reaches}: {fix}",
                                 made_in(action, *frame, *first),
                                 made_in(action, self.frame, *span)
                             )
@@ -555,7 +555,7 @@ impl<'a> Both<'a> {
         self.out.push(AnalyzeError {
             id: "analyze-send-assigned",
             message: format!(
-                "`{action}` both sends `{target}` and assigns it on one path: it {that} {first_where} and {this} {this_where}. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `{target}` keeps the assigned value (LLP 1016 D5), whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending({target})`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
+                "`{action}` both sends `{target}` and assigns it on one path: it {that} {first_where} and {this} {this_where}. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `{target}` keeps the assigned value, whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending({target})`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
             ),
             span: at,
             related: vec![Related {

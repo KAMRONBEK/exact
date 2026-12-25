@@ -8,21 +8,18 @@ import { attach, once } from '../support/differential.mjs';
 const observe = 'if(input){n._shown=p;';
 const ended = 'if(change&&n._ended!==undefined&&n._ended===n._edit)';
 export const mutations = {
-  'final clamp': [['return Math.min(hi,Math.max(lo,tidy));', 'return tidy;']],
+  'final clamp': [['return Math.min(hi,Math.max(lo,round(x)));', 'return round(x);']],
   'cancel mark': [[ended, 'if(change&&n._ended!==undefined)']],
   'unread repair': [["r.addEventListener('input',controlObserve,true);", '']],
   'extra reads': [[observe, observe + 'controlRead(n);']],
   'hexadecimal step': [[
-    /const number=\(s,f\)=>\/[^\n]+\/i\.test\(s\)&&Number\.isFinite\(\+s\)\?\+s:f;/,
-    'const number=(s,f)=>s&&Number.isFinite(+s)?+s:f;',
+    /const number=\(s,f\)=>\/[^\n]+\/i\.test\(s\)&&isFinite\(s\)\?\+s:f;/,
+    'const number=(s,f)=>s&&isFinite(s)?+s:f;',
   ]],
   'closed select Escape': [["if(e.key==='Escape'&&n._offer)controlCancel(n)", "if(e.key==='Escape'){n._ended=n._edit??=0;controlCancel(n)}"]],
   // With count treated as a copied scalar leaf, ordinary reconciliation
   // no longer sees its writes and the attached copy stays at its initial text.
-  'copied list count': [
-    [/kept\('n0',k,\[((?:hostStyles,)?s0,)s1,(s2,s3)\]/, "kept('n0',k,[$1$2]"],
-    [/kept\('n1',k,\[((?:hostStyles,)?s0,)s1,(s2)\]/, "kept('n1',k,[$1$2]"],
-  ],
+  'copied list count': [["leaf('n3',k,()=>[s1]", "leaf('n3',k,()=>[]"]],
   'readonly window reader': [["'data-testid':\"target\"", "'data-testid':\"target\",'readonly':''"],
     ['data-testid="target"', 'data-testid="target" readonly']],
   'window starts below its port': [['</head>', '<style>[aria-posinset="1"]{transform:translateY(240px)}</style></head>']],
@@ -289,8 +286,12 @@ export async function driver(browser) {
       if (activate) await evaluate(`diff.readActivation=${read};void 0`);
       for (const op of steps) {
         if (op === 'Tab') {
-          if (seed === 'skip change write') {
-            await evaluate("addEventListener('change', e => e.stopImmediatePropagation(), {capture:true, once:true})");
+          // A blur alone retires the offer and repairs the field, so a lost change shows
+          // no difference here unless the blur is lost too.
+          if (seed === 'skip change and blur') {
+            await evaluate(`for (const kind of ['change', 'blur']) {
+              addEventListener(kind, e => e.stopImmediatePropagation(), {capture:true, once:true});
+            }`);
           }
           await key(op);
         }

@@ -34,9 +34,8 @@ pub use calc::Comparison;
 pub mod env;
 pub use env::link as link_segments;
 pub use env::{uses_env, Edge, Env, EnvRefusal, Rect, Region, SegmentVar, TitleBarVar};
-/// Link the wide colour forms (`lab()`, `lch()`, `oklab()`, `oklch()`,
-/// `color()`) into every colour row's grammar: native hosts and the compiler
-/// at start, a web artifact by use (LLP 1047 D2, LLP 1056 §8.2).
+/// The compiler calls this to read wide colours as motion values.
+/// Canvas drawers read them directly.
 pub use exact_motion::color::css::link_wide as link_wide_colors;
 mod viewport;
 pub use viewport::ViewportUnit;
@@ -88,8 +87,20 @@ impl IntrinsicSize {
         }
     }
 
+    /// Read a CSS sizing keyword after trimming CSS whitespace.
+    pub fn parse(text: &str) -> Option<Self> {
+        let trimmed = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+        Self::ALL
+            .into_iter()
+            .find(|size| trimmed.eq_ignore_ascii_case(size.name()))
+    }
+
     pub(crate) fn admitted(style: StyleId) -> bool {
-        matches!(style, StyleId::Width | StyleId::Height | StyleId::FlexBasis)
+        use StyleId::*;
+        matches!(
+            style,
+            Width | Height | MinWidth | MaxWidth | MinHeight | MaxHeight | FlexBasis
+        )
     }
 }
 
@@ -512,6 +523,17 @@ impl StyleValue<'_> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, StyleValueError> {
+        macro_rules! dimension_forms {
+            ($keywords:literal) => {
+                concat!(
+                    $keywords,
+                    "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), ",
+                    "container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), ",
+                    "env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), ",
+                    "or min()/max()/clamp() of these"
+                )
+            };
+        }
         let is_plain_text = matches!(self, StyleValue::Text(t) if !t.as_bytes().contains(&b'('));
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
@@ -577,19 +599,22 @@ impl StyleValue<'_> {
                         if !IntrinsicSize::admitted(style) {
                             return None;
                         }
-                        IntrinsicSize::ALL
-                            .into_iter()
-                            .find(|size| trimmed.eq_ignore_ascii_case(size.name()))
-                            .map(Dimension::Intrinsic)
+                        IntrinsicSize::parse(trimmed).map(Dimension::Intrinsic)
                     })
                     .or_else(|| viewport::parse(trimmed))
                     .or_else(|| parse_pixel_length(trimmed).map(Dimension::Points))
                     // CSS's absolute units (96 px to the inch) and a percentage
                     // written as text (LLP 1055.000 D4).
                     .or_else(|| absolute_length(trimmed))
-                    .ok_or(StyleValueError::WrongKind {
+                    .ok_or_else(|| StyleValueError::WrongKind {
                         style,
-                        expected: "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these",
+                        expected: if matches!(style, StyleId::MaxWidth | StyleId::MaxHeight) {
+                            dimension_forms!("`none`, `min-content`, `max-content`, `fit-content`, ")
+                        } else if IntrinsicSize::admitted(style) && style != StyleId::FlexBasis {
+                            dimension_forms!("`min-content`, `max-content`, `fit-content`, ")
+                        } else {
+                            dimension_forms!("")
+                        },
                     })
             }
             _ => Err(StyleValueError::WrongKind {
@@ -608,6 +633,10 @@ impl StyleValue<'_> {
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
         let math = !is_plain_text
             && matches!(self, StyleValue::Text(t) if calc::names_math(t) && !calc::is_env(t));
+        let value = match cells::admits_lines(style) {
+            true => value,
+            false => value.in_rows(),
+        };
         calc::signed(style, value, math)
     }
 
@@ -734,7 +763,7 @@ fn absolute_length(token: &str) -> Option<Dimension> {
         return parse_css_f32(n).map(Dimension::Percent);
     }
     let split = token.len().checked_sub(2)?;
-    let (n, unit) = (token.get(..split)?, token.get(split..)?);
+    let (mut n, unit) = (token.get(..split)?, token.get(split..)?);
     let scale = if unit.eq_ignore_ascii_case("in") {
         96.0
     } else if unit.eq_ignore_ascii_case("cm") {
@@ -746,9 +775,13 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     } else if unit.eq_ignore_ascii_case("pc") {
         16.0
     } else {
-        return None;
+        // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4 §6.2).
+        n = token.strip_suffix(['q', 'Q'])?;
+        96.0 / 101.6
     };
-    parse_css_f32(n).map(|v| Dimension::Points(v * scale))
+    // Scaled before it is narrowed, as `calc()` does, so both give one length.
+    let value = parse_css_number(n)? * scale;
+    (value.abs() <= f32::MAX as f64).then_some(Dimension::Points(value as f32))
 }
 
 pub(crate) fn parse_css_f32(number: &str) -> Option<f32> {
@@ -911,7 +944,7 @@ impl ColorValue {
     /// `light-dark()` of two legacy colours; a reference is not valid inside
     /// one (LLP 1095 D1).
     pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
+        let inner = light_dark_args(text.trim())?;
         let comma = top_level_comma(inner)?;
         Some(ColorValue::LightDark(
             Color::parse(&inner[..comma])?,
@@ -920,10 +953,7 @@ impl ColorValue {
     }
 }
 
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    exact_svg_parse::color::top_level_comma(inner)
-}
+pub(crate) use exact_svg_parse::color::{light_dark_args, top_level_comma};
 
 impl From<Color> for ColorValue {
     fn from(c: Color) -> ColorValue {
@@ -1055,20 +1085,17 @@ impl StyleProps {
     #[doc(hidden)]
     pub fn unpadded(&self, env: &Env) -> bool {
         let (down, across) = (cells::ROW, cells::COLUMN);
-        [
-            (&self.padding_top, down),
-            (&self.padding_right, across),
-            (&self.padding_bottom, down),
-            (&self.padding_left, across),
-        ]
-        .into_iter()
-        .all(|(p, step)| match p.spaced(env, step).resolve(env) {
-            Dimension::Auto => true,
-            Dimension::Points(v) => v <= 0.0,
-            Dimension::Percent(v) => v / 100.0 <= 0.0,
-            Dimension::Intrinsic(_) | Dimension::Calc(..) | Dimension::Compare(_) => false,
-            _ => unreachable!("resolved above"),
-        }) && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
+        self.padding_rows(self.direction)
+            .into_iter()
+            .zip([down, across, down, across])
+            .all(|(p, step)| match p.spaced(env, step).resolve(env) {
+                Dimension::Auto => true,
+                Dimension::Points(v) => v <= 0.0,
+                Dimension::Percent(v) => v / 100.0 <= 0.0,
+                Dimension::Intrinsic(_) | Dimension::Calc(..) | Dimension::Compare(_) => false,
+                _ => unreachable!("resolved above"),
+            })
+            && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
     }
 
     /// This style with every segment length `env` does not define replaced

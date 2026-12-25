@@ -41,6 +41,8 @@ component App:
   action afterAdd:
     if match added { case some(r) => r.ok, case none => false }:
       draft = ""
+  action retry:
+    refresh tags
   view:
     column:
       input value=draft
@@ -54,6 +56,9 @@ component App:
         text "Add"
       if shownError != "":
         text shownError testId="add-error"
+      if failed(tags):
+        text "Couldn't load tags."
+        button "Retry" press=retry
       for t in tags key=t.name:
         text t.name
 ```
@@ -65,10 +70,69 @@ returns `{"ok":true,"error":""}`. For a duplicate, return HTTP 200 with
 display the reason.
 
 A shaped reply refreshes the list and runs `afterAdd`. Only an accepted tag
-clears the draft. A transport failure sets `failed(added)` and leaves the draft
+clears the draft. A failed POST sets `failed(added)` and leaves the draft
 available to retry. The pending guard covers both Enter and the Add button. If
 a successful write closes a form, check that its route is still open first.
 See [a navigation stack](navigation-stack.md).
+
+## Retry the read after a successful save
+
+If the POST succeeds and the next GET fails, `failed(tags)` becomes true
+and `tags` keeps its last answer. Keep the loop outside the `if` so the
+rows stay visible. Retry sends only the GET.
+
+The example offers Retry after a failed first load too. Use this pattern
+on the web, where `current(tags)` is unavailable for an HTTP resource
+without pagination.
+
+For a native one-shot read, `current` lets you distinguish a failed
+refresh from a failed first load. Suppose a Swift query on iOS or macOS
+loads `cards` for a selected deck. Add this action to the component.
+
+```text
+action retry:
+  refresh cards
+```
+
+Place the button beside the list. It appears only if the read failed
+and the visible cards belong to the selected deck.
+
+```text
+if current(cards) && failed(cards):
+  button "Retry" press=retry
+```
+
+Read the cause with `match failure(cards) { case some(e) => e.code, case none => "" }`.
+Starting the retry clears the failure, even if the same cards come back.
+When the deck is a query argument, switching decks also clears the error
+as soon as the new request starts.
+
+## Wait for a live read
+
+For an observed list, keep the existing subscription. A successful write
+can arrive before or after the observation. `current(page)` checks the
+request arguments. To tell which writes the rows include, advance a counter
+in the same transaction as the rename and return the committed revision.
+Read the counter and rows together in each snapshot.
+
+In the [Words example](../../../../docs/site/pages/platforms/macos.md#keep-a-rename-visible-until-the-live-query-catches-up),
+the mutation returns the revision as a number. Each edit increments
+`edits`. Save copies that number to `sent` and allows one write at a time.
+
+```text
+  derive committed = match saved { case some(r) => r, case none => 0 }
+  derive caughtUp = current(page) && page.revision >= committed
+  derive dirty = edits != sent || failed(saved)
+  derive shown = dirty || pending(saved) || !caughtUp ? draft : observed
+```
+
+| Starting at revision 40 | When to show the observed name |
+| --- | --- |
+| Save returns 41 first | Keep the draft until a snapshot reaches 41. |
+| Snapshot 41 arrives first | Keep the draft until Save returns 41. |
+| A `latest-value` stream skips to 42 | Use 42 once Save returns 41. Waiting for equality could leave the draft on screen forever. |
+| The write fails | Keep the draft, show the error and offer a retry. |
+| Another edit starts during Save | Keep the newer draft even when the earlier write and observation both arrive. |
 
 ## Write to a collection
 

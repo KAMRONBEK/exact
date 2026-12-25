@@ -164,6 +164,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   let radioGroups = RadioGroups()
+  var selectPicks = initialSelectPicks(SessionView.self)
   #if TEST_IDENTIFIERS
     var testIdentifiers = TestIdentifiers()
   #endif
@@ -227,7 +228,15 @@ final class SessionView: UIView {
       setNeedsLayout()
     }
   #endif
-  var failure: UILabel?
+  // Share delivery and publication recovery need the refusal even without a visible label.
+  final class Refusal {
+    let text: String?
+    var label: UILabel?
+    init(_ message: String) { text = message }
+  }
+  var failure: Refusal? {
+    didSet { oldValue?.label?.removeFromSuperview() }
+  }
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
   #if CANVAS
@@ -250,6 +259,7 @@ final class SessionView: UIView {
       pendingModalPops: Set<UInt32> = [], pendingBarHidden: [UInt32: Bool] = [:],
       pendingModalBarHidden: [UInt32: Bool] = [:],
       postedPops: [ObjectIdentifier: ObjectIdentifier] = [:],
+      historyPops = HistoryPops(),
       interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:],
       interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:],
       interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:],
@@ -258,6 +268,7 @@ final class SessionView: UIView {
       var navigationAncestors: [UInt32: Set<UInt32>] = [:]
     #endif
   #endif
+  var publication = initialPublication(SessionView.self)
   var acknowledgement: CFRunLoopObserver?
   #if DIALOG_COMMANDS
     var heldDialogPresses: [() -> Void] = []
@@ -390,6 +401,7 @@ final class SessionView: UIView {
     }
   }
   #if DEVELOPMENT
+    private static let showDiagnostics = true
     static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer) throws {
       guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
         throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
@@ -420,6 +432,8 @@ final class SessionView: UIView {
         acknowledgement == nil
       #endif
     }
+  #else
+    private static let showDiagnostics = false
   #endif
   #if RESIDENT
     var hostStarted = false, nextOpenFrame: OpenPresentation?, hostWitness = HostWitness()
@@ -452,6 +466,9 @@ final class SessionView: UIView {
     var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:],
       presentedStates: [UInt32: UInt32] = [:],
       liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+    #if STATUS_ANNOUNCEMENTS
+      var liveRegionHeld: Set<UInt32> = []
+    #endif
     var openModal: UInt32?
     #if DEVELOPMENT
       var announcements: [[String: Any]] = []
@@ -678,6 +695,7 @@ final class SessionView: UIView {
       }
     #endif
     flushHatchAppearanceRefresh(self)
+    moveIntersections(self, nil)
     _ = resize(frame)
   }
   func resize(_ frame: CGRect) -> Bool {
@@ -718,7 +736,7 @@ final class SessionView: UIView {
       #endif
       (viewport, self.font) = (size, font)
       if exact_session_resize(session, Float(size.width), Float(size.height), font) {
-        take()
+        take(resizingDialog: changed && hasMeasuredDialog(self))
       } else {
         refuse(sessionError())
       }
@@ -772,6 +790,10 @@ final class SessionView: UIView {
         wake.live = true
       }
     #endif
+    #if VIEWPORT
+      let covered = launching && viewportCover
+      if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    #endif
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
     if let refusal, launching {
@@ -788,29 +810,38 @@ final class SessionView: UIView {
     if launching { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
-      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
+      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
-    failure?.removeFromSuperview()
     failure = nil
     take()
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
+    selectPicks = initialSelectPicks(SessionView.self)
     settleBarSelection(self, false)
     NSLog("Exact refused: %@", message)
-    let label = failure ?? UILabel()
-    (label.text, label.textColor, label.font, label.numberOfLines, label.frame) = (
-      message, .label, .preferredFont(forTextStyle: .body), 0, bounds
-    )
+    let refusal = Refusal(message)
+    failure = refusal
+    guard Self.showDiagnostics || snapshot?.header.revision == 0 else { return }
+    let label = UILabel(frame: bounds)
+    label.text = Self.showDiagnostics ? message : "Please try opening the app again."
+    label.textColor = .label
+    label.font = .preferredFont(forTextStyle: .body)
+    label.numberOfLines = 0
+    label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(label)
-    failure = label
+    refusal.label = label
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
+    publication.unapplied = false
+    publication.failure = nil
     setViewportAck(self, nil)
+    selectPicks = initialSelectPicks(SessionView.self)
     settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
@@ -857,6 +888,7 @@ final class SessionView: UIView {
     closeRowRasterHost(self)
     closeWorkerHost(self)
     closeHapticCommands(self)
+    closeContextClick(self)
     closeClipboardWriter(self)
     closeScreenRequests(self)
     closeFoldHost(self)
@@ -915,6 +947,7 @@ final class SessionView: UIView {
       (navigation, controllers, pendingPops, pendingModalPops) = ([:], [:], [:], [])
       (pendingBarHidden, pendingModalBarHidden) = ([:], [:])
       postedPops.removeAll()
+      historyPops.removeAll()
       (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
@@ -936,6 +969,39 @@ final class SessionView: UIView {
     let base = bodyTextFont(self, body, size)
     return resolveFontFamilyHook(self, id, styledFont(id, base))
   }
+  #if APPEARANCE
+    func stackLayer(
+      _ layer: CALayer, for view: UIView?, in target: UIView, ordering: Bool, tail: Bool,
+      previous: inout CALayer?, moved: inout Bool
+    ) {
+      if let view {
+        if moved || layer.superlayer !== target.layer {
+          placeLayer(layer, below: view.layer, in: target.layer)
+          reordered(target)
+        }
+      } else if ordering && !tail {
+        let prevL = previous
+        let keeps = layer.superlayer === target.layer && orderIndex != nil ? keeping(target) : []
+        if !keeps.contains(ObjectIdentifier(layer))
+          && (!keeps.isEmpty || layer.superlayer !== target.layer
+            || behind(layer, prevL, in: target.layer, target.layer.sublayers ?? []))
+        {
+          if let prevL, prevL.superlayer === target.layer {
+            target.layer.insertSublayer(layer, above: prevL)
+          } else {
+            target.layer.insertSublayer(layer, at: 0)
+            refreshGradient(target)
+          }
+          reordered(target)
+        }
+        previous = layer
+      } else if tail || layer.superlayer !== target.layer {
+        target.layer.addSublayer(layer)
+        reordered(target)
+        moved = true
+      }
+    }
+  #endif
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
     guard
       layer.superlayer !== parent
@@ -958,18 +1024,21 @@ final class SessionView: UIView {
           !(scroll is UITextView), scroll.contentSize != .zero
         else { continue }
         var size = scroll.contentSize
-        size.width = max(size.width, CGFloat(extent.width))
-        size.height = max(size.height, CGFloat(extent.height))
+        let edges = 2 * portBorder(scroll)
+        size.width = max(size.width, CGFloat(extent.width) - edges)
+        size.height = max(size.height, CGFloat(extent.height) - edges)
         resize(scroll, id, size)
       }
     }
+    fileprivate func portBorder<T>(_: T) -> CGFloat { 0 }
     // Fit a short document to the pixel-aligned port. Authored margins
     // extend travel even when the document fits before applying them.
     func fitScrollWidth(
       _ scroll: UIScrollView, _ id: UInt32, _ width: CGFloat, _ rowWidth: Float,
       _ snapshot: Snapshot
     ) -> CGFloat? {
-      guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id), width <= owner.frame.width
+      guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),
+        width <= owner.frame.width - 2 * portBorder(scroll)
       else { return nil }
       var port = scroll.bounds.width
       // A clipped axis publishes the owner's width and takes no side inset.
@@ -992,23 +1061,15 @@ final class SessionView: UIView {
         #if REPORTS
           (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
         #endif
-        let mode = Int(scrollRow?.keyboard_dismissal ?? 0)
-        let dismissal = UIScrollView.KeyboardDismissMode(rawValue: mode) ?? .none
-        if scroll.keyboardDismissMode != dismissal {
-          scroll.keyboardDismissMode = dismissal
-          // UIKit needs a drag even when the content fits.
-          let bounce = dismissal != .none || hasRefreshControl(self, scroll)
-          if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
-        }
-        var size = snapshot.scrollExtent(id)
-        if let width = fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) {
-          size.width = width
-        }
+        applyKeyboardDismissal(scroll, scrollRow, refresh: hasRefreshControl(self, scroll))
+        var size = snapshot.scrollExtent(id, inset: portBorder(scroll))
+        size.width =
+          fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) ?? size.width
         // With no declared vertical travel, full-height cards and their
         // strip share one edge. Use its mounted height after pixel alignment.
         if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
           scrollRow.width > 0, size.height != scroll.bounds.height,
-          snapshot.node(id)?.frame.height == size.height
+          snapshot.node(id)?.frame.height == size.height + 2 * portBorder(scroll)
         {
           size.height = scroll.bounds.height
         }
@@ -1019,12 +1080,97 @@ final class SessionView: UIView {
       }
     }
   #endif
+  private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
+    var index = [ObjectIdentifier: Int]()
+    for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
+    return index
+  }
+  func behind(
+    _ item: AnyObject, _ previous: AnyObject?, in container: AnyObject,
+    _ children: @autoclosure () -> [AnyObject]
+  ) -> Bool {
+    let key = ObjectIdentifier(container)
+    if orderIndex?[key] == nil { orderIndex?[key] = childPositions(children()) }
+    let positions = orderIndex?[key]
+    func position(_ child: AnyObject) -> Int? {
+      if let positions { return positions[ObjectIdentifier(child)] }
+      return children().firstIndex { $0 === child }
+    }
+    guard let i = position(item) else { return true }
+    guard let previous else { return i != 0 }
+    return position(previous).map { i <= $0 } ?? true
+  }
+  func reordered(_ view: UIView) {
+    orderIndex?[ObjectIdentifier(view)] = nil
+    orderIndex?[ObjectIdentifier(view.layer)] = nil
+  }
+  func keeping(_ target: UIView) -> Set<ObjectIdentifier> {
+    let key = ObjectIdentifier(target)
+    if let held = orderKeeps[key] { return held }
+    let roots = target === self ? mountedRoots : (snapshot?.children(UInt32(target.tag)) ?? [])
+    let at = childPositions(target.layer.sublayers ?? [])
+    var placed: [(ObjectIdentifier, Int)] = []
+    var pending = Array(roots.reversed())
+    while let id = pending.popLast() {
+      let view = views[id]
+      #if APPEARANCE
+        if paintOrderNodes.contains(id) {
+          orderKeeps[key] = []
+          return []
+        }
+        let layer = view?.layer ?? layers[id]
+      #else
+        let layer = view?.layer
+      #endif
+      if view == nil { pending.append(contentsOf: (snapshot?.children(id) ?? []).reversed()) }
+      if let layer, let i = at[ObjectIdentifier(layer)] {
+        placed.append((ObjectIdentifier(layer), i))
+      }
+    }
+    // ends[i] indexes the smallest final position for a subsequence of length i + 1.
+    var ends = [Int]()
+    var before = [Int](repeating: -1, count: placed.count)
+    for (k, (_, p)) in placed.enumerated() {
+      var (lo, hi) = (0, ends.count)
+      while lo < hi {
+        let mid = (lo + hi) / 2
+        if placed[ends[mid]].1 < p { lo = mid + 1 } else { hi = mid }
+      }
+      if lo > 0 { before[k] = ends[lo - 1] }
+      if lo == ends.count {
+        ends.append(k)
+      } else {
+        ends[lo] = k
+      }
+    }
+    var keep = Set<ObjectIdentifier>()
+    var k = ends.last ?? -1
+    while k >= 0 {
+      keep.insert(placed[k].0)
+      k = before[k]
+    }
+    orderKeeps[key] = keep
+    return keep
+  }
 }
+
+@MainActor func applyKeyboardDismissal(
+  _ scroll: UIScrollView, _ row: ExactSceneScrollExtent?, refresh: @autoclosure () -> Bool = false
+) {
+  let mode = UIScrollView.KeyboardDismissMode(rawValue: Int(row?.keyboard_dismissal ?? 0)) ?? .none
+  guard scroll.keyboardDismissMode != mode else { return }
+  scroll.keyboardDismissMode = mode
+  // UIKit needs a drag even when the content fits.
+  let bounce = mode != .none || refresh()
+  if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
+}
+
 #if SCROLL && VIEWPORT
   @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
     guard let snap = view.snapshot,
       (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0,
-      let width = view.fitScrollWidth(scroll, id, snap.scrollExtent(id).width, 0, snap),
+      let width = view.fitScrollWidth(
+        scroll, id, snap.scrollExtent(id, inset: view.portBorder(scroll)).width, 0, snap),
       scroll.contentSize.width != width
     else { return }
     scroll.contentSize.width = width
@@ -1032,6 +1178,13 @@ final class SessionView: UIView {
 #endif
 private func appliedScrollMarginWidth(_: some UIView, _: UInt32) -> CGFloat { 0 }
 private func hasRefreshControl(_: some UIView, _: UIScrollView) -> Bool { false }
+struct NoSelectPicks {}
+private func initialSelectPicks<T: UIView>(_: T.Type) -> NoSelectPicks { .init() }
+private func initialPublication<T: UIView>(_: T.Type)
+  -> (sequence: UInt64, unapplied: Bool, failure: String?)
+{
+  (0, false, nil)
+}
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
@@ -1043,6 +1196,7 @@ private func closeDeliveryHost(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 
+private func closeIntersections(_: some UIView) {}
 private func closeRowRasterHost(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}
@@ -1051,8 +1205,10 @@ private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
+private func closeContextClick(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
+private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
 private func disposeAccess(_: some UIView) {}
@@ -1103,6 +1259,9 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
 #endif
 private func closeMaterialHost(_: some UIView) {}
 private func closeBoxShadowHost(_: some UIView) {}
+@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
+  _: T, _: UInt32, _: CATransform3D
+) {}
 private func closeTransformHost(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
@@ -1138,3 +1297,6 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 {
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
+
+private func moveIntersections(_: some UIView, _: UInt32?) {}
+func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

@@ -1,0 +1,9 @@
+module:
+  requires browser.automation
+  view check-page:
+    prop src: string
+    command click(selector: string) once
+    command type(selector: string, text: string) once
+    command read(selector: string) once
+    event onreply(value: string)
+    event onnotice(value: string)

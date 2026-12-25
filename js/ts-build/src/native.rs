@@ -3,14 +3,35 @@ use super::*;
 use exact_native_cache::Cache;
 use std::io;
 
-type Product = (String, String, Vec<u8>);
+#[derive(Clone, Copy, PartialEq, Serialize)]
+pub(super) enum Publication {
+    Shared,
+    Actor,
+    Stateless,
+}
+
+/// Omit ESM when admission relies on the native carrier.
+pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
+    product(req, env, Publication::Stateless, None)
+}
+
+type Product = (Option<String>, String, Vec<u8>);
 
 pub fn native_product(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
     actor: bool,
 ) -> Result<Product, BuildError> {
-    product(req, env, actor, None)
+    product(
+        req,
+        env,
+        if actor {
+            Publication::Actor
+        } else {
+            Publication::Shared
+        },
+        None,
+    )
 }
 
 /// retain the private map for the exact output of this invocation.
@@ -19,14 +40,14 @@ pub fn native_product_with_map(
     env: &PublicEnv,
 ) -> Result<(Product, String), BuildError> {
     let mut map = String::new();
-    let product = product(req, env, false, Some(&mut map))?;
+    let product = product(req, env, Publication::Shared, Some(&mut map))?;
     Ok((product, map))
 }
 
-fn product(
+pub(super) fn product(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
-    actor: bool,
+    publication: Publication,
     map: Option<&mut String>,
 ) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
@@ -43,8 +64,9 @@ fn product(
             &|cmd| cmd.output(),
             roots.as_ref(),
             &snapshot,
+            publication == Publication::Stateless,
         )?;
-        if actor {
+        if publication == Publication::Actor {
             if b.fetch.is_some() {
                 return Err(BuildError::new(
                     "contract-ts-admission",
@@ -64,9 +86,13 @@ fn product(
         } else {
             b.manifest_json
         };
-        Ok((b.bundle_mjs.to_string(), manifest, bytes))
+        let esm = b
+            .bundle_mjs
+            .runtime_keys
+            .is_empty()
+            .then(|| b.bundle_mjs.to_string());
+        Ok((esm, manifest, bytes))
     };
-    // the development cache holds only the ordinary three-file product.
     if req.mode == BuildMode::Release || map.is_some() {
         return build(map);
     }
@@ -74,7 +100,7 @@ fn product(
     let Some(cache) = Cache::local() else {
         return build();
     };
-    let Ok(key) = key(&tools, req, &snapshot, env, actor) else {
+    let Ok(key) = key(&tools, req, &snapshot, env, publication) else {
         return build();
     };
     let data = cache.product(key, || {
@@ -111,13 +137,13 @@ fn key(
     req: &BuildRequest<'_>,
     snapshot: &snapshot::Snapshot,
     env: &PublicEnv,
-    actor: bool,
+    publication: Publication,
 ) -> io::Result<[u8; 32]> {
     let mut h = Sha256::new();
-    h.update(b"native-typescript-v2");
+    h.update(b"native-typescript-v3");
     h.update(serde_json::to_vec(&(
         env,
-        actor,
+        publication,
         req.entry_file,
         req.contract_dts,
         req.expected_sources,

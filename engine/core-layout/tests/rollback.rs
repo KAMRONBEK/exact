@@ -571,7 +571,7 @@ fn run(turn: Turn, order: [Step; 4], seeded: Seeded, found: &mut Found) {
     }
 }
 
-const SEQUENCES: u64 = 48;
+const SEQUENCES: u64 = 64;
 const TURNS: usize = 32;
 
 /// The same law through the core over the generated forest (`generated`): each turn is

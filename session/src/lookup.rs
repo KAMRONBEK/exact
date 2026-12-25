@@ -1,7 +1,7 @@
 //! The development side table joins the session's inspected node to its compiler site.
 use super::*;
 use exact_engine_api::Site;
-use exact_session_host::{Located, SourcePosition};
+use exact_session_host::{Geometry, Located, SiteRead, SourcePosition};
 
 fn failure(why: impl Into<String>) -> Diagnostic {
     explained(ids::SESSION_REFUSED, why)
@@ -11,20 +11,45 @@ fn ios(host: Option<&str>) -> bool {
     host.and_then(|host| host.split('#').next()) == Some("ios")
 }
 
+pub(super) struct SiteResult {
+    pub file: String,
+    pub site: Site,
+    pub sources: crate::authored::Sources,
+    pub geometry: Option<Geometry>,
+}
+
 pub(super) fn site(
     r: &Request,
     client: &Client,
     subject: &selection::Subject,
-) -> Result<(String, Site, crate::authored::Sources), Diagnostic> {
+    lines: bool,
+) -> Result<SiteResult, Diagnostic> {
     let selected = subject.source(&r.cwd)?;
+    let mut geometry = None;
     let (file, site, revision) = match r.host {
-        Some(host) if host.split('#').next() == Some("web") && r.target.is_some() => {
-            match on(client, host, Record::PublishedSite(subject.address.clone()))? {
+        Some(host) if host.split('#').next() == Some("web") && (lines || r.target.is_some()) => {
+            let query = if lines {
+                SiteRead::TextLines {
+                    id: subject.address.clone(),
+                    expected: subject.selected.clone(),
+                }
+            } else {
+                SiteRead::Id(subject.address.clone())
+            };
+            match on(client, host, Record::PublishedSite(query))? {
                 Hosted::PublishedSite {
                     file,
                     site,
                     source_revision,
-                } => (file, site, Some(source_revision)),
+                    geometry: observed,
+                } => {
+                    if lines {
+                        geometry = Some(observed.ok_or_else(|| {
+                            failure("The web host omitted line geometry. Reopen the session.")
+                        })?);
+                    }
+                    (file, site, Some(source_revision))
+                }
                 answer => return Err(other(answer)),
             }
         }
@@ -49,9 +74,25 @@ pub(super) fn site(
     let sources = match (selected, revision) {
         (Some(sources), _) => sources,
         (_, Some(revision)) => selection::snapshot(&r.cwd, &file, &revision)?,
-        _ => crate::authored::Sources::read(&r.cwd).map_err(failure)?,
+        _ => crate::authored::Sources::read(&r.cwd).map_err(|error| {
+            if ios(r.host) && site.contract_revision.is_some() {
+                failure(format!("{file} differs from the mounted publication. Repair the source and reopen the app. {error}"))
+            } else {
+                failure(error)
+            }
+        })?,
     };
-    Ok((file, site, sources))
+    if lines && geometry.is_none() {
+        geometry = Some(Geometry::Unsupported {
+            reason: "This host has no line geometry. Use `exact inspect web --text-lines`.".into(),
+        });
+    }
+    Ok(SiteResult {
+        file,
+        site,
+        sources,
+        geometry,
+    })
 }
 
 fn place(path: &str, range: [u32; 2], position: [u32; 4]) -> Value {
@@ -81,7 +122,12 @@ pub fn provenance(request: &Request) -> Outcome {
                 }).collect::<Vec<_>>()
                 }
                 None => {
-                    let (file, site, sources) = site(r, client, &subject)?;
+                    let SiteResult {
+                        file,
+                        site,
+                        sources,
+                        ..
+                    } = site(r, client, &subject, false)?;
                     let mounted = mounted_declaration(r, &file, &site, &sources)?;
                     vec![json!({"node":mounted.id,"place":mounted.place})]
                 }
@@ -306,6 +352,27 @@ pub(super) struct Inspection {
     pub chain: Vec<Value>,
     pub styles: Vec<Value>,
     pub instance: Option<Value>,
+    presentation: Option<(String, Value)>,
+}
+
+impl Inspection {
+    pub(super) fn details(self, shown: &mut String, result: &mut Value) {
+        use std::fmt::Write as _;
+        if let Some((text, presentation)) = self.presentation {
+            shown.push_str(&text);
+            result["presentation"] = presentation;
+        }
+        if let Some(instance) = self.instance {
+            let _ = writeln!(
+                shown,
+                "Instance at {}:{}:{}",
+                instance["file"].as_str().expect("instance has a file"),
+                instance["line"],
+                instance["col"],
+            );
+            result["instance"] = instance;
+        }
+    }
 }
 
 struct MountedDeclaration {
@@ -322,7 +389,7 @@ fn mounted_declaration(
     site: &Site,
     sources: &crate::authored::Sources,
 ) -> Result<MountedDeclaration, Diagnostic> {
-    let verify = ios(r.host) && site.instance.is_some();
+    let verify = ios(r.host) && (site.instance.is_some() || site.contract_revision.is_some());
     let changed = || {
         failure(format!(
             "{file}: the source differs from the mounted publication; reopen the app"
@@ -402,6 +469,71 @@ fn mounted_declaration(
         map,
         plan_bytes: bytes,
     })
+}
+
+fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Option<(String, Value)> {
+    use contract_lower::Presentation::{Grouped, Header};
+    use exact_engine_api::Presenter;
+    use std::fmt::Write as _;
+
+    let shape = mounted.map.presentation(mounted.id)?;
+    let web = r.host.and_then(|host| host.split('#').next()) == Some("web");
+    let (layout, reason, incompatible) = match shape {
+        Grouped(Ok(why)) => ("value-row", why, None),
+        Grouped(Err((span, why))) => ("custom", why, Some(span)),
+        Header if web => (
+            "custom",
+            "the browser presents the header in the page",
+            None,
+        ),
+        Header => match site.header.as_ref()? {
+            Ok(()) => (
+                "navigation-bar",
+                "the route starts with a projectable header",
+                None,
+            ),
+            Err((decl, why)) => {
+                let span = mounted.map.node(*decl as usize).map(|(_, (span, _))| span);
+                ("custom", why.as_str(), span)
+            }
+        },
+    };
+    let mut result = json!({"layout":layout, "reason":reason});
+    let presenter = if ios(r.host) {
+        match site.presenter {
+            Some(Presenter::Labels {
+                count,
+                accessibility,
+            }) => {
+                result["labels"] = json!(count);
+                result["accessibility_size"] = json!(accessibility);
+                "Exact labels (UILabel)"
+            }
+            Some(Presenter::NavigationBar { accessibility }) => {
+                result["accessibility_size"] = json!(accessibility);
+                "UINavigationItem in UINavigationBar"
+            }
+            Some(Presenter::Content) => "UIKit content",
+            Some(Presenter::Unmounted) => "unmounted",
+            None => "unavailable",
+        }
+    } else if web {
+        "DOM"
+    } else if let Grouped(Ok(_)) = shape {
+        "Exact labels"
+    } else {
+        "Exact scene"
+    };
+    result["presenter"] = json!(presenter);
+    let mut shown = format!("{layout} via {presenter} ({reason})\n");
+    if let Some((span, (file, child))) =
+        incompatible.and_then(|span| Some((span, mounted.map.source_token(span)?)))
+    {
+        result["incompatible"] =
+            json!({"file": file, "line":span.line,"col":span.col,"child":child});
+        let _ = writeln!(shown, "{child} at {file}:{}:{}", span.line, span.col);
+    }
+    Some((shown, result))
 }
 
 pub(super) fn inspection(
@@ -505,6 +637,7 @@ pub(super) fn inspection(
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
     Ok(Inspection {
+        presentation: presentation(r, site, &mounted),
         place: mounted.place,
         component: node["component"]
             .as_str()

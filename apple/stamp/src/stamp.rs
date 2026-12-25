@@ -128,6 +128,8 @@ pub type PrepareSigner<'a> =
 pub struct SigningInputs {
     pub entitlements: crate::plist::Entitlements,
     pub nested_code: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<PathBuf, crate::plist::Entitlements>,
 }
 
 /// The module linker admits only sibling frameworks. Sign each before the app.
@@ -172,6 +174,14 @@ pub type ArchiveBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a
 #[derive(Default)]
 pub struct Tools<'a> {
     pub link: Option<&'a LinkModules<'a>>,
+    pub icons: Option<
+        fn(
+            &StampRequest,
+            &contract::Manifest,
+            &Path,
+            &mut crate::plist::PlistOptions,
+        ) -> Result<(), StampError>,
+    >,
     pub prepare_signer: Option<&'a PrepareSigner<'a>>,
     pub archive: Option<&'a ArchiveBundle<'a>>,
 }
@@ -251,8 +261,8 @@ pub fn assemble(
         finish(BuildStatus::Rebuilt, "baked SVG vectors.bin".into());
         bytes
     } else {
-        // The interim template and the module host read the record count even with no drawings.
-        let bytes = if interim || link.is_some() {
+        // The reader opens the catalogue before applying the first frame.
+        let bytes = if verified.template.has_vector_reader() || link.is_some() {
             0u32.to_le_bytes().to_vec()
         } else {
             Vec::new()
@@ -306,6 +316,20 @@ pub fn assemble(
         write_file_mode(&executable, &verified.executable, true)?;
     }
     drop(verified.executable);
+    let alternates = crate::icons::has_alternates(&compiled.manifest.json);
+    // Only Xcode compiles a colour. Without it the app keeps the launch screen iOS draws.
+    let colour = req.host_target == Target::MacArm64
+        && req.host_env.has_xcode
+        && !plist_opts.launch_colour
+        && crate::icons::launch_colour(&compiled.manifest.json).is_some();
+    if let Some(compile) = tools.icons.filter(|_| alternates || colour) {
+        compile(req, &compiled.manifest, &bundle_path, &mut plist_opts)?;
+    } else if alternates {
+        return Err(StampError::new(
+            "stamp.not-stampable",
+            "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
+        ));
+    }
     if plist_opts.asset_icon.is_none() {
         plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     }
@@ -410,6 +434,7 @@ pub fn assemble(
         Some(SigningInputs {
             entitlements: compiled.entitlements,
             nested_code: nested_code(&bundle_path)?,
+            extensions: BTreeMap::new(),
         })
     } else {
         None

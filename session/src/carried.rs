@@ -1,5 +1,6 @@
 //! The session's carrier (LLP 1172.005 E20) starts on the first call and restarts on the
 //! first call after the session hears its end. Replies go back through the delivery door.
+use crate::test_driver::CompileMode;
 use crate::test_faults::Faults;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
 use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
@@ -21,7 +22,7 @@ pub type Starts = Box<dyn Fn() -> Command + Send>;
 /// [`exact_engine_carrier::built`].
 pub fn built() -> Carrying {
     Arc::new(|app| {
-        let exe = exact_engine_carrier::built(app)?;
+        let exe = exact_engine_carrier::built(app, &contract::root::checkout())?;
         Ok(Box::new(move || Command::new(&exe)))
     })
 }
@@ -119,19 +120,37 @@ impl CarrierStarts {
 }
 
 pub(crate) type Delivery<C> = (C, Reply);
+
+/// The resource or mutation a call answers. Requests the call makes carry its capability.
+#[derive(Clone)]
+pub struct Issued {
+    pub capability: CapabilityInfo,
+    pub target: String,
+}
 type ModuleNotice = Arc<dyn Fn(Heard) + Send + Sync>;
 
 enum Running {
     Process(Carrier),
     Module(ModuleAsk),
+    /// Answers on the session's thread.
+    Inline(ModuleWorker, ModuleNotice),
 }
 
+/// Whether a reply will come.
 #[inline(never)]
-fn post(running: &mut Running, asked: Asked) {
+fn post(running: &mut Running, issued: Issued, asked: Asked) -> bool {
     match running {
         Running::Process(process) => drop(process.ask(&asked)),
         Running::Module(ask) => ask(asked),
+        Running::Inline(worker, hear) => {
+            let Asked { key, source, args } = asked;
+            let Some(reply) = worker(issued, source, args) else {
+                return false;
+            };
+            hear(Heard::Answered(Answered { key, reply }));
+        }
     }
+    true
 }
 
 pub(crate) struct Carried<C> {
@@ -141,6 +160,8 @@ pub(crate) struct Carried<C> {
     starts_seen: CarrierStarts,
     generation: u64,
     sent: BTreeMap<u64, (C, String)>,
+    /// The call just asked, if its HTTP reply is withheld. It never gets an answer.
+    withheld: Option<C>,
     write_failure: Option<String>,
     inbox: Arc<Inbox>,
     #[cfg(test)]
@@ -164,6 +185,7 @@ impl<C> Carried<C> {
             starts_seen,
             generation: 0,
             sent: BTreeMap::new(),
+            withheld: None,
             write_failure: None,
             inbox: Arc::default(),
             #[cfg(test)]
@@ -175,6 +197,7 @@ impl<C> Carried<C> {
         &mut self,
         key: u64,
         capability: C,
+        issued: Issued,
         source: String,
         args: Vec<u8>,
     ) -> Vec<Delivery<C>> {
@@ -191,7 +214,10 @@ impl<C> Carried<C> {
         #[cfg(test)]
         self.work.change_and_send();
         let asked = Asked { key, source, args };
-        post(self.running.as_mut().expect("started"), asked);
+        if !post(self.running.as_mut().expect("started"), issued, asked) {
+            self.inbox.cancel(key);
+            self.withheld = self.remove(key).map(|(capability, _)| capability);
+        }
         vec![]
     }
 
@@ -267,12 +293,13 @@ impl<C> Carried<C> {
         wake.tell = tell;
     }
 
-    pub fn begin_pump(&self, notified: bool) {
+    pub fn begin_pump(&self, notified: bool) -> bool {
         let mut wake = self.inbox.lock();
         wake.armed = false;
         if notified {
             wake.posted = false;
         }
+        std::mem::take(&mut wake.released)
     }
 
     pub fn arm(&self, ready: bool) {
@@ -318,6 +345,8 @@ struct Wake {
     ended: bool,
     armed: bool,
     posted: bool,
+    /// The app has released a call that the owner has not been asked to take.
+    released: bool,
     #[cfg(test)]
     admit_unmatched: bool,
 }
@@ -339,7 +368,7 @@ impl Wake {
     }
 
     fn post(&mut self, ready: bool) -> Option<HostWake> {
-        if self.armed && !self.posted && (ready || !self.notices.is_empty()) {
+        if self.armed && !self.posted && (ready || self.released || !self.notices.is_empty()) {
             let tell = self.tell.clone()?;
             self.posted = true;
             return Some(tell);
@@ -381,6 +410,17 @@ impl Inbox {
             wake.serial += 1;
             wake.notices.insert(serial, heard);
             self.available.notify_one();
+            wake.post(false)
+        };
+        if let Some(tell) = tell {
+            tell();
+        }
+    }
+
+    fn release(&self) {
+        let tell = {
+            let mut wake = self.lock();
+            wake.released = true;
             wake.post(false)
         };
         if let Some(tell) = tell {
@@ -450,8 +490,16 @@ impl CarrierChannel {
     }
 
     /// A record waits on the mailbox itself. An owner notice also consumes its posted signal.
-    pub fn begin_pump(&mut self, notified: bool) {
-        self.carried.begin_pump(notified);
+    /// Whether [`Self::release_notice`] was called since the last pump.
+    pub fn begin_pump(&mut self, notified: bool) -> bool {
+        self.carried.begin_pump(notified)
+    }
+
+    /// Call this when the app releases a call outside a record. The owner is woken to take
+    /// it once no pump runs.
+    pub fn release_notice(&self) -> HostWake {
+        let inbox = self.carried.inbox.clone();
+        Arc::new(move || inbox.release())
     }
 
     /// Rearm after leaving the pump. The lock covers the race with a notice sent just
@@ -464,7 +512,11 @@ impl CarrierChannel {
     pub fn ask(&mut self, call: Call<CapabilityInfo>) -> Vec<(CapabilityInfo, Reply)> {
         self.carried.ask(
             call.capability.ticket,
-            call.capability,
+            call.capability.clone(),
+            Issued {
+                capability: call.capability,
+                target: call.target,
+            },
             call.source,
             call.args,
         )
@@ -615,7 +667,8 @@ fn compile_module(
     Ok(Module::TypeScript(bytes))
 }
 
-pub type ModuleWorker = Box<dyn Fn(String, Vec<u8>) -> Reply + Send>;
+/// Answers a call, or gives nothing where the reply to its HTTP request is withheld.
+pub type ModuleWorker = Box<dyn Fn(Issued, String, Vec<u8>) -> Option<Reply> + Send>;
 
 impl crate::startup::SuiteBuild {
     /// Share the build or its diagnostic across cases, with fresh script globals per engine.
@@ -625,6 +678,7 @@ impl crate::startup::SuiteBuild {
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
         faults: Option<&Faults>,
+        mode: CompileMode,
     ) -> Result<Option<ModuleWorker>, String> {
         let compile = || compile_module(app, plan, map, self.bundle);
         let module = match &self.cache {
@@ -633,56 +687,67 @@ impl crate::startup::SuiteBuild {
         };
         Ok(match module {
             Module::Process => None,
-            Module::Fixed(answers) => Some(Box::new(move |source, args| {
+            Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
                 let key = (source, args);
-                match answers.get(&key) {
+                Some(match answers.get(&key) {
                     Some(bytes) => Reply::Called(Ok(bytes.clone())),
                     None => failed(&key.0, "Missing Rust answer for these arguments"),
-                }
+                })
             })),
-            Module::TypeScript(bytes) => {
-                let worker = script_worker(plan, bytes, faults)?;
-                Some(Box::new(move |source, args| worker.call(source, args)))
-            }
+            Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
         })
     }
 }
 
+/// In an authored test the test answers what the script requests. The verifier withholds
+/// each HTTP reply, as it does for a Contract source.
 fn script_worker(
     plan: &exact_plan::Plan,
     bytes: Vec<u8>,
     _faults: Option<&Faults>,
-) -> Result<exact_js_ibex::IbexCarrierWorker, String> {
+    _mode: CompileMode,
+) -> Result<ModuleWorker, String> {
     use exact_js_ibex::IbexCarrierWorker;
     let config = exact_js_api::EngineConfig::default();
     let thread = "exact-test-ibex";
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Some(table) = _faults {
+    if _faults.is_some() || matches!(_mode, CompileMode::Verification) {
+        use exact_js_ibex::carrier::{HostlessReplies, LocalRequest};
         let mut names = HashMap::new();
-        for m in crate::test_faults::local_modules(plan).filter(|m| m.send) {
+        for m in crate::test_faults::imported_modules(plan) {
             let key = (
                 plan.str(m.package).to_owned(),
                 plan.str(m.declared).to_owned(),
             );
             names.insert(key, plan.str(plan.source(m.source).name).to_owned());
         }
-        if !names.is_empty() {
-            let table = table.clone();
-            return IbexCarrierWorker::start_with_local_replies(
-                plan.encode(),
-                bytes,
-                config,
-                thread,
-                move |request| {
-                    let name = names
-                        .get(&(request.package, request.operation))
-                        .ok_or("undeclared local operation")?;
-                    table.lock().local_reply(name)
-                },
-            );
-        }
+        let local = _faults.filter(|_| !names.is_empty()).cloned().map(|table| {
+            Box::new(move |request: LocalRequest| {
+                let name = names
+                    .get(&(request.package, request.operation))
+                    .ok_or("undeclared local operation")?;
+                table.lock().local_reply(name)
+            }) as _
+        });
+        let replies = _faults.filter(|_| !matches!(_mode, CompileMode::Verification));
+        let http = crate::test_http::Http::new(replies.cloned());
+        let issued = http.clone();
+        let replies = HostlessReplies {
+            http: Arc::new(http.clone()),
+            issued: Box::new(move || issued.target()),
+            local,
+        };
+        let worker =
+            IbexCarrierWorker::start_hostless(plan.encode(), bytes, config, thread, replies)?;
+        return Ok(Box::new(move |issued, source, args| {
+            http.begin(issued);
+            http.end(worker.call(source, args))
+        }));
     }
-    IbexCarrierWorker::start(plan.encode(), bytes, config, thread)
+    let worker = IbexCarrierWorker::start(plan.encode(), bytes, config, thread)?;
+    Ok(Box::new(move |_, source, args| {
+        Some(worker.call(source, args))
+    }))
 }
 
 pub(super) fn inline_carrier(
@@ -690,13 +755,67 @@ pub(super) fn inline_carrier(
     tell: std::sync::mpsc::Sender<crate::Msg>,
 ) -> Hostless {
     let (mut carried, hear) = module_inbox();
-    let ask = move |Asked { key, source, args }| {
-        let reply = worker(source, args);
-        hear(Heard::Answered(Answered { key, reply }));
-    };
-    carried.running = Some(Running::Module(Box::new(ask)));
+    carried.running = Some(Running::Inline(worker, hear));
     arm_session(&carried, tell);
     carried
+}
+
+/// Hand the calls the engine released to the carrier, and deliver what fails at once, until
+/// nothing more is released.
+pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
+    state: &mut crate::state::State<E>,
+    carried: &mut Option<Hostless>,
+    key: &mut u64,
+    faults: Option<&Faults>,
+) {
+    use crate::test_faults::Release;
+    loop {
+        let fetched = faults.is_some_and(|f| state.serve_fetches(f));
+        let asked = state.take_asked();
+        if asked.is_empty() && !fetched {
+            return;
+        }
+        let replies: Vec<_> = asked
+            .into_iter()
+            .flat_map(|asked| {
+                let capability = (asked.epoch, asked.ticket);
+                if let Some(reply) = asked.saved {
+                    return vec![(capability, reply)];
+                }
+                if let Some(faults) = faults {
+                    if !state.test_live(asked.ticket) {
+                        return vec![];
+                    }
+                    let mut table = faults.lock();
+                    if table.deliver(Release::Call(&asked.source), |reply, fixture| {
+                        state.test_delivery(asked.ticket, reply, fixture)
+                    }) {
+                        return vec![];
+                    }
+                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
+                        return vec![];
+                    }
+                    table.carrier_asks += usize::from(carried.is_some());
+                }
+                let Some(carrier) = carried.as_mut() else {
+                    let why = "no app carrier is configured; start the session with the app's data carrier";
+                    return vec![(capability, failed(&asked.source, why))];
+                };
+                *key += 1;
+                let ready = carrier.ask(*key, capability, asked.issued, asked.source, asked.args);
+                if let Some((_, ticket)) = carrier.withheld.take() {
+                    state.withhold(ticket);
+                }
+                if let Some(faults) = faults {
+                    state.sent(&mut faults.lock().sent);
+                }
+                ready
+            })
+            .collect();
+        for ((epoch, ticket), reply) in replies {
+            state.called(epoch, ticket, reply);
+        }
+    }
 }
 
 pub(crate) type Hostless = Carried<(u64, Ticket)>;

@@ -11,7 +11,7 @@
     "column": 15
   },
   "lost": "Nothing ran.",
-  "expected": "an id from the diagnostic table",
+  "expected": "a diagnostic id",
   "actual": "`cli.unknown-verbb`",
   "related": [],
   "host_fact": null,

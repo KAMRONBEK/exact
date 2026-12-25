@@ -57,9 +57,27 @@ impl Comparison {
 }
 
 /// What of the viewport a plan reads, fact by fact (in [`FIELDS`]' order).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Reads {
     facts: Vec<Option<Read>>,
+}
+
+impl Default for Reads {
+    /// A plan that reads no fact.
+    fn default() -> Self {
+        Reads {
+            facts: vec![None; FIELDS.len()],
+        }
+    }
+}
+
+/// What a plan reads of the viewport, and what it reads of each declaration.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Declared {
+    /// The reads of the whole plan.
+    pub all: Reads,
+    /// The reads of each `exactViewport` resource.
+    pub each: BTreeMap<ResourcesId, Reads>,
 }
 
 /// One comparison the plan makes, as a media query that matches exactly
@@ -79,8 +97,10 @@ pub struct Media {
 /// An operand whose use may still be decided by an executable caller.
 #[derive(Clone)]
 enum Operand {
+    /// An index among the viewport resources.
     Resource(usize),
-    Fact(usize),
+    /// A viewport resource and one of [`FIELDS`].
+    Fact(ResourcesId, usize),
     Constant(Constant),
     Other,
 }
@@ -89,24 +109,37 @@ impl Reads {
     /// Walk every code body: each `exactViewport` resource's field read is a
     /// comparison with a constant, or not.
     pub fn of(plan: &Plan) -> Reads {
-        let mut codes = Vec::new();
-        plan.each_code(&mut |code| codes.push(code));
+        Declared::of(plan).all
+    }
+
+    /// Classify one publication, preserving its selected action/argument pairs.
+    pub fn of_codes(plan: &Plan, codes: &[Code], handlers: &[HandlersId]) -> Reads {
+        Declared::of_codes(plan, codes, handlers).all
+    }
+}
+
+impl Declared {
+    /// What [`Reads::of`] finds, and the same for each declaration.
+    pub fn of(plan: &Plan) -> Declared {
+        let mut derived: BTreeMap<_, usize> = BTreeMap::new();
         for row in &plan.derives {
-            if let Some(at) = codes.iter().position(|code| *code == row.body) {
-                codes.remove(at);
-            }
+            *derived.entry((row.body.offset, row.body.len)).or_default() += 1;
         }
+        let mut codes = Vec::new();
+        plan.each_code(
+            &mut |code| match derived.get_mut(&(code.offset, code.len)) {
+                Some(count) if *count > 0 => *count -= 1,
+                _ => codes.push(code),
+            },
+        );
         let handlers = (0..plan.handlers.len())
             .map(|id| HandlersId(id as u32))
             .collect::<Vec<_>>();
         Self::of_codes(plan, &codes, &handlers)
     }
 
-    /// Classify one publication, preserving its selected action/argument pairs.
-    pub fn of_codes(plan: &Plan, codes: &[Code], handlers: &[HandlersId]) -> Reads {
-        let mut reads = Reads {
-            facts: vec![None; FIELDS.len()],
-        };
+    fn of_codes(plan: &Plan, codes: &[Code], handlers: &[HandlersId]) -> Declared {
+        let mut reads = Declared::default();
         // Each viewport resource's fields: field index -> fact index.
         let fields: Vec<(ResourcesId, Vec<Option<usize>>)> = plan
             .resources
@@ -132,6 +165,10 @@ impl Reads {
         if fields.is_empty() {
             return reads;
         }
+        reads.each = fields
+            .iter()
+            .map(|(id, _)| (*id, Reads::default()))
+            .collect();
         // Executable rows return operands to their callers. Scanning their
         // returns as independent uses would turn every shared field into Whole.
         // Dependencies precede readers, so summaries need no recursive expansion.
@@ -262,7 +299,9 @@ impl Reads {
                         .get(i.args[0] as usize)
                         .copied()
                         .flatten()
-                        .map_or(Operand::Other, Operand::Fact),
+                        .map_or(Operand::Other, |fact| {
+                            Operand::Fact(fields[resource].0, fact)
+                        }),
                     value => {
                         self.whole(value.unwrap_or(Operand::Other), fields);
                         Operand::Other
@@ -272,11 +311,13 @@ impl Reads {
                     let right = stack.pop().unwrap_or(Operand::Other);
                     let left = stack.pop().unwrap_or(Operand::Other);
                     match (left, right) {
-                        (Operand::Fact(fact), Operand::Constant(value)) => {
-                            self.compared(fact, op, value);
+                        (Operand::Fact(id, fact), Operand::Constant(value)) => {
+                            self.record(id, |reads| reads.compared(fact, op, value.clone()));
                         }
-                        (Operand::Constant(value), Operand::Fact(fact)) => {
-                            self.compared(fact, mirror(op), value);
+                        (Operand::Constant(value), Operand::Fact(id, fact)) => {
+                            self.record(id, |reads| {
+                                reads.compared(fact, mirror(op), value.clone());
+                            });
                         }
                         (left, right) => {
                             self.whole(left, fields);
@@ -309,16 +350,26 @@ impl Reads {
 
     fn whole(&mut self, value: Operand, fields: &[(ResourcesId, Vec<Option<usize>>)]) {
         match value {
-            Operand::Fact(fact) => self.facts[fact] = Some(Read::Whole),
+            Operand::Fact(id, fact) => {
+                self.record(id, |reads| reads.facts[fact] = Some(Read::Whole));
+            }
             Operand::Resource(resource) => {
-                for fact in fields[resource].1.iter().flatten() {
-                    self.facts[*fact] = Some(Read::Whole);
+                let (id, names) = &fields[resource];
+                for fact in names.iter().flatten() {
+                    self.record(*id, |reads| reads.facts[*fact] = Some(Read::Whole));
                 }
             }
             _ => {}
         }
     }
 
+    fn record(&mut self, id: ResourcesId, mut read: impl FnMut(&mut Reads)) {
+        read(&mut self.all);
+        read(self.each.entry(id).or_default());
+    }
+}
+
+impl Reads {
     fn compared(&mut self, fact: usize, op: Opcode, value: Constant) {
         let compared = (op, value);
         match &mut self.facts[fact] {

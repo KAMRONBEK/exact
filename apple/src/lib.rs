@@ -54,6 +54,18 @@ mod revision;
 ))]
 mod settings;
 mod snapshot;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_clock;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_state;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;
@@ -63,6 +75,13 @@ pub use snapshot::*;
 pub use {drive::*, window::*};
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
+
+/// The milliseconds the source of request `x` allows, or 0.
+pub fn request_limit(loaded: &SessionLoader<CoreEngine>, x: &exact_loader::Exchange) -> u32 {
+    let asker = loaded.loader.asker(x);
+    let limit = asker.and_then(|cap| loaded.engine.request_limit(cap));
+    limit.unwrap_or(0)
+}
 #[derive(Clone, Copy)]
 enum TurnRetention {
     Forgetting,
@@ -112,7 +131,6 @@ pub struct SessionState<E: Engine> {
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
     clock_origin: Option<std::time::Instant>,
-    #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
     uptime_at_zero: Option<f64>,
     output: String,
     settle: fn(&mut SessionLoader<E>),
@@ -177,7 +195,6 @@ impl<E: Engine> SessionState<E> {
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
             clock_origin,
-            #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
             uptime_at_zero: None,
             output: String::new(),
             settle: |_| {},
@@ -252,56 +269,42 @@ impl<E: Engine> SessionState<E> {
         }
     }
 
-    /// Apple schedules timers against uptime. Bundled app time starts near zero
-    /// because its wall clock already includes all time before launch.
+    /// Apple schedules timers against uptime, which counts from the device's start. The
+    /// session's clock counts from the launch, as `performanceNow()` does on every host: from
+    /// the session's creation where that was recorded, or else from the first clock lent.
     #[inline]
     pub fn resolve_uptime_anchor(
         &self,
-        _sample: impl FnOnce() -> f64,
-        _engine_now: f64,
+        sample: impl FnOnce() -> f64,
+        engine_now: f64,
     ) -> Result<f64, String> {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            let sample = validate_live_clock_sample(_sample())?;
-            if let Some(base) = self.uptime_at_zero {
-                return Ok(base);
-            }
-            let elapsed = self
-                .clock_origin
-                .map_or(0., |origin| origin.elapsed().as_secs_f64() * 1000.)
-                .max(if _engine_now.is_finite() {
-                    _engine_now
-                } else {
-                    0.
-                });
-            Ok(sample - elapsed)
+        let sample = validate_live_clock_sample(sample())?;
+        if let Some(base) = self.uptime_at_zero {
+            return Ok(base);
         }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            Ok(0.)
-        }
+        let elapsed = if engine_now.is_finite() {
+            engine_now
+        } else {
+            0.
+        };
+        #[cfg(not(exact_core_no_std))]
+        let elapsed = self.clock_origin.map_or(elapsed, |origin| {
+            elapsed.max(origin.elapsed().as_secs_f64() * 1000.)
+        });
+        Ok(sample - elapsed)
     }
 
     #[inline]
-    pub fn commit_uptime_anchor(&mut self, _base: f64) {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.clock_origin
-                .get_or_insert_with(std::time::Instant::now);
-            self.uptime_at_zero.get_or_insert(_base);
-        }
+    pub fn commit_uptime_anchor(&mut self, base: f64) {
+        #[cfg(not(exact_core_no_std))]
+        self.clock_origin
+            .get_or_insert_with(std::time::Instant::now);
+        self.uptime_at_zero.get_or_insert(base);
     }
 
     #[inline]
     pub fn uptime_at_zero(&self) -> f64 {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.uptime_at_zero.unwrap_or(0.)
-        }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            0.
-        }
+        self.uptime_at_zero.unwrap_or(0.)
     }
 
     /// Borrow the session engine exclusively for one platform turn.
@@ -444,13 +447,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[doc(hidden)]
-    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
-        #[cfg(not(exact_core_product))]
-        if count > 1 {
-            return (0..count).all(|_| self.post(Event::Back));
-        }
-        #[cfg(exact_core_product)]
-        let _ = count;
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, _count: u32) -> bool {
         self.post(Event::DismissModal { modal_root_visit })
     }
 
@@ -857,6 +854,9 @@ macro_rules! session_entries {
             exact_session_open(url: *const u8, len: usize) -> bool => "open", open_bytes(url, len);
             /// Call only after a completed platform pop.
             exact_session_back() -> bool => "back", post(Event::Back);
+            #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+            exact_session_traverse(shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool
+                => "traverse", post(Event::Traverse { shown, outlet, source, destination });
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
@@ -1002,10 +1002,13 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+#[doc(hidden)]
+pub mod display;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
-pub use core_product::clock_place::device as device_place;
+pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -1041,6 +1044,7 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 
@@ -1069,12 +1073,16 @@ pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i
 pub unsafe extern "C" fn exact_mac_window_page(
     raw: *mut c_void,
     focused: bool,
+    hidden: bool,
     kept: bool,
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let result = session.engine().and_then(|loaded| {
-        match loaded.engine.set_window_page(focused, kept, restores) {
+        match loaded
+            .engine
+            .set_window_page(focused, hidden, kept, restores)
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!("window page refused ({v:?})")),
         }
@@ -1086,7 +1094,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub use exact_core_engine::{ImageNodeRow, ListAnchor, VectorNodeRow};
+pub use exact_core_engine::{ImageNodeRow, ListAnchor, ListDestination, VectorNodeRow};
 
 /// Default Apple list row-pair matcher callback (`LLP 1251.000`).
 #[cfg(not(target_os = "android"))]
@@ -1152,6 +1160,8 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
+#[cfg(exact_native)]
+pub use exact_core_plan::lists::SECTION_REORDER;
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]
@@ -1200,6 +1210,8 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
+#[cfg(any(test, feature = "share-handler"))]
+mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]

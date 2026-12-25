@@ -1,0 +1,40 @@
+use signedIn, search from "local/cards"
+
+routes nav pending=Waiting:
+  home "/" Home
+  cards "/cards" Cards
+    when session else redirect home
+  notfound Missing
+
+component App:
+  state query = "red"
+  resource session = signedIn() as shape bool
+  resource page = search(query=query) as shape string
+  action pick(value: string):
+    query = value
+  action again:
+    refresh page
+  view:
+    column:
+      text page testId="page"
+      button "Blue" press=pick("blue")
+      button "Green" press=pick("green")
+      button "Refresh" press=again
+      link "Cards" href="/cards"
+      main navigationKey=`${top(nav).id}`:
+        outlet
+
+component Waiting:
+  view:
+    text "Waiting" testId="screen"
+component Home:
+  view:
+    text "Home" testId="screen"
+component Cards:
+  view:
+    text "Cards" testId="screen"
+component Missing:
+  props:
+    url: string
+  view:
+    text url testId="screen"

@@ -149,26 +149,54 @@ impl Parser<'_> {
             .find_map(|t| t.raw_idx.map(super::blocks::CstMark));
         loop {
             if self.at_punct("??") {
-                return Err(SyntaxError {
-                    id: "syntax-nested-optional",
-                    message: "nested optional `T??` is refused to prevent silent collapse of `none`; write `option<option<T>>` explicitly when two layers of absence are intended".into(),
-                    span: self.peek().span,
-                });
+                return Err(self.nested_optional(&ty, span, self.peek().span));
             }
             if !self.eat_punct("?") {
                 break;
             }
             if matches!(ty, TypeExpr::Option(..)) {
-                return Err(SyntaxError {
-                    id: "syntax-nested-optional",
-                    message: "nested optional `T??` is refused to prevent silent collapse of `none`; write `option<option<T>>` explicitly when two layers of absence are intended".into(),
-                    span: self.tokens[self.pos - 1].span,
-                });
+                let suffix = self.tokens[self.pos - 1].span;
+                return Err(self.nested_optional(&ty, span, suffix));
             }
             ty = TypeExpr::Option(Box::new(ty), span);
             self.finish(m, crate::cst::SyntaxKind::OptionalType);
         }
         Ok(ty)
+    }
+
+    /// Refuse a second `?` after `ty`. On one line, the span covers the whole type.
+    fn nested_optional(&mut self, mut ty: &TypeExpr, start: Span, suffix: Span) -> SyntaxError {
+        while let TypeExpr::Option(inner, _) = ty {
+            ty = inner;
+        }
+        let refused = "is refused to prevent silent collapse of `none`; write";
+        let message = if matches!(ty, TypeExpr::Action(..)) {
+            format!("a nested optional `{ty}` {refused} `option<{ty}>`: a record cannot hold an action, so its absence has one layer")
+        } else {
+            let base = ty.to_string();
+            // Each type gets its own name, so that the repairs of one file apply together.
+            let seen = self.nested_optionals.iter().position(|t| *t == base);
+            let index = seen.unwrap_or_else(|| {
+                self.nested_optionals.push(base.clone());
+                self.nested_optionals.len() - 1
+            });
+            let name = crate::free_names("Maybe", |name| {
+                (self.tokens.iter()).any(|t| matches!(&t.kind, TokenKind::Ident(n) if n == name))
+            })
+            .nth(index)
+            .expect("more names than tokens");
+            format!("nested optional `{base}??` {refused} `{base}?`, or, when two layers of absence are intended, declare `type {name} = {{ value: {base}? }}` and write `{name}?`")
+        };
+        let span = if start.line == suffix.line {
+            Span::at(start.line, start.col, suffix.end_col, start.source_id)
+        } else {
+            suffix
+        };
+        SyntaxError {
+            id: "syntax-nested-optional",
+            message,
+            span,
+        }
     }
 
     /// Parse an optional inline bounded scalar refinement: `where lo..hi` or `where !isEmpty`.
@@ -222,6 +250,10 @@ impl Parser<'_> {
 
     /// Parse a string enum such as `enum Sort = *"featured" | "price-asc"`.
     pub(super) fn parse_enum_vocab(&mut self, name: String, span: Span) -> R<()> {
+        let declared = self.names.vnext().and_then(|v| v.enum_vocabs.get(&name));
+        if let Some(first) = declared {
+            return duplicate("enum", &name, span, first.span);
+        }
         let mut values = Vec::new();
         let mut default = None;
         self.enum_members(|p| {
@@ -266,7 +298,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Lower `lhs ?? rhs` to `match lhs { case some(__opt_N) => __opt_N, case none => rhs }`.
+    /// Lower `lhs ?? rhs` to `match lhs { case some(v) => v, case none => rhs }`.
     pub(super) fn build_nullish_coalesce(&mut self, lhs: Expr, rhs: Expr, span: Span) -> Expr {
         let var = self.fresh_opt_var();
         Expr::Match {
@@ -278,8 +310,9 @@ impl Parser<'_> {
         }
     }
 
-    /// Lower `lhs?.field` to `match lhs { case some(__opt_N) => some(__opt_N.field), case none => none }`.
+    /// Lower `lhs?.field` to `match lhs { case some(v) => some(v.field), case none => none }`.
     /// When `lhs` is already a `?.` chain returning `option<T>`, flattens into one `option` layer.
+    /// A field that is itself an option is not wrapped again ([`Expr::in_optional_chain`]).
     pub(super) fn build_optional_member(&mut self, lhs: Expr, field: String, span: Span) -> Expr {
         fn chain_into(p: &mut Parser<'_>, expr: Expr, field: String, span: Span) -> Expr {
             match expr {
@@ -289,7 +322,7 @@ impl Parser<'_> {
                     some,
                     none,
                     span: mspan,
-                } if var.starts_with("__opt_") && matches!(*none, Expr::None(_)) => {
+                } if var.starts_with(Expr::OPT_BINDER) && matches!(*none, Expr::None(_)) => {
                     let inner = match *some {
                         Expr::Some(inner_val, _) => {
                             Expr::Some(Box::new(Expr::Member(inner_val, field, span)), span)
@@ -320,6 +353,22 @@ impl Parser<'_> {
             }
         }
         chain_into(self, lhs, field, span)
+    }
+
+    /// `x?.map(…)`: `?.` reads a field, so a call after it is refused at the name.
+    pub(super) fn refuse_optional_call(&self, field: &str, span: Span) -> R<()> {
+        let next = self.peek().span;
+        if self.at_punct("(") && (next.line, next.col) == (span.line, span.end_col) {
+            return Err(SyntaxError {
+                id: "syntax-refused-idiom",
+                message: format!(
+                    "`?.` reads a field, and `{field}(…)` is a call{}",
+                    crate::idioms::optional_call_fix(field)
+                ),
+                span,
+            });
+        }
+        Ok(())
     }
 
     /// Lower `.find(pred)`, `.some(pred)`, `.every(pred)`, `.isSome()`, `.isNone()`,
@@ -544,7 +593,7 @@ impl Parser<'_> {
                     | TokenKind::Indent
                     | TokenKind::Dedent
                     | TokenKind::Eof
-                    | TokenKind::Punct("," | ")" | "]" | "}" | ";" | "{"),
+                    | TokenKind::Punct("," | ")" | "]" | "}" | ";" | "{" | ":"),
                 ),
                 _,
             ) => true,
@@ -838,13 +887,13 @@ impl Parser<'_> {
         } else if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` sections were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and an indented body",
+                "braced `{ ... }` sections were retired in Contract Slate v1: use a trailing `:` and an indented body",
             );
         } else {
-            self.eat_block_colon_newline()?;
+            let colon = self.eat_block_colon();
+            self.newline()?;
             let body = self.view_block()?;
-            if body.is_empty() && attrs.is_empty() && when.is_none() {
-                // Slot placeholder `@header` inside a component definition!
+            if !colon && body.is_empty() && attrs.is_empty() && when.is_none() {
                 out.push(Node::Slot {
                     name: Some(sec_name),
                     span,
@@ -873,7 +922,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `with style(...) { ... }` was retired in Contract Slate v1 (LLP 1248): write `with style(...):` with an indented body",
+                "braced `with style(...) { ... }` was retired in Contract Slate v1: write `with style(...):` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -979,16 +1028,13 @@ impl Parser<'_> {
             // Optional `@slot?: view` named slot declaration inside inline header.
             if self.eat_punct("@") {
                 let (slot_name, _) = self.ident()?;
-                self.eat_punct("?");
+                let required = !self.eat_punct("?");
                 if self.eat_punct(":") {
                     let _ = self.ident()?;
                 }
                 self.names
                     .vnext_mut()
-                    .named_slots
-                    .entry(comp_name.to_string())
-                    .or_default()
-                    .push(slot_name);
+                    .declare_slot(comp_name, slot_name, required);
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -1027,7 +1073,7 @@ impl Parser<'_> {
         if kw == "in-out" {
             return Err(SyntaxError {
                 id: "syntax-no-two-way-binding",
-                message: "`in-out` two-way bindings violate single-owner state (`P12`): declare `in` prop plus an `event` callback instead".into(),
+                message: "`in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead".into(),
                 span,
             });
         }
@@ -1081,7 +1127,7 @@ impl Parser<'_> {
             "out" => {
                 return Err(SyntaxError {
                     id: "syntax-no-out-member",
-                    message: "`out` has been retired (`LLP 1223.001` D5): use `derive` for internal computed values, or an `event` / `action(...)` callback prop to notify a parent".into(),
+                    message: "`out` has been retired: use `derive` for internal computed values, or an `event` / `action(...)` callback prop to notify a parent".into(),
                     span,
                 });
             }

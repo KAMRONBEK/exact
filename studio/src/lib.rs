@@ -109,6 +109,27 @@ impl Board {
         self.scratch.join(self.launched.to_string())
     }
 
+    /// Re-read the design revision from the app's files, so a change saved outside the
+    /// board makes previews stale; keep the last readable revision if the files cannot be
+    /// read now.
+    fn rescan(&mut self) {
+        match exact_session_host::revision(&self.app) {
+            Ok(design) if design != self.design => {
+                self.design = design;
+                self.abandon();
+            }
+            _ => {}
+        }
+    }
+
+    /// Drop the answers of the refreshes that run: they began at an older design.
+    fn abandon(&mut self) {
+        for entry in &mut self.entries {
+            entry.generation += 1;
+            entry.refreshing = None;
+        }
+    }
+
     fn shown(&self) -> Shown {
         let design = self.design.clone();
         let card = |e: &Entry| Card {
@@ -270,10 +291,7 @@ impl Board {
             }
             taken.push((entry.scenario.name.clone(), applied));
         }
-        for entry in &mut self.entries {
-            entry.generation += 1;
-            entry.refreshing = None;
-        }
+        self.abandon();
         if self.faulty(Fault::StaleMarkedCurrent) {
             self.entries
                 .iter_mut()
@@ -383,6 +401,8 @@ impl Board {
 
 impl Studio for Board {
     fn call(&mut self, op: Op) -> Result<Said, Refused> {
+        // Every answer judges the previews by the design that the files hold now.
+        self.rescan();
         match op {
             Op::Declare(scenarios) => self.declare(scenarios)?,
             Op::Select(name) => drop(self.select(&name)?),

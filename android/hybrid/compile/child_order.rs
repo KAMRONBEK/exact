@@ -19,8 +19,12 @@ pub fn needs_child_order(plan: &Plan) -> bool {
     selected
 }
 
-// An open binding can produce a ranking value on a later turn.
-fn possible(plan: &Plan, binding: &BindingsRow, active: impl Fn(&Value) -> bool) -> bool {
+// An open binding can produce an active value on a later turn.
+pub(super) fn possible(
+    plan: &Plan,
+    binding: &BindingsRow,
+    active: impl Fn(&Value) -> bool,
+) -> bool {
     binding_closed_values(plan, binding, |v| (!active(&v)).then_some(())).is_none()
 }
 

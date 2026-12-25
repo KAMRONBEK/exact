@@ -1,0 +1,5 @@
+{
+  "app": { "id": "example.formcheck", "name": "Form Check" },
+  "packages": ["@exact/webview", "local/webview-automation"],
+  "grants": ["browser.automation"]
+}

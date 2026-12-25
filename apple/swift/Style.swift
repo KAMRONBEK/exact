@@ -16,6 +16,38 @@ func suppressLayerActions(_ layer: CALayer) {
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
+  #if BOX_PAINT && SCROLL
+    fileprivate var portBorder: CGFloat = 0
+
+    fileprivate func updateBorder(_ id: UInt32, _ layer: CALayer?, _ snapshot: Snapshot?) {
+      // The sibling paints the border at the outer box. Only a native
+      // uniform border gives the scroll view a matching inner shape.
+      portBorder = 0
+      if let layer, layer.borderWidth > 0, layer.mask == nil,
+        let rect: ExactSceneClipRect = snapshot?.row(id, .cliprect),
+        let size = snapshot?.node(id)?.frame.size, snapshot?.role(id) != .list,
+        maximumZoomScale == 1
+      {
+        // Layout resolves borders on a 1/64 point grid. Paint keeps the authored width.
+        let b = rect.x
+        if b == rect.y, b * 64 == (Float(layer.borderWidth) * 64).rounded(),
+          rect.width > 0, rect.height > 0,
+          rect.width == Float(size.width) - 2 * b, rect.height == Float(size.height) - 2 * b
+        {
+          portBorder = CGFloat(b)
+        }
+      }
+    }
+
+    // A pan can start on the border, but a clipped row cannot receive the touch.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      if portBorder == 0 { return super.point(inside: point, with: event) }
+      return bounds.insetBy(dx: -portBorder, dy: -portBorder).contains(point)
+    }
+  #else
+    fileprivate var portBorder: CGFloat { 0 }
+    fileprivate func updateBorder(_: UInt32, _: CALayer?, _: Snapshot?) {}
+  #endif
   var topPaintRank: CGFloat = 0
   var hasFocusableChildren = false
   override var bounds: CGRect {
@@ -62,24 +94,48 @@ final class SceneScroll: SceneScrollBase {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
   }
+  private var searchesForFocus: Bool {
+    if hasReorderGrips(self) { return true }
+    guard hasFocusableChildren else { return false }
+    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil {
+      return false
+    }
+    return true
+  }
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
-    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil { return [] }
-    return hasFocusableChildren ? super.preferredFocusEnvironments : []
+    searchesForFocus ? super.preferredFocusEnvironments : []
   }
   override func focusItems(in rect: CGRect) -> [any UIFocusItem] {
-    guard hasFocusableChildren else { return [] }
-    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil { return [] }
+    guard searchesForFocus else { return [] }
     return super.focusItems(in: rect)
   }
 }
-final class SceneControl: SceneControlBase {
+#if BOX_PAINT && SCROLL
+  @MainActor func scrollBorder(_ view: UIView?) -> CGFloat {
+    (view as? SceneScroll)?.portBorder ?? 0
+  }
+
+  extension SessionView {
+    func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
+    func retainedBorder(_ id: UInt32, whole: Bool) -> CGFloat {
+      whole ? 0 : scrollBorder(views[id])
+    }
+  }
+
+  @MainActor func scrollBacking(_ view: UIView, _ rect: CGRect) -> CGRect {
+    let border = scrollBorder(view)
+    return border == 0 ? rect : rect.insetBy(dx: border, dy: border)
+  }
+#endif
+
+class SceneControl: SceneControlBase {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     refreshGradientForTraits(self as UIView)
   }
   var slop = UIEdgeInsets.zero
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    menuHitHook(self, sceneHit(self, point, event))
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
@@ -122,9 +178,9 @@ private func sceneHitChild(
   let p = child.convert(point, from: view)
   if !mayHit(child, p, event) { return nil }
   guard
-    let hit =
-      takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event),
-    cssCanReceive(hit)
+    let target = contextLabel(child, p, event)
+      ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
+    cssCanReceive(target), let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
   if panSurface && resolvingLocalDrop(hit) { return hit }
@@ -199,8 +255,10 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   if !inside && view.clipsToBounds { return nil }
   let mask = view.layer.mask as? CAShapeLayer
   let clipped =
-    mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
-    ?? inBoundsClipCutout(view.layer, point)
+    ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
+      && !view.bounds.contains(point))
+    || (mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
+      ?? inBoundsClipCutout(view.layer, point))
   // A module can tag its own views. Only UIKit knows how to hit-test that subtree.
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
@@ -218,7 +276,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
     !(inside && !clipped && hasMenuInteraction(view))
       && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(view)
+      && !hasGestureBridge(view) && !contextBox(view, node, event)
   }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -301,7 +359,9 @@ extension SessionView {
         let route = UInt32(exactly: parent.tag), let row = chrome(route)
       else { return original }
       let id = node == route ? row.scroll : node
-      guard row.large == 1, row.scroll == id, row.bar != 2, row.mode != 2 else { return original }
+      guard row.title_mode == 1, row.scroll == id, row.bar != 2, row.mode != 2 else {
+        return original
+      }
       let rect = box == nil ? original : placement(route)?.1 ?? .zero
       guard rect.minY > 0, rect.minY == parent.safeAreaInsets.top,
         let clip: ExactSceneClipRect = snapshot?.row(id, .cliprect),
@@ -335,7 +395,7 @@ extension SessionView {
     // The choice of a navigation list and its clip can change with no layout delta.
     func addTitleFrames(_ revision: Revision, _ frames: inout [UInt32]) {
       func select(_ row: ExactSceneChrome?) {
-        guard let row, row.large == 1, row.scroll != 0 else { return }
+        guard let row, row.title_mode == 1, row.scroll != 0 else { return }
         frames.append(row.scroll)
         if views[row.node] is SceneBox {
           frames.append(row.node)
@@ -354,8 +414,8 @@ extension SessionView {
       for row in revision.chrome {
         let old = chrome(row.node)
         if let old,
-          (old.large, old.bar, old.mode, old.scroll, old.header) == (
-            row.large, row.bar, row.mode, row.scroll, row.header
+          (old.title_mode, old.bar, old.mode, old.scroll, old.header) == (
+            row.title_mode, row.bar, row.mode, row.scroll, row.header
           )
         {
           continue
@@ -416,24 +476,34 @@ extension SessionView {
         r.height = Float(view.bounds.height)
       }
     #endif
+    let border = scroll?.portBorder ?? 0
     #if BOX_PAINT
-      if let scroll,
-        scroll.clipsToBounds && r.x == 0 && r.y == 0
-          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)
-          && CGFloat(r.height) == view.bounds.height
-      {
-        if !rounded { return clearMask() }
-        if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
-          if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
-          return clearMask(paint.cornerRadius, paint.maskedCorners)
+      if scroll != nil, clipToBounds {
+        let width = border > 0 ? view.bounds.width : stripClipWidth(view, view.bounds.width)
+        // A fractional column can round either edge at placement. During a
+        // resize, keep the exact mask until the mounted port fits the clip.
+        let size = CGSize(width: CGFloat(r.width), height: CGFloat(r.height))
+        let port = CGSize(width: width, height: view.bounds.height)
+        let full = r.x == 0 && r.y == 0 && snapshot?.node(id)?.frame.size == size
+        if border > 0 || full,
+          size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port
+        {
+          if !rounded { return clearMask() }
+          if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
+            if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
+            return clearMask(max(0, paint.cornerRadius - border), paint.maskedCorners)
+          }
         }
       }
     #endif
     let bounds = paintBounds(id, view)
+    // A glass press can temporarily extend the clip past the native port.
     let rect = CGRect(
-      x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height))
+      x: CGFloat(r.x) - border, y: CGFloat(r.y) - border,
+      width: CGFloat(r.width), height: CGFloat(r.height))
+    let outer = border > 0 ? snapshot?.node(id)?.frame.size ?? bounds.size : bounds.size
     let inner = painted.flatMap {
-      rounded ? insetRadii(radii, $0, radiusScale(radii, bounds.width, bounds.height)) : nil
+      rounded ? insetRadii(radii, $0, radiusScale(radii, outer.width, outer.height)) : nil
     }
     if boundsClipping {
       let whole = boundsClip(rect, inner, bounds.size)
@@ -533,6 +603,8 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    // Last, over all that the box paints.
+    defer { scrollGroundHook(self, id) }
     defer { paintGroupedLines(self, id) }
     defer { paintFitSheet(self, id) }
     defer { paintInspectorSheet(self, id) }
@@ -613,9 +685,15 @@ extension SessionView {
       let layer =
         (current as? ScopedPaintLayer) ?? (takePooledLayer() as? ScopedPaintLayer)
         ?? ScopedPaintLayer()
-      layer.traitOwner = views[id] ?? placed?.0 ?? self
+      let owner = views[id] ?? placed?.0 ?? self
+      layer.traitOwner = owner
+      // Before insertion, an inheriting view still reports the device scheme.
+      let useSession = owner.superview == nil && owner.overrideUserInterfaceStyle == .unspecified
+      let traits = useSession ? traitCollection : owner.traitCollection
+      layer.paintedTraits = traits
     #else
       let layer = current ?? takePooledLayer() ?? CALayer()
+      let traits = traitCollection
     #endif
     suppressLayerActions(layer)
     layers[id] = layer
@@ -633,7 +711,7 @@ extension SessionView {
         placeLayer(layer, below: view.layer, in: parent)
       }
     }
-    paint(p, n.frame.size, on: layer, fill: fill, separator: separator)
+    paint(p, n.frame.size, on: layer, fill: fill, separator: separator, in: traits)
     clipPaintCorners(id, layer)
   }
   private func clipPaintCorners(_ id: UInt32, _ layer: CALayer?) {
@@ -643,7 +721,9 @@ extension SessionView {
     clipVideoCornersHook(self, id, layer)
     clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
-    if let scroll = views[id] as? SceneScroll { clip(id, scroll) }
+    guard let scroll = views[id] as? SceneScroll else { return }
+    scroll.updateBorder(id, layer, snapshot)
+    clip(id, scroll)
   }
   func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] {
     let raw = snapshot.children(id)
@@ -680,15 +760,9 @@ extension SessionView {
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
-    separator: UIColor? = nil
+    separator: UIColor? = nil, in appearance: UITraitCollection? = nil
   ) {
-    #if COLOUR_SCOPES
-      let scoped = layer as? ScopedPaintLayer
-      let traits = scoped?.traitOwner?.traitCollection ?? traitCollection
-      scoped?.paintedTraits = traits
-    #else
-      let traits = traitCollection
-    #endif
+    let traits = appearance ?? traitCollection
     let scheme = traits.userInterfaceStyle.rawValue
     let colour: (UInt32, UInt32) -> UIColor = { self.packedColour($0, $1, in: traits) }
     let key = ObjectIdentifier(layer)
@@ -876,7 +950,7 @@ private func boundsClip(_ r: CGRect, _ inner: Radii?, _ s: CGSize) -> (
   else { return nil }
   return (radius, CACornerMask(inner.indices.filter { inner[$0].0 > 0 }.map { boxCorners[$0] }))
 }
-private func paintRadii(_ p: ExactScenePaint) -> Radii {
+func paintRadii(_ p: ExactScenePaint) -> Radii {
   [
     (p.top_left_x, p.top_left_y), (p.top_right_x, p.top_right_y),
     (p.bottom_right_x, p.bottom_right_y), (p.bottom_left_x, p.bottom_left_y),
@@ -886,6 +960,18 @@ func radiusScale(_ r: Radii, _ w: CGFloat, _ h: CGFloat) -> CGFloat {
   let x = max(r[0].0 + r[1].0, r[3].0 + r[2].0)
   let y = max(r[0].1 + r[3].1, r[1].1 + r[2].1)
   return min(1, x > 0 ? w / x : 1, y > 0 ? h / y : 1)
+}
+extension SessionView {
+  /// The horizontal radii that fit the published box, clockwise from the top left.
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? {
+    guard let size = snapshot?.node(id)?.frame.size,
+      let paint: ExactScenePaint = snapshot?.row(id, .paint)
+    else { return nil }
+    let radii = paintRadii(paint)
+    let scale = radiusScale(radii, size.width, size.height)
+    let fitted = radii.map { $0.0 * scale }
+    return fitted.contains { $0 > 0 } ? fitted : nil
+  }
 }
 func insetRadii(_ r: Radii, _ p: ExactScenePaint, _ scale: CGFloat) -> Radii {
   r.indices.map { i in
@@ -925,6 +1011,7 @@ private func clipNativeViewCornersHook(_: some UIView, _: UInt32, _: CALayer?) {
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func isVectorViewHook(_: some UIView, _: UIView) -> Bool { false }
+private func hasReorderGrips(_: some UIView) -> Bool { false }
 private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
 private func clipMaterialCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func paintInspectorSheet(_: some UIView, _: UInt32) {}
@@ -934,6 +1021,7 @@ private func refreshHeaderGrounds(_: some UIView) {}
 private func refreshMaterialAppearanceHook(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
+private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func refreshBoxShadowAppearanceHook(_: some UIView) {}
 private func refreshMotionAppearanceHook(_: some UIView) {}
@@ -941,6 +1029,7 @@ private func notifyScrollRebalanceImages(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
+private func menuHitHook(_: some UIView, _ hit: UIView?) -> UIView? { hit }
 private func localDropHit(_: some UIView, clipped: Bool) -> Bool? { nil }
 private func resolvingLocalDrop(_: some UIView) -> Bool { false }
 
@@ -976,6 +1065,12 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   width
 }
 @MainActor private func hasMenuInteraction(_: some UIView) -> Bool { false }
+@inline(__always) private func contextBox(_: some UIView, _: ExactSceneNode, _: UIEvent?) -> Bool {
+  false
+}
+@inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
+  nil
+}
 @_transparent func groupedPaint(_: some UIView, _: UInt32) -> Bool { false }
 @inline(__always) private func groupPaint(
   _: some UIView, _: CALayer, _: ExactSceneNode, _: ExactScenePaint

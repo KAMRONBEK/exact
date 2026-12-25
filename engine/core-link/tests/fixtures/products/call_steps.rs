@@ -19,7 +19,7 @@ impl Step {
     pub fn modules(&self) -> &'static [&'static str] {
         match self.table {
             "calls" => &["calls"],
-            _ => &["op", "callback", "expressions"],
+            _ => &["op", "callback", "expressions", "strings"],
         }
     }
 }
@@ -84,6 +84,13 @@ fn selections() -> Vec<(String, Step)> {
         calls.len() + ops.len(),
         "an opcode's step was not read"
     );
+    out.push((
+        "unshared opcode `LoadDerive`".into(),
+        Step {
+            table: "op",
+            name: "load_derive",
+        },
+    ));
     out
 }
 
@@ -103,6 +110,7 @@ pub fn used(plan: &Plan) -> BTreeSet<Step> {
         return BTreeSet::new();
     }
     let selections = selections();
+    let shares = exact_core_eval::shares(plan);
     let step = |runs: String| selections.iter().find(|(r, _)| *r == runs).map(|(_, s)| *s);
     let mut used = BTreeSet::new();
     plan.each_code(&mut |row| {
@@ -110,6 +118,7 @@ pub fn used(plan: &Plan) -> BTreeSet<Step> {
         while !r.is_empty() {
             let (op, args) = exact_core_eval::instruction(&mut r).unwrap();
             let runs = match op {
+                Opcode::LoadDerive if !shares => "unshared opcode `LoadDerive`".into(),
                 Opcode::Call => format!("`{}`", Stdlib::ALL[args[0] as usize].name()),
                 op => format!("opcode `{op:?}`"),
             };

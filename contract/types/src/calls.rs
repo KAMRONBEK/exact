@@ -10,6 +10,62 @@ use contract_syntax::inline::calls::{shown, MARK};
 use contract_syntax::{one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// An internal call cannot be captured by an authored function or action.
+pub const BUILTIN_FLAT: &str = "builtin flat";
+
+/// Resolve a call after authored names have been checked.
+pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
+    match name {
+        BUILTIN_FLAT => Some(Stdlib::Flat),
+        _ => Stdlib::from_name(name),
+    }
+}
+
+/// Root slots and guards run before the split resource settles. A file
+/// function can call other functions but cannot read the root's derives.
+pub(super) fn split_read(
+    file: &contract_syntax::File,
+    shapes: &Shapes,
+    expr: &Expr,
+) -> Option<Span> {
+    if shapes.route_splits.is_empty() || shapes.fns.contains_key("splitCollapsed") {
+        return None;
+    }
+    let derives = &file.components[0].derives;
+    let mut work = vec![(expr, true)];
+    let mut functions = BTreeSet::new();
+    let mut bindings = BTreeSet::new();
+    while let Some((expr, in_root)) = work.pop() {
+        for node in expr.walk() {
+            let Expr::Call(name, _, span) = node else {
+                continue;
+            };
+            if name == "splitCollapsed" {
+                return Some(*span);
+            }
+            if shapes.fns.contains_key(name) && functions.insert(name) {
+                work.extend(
+                    file.fns
+                        .iter()
+                        .find(|f| f.name == *name)
+                        .map(|f| (&f.body, false)),
+                );
+            }
+        }
+        if in_root && !derives.is_empty() {
+            contract_syntax::first_free(expr, &|_, _| false, &mut |name| {
+                if let Some(d) = derives.iter().find(|d| d.name == name) {
+                    if bindings.insert(&d.name) {
+                        work.push((&d.expr, true));
+                    }
+                }
+                false
+            });
+        }
+    }
+    None
+}
+
 // Keep call-specific temporaries out of the recursive frame for other expressions.
 #[inline(never)]
 pub(super) fn infer_call(
@@ -19,27 +75,50 @@ pub(super) fn infer_call(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
-    if name == contract_syntax::COMPOSITE_KEY {
-        // Written by the parser, never authored: its two fields, made one text.
+    if matches!(
+        name,
+        contract_syntax::COMPOSITE_KEY | contract_syntax::LOCAL_ID_KEY
+    ) {
+        // Compiler-generated key expressions always produce text.
         for arg in args {
             crate::infer(arg, scope, shapes)?;
         }
         return Ok(Ty::String);
     }
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        return lists::scalar_count(text, span, scope, shapes);
+    }
     if name == "formatId" && !shapes.fns.contains_key(name) {
         return ids::infer_format_id(args, span, scope, shapes);
     }
+    if name == "splitCollapsed" && !shapes.fns.contains_key(name) {
+        if let [router, Expr::Str(route, _)] = args {
+            if infer(router, scope, shapes)? == Ty::Record("Router".into())
+                && shapes.route_splits.contains_key(route)
+            {
+                return Ok(Ty::Bool);
+            }
+        }
+        return err(
+            "type-argument",
+            r#"splitCollapsed takes a router and the literal name of a declared split, as in splitCollapsed(nav, "home")"#,
+            span,
+        );
+    }
     if name == "path" && !shapes.fns.contains_key(name) {
-        routes::expand_path(args, span, scope, shapes)?;
+        routes::check_path(args, span, scope, shapes)?;
         return Ok(Ty::String);
     }
-    if !shapes.fns.contains_key(name) && strings::is_text_call(name, scope) {
+    if strings::is_text_call(name, span, scope, shapes) {
         return strings::check_call(args, span, scope, shapes);
     }
     if let Some(t) = failure::check(name, args, span, scope, shapes) {
         return t;
     }
-    if records::is_record_call(name, shapes) {
+    if let Some((target, params)) = action_binding(name, args, span, scope, shapes) {
+        return component::action_call(name, target, params, args, span, scope, shapes);
+    }
+    if records::builds_record(name, args, span, scope, shapes) {
         return records::infer_record(name, args, span, scope, shapes);
     }
     if let Some((params, ret)) = shapes.fns.get(name) {
@@ -68,16 +147,17 @@ pub(super) fn infer_call(
         }
         return Ok(ret.clone());
     }
-    // @ref LLP 1038 D3 — adding roster names must not capture existing
-    // scoped action/prop references, e.g. a reader's `open(path)` handler.
-    if let Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) = scope
-        .lookup(name)
-        .filter(|_| !routes::value_call(name, args, scope, shapes))
-    {
-        component::action_call(name, target, params.as_deref(), args, span, scope, shapes)
-    } else if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
+    if name == "localId" {
+        return err(
+            "type-argument",
+            r#"Declare a private target with `derive fieldID = localId("field")`, then use `id=fieldID` and `focus(fieldID)` in that component."#,
+            span,
+        );
+    }
+    let op = resolve_stdlib(name);
+    if let Some(f) = op.filter(|f| lists::is_list_op(*f)) {
         lists::infer_call(f, args, span, scope, shapes)
-    } else if let Some(f) = Stdlib::from_name(name) {
+    } else if let Some(f) = op {
         routes::not_the_router(f, args, scope, shapes, span)?;
         routes::require_table(f, shapes, span)?;
         geometry::check_call(f, args, scope, span)?;
@@ -107,13 +187,13 @@ pub(super) fn infer_call(
             // than listing ISO 4217 currency codes.
             let range = spec.rsplit(" | ").next().and_then(|r| r.split_once("..="));
             if let (true, Some(range)) = (spec.starts_with('"'), range) {
-                let decimal_style = f == Stdlib::FormatNumber
+                let fraction_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal");
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal" || s == "percent");
                 let no_third_arg_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact" || s == "percent");
-                if decimal_style {
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact");
+                if fraction_style {
                     if let Expr::Str(..) = arg {
                         literals::currency_code(args, span)?;
                     }
@@ -148,6 +228,16 @@ pub(super) fn infer_call(
             }
             let t = infer(arg, scope, shapes)?;
             if !checks::roster_accepts(f, spec, &t) {
+                if f == Stdlib::FormatDate && i == 1 && t.is_string() {
+                    return err(
+                        "type-format-style",
+                        format!(
+                            "argument 2 of `formatDate` is the offset in minutes. The app supplies the language. Use `formatDate(key, 0, \"month\")` for a day key. Choose {} for argument 3.",
+                            f.params()[2]
+                        ),
+                        arg.span(),
+                    );
+                }
                 // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
                 let text = if f == Stdlib::At && i == 0 && t.is_string() {
                     ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"
@@ -228,21 +318,35 @@ impl Scope {
     }
 }
 
-/// The action `e` calls for its value, if it is a call of an action, an
-/// action prop or an injected action: what `infer` would type as an action
-/// reference (`fn`s and the router's verbs first).
+/// A new roster entry must leave scoped actions callable (LLP 1038 D3).
+/// Resolve the same binding when checking arguments and inferring a call.
+fn action_binding<'a>(
+    name: &str,
+    args: &[Expr],
+    span: Span,
+    scope: &'a Scope,
+    shapes: &Shapes,
+) -> Option<(Ref, Option<&'a [Ty]>)> {
+    let (target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params)) =
+        scope.call_binding(name, span, shapes)?
+    else {
+        return None;
+    };
+    if shapes.fns.contains_key(name)
+        || records::builds_record(name, args, span, scope, shapes)
+        || routes::value_call(name, args, scope, shapes)
+    {
+        return None;
+    }
+    Some((target, params.as_deref()))
+}
+
 fn action_head<'e>(e: &'e Expr, scope: &Scope, shapes: &Shapes) -> Option<(&'e str, Span)> {
     let Expr::Call(name, args, span) = e else {
         return None;
     };
-    if shapes.fns.contains_key(name) || routes::value_call(name, args, scope, shapes) {
-        return None;
-    }
-    matches!(
-        scope.lookup(name),
-        Some((Ref::Action(_) | Ref::Prop(_), Ty::Action(_)))
-    )
-    .then_some((name.as_str(), *span))
+    action_binding(name, args, *span, scope, shapes)?;
+    Some((name, *span))
 }
 
 /// The first call of an action inside `e`, at any depth.

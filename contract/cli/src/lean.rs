@@ -34,7 +34,8 @@ pub fn lean_path(path: &Path, name: &str) -> Result<String, CompileError> {
 
 /// The component expansion before row-delete lowering, with its uses'
 /// arguments not ascribed (`difftest expansion` compares it with the Lean
-/// expander).
+/// expander). `<name>Expanded` retains calls and assignments before
+/// lowering, and `<name>` runs the lowered actions.
 pub fn lean_plain(src: &str, name: &str) -> Result<String, CompileError> {
     lean_source(src, name, false)
 }
@@ -50,13 +51,13 @@ fn lean_source(src: &str, name: &str, ascribed: bool) -> Result<String, CompileE
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     crate::params(&mut file)?;
-    emit_file(&file, name, None, ascribed)
+    emit_file(file, name, None, ascribed)
 }
 
 fn lean_file(path: &Path, name: &str, ascribed: bool) -> Result<String, CompileError> {
     let src = read(path)?;
     crate::compile_path_source(path, &src)?;
-    emit_file(&load(path, &src)?, name, strings_beside(path)?, ascribed)
+    emit_file(load(path, &src)?, name, strings_beside(path)?, ascribed)
 }
 
 /// The strings tables beside the root source, as the compile reads them.
@@ -103,13 +104,22 @@ fn read(path: &Path) -> Result<String, CompileError> {
 }
 
 fn emit_file(
-    file: &File,
+    mut file: File,
     name: &str,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     ascribed: bool,
 ) -> Result<String, CompileError> {
-    let checked = contract_types::check_all(file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+    contract_syntax::scope::qualify_data(&mut file)?;
+    // The compiler can share a call that it cannot expand. The semantics run every call expanded.
+    let style = contract_lower::tags::style;
+    let checked =
+        contract_types::check_all_expanded(&file, false, style, strings).map_err(|mut all| {
+            let e = all.swap_remove(0);
+            refuse(
+                format!("This page compiles with a component shared, and the semantics expand it. `contract lean --components` embeds it as written. Expanding it is refused: {}", e.message),
+                e.span,
+            )
+        })?;
     if ascribed {
         emit_checked(&checked, name)
     } else {
@@ -117,10 +127,20 @@ fn emit_file(
             out: String::new(),
             checked: &checked,
             root: checked.expanded.root.clone(),
+            merged: Some(Default::default()),
             format_used: Default::default(),
             records: Default::default(),
         };
         e.program(name)?;
+        // Compare expansion before coalescing writes. Only the executable
+        // program needs the cross-call rewrite.
+        let expanded = if e.merged.take().is_some_and(|flag| flag.get()) {
+            let actions = e.actions_list(&e.root.actions, &checked.types.components[0])?;
+            format!("{{ {name} with actions := {actions} }}")
+        } else {
+            name.to_owned()
+        };
+        let _ = writeln!(e.out, "def {name}Expanded : Contract.Program := {expanded}");
         Ok(e.out)
     }
 }
@@ -139,6 +159,7 @@ pub fn emit_checked(checked: &Checked, name: &str) -> Result<String, CompileErro
         out: String::new(),
         checked,
         root: typed.root,
+        merged: Some(Default::default()),
         format_used: Default::default(),
         records: Default::default(),
     };
@@ -152,6 +173,9 @@ struct Emitter<'a> {
     /// The expanded root with its uses' arguments ascribed
     /// (`contract_syntax::expand_typed`).
     root: Component,
+    /// Executable embeddings track whether any record assignments merged.
+    /// Component and structural embeddings keep the original statements.
+    merged: Option<std::cell::Cell<bool>>,
     /// Whether a localized formatter's call read the format slot.
     format_used: std::cell::Cell<bool>,
     /// [`Emitter::format_records`], once asked.
@@ -206,9 +230,9 @@ pub fn ty(t: &Ty) -> String {
         Ty::Bool => ".bool".into(),
         Ty::Unit => ".unit".into(),
         Ty::Option(t) => format!("(.option {})", ty(t)),
-        Ty::List(t) => format!("(.list {})", ty(t)),
+        Ty::List(t) | Ty::BoundedList(t, _) => format!("(.list {})", ty(t)),
         Ty::Record(s) | Ty::TaggedEnum(s) => format!("(.record {})", string(s)),
-        Ty::BoundedList(..) | Ty::Action(_) | Ty::Unknown => ".unknown".into(),
+        Ty::Action(_) | Ty::Unknown => ".unknown".into(),
     }
 }
 
@@ -269,7 +293,7 @@ fn quoted_after(text: &str, prefix: &str) -> Vec<String> {
 fn record_names(t: &Ty, out: &mut Vec<String>) {
     match t {
         Ty::Record(s) | Ty::TaggedEnum(s) => out.push(s.clone()),
-        Ty::Option(t) | Ty::List(t) => record_names(t, out),
+        Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => record_names(t, out),
         Ty::Action(ts) => ts.iter().flatten().for_each(|t| record_names(t, out)),
         _ => {}
     }
@@ -693,7 +717,10 @@ impl Emitter<'_> {
                 "{{ name := {}, params := [{}], body := {} }}",
                 string(&a.name),
                 ps.join(", "),
-                self.stmts(&a.body)?
+                self.stmts(
+                    &a.body,
+                    &a.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>()
+                )?
             ));
         }
         Ok(format!("[{}]", out.join(",\n    ")))
@@ -806,6 +833,63 @@ impl Emitter<'_> {
         }
     }
 
+    fn record_fields(&self, fields: &[Expr]) -> Result<String, CompileError> {
+        list(fields, |field| {
+            let Expr::NamedArg(name, value, _) = field else {
+                return Err(refuse("a record field needs a name", field.span()));
+            };
+            Ok(format!("({}, {})", string(name), self.expr(value)?))
+        })
+    }
+
+    /// The semantics has no file data table. Embed the checked value, including
+    /// its declared type so empty lists and absent options retain their types.
+    fn data_value(
+        &self,
+        value: &exact_plan::Value,
+        t: &Ty,
+        span: Span,
+    ) -> Result<String, CompileError> {
+        use exact_plan::Value;
+        let shapes = &self.checked.types.shapes;
+        let invalid = || refuse(format!("cannot embed file data of type `{t}`"), span);
+        Ok(match (value, t) {
+            (Value::Number(n), _) => format!("(.num 0x{:016x})", n.to_bits()),
+            (Value::Bool(b), _) => format!("(.bool {b})"),
+            (v, _) if v.is_str() => format!("(.str {})", string(v.as_str().ok_or_else(invalid)?)),
+            (Value::Option(None), _) => ".none".into(),
+            (Value::Option(Some(v)), Ty::Option(inner)) => {
+                format!("(.some {})", self.data_value(v, inner, span)?)
+            }
+            (Value::List(items), Ty::List(inner) | Ty::BoundedList(inner, _)) => {
+                let items = list(items, |v| self.data_value(v, inner, span))?;
+                format!("(.list {items})")
+            }
+            (Value::Record(values), Ty::Record(name) | Ty::TaggedEnum(name)) => {
+                let fields = shapes
+                    .map
+                    .get(name)
+                    .cloned()
+                    .or_else(|| shapes.enum_record_fields(name))
+                    .filter(|fields| fields.len() == values.len())
+                    .ok_or_else(invalid)?;
+                let fields = fields
+                    .iter()
+                    .zip(values.iter())
+                    .map(|((field, t), v)| {
+                        Ok(format!(
+                            "({}, {})",
+                            string(field),
+                            self.data_value(v, t, span)?
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, CompileError>>()?;
+                format!("(.record {} .none [{}])", string(name), fields.join(", "))
+            }
+            _ => return Err(invalid()),
+        })
+    }
+
     fn expr(&self, e: &Expr) -> Result<String, CompileError> {
         let shapes = &self.checked.types.shapes;
         Ok(match e {
@@ -820,7 +904,10 @@ impl Emitter<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.list [{}])", items.join(", "))
             }
-            Expr::Some(inner, _) => format!("(.some {})", self.expr(inner)?),
+            Expr::Some(inner, _) => match shapes.expand_optional_chain(inner) {
+                Some(chain) => self.expr(&chain)?,
+                None => format!("(.some {})", self.expr(inner)?),
+            },
             Expr::Template(parts, _) => {
                 let ps = parts
                     .iter()
@@ -831,6 +918,14 @@ impl Emitter<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.template [{}])", ps.join(", "))
             }
+            Expr::Ident(name, span) if name.ends_with('@') => {
+                let (t, bytes) = shapes
+                    .data(name)
+                    .ok_or_else(|| refuse("missing file data", *span))?;
+                let value = exact_plan::Value::from_bytes(bytes)
+                    .map_err(|_| refuse("invalid file data", *span))?;
+                format!("(.typed {} {})", self.data_value(&value, t, *span)?, ty(t))
+            }
             Expr::Ident(name, _) => format!("(.var {})", string(name)),
             Expr::Member(obj, field, _) => {
                 format!("(.member {} {})", self.expr(obj)?, string(field))
@@ -838,18 +933,14 @@ impl Emitter<'_> {
             Expr::Call(name, args, _) if name == "formatId" && !shapes.fns.contains_key(name) => {
                 format!("(.call \"toString\" [{}])", self.expr(&args[0])?)
             }
-            Expr::Call(name, args, _) if contract_types::records::is_record_call(name, shapes) => {
-                let base = match contract_types::records::base(args) {
-                    Some(b) => format!("(.some {})", self.expr(b)?),
-                    None => ".none".into(),
-                };
-                let mut fields = Vec::new();
-                for a in args {
-                    if let Expr::NamedArg(n, v, _) = a {
-                        fields.push(format!("({}, {})", string(n), self.expr(v)?));
-                    }
-                }
-                format!("(.record {} {base} [{}])", string(name), fields.join(", "))
+            Expr::Call(name, args, _)
+                if contract_types::records::constructs(name, args, shapes) =>
+            {
+                format!(
+                    "(.record {} .none {})",
+                    string(name),
+                    self.record_fields(args)?
+                )
             }
             Expr::RecordUpdate { base, fields, span } => {
                 let Some(shape) = shapes.record_update_shape(*span) else {
@@ -858,17 +949,11 @@ impl Emitter<'_> {
                         *span,
                     ));
                 };
-                let base_lean = format!("(.some {})", self.expr(base)?);
-                let mut out = Vec::with_capacity(fields.len());
-                for a in fields {
-                    if let Expr::NamedArg(n, v, _) = a {
-                        out.push(format!("({}, {})", string(n), self.expr(v)?));
-                    }
-                }
                 format!(
-                    "(.record {} {base_lean} [{}])",
+                    "(.record {} (.some {}) {})",
                     string(&shape),
-                    out.join(", ")
+                    self.expr(base)?,
+                    self.record_fields(fields)?
                 )
             }
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
@@ -1131,11 +1216,20 @@ impl Emitter<'_> {
         })
     }
 
-    fn stmts(&self, body: &[Stmt]) -> Result<String, CompileError> {
-        list(body, |s| self.stmt(s))
+    fn stmts(&self, body: &[Stmt], bound: &[&str]) -> Result<String, CompileError> {
+        let Some(merged) = &self.merged else {
+            return list(body, |s| self.stmt(s, bound));
+        };
+        let body = contract_lower::merge_updates(body, &self.checked.types.shapes, |name| {
+            !bound.contains(&name) && self.root.states.iter().any(|s| s.name == name)
+        });
+        if matches!(body, std::borrow::Cow::Owned(_)) {
+            merged.set(true);
+        }
+        list(&body, |s| self.stmt(s, bound))
     }
 
-    fn stmt(&self, s: &Stmt) -> Result<String, CompileError> {
+    fn stmt(&self, s: &Stmt, bound: &[&str]) -> Result<String, CompileError> {
         Ok(match s {
             Stmt::Let { name, expr, .. } => {
                 format!("(.letS {} {})", string(name), self.expr(expr)?)
@@ -1171,10 +1265,8 @@ impl Emitter<'_> {
                 return Err(refuse("resource pagination is outside the model", *span))
             }
             Stmt::Refresh { target, .. } => format!("(.refresh {})", string(target)),
-            // A call by its callee's name and whole argument list (LLP 1089
-            // D9), never the body the Rust compiler expanded: the semantics
-            // gives the call its own meaning, so difftest checks the
-            // expansion against it.
+            // Outside a merged record edit, emit the call by name so
+            // difftest checks expansion against the Lean semantics (LLP 1089 D9).
             Stmt::Call { action, args, .. } => format!(
                 "(.call {} {})",
                 string(action),
@@ -1188,8 +1280,8 @@ impl Emitter<'_> {
             } => format!(
                 "(.ifS {} {} {})",
                 self.expr(cond)?,
-                self.stmts(then)?,
-                self.stmts(otherwise)?
+                self.stmts(then, bound)?,
+                self.stmts(otherwise, bound)?
             ),
             Stmt::Match {
                 subject,
@@ -1200,8 +1292,8 @@ impl Emitter<'_> {
                 "(.matchS {} {} {} {})",
                 self.expr(subject)?,
                 string(&some.0),
-                self.stmts(&some.1)?,
-                self.stmts(none)?
+                self.stmts(&some.1, &[bound, &[some.0.as_str()]].concat())?,
+                self.stmts(none, bound)?
             ),
             Stmt::MatchArms { span, .. } => {
                 return Err(refuse(

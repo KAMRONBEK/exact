@@ -111,7 +111,7 @@ pub(crate) fn unreachable(
         out.push(LowerError {
             id: "forma-contrast",
             message: format!(
-                "`AccentColor` is {:.2}:1 under a prominent button's white label in {scheme}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {}; LLP 1116.019 D3)",
+                "`AccentColor` is {:.2}:1 under a prominent button's white label in {scheme}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
                 (r * 100.0).floor() / 100.0,
                 u.at.line
             ),
@@ -274,11 +274,7 @@ impl Found<'_> {
                 )
             }
         };
-        format!(
-            "{body} (the first at line {}; LLP 1121 D9){}",
-            self.line,
-            self.stop()
-        )
+        format!("{body} (the first at line {}){}", self.line, self.stop())
     }
 
     /// What ships each native target and how to stop. An app made by

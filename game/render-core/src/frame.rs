@@ -129,6 +129,13 @@ pub(crate) struct Facts {
     before: Option<Camera>,
 }
 
+pub(crate) fn can_sort(pass: &ScheduledPass, plans: &[Plan]) -> bool {
+    !matches!(pass.camera, PassCamera::Screen)
+        && plans
+            .iter()
+            .all(|p| p.batches.iter().all(|b| b.clips.is_empty()))
+}
+
 impl Renderer {
     /// The scopes a view draws: the world's records, then its own overlay's.
     fn scopes<'a>(&self, current: &'a [Scope]) -> Cow<'a, [Scope]> {
@@ -190,6 +197,13 @@ impl Renderer {
             None => ViewMath::new::<0>(&facts.camera, facts.before.as_ref(), facts.pixels, phase),
         }
         .mirrored(self.fault(RenderFault::ViewMirrored))
+    }
+
+    /// Start recording on the first call. Subsequent calls return the last
+    /// frame's merged schedule, indexed by the pass id sent to the device.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_pass_names(&mut self) -> Vec<Cow<'static, str>> {
+        std::mem::take(self.pass_names.get_or_insert_default())
     }
 
     /// One view's frame at a phase in `0..=1` between the last two presented
@@ -384,8 +398,10 @@ impl Renderer {
                 .extend((self as *const Renderer as usize as u64).to_le_bytes());
         }
         let now = self.poses.now();
-        if let Some(prepare) = self.gpu.zero_base.prepare {
-            prepare(&mut self.gpu, &mut w, &self.slots, &planned, now);
+        let phase_draw = self.blended.as_ref().filter(|_| LIT && lit).map(|b| b.0);
+        if let Some(hooks) = self.gpu.zero_base.hooks {
+            let schedule = phase_draw.map(|_| passes);
+            (hooks.prepare)(&mut self.gpu, &mut w, &self.slots, &planned, now, schedule);
         } else if self.gpu.zero_base.has_groups() {
             self.gpu.zero_base.release_groups(&mut w);
         }
@@ -696,17 +712,7 @@ impl Renderer {
             } else {
                 w.push(Command::BeginRenderPass(desc));
             }
-            // A blended phase is a scheduled frame's: an ordinary frame draws
-            // every batch in its order.
-            let has_clips = planned[n]
-                .iter()
-                .any(|plan| plan.batches.iter().any(|batch| !batch.clips.is_empty()));
-            if let Some(draw) = self
-                .blended
-                .as_ref()
-                .filter(|_| LIT && lit && !has_clips && !matches!(pass.camera, PassCamera::Screen))
-                .map(|b| b.0)
-            {
+            if let Some(draw) = phase_draw.filter(|_| can_sort(pass, &planned[n])) {
                 draw(
                     self,
                     &mut w,
@@ -797,6 +803,31 @@ impl Renderer {
         }
         let key = Gpu::key(&target).0;
         w.push(Command::Present { target });
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(names) = &mut self.pass_names {
+            names.clear();
+            for (pass, plans) in passes.iter().zip(&planned) {
+                // All full-screen effects share one schedule name. The selected
+                // fragment identifies the effect step even for a baked pipeline.
+                let stage = pass.post.and_then(|_| {
+                    let post = self.post?.0;
+                    let plan = plans.iter().find(|plan| plan.producer == post)?;
+                    let pipeline = plan.batches.first()?.pipeline;
+                    self.slots[post].registered.pipelines[pipeline as usize]
+                        .fragment
+                        .as_deref()
+                });
+                names.push(match stage {
+                    Some(stage) => match pass.target {
+                        PassTarget::Linear(target, _) if pass.color_only => {
+                            Cow::Owned(format!("{stage}.{target}"))
+                        }
+                        _ => Cow::Owned(stage.to_owned()),
+                    },
+                    None => Cow::Borrowed(pass.name),
+                });
+            }
+        }
         self.counters.frame_bytes += w.written;
         let post_moving = self
             .post

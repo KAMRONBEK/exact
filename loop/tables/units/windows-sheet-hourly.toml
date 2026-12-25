@@ -1,0 +1,5 @@
+check = "cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-sheet hourly_ -- --test-threads=2"
+gate = false
+package = "exact-windows"
+paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat"]
+reason = "The Sheet tests that need more than about 70 ms of processor time each. Together they use some 17 s, far more than a blocking unit may measure."

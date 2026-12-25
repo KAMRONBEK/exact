@@ -10,7 +10,7 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
         app_source_maps: options.app_source_maps,
     };
     let recording = Some(&recording);
-    Ok(if let Some(embed) = &options.embed {
+    let mut envelope = if let Some(embed) = &options.embed {
         web::build_recorded_embed(&options.build, embed, recording)
     } else if options.agent_manifest {
         web::build_recorded_with_agent_manifest(&options.build, recording)
@@ -26,7 +26,9 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
             web::Measure::RawOnly
         };
         publish(&options.build, recording, measure)
-    })
+    };
+    web::report_largest_page(&mut envelope, &options.build.out);
+    Ok(envelope)
 }
 
 pub fn main() {

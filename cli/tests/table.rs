@@ -6,8 +6,16 @@
 mod android;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "../../contract/cli/tests/it/docs/examples.rs"]
+mod examples;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/ios_development.rs"]
+mod ios_development;
+#[path = "table/ios_filters.rs"]
+mod ios_filters;
+#[path = "table/lengths.rs"]
+mod lengths;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "support/mobile.rs"]
@@ -18,15 +26,21 @@ mod recipes;
 mod reference;
 #[path = "table/signing.rs"]
 mod signing;
+#[path = "table/states.rs"]
+mod states;
 mod support;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
 mod updates;
 #[path = "table/vectors.rs"]
 mod vectors;
+#[path = "table/video.rs"]
+mod video;
 #[cfg(unix)]
 #[path = "table/web_tests.rs"]
 mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -162,16 +176,19 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let files: Files = &[("app.contract", app)];
     let (mac, _) = run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
-    for cmd in ["exact check android", "exact check ios"] {
-        let (other, _) = run(cmd, files);
-        for (key, line) in [("handlers.event.pointerdown", 6), ("style.caret_color", 7)] {
-            assert_eq!(
-                finding_sites(&other, key),
-                [("app.contract", line)],
-                "{cmd}"
-            );
-        }
+    let (ios, _) = run("exact check ios", files);
+    let (android, _) = run("exact check android", files);
+    for other in [&ios, &android] {
+        assert_eq!(
+            finding_sites(other, "handlers.event.pointerdown"),
+            [("app.contract", 6)]
+        );
     }
+    assert_eq!(
+        finding_sites(&ios, "style.caret_color"),
+        [("app.contract", 7)]
+    );
+    assert!(finding(&android, "style.caret_color").is_none());
 }
 
 fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {
@@ -239,7 +256,7 @@ component Panel:
         text "Press"
       button -exact-press-opacity=1:
         text "Inert"
-      box animation="show 200ms linear forwards":
+      box animation="show 200ms linear forwards, grow 200ms linear":
         text "Fade"
       box animation="none":
         text "Still"
@@ -250,7 +267,10 @@ component Panel:
         text "Exit"
 
 keyframes shrink:
-  to scale=0.5
+  to scale=0.5 background-color="red"
+
+keyframes grow:
+  from scale=0.5
 "#;
     let entry = b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n";
     let (out, _) = run(
@@ -259,36 +279,31 @@ keyframes shrink:
     );
     let uses = |key| finding_sites(&out, key);
     assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
-    assert_eq!(uses("host.macos.press-feedback"), [("Panel.contract", 21)]);
     assert_eq!(
         uses("host.macos.keyframe-animations"),
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
             &[("app.contract", entry), ("Panel.contract", panel)],
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
-        for key in [
-            "host.macos.press-feedback",
-            "host.macos.keyframe-animations",
-        ] {
-            let check_finding = out
-                .findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            let build_finding = build
-                .findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            assert_eq!(build_finding.range, check_finding.range);
-            assert_eq!(build_finding.related, check_finding.related);
-        }
+        let key = "host.macos.keyframe-animations";
+        let check_finding = out
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some(key))
+            .unwrap();
+        let build_finding = build
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some(key))
+            .unwrap();
+        assert_eq!(build_finding.range, check_finding.range);
+        assert_eq!(build_finding.related, check_finding.related);
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
 }
@@ -521,6 +536,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             "exact check app.contract",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
+        ("exact lsp --json", &[]),
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact module new barcode", &[("app.json", b"{}")]),
@@ -861,45 +877,6 @@ fn mac_host_packs_require_one_pinned_operation() {
             preview.findings
         );
         assert!(preview.result["macos_host_pack"].is_null());
-    }
-}
-
-#[test]
-fn translated_text_guide_distinguishes_launch_from_switching() {
-    let guide = include_str!("../../docs/site/pages/contract.md");
-    let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
-    let app = Scratch::new(&[
-        ("app.json", block(guide, "json app.json")),
-        ("app.contract", block(section, "contract")),
-        ("strings/en.json", block(section, "json strings/en.json")),
-        ("strings/de.json", block(section, "json strings/de.json")),
-    ]);
-    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let hosts = ["ios", "android", "macos", "linux", "web", "--strict"];
-    for host in hosts {
-        let out = check(host);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
-
-    let switch = r#"component App:
-  action change:
-    setLocale("de")
-  view:
-    button("Switch", press=change)
-"#;
-    std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    for host in hosts {
-        let out = check(host);
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings.iter().any(|d| d.message.contains("setLocale")),
-            "{host}: {:?}",
-            out.findings
-        );
     }
 }
 

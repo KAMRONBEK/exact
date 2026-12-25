@@ -81,7 +81,7 @@ and sixty-four rows. The same check refuses both doubled observations.
 
 | Class | Cause | Default prefixes | Expanded prefixes |
 | --- | --- | ---: | ---: |
-| PRODUCT | A covered visit's content is visible before activation | 14 | 14 |
+| UNDECIDED | A page has no rows for a read over a list, where the app opens with a stand-in for each item | 2 | 2 |
 | UNDECIDED | The static viewport binding shows the baked default until Chromium measures the window | 12 | 12 |
 
 The accepted Back property has 290 witnesses across both publication modes.

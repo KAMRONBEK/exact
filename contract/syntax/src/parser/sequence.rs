@@ -7,29 +7,27 @@ use crate::sequence::Sequence;
 const BODY: &str = "a sequence body is one `play(tracks, bpm=…)`: the tracks, then `bpm=` (or `clock=`), `from=`, `countIn=`, `clockOut=` and `ended=` by name";
 
 impl Parser<'_> {
-    /// `mount`, or a gate: `when cond [key=expr]`, or `key=expr` alone
-    /// (`when true`), spelled as `for` spells its key. `None` when the
-    /// next word is none of them, for the caller to refuse.
+    /// `mount`, or a gate: `when cond`, `key=expr` or both in either order
+    /// (a key alone means `when true`), spelled as `for` spells its key. `None`
+    /// when the next word is none of them, for the caller to refuse.
     pub(super) fn gate(&mut self) -> R<Option<(Option<Expr>, Option<Expr>)>> {
-        let (mut gate, mut key) = (None, None);
-        if self.at_ident("when") {
+        if self.at_ident("mount") {
             self.next();
-            gate = Some(self.expr()?);
-            if self.at_ident("key") {
+            return Ok(Some((None, None)));
+        }
+        let (mut gate, mut key) = (None, None);
+        loop {
+            if gate.is_none() && self.at_ident("when") {
+                self.next();
+                gate = Some(self.expr()?);
+            } else if key.is_none() && self.at_ident("key") {
                 self.next();
                 self.expect_punct("=")?;
                 key = Some(self.expr()?);
+            } else {
+                return Ok((gate.is_some() || key.is_some()).then_some((gate, key)));
             }
-        } else if self.at_ident("key") {
-            self.next();
-            self.expect_punct("=")?;
-            key = Some(self.expr()?);
-        } else if self.at_ident("mount") {
-            self.next();
-        } else {
-            return Ok(None);
         }
-        Ok(Some((gate, key)))
     }
 
     pub(super) fn sequence(&mut self) -> R<Sequence> {

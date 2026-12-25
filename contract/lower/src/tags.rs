@@ -100,10 +100,13 @@ pub fn tag(name: &str) -> Option<Tag> {
         // @ref LLP 1021 D1 — HTML's separator, one hairline (LLP 1115.000
         // D10.3); void.
         "hr" => view(crate::menus::HR, &[(PropId::SemanticTag, "hr")]),
+        "label" => view(&[], &[(PropId::SemanticTag, "label")]),
         "main" => view(&[], &[(PropId::SemanticTag, "main")]),
         "header" => view(&[], &[(PropId::SemanticTag, "header")]),
         "nav" => view(&[], &[(PropId::SemanticTag, "nav")]),
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
+        "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
+        "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),
@@ -394,6 +397,8 @@ pub fn style(name: &str) -> bool {
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
     )
 }
+mod host_transforms;
+pub(crate) use host_transforms::host_transform_recipients;
 mod valued;
 pub(crate) use valued::requires_authored_value;
 pub use valued::{attr_valued, prop_ty, rows, PropTy};
@@ -436,8 +441,6 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "ratechange" => Handler("ratechange"),
         "volumechange" => Handler("volumechange"),
         "error" => Handler("error"),
-        // A `video` entered or left full screen (`requestFullscreen`, the
-        // platform's own controls); the payload says which.
         "fullscreenchange" => Handler("fullscreenchange"),
         // An `image` floated or stopped floating in picture in picture
         // (`requestPictureInPicture`, LLP 1042 §9).
@@ -526,6 +529,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "cut" => Handler("cut"),
         "paste" => Handler("paste"),
         "beforeinput" => Handler("beforeinput"),
+        "compositionend" => Handler("compositionend"),
         "selectionchange" => Handler("selectionchange"),
         "reachstart" => Handler("reachstart"),
         "intersect" => Handler("intersect"),
@@ -584,6 +588,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
         "paused" => Prop(Paused),
+        "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
         "canStartPictureInPictureAutomaticallyFromInline" => {
@@ -649,19 +654,22 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "backgroundMaterial" => Prop(BackgroundMaterial),
         "glassGroup" => Prop(GlassGroup),
         "glassInteractive" => Prop(GlassInteractive),
+        "progressiveBlurRadius" => Prop(ProgressiveBlurRadius),
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
         "buttonStyle" => Prop(ButtonStyle),
+        "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),
         "toolbarPlacement" => Prop(ToolbarPlacement),
         "navigationTabAccessory" => Prop(ToolbarPlacement),
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
-        "swipeIndicator" => Prop(SwipeIndicator),
+        "-exact-type-select" => Prop(TypeSelect),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
         "autofocus" => Prop(Autofocus),
+        "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
         "-exact-menu" => Prop(MenuPlacement),
@@ -765,6 +773,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // platform's checkmark (D3).
         "id" => Prop(Id),
         "popover" => Prop(Popover),
+        "interestfor" => Prop(Interestfor),
         "popovertarget" => Prop(Popovertarget),
         "popovertargetaction" => Prop(Popovertargetaction),
         "commandfor" => Prop(Commandfor),
@@ -854,6 +863,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "yChannelSelector" => Prop(YChannelSelector),
         "feOrder" => Prop(FeOrder),
         "kernelMatrix" => Prop(KernelMatrix),
+        "kernelUnitLength" => Prop(KernelUnitLength),
         "divisor" => Prop(Divisor),
         "bias" => Prop(Bias),
         "targetX" => Prop(TargetX),
@@ -888,7 +898,12 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "y1" => Prop(Y1),
         "x2" => Prop(X2),
         "y2" => Prop(Y2),
-        _ => return None,
+        _ => Prop(
+            PropId::WIDGET_ARIA
+                .iter()
+                .find(|row| row.name == name)?
+                .prop,
+        ),
     })
 }
 
@@ -968,6 +983,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tabIndex" => "tabindex",
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
+        "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
@@ -1093,7 +1109,7 @@ pub(crate) fn validate_list(
     {
         return super::err(
             "lower-list-virtualized",
-            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted, LLP 1070)", estimate.name),
+            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)", estimate.name),
             estimate.span,
         );
     }
@@ -1136,9 +1152,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
     Some(match name {
         "div" => "a flex container is `column` or `row`, and a plain box `view`",
         "span" | "b" | "i" => "text is `text`",
-        "label" => {
-            "a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`)"
-        }
         "heading" => "a heading is `h1` (to `h6` for the level)",
         "small" | "code" | "pre" | "paragraph" | "subtitle" => {
             "text is `text`, styled by its attributes (`font-size`, `font-family`, `white-space`)"
@@ -1198,141 +1211,6 @@ pub(crate) fn check_exclusion(
         }
     }
     Ok(())
-}
-
-/// Host transforms can address a box by its place in the expanded view, not
-/// just its attributes (LLP 1074 D1). Regions have no box. Geometry decides
-/// which siblings move at runtime, so every possible recipient contains at rest.
-pub(crate) fn host_transform_recipients(
-    lower: &crate::Lowerer<'_>,
-    nodes: &[contract_syntax::Node],
-) -> std::collections::BTreeSet<(contract_syntax::Span, u32)> {
-    use contract_syntax::{Attr, Expr, Node, Span};
-    struct BoxSite {
-        key: (Span, u32),
-        parent: Option<usize>,
-        attrs: Vec<Attr>,
-        absolute: bool,
-        maybe_absolute: bool,
-        scrolls: bool,
-        repeated: bool,
-    }
-    fn collect(
-        lower: &crate::Lowerer<'_>,
-        nodes: &[Node],
-        parent: Option<usize>,
-        repeated: bool,
-        boxes: &mut Vec<BoxSite>,
-    ) {
-        for node in nodes {
-            match node {
-                Node::Element {
-                    tag: name,
-                    attrs,
-                    children,
-                    span,
-                    instance,
-                    ..
-                } => {
-                    // Normal lowering reports class errors with its other refusals.
-                    let mut rows = lower
-                        .class_rows(attrs)
-                        .ok()
-                        .flatten()
-                        .map_or_else(Vec::new, |(_, r)| r);
-                    rows.extend_from_slice(attrs);
-                    let position = rows.iter().rev().find(|a| a.name == "position");
-                    let fixed = tag(name).is_some_and(|t| {
-                        t.fixed_styles
-                            .iter()
-                            .any(|(id, v)| *id == StyleId::PositionType && *v == "absolute")
-                    });
-                    let absolute = position.map_or(
-                        fixed,
-                        |a| matches!(&a.value, Expr::Str(v, _) if v == "absolute"),
-                    );
-                    let maybe_absolute =
-                        absolute || position.is_some_and(|a| !matches!(&a.value, Expr::Str(_, _)));
-                    let scrolls = tag(name).is_some_and(|t| t.node_type.scrolls_by_default())
-                        || crate::overflow::Overflow::of(&rows, "visible").may_scroll_y();
-                    let index = boxes.len();
-                    boxes.push(BoxSite {
-                        key: (*span, *instance),
-                        parent,
-                        attrs: rows,
-                        absolute,
-                        maybe_absolute,
-                        scrolls,
-                        repeated,
-                    });
-                    collect(lower, children, Some(index), false, boxes);
-                }
-                Node::Use { .. } | Node::Children { .. } => {}
-                node => {
-                    let repeated = repeated || matches!(node, Node::Each { .. });
-                    for list in node.child_lists() {
-                        collect(lower, list, parent, repeated, boxes);
-                    }
-                }
-            }
-        }
-    }
-    let mut boxes = Vec::new();
-    collect(lower, nodes, None, false, &mut boxes);
-    let mut recipients = std::collections::BTreeSet::new();
-    for (preview, site) in boxes.iter().enumerate() {
-        let Some(target) = site.attrs.iter().find(|a| a.name == "contextTarget") else {
-            continue;
-        };
-        let mut path = Vec::new();
-        let mut child = preview;
-        let mut panel = false;
-        // The authored root is below the host carrier: inspect it too.
-        while let Some(parent) = boxes[child].parent {
-            path.push((child, parent));
-            panel |= boxes[parent].maybe_absolute;
-            if boxes[parent].absolute {
-                break;
-            }
-            child = parent;
-        }
-        if !panel {
-            continue;
-        }
-        for (child, parent) in path {
-            // Other instances of this same template are runtime siblings.
-            // In a virtual list the flow root also shields its descendants
-            // from the generated wrapper that the host transforms.
-            if boxes[child].repeated {
-                recipients.insert(boxes[child].key);
-            }
-            for (index, sibling) in boxes.iter().enumerate() {
-                if sibling.parent == Some(parent) && index != child {
-                    recipients.insert(sibling.key);
-                }
-            }
-        }
-        // contextContent(target): the source's child of its nearest scroll
-        // ancestor moves too. Literal IDs narrow this exactly; bound IDs may
-        // name any authored ID, but never an anonymous, unrelated subtree.
-        for (source, candidate) in boxes.iter().enumerate() {
-            let Some(id) = candidate.attrs.iter().find(|a| a.name == "id") else {
-                continue;
-            };
-            if matches!((&target.value, &id.value), (Expr::Str(a, _), Expr::Str(b, _)) if a != b) {
-                continue;
-            }
-            let mut child = source;
-            while let Some(parent) = boxes[child].parent {
-                if boxes[parent].scrolls {
-                    recipients.insert(boxes[child].key);
-                    break;
-                }
-                child = parent;
-            }
-        }
-    }
-    recipients
 }
 
 /// How an element is a flex or grid container, if it is: its tag, or a

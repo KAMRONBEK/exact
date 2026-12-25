@@ -3,8 +3,30 @@
 //! rather than inside the component it was substituted into.
 
 use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
-use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
+use contract_syntax::{Attr, Component, Expr, File, Node, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
+
+/// The declaration applies even if every caller supplies both props explicitly.
+pub(super) fn check_binding_pair(c: &Component, ct: &ComponentTypes, sink: &mut Sink) {
+    let Some(pair) = &c.binding else {
+        return;
+    };
+    let value = &ct.props[pair.value];
+    let edit = &ct.props[pair.edit];
+    if *value == Ty::Unknown || *edit == Ty::Unknown {
+        return;
+    }
+    if !matches!(edit, Ty::Action(Some(params)) if params.as_slice() == std::slice::from_ref(value))
+    {
+        let read = &c.props[pair.value].name;
+        let write = &c.props[pair.edit].name;
+        sink.push(TypeError::new(
+            "type-action-signature",
+            format!("`bind {read} = {write}` reads `{value}` but `{write}` is `{edit}`. Declare `{write}: action({value})`"),
+            pair.span,
+        ));
+    }
+}
 
 pub(super) fn component_index(file: &File) -> HashMap<&str, usize> {
     let mut index = HashMap::with_capacity(file.components.len());
@@ -33,7 +55,7 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
             .iter()
             .find(|a| !target.props.iter().any(|p| p.name == a.name))
         {
-            sink.push(checks::unknown_props(target, args, a.span));
+            sink.push(unknown_props(file, target, args, a.span));
             let unknown: Vec<_> = args
                 .iter()
                 .filter(|a| !target.props.iter().any(|p| p.name == a.name))
@@ -41,7 +63,7 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
             let missing: Vec<&str> = target
                 .props
                 .iter()
-                .filter(|p| !args.iter().any(|a| a.name == p.name))
+                .filter(|p| p.is_authored() && !args.iter().any(|a| a.name == p.name))
                 .map(|p| p.name.as_str())
                 .collect();
             if let ([given], [meant]) = (unknown.as_slice(), missing.as_slice()) {
@@ -52,6 +74,58 @@ fn check_prop_names(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) 
         }
     }
     explained
+}
+
+/// Describe unknown props and declared choices after the first unknown is found.
+fn unknown_props(file: &File, component: &Component, args: &[Attr], span: Span) -> TypeError {
+    let mut seen = BTreeSet::new();
+    let unknown = args
+        .iter()
+        .filter(|arg| !component.props.iter().any(|prop| prop.name == arg.name))
+        .filter(|arg| seen.insert(arg.name.as_str()))
+        .map(|arg| format!("`{}`", arg.name))
+        .collect::<Vec<_>>();
+    let noun = if unknown.len() == 1 { "prop" } else { "props" };
+    let names = file
+        .prop_names(component)
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let choices = if names.is_empty() {
+        "this component declares no props".to_owned()
+    } else {
+        format!("available props: {names}")
+    };
+    // One misspelling of one prop the call leaves out is named outright.
+    let hint = match unknown.as_slice() {
+        [_] => {
+            let given = args
+                .iter()
+                .find(|a| !component.props.iter().any(|p| p.name == a.name));
+            let missing = file
+                .prop_names(component)
+                .filter(|name| !args.iter().any(|a| a.name == *name));
+            given
+                .and_then(|a| contract_syntax::suggestion(&a.name, missing))
+                .map(|name| format!("; did you mean `{name}`?"))
+                .unwrap_or_default()
+        }
+        _ => String::new(),
+    };
+    let hint = if seen.contains("style") {
+        format!("{hint}. A call sizes a component that agrees to it: declare `style: sizing?` in `{0}` and write `style=[style]` on its outer element", component.declared_name())
+    } else {
+        hint
+    };
+    TypeError::new(
+        "type-unknown-prop",
+        format!(
+            "`{}` has no {noun} {}; {choices}{hint}",
+            component.name,
+            unknown.join(", ")
+        ),
+        span,
+    )
 }
 
 /// The root's scope as far as its declarations alone type it, for checking
@@ -97,7 +171,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
     // readers in this scope, where even duplicate declarations have a winner.
     let mut readers = vec![Vec::new(); c.derives.len()];
     for (i, d) in c.derives.iter().enumerate() {
-        crate::component::first_free(&d.expr, &|_| false, &mut |name| {
+        crate::component::first_free(&d.expr, &|_, _| false, &mut |name| {
             if let Some((Ref::Derive(j), _)) = scope.lookup(name) {
                 readers[j as usize].push(i);
             }
@@ -284,16 +358,36 @@ fn walk_use_node(
                 false,
             )?;
         }
-        let t = infer(&arg.value, scope, &types.shapes)?;
+        let remedy = || {
+            if !arg.written
+                && target_c
+                    .binding
+                    .as_ref()
+                    .is_some_and(|pair| pair.value == i)
+            {
+                ". Replace `bind=` with the value and an explicit setter"
+            } else {
+                ""
+            }
+        };
+        let t = infer(&arg.value, scope, &types.shapes).map_err(|mut e| {
+            e.message.push_str(remedy());
+            e
+        })?;
         if !checks::accepts_expr(&target_t.props[i], &arg.value, &t, scope, &types.shapes) {
+            if let Some(property) = p.name.strip_prefix(contract_syntax::COMPUTED_SIZE) {
+                let message = format!("a computed `{property}` in a call's style is a number, given `{t}`; write a percentage or a keyword as a literal, or choose between literals: `cond ? \"100%\" : \"50%\"`");
+                return crate::err_for_type(&t, "type-prop", message, arg.span);
+            }
             return crate::err_for_type(
                 &t,
                 "type-prop",
                 format!(
-                    "`{}` expects `{}`, given `{t}`{}",
+                    "`{}` expects `{}`, given `{t}`{}{}",
                     p.name,
                     target_t.props[i],
-                    super::enums::rejection(&target_t.props[i], &arg.value)
+                    super::enums::rejection(&target_t.props[i], &arg.value),
+                    remedy()
                 ),
                 arg.span,
             );
@@ -301,7 +395,7 @@ fn walk_use_node(
     }
     for a in args {
         if !target_c.props.iter().any(|p| p.name == a.name) {
-            return Err(checks::unknown_props(target_c, args, a.span));
+            return Err(unknown_props(file, target_c, args, a.span));
         }
     }
     Ok(())
@@ -520,12 +614,20 @@ pub(crate) fn prefer_call_sites(
             sites.push(e);
         }
     }
+    // What a route passes is a call site too. Substituting a mistyped value also
+    // refuses the reads of it, at the child's lines or at the route's own.
+    let routed = super::routes::mistyped_rows(file, &errors);
+    for e in errors.iter().filter(|e| e.id == super::routes::MISTYPED) {
+        sites.push(e.clone());
+    }
     let call_site_fault = !sites.errors.is_empty();
     for id in [
         "syntax-call-target",
         "type-action-signature",
         "type-action-prop-shape",
         "type-action-provide-shape",
+        "syntax-slot-name-taken",
+        "type-provide",
     ] {
         for e in errors.iter().filter(|e| e.id == id) {
             sites.push(e.clone());
@@ -535,7 +637,10 @@ pub(crate) fn prefer_call_sites(
         return errors;
     }
     for (i, e) in errors.into_iter().enumerate() {
-        if i < independent || !call_site_fault || !in_child(file, e.span) {
+        if i < independent
+            || !call_site_fault
+            || !routed.contains(&e.span) && !in_child(file, e.span)
+        {
             sites.push(e);
         }
     }

@@ -23,7 +23,7 @@ struct Life {
 /// A transport token, tied to one loader. It contains no engine authority.
 #[derive(Clone, Debug)]
 pub struct Exchange {
-    id: u64,
+    pub(crate) id: u64,
     info: CapabilityInfo,
     origin: Rc<()>,
     life: Rc<RefCell<Life>>,
@@ -44,9 +44,9 @@ impl Exchange {
     }
 }
 
-struct Waiter<C> {
+pub(crate) struct Waiter<C> {
     exchange: Exchange,
-    capability: C,
+    pub(crate) capability: C,
 }
 
 pub(crate) enum GroupPhase {
@@ -64,7 +64,7 @@ pub(crate) struct WireGroup<C> {
     key: CanonicalKey,
     request: Request,
     revalidating: Option<Stored>,
-    waiters: Vec<Waiter<C>>,
+    pub(crate) waiters: Vec<Waiter<C>>,
     pub(crate) background_swr: bool,
     shareable: bool,
     caller_conditional: bool,

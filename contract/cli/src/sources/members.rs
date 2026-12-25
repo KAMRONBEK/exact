@@ -3,7 +3,7 @@
 //! component bound, and spliced into the component at its line.
 
 use super::{name_error, Loader};
-use crate::resolve::resolve_within_in;
+use crate::resolve::{resolve_reading_in, ResolveInputs};
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice};
 use contract_syntax::{File, Span};
@@ -73,17 +73,24 @@ impl Loader<'_, '_> {
             );
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
-        let consulted = &mut self.sources.consulted;
-        let resolved = resolve_within_in(
-            self.cx.policy.as_mut(),
+        let mut unreadable = None;
+        let resolved = resolve_reading_in(
+            ResolveInputs {
+                policy: self.cx.policy.as_mut(),
+                contract_overlays: Some(&self.cx.contract_overlays),
+            },
             &written,
             dir,
             from,
             self.app_root,
-            consulted,
+            &mut self.sources.consulted,
             self.declaration_files.boundary.is_some(),
+            &mut unreadable,
         )
-        .map_err(|(id, message)| vec![name_error(id, format!("{described}: {message}"), span)])?;
+        .map_err(|(id, message)| {
+            let error = name_error(id, format!("{described}: {message}"), span);
+            self.reference_error(error, from, unreadable)
+        })?;
         let step = crate::module_targets::PackageStep::source(&written);
         let unit = self.load_resolved(resolved, step, &described, span)?;
         let part = Part {
@@ -284,7 +291,9 @@ impl Loader<'_, '_> {
             for part in parts {
                 let block = self.units[part.unit].file.members.take();
                 let block = block.expect("prepare_members checked every block");
+                let name = self.units[part.unit].file.names.name(block.span);
                 let c = &mut self.units[host].file.components[component];
+                self.sources.member_owners.push((name, c.name.clone()));
                 let at = c.members.lines[part.line].at;
                 splice(c, at, block);
             }

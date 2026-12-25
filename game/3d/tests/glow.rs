@@ -380,6 +380,12 @@ fn a_producer_not_told_links_no_glow_text() {
     };
     let (plain, glowing) = (text(false), text(true));
     assert!(!plain.contains("lit_glow") && !plain.contains("exact_track_fraction"));
-    assert!(glowing.contains("var c = lit_glow(m);") && glowing.contains("time: vec4u"));
+    assert!(glowing.contains("var c = lit_glow(") && glowing.contains("time: vec4u"));
+    let (_, glow) = glowing.split_once("fn lit_glow(").unwrap();
+    let (args, _) = glow.split_once(')').unwrap();
+    assert!(
+        !args.contains("array"),
+        "lit_glow takes a storage array by value"
+    );
     assert_eq!(plain, plain.replace("lit_glow", ""));
 }

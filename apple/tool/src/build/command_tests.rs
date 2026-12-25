@@ -1,4 +1,4 @@
-use super::{command_refusal, emit, emit_drain, uses_share, CapturedInputs, Commands};
+use super::{command_refusal, emit, emit_drain, select, uses_share, CapturedInputs, Commands};
 use exact_core_plan::AdmissionHost;
 use exact_plan::Plan;
 use std::path::PathBuf;
@@ -41,6 +41,10 @@ fn command_sources(plan: &Plan) -> Vec<PathBuf> {
     let commands = super::select(plan, false, false, false).unwrap();
     assert!(commands.field && commands.field_drain);
     let mut sources = Vec::new();
+    commands.link_modal_blur(
+        exact_core_plan::dialog_commands_required(plan),
+        &mut sources,
+    );
     emit(
         None,
         commands,
@@ -85,6 +89,11 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
         assert_eq!(commands.editor_sources, expected);
+        let mut sources = Vec::new();
+        assert!(!commands.link_modal_blur(false, &mut sources));
+        assert!(sources.is_empty());
+        assert!(commands.link_modal_blur(true, &mut sources));
+        assert_sources(&sources, &["ModalBlur.swift"]);
     }
     let plain = super::select(&plain, false, false, false).unwrap();
     assert!(!plain.field && !plain.field_drain && plain.editor_sources.is_empty());
@@ -228,6 +237,28 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     )
     .unwrap();
     assert!(uses_share(&plan));
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.share && !commands.share_html);
+    let rich = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hello\", html=\"<b>Hello</b>\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    let commands = select(&rich, false, false, false).unwrap();
+    assert!(commands.share_html);
+    let mut sources = Vec::new();
+    let mut text = [String::new(), String::new()];
+    let [header, registry] = &mut text;
+    emit(None, commands, &mut sources, header, registry);
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareRequest.swift",
+            "Share.swift",
+            "Excerpt.swift",
+            "Sheet.swift",
+        ],
+    );
     let inputs = CapturedInputs::for_plan(&plan, true, false, false, false).unwrap();
     assert!(inputs.shown);
     for (field_drain, companion) in [(true, true), (false, true), (true, false), (false, false)] {
@@ -262,6 +293,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "FieldCommands.swift",
                 "ShareRequest.swift",
                 "Share.swift",
+                "Plain.swift",
                 "Reveal.swift",
                 "OpenURL.swift",
             ],
@@ -300,4 +332,52 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
     assert_sources(&sources, &["Reveal.swift", "FieldCommands.swift"]);
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
+}
+
+#[test]
+fn modal_blur_checks_command_order_inside_an_action() {
+    for (body, selected) in [
+        ("blur()", false),
+        ("focus(\"query\")\n    showModal(\"pick\")", false),
+        ("showModal(\"pick\")\n    blur()", false),
+        ("blur()\n  action other:\n    showModal(\"pick\")", false),
+        ("blur()\n    showModal(\"pick\")", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    {body}
+  view:
+    column:
+      input id="query" aria-label="Query"
+      button "Open" press=open
+      dialog id="pick":
+        text "Pick"
+"#
+        ))
+        .unwrap();
+        let sources = command_sources(&plan);
+        let origin = super::select(&plan, false, true, false).unwrap();
+        assert!(!origin.link_modal_blur(true, &mut Vec::new()));
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("swift/ModalBlur.swift")),
+            selected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn modal_blur_across_action_props() {
+    let plan = contract::compile(include_str!("../../tests/fields/focus.contract")).unwrap();
+    assert!(plan.actions.iter().any(|action| {
+        exact_plan::bytecode::instructions_of(plan.code_at(action.body))
+            .flatten()
+            .filter(|step| step.op == exact_plan::Opcode::CallActionProp)
+            .count()
+            == 2
+    }));
+    assert!(command_sources(&plan)
+        .iter()
+        .any(|p| p.ends_with("ModalBlur.swift")));
 }

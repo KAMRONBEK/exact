@@ -221,6 +221,17 @@ component NoteSection:
   view:
     text detail.title testId="title"
 "#;
+    let local = app
+        .replace(
+            r#"state draft = """#,
+            "state seed = \"\"\n  state draft = seed",
+        )
+        .replace("NoteSection(note=id)", "NoteSection(note=draft.length)");
+    let (_tmp, html) = build_contract_source("visit_state_res", &local);
+    assert!(
+        html.contains("visitSlot("),
+        "a child's request reads the screen's state"
+    );
     let (_tmp, html) = build_contract_source("visit_owned_res", app);
     assert!(
         html.contains("routeURL") && html.contains("resourceKey"),
@@ -229,6 +240,10 @@ component NoteSection:
     assert!(
         html.contains("encodeURIComponent"),
         "typed path(...) query argument emits encodeURIComponent"
+    );
+    assert!(
+        !html.contains("visitSlot("),
+        "no request here reads the screen's state"
     );
 }
 

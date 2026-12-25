@@ -17,7 +17,7 @@ use exact_core::{
 };
 
 const COL_PX: f32 = 8.0;
-const ROW_PX: f32 = 16.0;
+pub(crate) const ROW_PX: f32 = 16.0;
 const COL_RAW: i32 = 8 * 64;
 const ROW_RAW: i32 = 16 * 64;
 
@@ -135,15 +135,17 @@ pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDr
     Ok(driver)
 }
 
-/// Install grid column templates on a terminal layout driver while preserving cell quantization.
+/// Install grid track templates on a terminal layout driver while preserving cell quantization.
 pub fn install_grid_templates(
     driver: Box<dyn LayoutDriver>,
-    rows: BTreeMap<u32, Vec<Track>>,
+    templates: BTreeMap<u32, Vec<Track>>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
     let driver = (driver as Box<dyn core::any::Any>)
         .downcast::<TerminalLayoutDriver>()
         .map_err(|_| String::from("terminal grid templates require the terminal layout driver"))?;
-    Ok(Box::new(TerminalLayoutDriver(driver.0.with_columns(rows))))
+    Ok(Box::new(TerminalLayoutDriver(
+        driver.0.with_tracks(templates),
+    )))
 }
 
 impl LayoutDriver for TerminalLayoutDriver {
@@ -193,5 +195,6 @@ impl LayoutDriver for TerminalLayoutDriver {
         fn set_env(&mut self, env: &LayoutEnv) -> Result<(), CoreFault>;
         fn set_owner(&mut self, id: SlotId, owner: Option<OwnerBlock>, container: Option<(i32, Option<i32>)>);
         fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault>;
+        fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault>;
     }
 }

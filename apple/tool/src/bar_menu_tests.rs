@@ -136,6 +136,40 @@ fn bar_menu_checks_the_header_of_a_route_shared_by_two_parents() {
 }
 
 #[test]
+fn an_inline_heading_alone_can_select_navigation_chrome() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Notes" text-align="start"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    assert!(!crate::selection::navigation_chrome(&plan));
+    assert!(crate::selection::leading_titles(&plan));
+    assert!(crate::selection::uikit_navigation_chrome(&plan));
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let selects = |header: &str| {
+        let fixture = source.replace("header:\n            h2", header);
+        let (_, plan) = compile_ios_plan(&fixture);
+        crate::selection::uikit_navigation_chrome(&plan)
+    };
+    assert!(selects(
+        "head title=\"History\"\n          header:\n            h2"
+    ));
+    assert!(selects(
+        "if e.name == \"home\":\n            header:\n              h2"
+    ));
+    let other = ["column", "dialog id=\"sheet\""]
+        .map(|parent| selects(&format!("{parent}:\n            header:\n              h2")));
+    assert_eq!(other, [false, false]);
+    assert!(!selects("text \"Body\"\n          header:\n            h2"));
+}
+
+#[test]
 fn bar_menu_needs_a_local_target_and_actionable_rows() {
     let source = BAR_MENU;
     let (dir, plan) = compile_ios_plan(source);
@@ -155,7 +189,30 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
         "h2 \"Page\"",
         "h2 \"Page\"\n            if checked:\n              input type=\"search\" aria-label=\"Search\"",
     );
-    for fixture in [history, conditional, search] {
+    let rich = source
+        .replace("for i in", "hr\n            for i in")
+        .replace(
+            "text i",
+            "image (checked ? \"symbol:heart\" : \"symbol:star\")\n                text i\n                text \"Details\"",
+        );
+    assert!(!crate::selection::leading_titles(&plan));
+    let large = source.replace("h2 ", r#"h1 text-align="start" "#);
+    assert!(!crate::selection::leading_titles(&compile(&large)));
+    for (attr, selected) in [
+        (r#""left""#, true),
+        (r#"(checked ? "start" : "center")"#, true),
+        (r#""right""#, false),
+    ] {
+        let fixture = source.replace("h2 ", &format!("h2 text-align={attr} "));
+        assert_eq!(
+            crate::selection::leading_titles(&compile(&fixture)),
+            selected,
+            "{attr}"
+        );
+    }
+    let empty = source.split_once("for i in").unwrap().0.to_owned() + "hr\n";
+    assert!(admit_ios_plan(&compile(&empty), dir.path(), false).is_err());
+    for fixture in [history, conditional, search, rich] {
         let plan = compile(&fixture);
         admit_ios_plan(&plan, dir.path(), false).unwrap();
     }
@@ -192,7 +249,7 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "button popovertarget=",
             "button press=toggle popovertarget=",
         ),
-        ("text i", "text i\n                text i"),
+        ("text i", "text i\n                text i\n                text i"),
     ] {
         let plan = compile(&source.replace(from, to));
         assert!(
@@ -264,6 +321,11 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
         .replace("column id=", "Space()\n          column id=")
         + space;
     check_mounts(&both, 2, false);
+    check_mounts(
+        &header("column visibility=\"hidden\":\n              text \"Space\""),
+        0,
+        true,
+    );
     let hidden = header(r#"text "Space" visibility="hidden""#);
     for child in [
         "text \"Visible\"",
@@ -462,5 +524,262 @@ fn bar_menu_checks_retained_spacers_and_slot_fills() {
             .unwrap_err()
             .iter()
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
+    }
+}
+
+#[test]
+fn each_row_can_open_its_own_menu() {
+    let source = r#"component App:
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      for id, n in ["A", "B"] key=id:
+        row:
+          text id id=`title-${id}`
+          button "More" popovertarget=`menu-${id}`
+          column id=`menu-${id}` popover="auto" role="menu":
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
+      text saved
+"#;
+    let menu = &source[source.find("          button \"More\"").unwrap()
+        ..source.find("      text saved").unwrap()];
+    let indented: String = menu.lines().map(|line| format!("  {line}\n")).collect();
+    let nested = |list: &str, target: &str| {
+        source.replace(
+            "            button \"Save\" press=save(id) popovertarget=`menu-${id}`",
+            &format!("            for {list} in [\"X\", \"Y\"] key=x:\n              button \"Save\" press=save(x) popovertarget={target}"),
+        )
+    };
+    let grouped = |id: &str| {
+        let rows: String = source
+            [source.find("      for id, n").unwrap()..source.find("      text saved").unwrap()]
+            .lines()
+            .map(|line| format!("    {line}\n"))
+            .collect();
+        source
+            .replace(
+                &source[source.find("      for id, n").unwrap()
+                    ..source.find("      text saved").unwrap()],
+                &format!("      for g, m in [\"X\", \"Y\"] key=g:\n        column:\n{rows}"),
+            )
+            .replace("`menu-${id}`", id)
+    };
+    let numbered = |s: String| s.replace("`menu-${id}`", "`menu-${n}`");
+    let admitted = |source: &str| {
+        let (dir, plan) = compile_ios_plan(source);
+        admit_ios_plan(&plan, dir.path(), false).is_ok()
+    };
+    let card = |id: &str, target: &str| {
+        format!(
+            r#"component App:
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      for id in ["A", "B"] key=id:
+        Card(id={id}, save=save)
+      text saved
+component Card:
+  props:
+    id: string
+    save: action(string)
+  view:
+    row:
+      button "More" popovertarget=id
+      column id=id popover="auto" role="menu":
+        for x in ["X", "Y"] key=x:
+          button x press=save(x) popovertarget={target} popovertargetaction="hide"
+"#
+        )
+    };
+    for valid in [
+        source.to_owned(),
+        numbered(source.to_owned()),
+        source.replace(menu, &format!("          if saved != id:\n{indented}")),
+        nested("x", "`menu-${id}`"),
+        numbered(nested("x", "`menu-${n}`")),
+        source
+            .replace("title-${id}", "${id}-title")
+            .replace("menu-${id}", "${id}-menu"),
+        source
+            .replace("`menu-${id}`", "`menu-${saved}`")
+            .replace("for id, n in [\"A\", \"B\"] key=id:", "if saved == \"\":")
+            .replace("text id id=`title-${id}`", "text \"A\"")
+            .replace("save(id)", "save(\"A\")"),
+        card("`menu-${id}`", "id"),
+        grouped("`menu-${g}-${id}`"),
+        grouped("`menu-${m}-${n}`"),
+    ] {
+        assert!(admitted(&valid), "{valid}");
+    }
+    for invalid in [
+        // The rows would share one id, an empty id or one parent.
+        source.replace("`menu-${id}`", "\"menu\""),
+        source.replace("`menu-${id}`", "`menu-${saved}`"),
+        source.replace("`menu-${id}`", "id"),
+        source
+            .replace("        row:\n", "")
+            .replace("\n          ", "\n        "),
+        // Another element could take the id.
+        source.replace("title-", "menu-"),
+        source.replacen(menu, &format!("{menu}{menu}"), 1),
+        // The action names a menu of another row.
+        nested("x", "`menu-${x}`"),
+        numbered(nested("x, n", "`menu-${n}`")),
+        card("`menu-${id}`", "`menu-${x}`"),
+        // The forwarded id is the same in every row.
+        card("`menu-${saved}`", "id"),
+        // One of two loops is missing from the id, so its rows repeat the id.
+        grouped("`menu-${n}`"),
+        grouped("`menu-${id}`"),
+        grouped("`menu-${g}`"),
+    ] {
+        assert_ne!(invalid, source);
+        assert!(!admitted(&invalid), "{invalid}");
+    }
+}
+
+#[test]
+fn a_menu_and_its_opener_can_have_equal_guards() {
+    let opener = "\ncomponent Opener:\n  props:\n    target: string\n  view:\n    button \"More\" popovertarget=target\n";
+    let page = r#"component App:
+  state show = true
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      for id in ["A", "B"] key=id:
+        row:
+          if show:
+            OPENER
+          if show:
+            column id=`menu-${id}` popover="auto" role="menu":
+              button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide"
+      text saved
+"#
+    .replace("OPENER", "button \"More\" popovertarget=`menu-${id}`");
+    let bar = BAR_MENU
+        .replace(
+            "              button popovertarget=\"choices\" testId=\"open\":\n                text \"Collections\"\n",
+            "              if checked:\n                button \"More\" popovertarget=`menu-${e.id}`\n",
+        )
+        .replace("          column id=\"choices\"", "          if checked:\n            column id=\"choices\"")
+        .replace("            for i in", "              for i in")
+        .replace("              button role=", "                button role=")
+        .replace("                text i\n", "                  text i\n")
+        .replace("\"choices\"", "`menu-${e.id}`");
+    for source in [page, bar] {
+        let forwarded = source.replace("button \"More\" popovertarget=", "Opener(target=");
+        let forwarded = forwarded
+            .lines()
+            .map(|line| match line.trim_start().starts_with("Opener(") {
+                true => format!("{line})\n"),
+                false => format!("{line}\n"),
+            })
+            .collect::<String>()
+            + opener;
+        for source in [source, forwarded] {
+            let (dir, plan) = compile_ios_plan(&source);
+            let admitted = admit_ios_plan(&plan, dir.path(), false);
+            assert!(admitted.is_ok(), "{source}\n{admitted:?}");
+        }
+    }
+}
+
+#[test]
+fn a_row_menu_id_visits_each_shared_value_once() {
+    // A decoded plan can read each value twice from the next, which is 2^40 paths to the first.
+    use exact_plan::{Code, Opcode};
+    let (_dir, mut plan) = compile_ios_plan(
+        r#"component App:
+  state saved = "A"
+  view:
+    column:
+      for id in ["A", "B"] key=id:
+        Card(x=`${saved}!`)
+component Card:
+  props:
+    x: string
+  view:
+    row:
+      button "More" popovertarget=`menu-${x}`
+      column id=`menu-${x}` popover="auto" role="menu":
+        button "Save" popovertarget=`menu-${x}` popovertargetaction="hide"
+"#,
+    );
+    let load = |id: u32| [&[Opcode::LoadDerive as u8], &id.to_le_bytes()[..]].concat();
+    let first = plan.derives.len() as u32 - 1;
+    for id in first..first + 40 {
+        let end = [Opcode::Concat as u8, Opcode::Return as u8];
+        let body = [load(id), load(id), end.to_vec()].concat();
+        let mut row = plan.derives[id as usize].clone();
+        row.body = Code {
+            offset: plan.code_len() as u32,
+            len: body.len() as u32,
+        };
+        plan.code_mut().extend(body);
+        plan.derives.push(row);
+    }
+    let ids: Vec<_> = (0..plan.nodes.len() as u32)
+        .filter_map(|n| popovers::last_prop(&plan, &plan.node(NodesId(n)), PropId::Id))
+        .collect();
+    let [id] = ids[..] else { panic!("{ids:?}") };
+    let body = id.expr.offset as usize..(id.expr.offset + id.expr.len) as usize;
+    let code = &mut plan.code_mut()[body];
+    let at = code.windows(5).position(|w| w == load(first)).unwrap();
+    code[at..at + 5].copy_from_slice(&load(first + 40));
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    assert!(popovers::inspect(&plan, |_, _| false).menus.is_empty());
+}
+
+#[test]
+fn a_row_menu_in_a_component_reads_every_loop_around_it() {
+    // A second call makes the component compile once, with a slot for each call's content.
+    let app = |loops: &str, id: &str, outlet: &str| {
+        let source = format!(
+            r#"component App:
+  state saved = ""
+  action save(id: string):
+    saved = id
+  view:
+    column:
+      {loops}
+            row:
+              button "More" popovertarget={id}
+              column id={id} popover="auto" role="menu":
+                button "Save" press=save("x") popovertarget={id} popovertargetaction="hide"
+      Card():
+        text "Other"
+      text saved
+component Card:
+  slot
+  view:
+    column:
+      {outlet}
+"#
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        assert_eq!(plan.component_uses.len(), 2, "{source}");
+        admit_ios_plan(&plan, dir.path(), false).is_ok()
+    };
+    let one = "for g, m in [\"X\", \"Y\"] key=g:\n        Card():\n          if saved != g:";
+    let two = "for g, m in [\"X\", \"Y\"] key=g:\n        Card():\n          for id, n in [\"A\", \"B\"] key=id:";
+    let outlet_loop = "for x in [\"A\", \"B\"] key=x:\n        view:\n          children";
+    for (loops, id, outlet, legal) in [
+        (one, "`menu-${g}`", "children", true),
+        (one, "`menu-${m}`", "children", true),
+        (one, "`menu-${saved}`", "children", false),
+        (one, "`menu-${g}`", outlet_loop, false),
+        (two, "`menu-${g}-${id}`", "children", true),
+        (two, "`menu-${m}-${n}`", "children", true),
+        (two, "`menu-${id}`", "children", false),
+        (two, "`menu-${g}`", "children", false),
+        (two, "`menu-${g}-${id}`", outlet_loop, false),
+    ] {
+        assert_eq!(app(loops, id, outlet), legal, "{loops} {id} {outlet}");
     }
 }

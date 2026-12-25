@@ -27,6 +27,91 @@ component Capture:
     assert!(open.find_by_test_id("initial-390").is_some());
 }
 
+/// Which of `ids` a page of `app` shows when it opens with `wanted`.
+fn opening<'a>(app: &str, wanted: &str, ids: &[&'a str]) -> Vec<&'a str> {
+    let read = "source read(key: string) -> string:\n  url \"https://rows.example/{key}\"\n";
+    let plan = contract::compile(&format!("{read}{app}")).unwrap();
+    let page = project_static_snapshot(&plan, &[("wanted", Value::str(wanted))]).unwrap();
+    let shown = |id: &&&str| page.find_by_test_id(id).is_some();
+    ids.iter().filter(shown).copied().collect()
+}
+
+#[test]
+fn a_read_that_state_holds_back_opens_without_pending() {
+    let app = r#"type Time = { now: number }
+component App:
+  state wanted = ""
+  derive ready = wanted != ""
+  resource rows = read(wanted) when ready as shape string
+  resource time = exactTime() when ready as shape Time
+  view:
+    column:
+      text "Rows" testId=`rows-${pending(rows)}`
+      text "Time" testId=`time-${pending(time)}`
+      Child(ready=ready, loading=pending(rows))
+component Child:
+  props:
+    ready: bool
+    loading: bool
+  state first = ready
+  state opened = loading
+  view:
+    text `${first}` testId=`opened-${opened}`
+"#;
+    for (wanted, pending) in [("", false), ("a", true)] {
+        let ids = ["rows", "opened"].map(|id| format!("{id}-{pending}"));
+        let ids = ids.each_ref().map(String::as_str);
+        assert_eq!(opening(app, wanted, &ids), ids, "{wanted}");
+        // The web restores this flag from the missing answer.
+        assert_eq!(
+            opening(app, wanted, &["time-true"]),
+            ["time-true"],
+            "{wanted}"
+        );
+    }
+}
+
+#[test]
+fn a_gate_that_only_the_app_can_settle_leaves_its_read_pending() {
+    for (gate, shown) in [
+        (r#"wanted == "never""#, "rows-false"),
+        (r#"copy == "never""#, "rows-false"),
+        (r#"wanted == "never" && !pending(other)"#, "rows-true"),
+        ("settled", "rows-true"),
+        ("saved", "rows-true"),
+        ("restored", "rows-true"),
+        (r#"searchParam(top(nav), "q") == "open""#, "rows-true"),
+        ("performanceNow() > 100", "rows-true"),
+        ("range(wanted.length - 1).length > 0", "rows-true"),
+    ] {
+        let app = format!(
+            r#"routes nav
+  home "/" Home
+component App:
+  state wanted = ""
+  state copy = "a"
+  state saved = false persist
+  state restored = saved
+  resource other = read("other") as shape string
+  derive settled = !pending(other)
+  resource rows = read("a") when {gate} as shape string
+  view:
+    column:
+      text "Rows" testId=`rows-${{pending(rows)}}`
+      outlet(nav)
+component Home:
+  view:
+    text "Home"
+"#
+        );
+        assert_eq!(
+            opening(&app, "", &["rows-false", "rows-true"]),
+            [shown],
+            "{gate}"
+        );
+    }
+}
+
 #[test]
 fn literal_values_match_the_evaluator_byte_for_byte() {
     let plan = contract::compile("component App:\n  view:\n    text \"literal\"\n").unwrap();
@@ -159,6 +244,108 @@ component App:
 }
 
 #[test]
+fn a_childs_derive_looks_up_its_row_with_the_key_of_its_owner() {
+    let path = std::path::Path::new("../../apps/web-fixture/static-blog/app.contract");
+    let app = r#"type Article = { slug: string, title: string, summary: string, body: string }
+data articles: Article[] from "./articles.json"
+component App:
+  view:
+    column:
+      for slug in ["layout-solvers", "state-machines", "missing"] key=slug:
+"#;
+    let card = r#"component Card(slug: string, at: string):
+  derive article = articles.find(a => a.slug == slug)
+  view:
+    column:
+      text `${article?.title ?? "none"}` testId=`${slug}-${at}`
+      for n in ["a", "b"] key=n:
+        text `${article?.title ?? "none"}` testId=`${slug}-${at}-${n}`
+"#;
+    // One use is inlined. Two uses share a compiled component with a frame of its own.
+    for (key, uses) in [
+        ("slug", &["top"][..]),
+        ("slug", &["top", "end"]),
+        ("slug.trim()", &["top"]),
+        ("slug.trim()", &["top", "end"]),
+    ] {
+        let calls = uses
+            .iter()
+            .map(|at| format!("        Card(slug={key}, at=\"{at}\")\n"));
+        let source = app.to_owned() + &calls.collect::<String>() + card;
+        let plan = contract::compile_path_source(path, &source).unwrap();
+        assert_eq!(plan.component_uses.is_empty(), uses.len() == 1);
+        let list = plan
+            .derives
+            .iter()
+            .position(|d| plan.str(d.name) == "@data_articles");
+        let index = Rc::new(PlanIndex::new(Arc::new(plan)));
+        let view = project_static_snapshot_indexed(&index, "/", None, &[]).unwrap();
+        assert!(!index.groups.borrow().is_empty(), "{key} {uses:?}");
+        for (slug, title) in [
+            ("layout-solvers", "Layout Solvers"),
+            ("state-machines", "State Machines"),
+            ("missing", "none"),
+        ] {
+            for site in uses
+                .iter()
+                .flat_map(|at| ["", "-a", "-b"].map(|row| format!("{at}{row}")))
+            {
+                let text = view.find_views_by_test_id(&format!("{slug}-{site}"))[0];
+                let props = view.view_node(text).unwrap().props;
+                assert_eq!(props.str(PropId::Text), Some(title), "{key} {slug} {site}");
+                // A tracked read runs the body, so the reader depends on the list.
+                let (node, frames) = view.site_entry(text).unwrap();
+                let bindings = index.plan.node(*node).bindings.iter();
+                let binding = bindings
+                    .map(|id| index.plan.binding(id))
+                    .find(|b| exact_core_plan::BindingKey::is_prop(b, PropId::Text))
+                    .unwrap();
+                let mut reads = Vec::new();
+                let tracked = view
+                    .eval
+                    .eval_program(&index.plan, binding.expr, frames, Some(&mut reads))
+                    .unwrap();
+                assert_eq!(tracked, Value::str(title));
+                assert!(reads.contains(&(Opcode::LoadDerive, list.unwrap() as u64)));
+            }
+        }
+    }
+}
+
+#[test]
+fn only_virtualized_lists_limit_their_snapshot_rows() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      list listStyle="none" virtualized=true height=120:
+        for i in range(64) key=i:
+          text `${i}`
+      list listStyle="none" virtualized=false:
+        for i in range(64) key=i:
+          text `${i}`
+      list listStyle="none":
+        for i in range(64) key=i:
+          text `${i}`
+        text "64"
+"#,
+    )
+    .unwrap();
+    let view = project_static_snapshot(&plan, &[]).unwrap();
+    let lists = view.view_node(view.roots()[0]).unwrap().children();
+    let [window, eager, plain] = lists.try_into().unwrap();
+    let collection = view.collection(window).unwrap();
+    assert_eq!((collection.count, collection.rows.len()), (64, 32));
+    for (id, count) in [(window, 32), (eager, 64), (plain, 65)] {
+        let rows = view.view_node(id).unwrap().child_nodes();
+        assert_eq!(rows.len(), count);
+        for (i, row) in rows.enumerate() {
+            assert_eq!(row.props.str(PropId::Text).unwrap(), i.to_string());
+        }
+    }
+}
+
+#[test]
 fn packed_plan_index_keeps_compact_child_layout_and_list_parity() {
     let source = r#"component App:
   state shown = true
@@ -185,7 +372,7 @@ component Row:
     let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
     let index = Rc::new(PlanIndex::new(Arc::new(plan)));
     assert_eq!(std::mem::size_of_val(&index.root_children[0]), 4);
-    assert_eq!(index.each_by_parent.len(), 1);
+    assert_eq!(index.window_regions.len(), 1);
     let view = project_static_snapshot_indexed(&index, "/", None, &[]).unwrap();
     let unique = |name: &str| {
         let ids = view.find_views_by_test_id(name);
@@ -204,4 +391,42 @@ component Row:
     for (index, root) in rows.into_iter().enumerate() {
         assert_eq!(collection.rows[index], SsrCollectionRow { index, root });
     }
+}
+
+#[test]
+fn children_report_the_steps_to_the_row_that_shows_them() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Rows(names=["a", "b"]):
+        text "shown" testId="shown"
+      Rows(names=["c"]):
+        text "other"
+component Rows(names: string[]):
+  slot
+  view:
+    column:
+      for name in names key=name:
+        children
+"#,
+    )
+    .unwrap();
+    let snapshot = project_static_snapshot(&plan, &[]).unwrap();
+    let mut rows = Vec::new();
+    for (view, ..) in snapshot.view_sites_all() {
+        let node = snapshot.view_node(view).unwrap();
+        if node.props.str(PropId::TestId) != Some("shown") {
+            continue;
+        }
+        let steps: Vec<_> = snapshot.view_occurrences(view).collect();
+        let [SsrOccurrence::Fill(_, shown)] = &steps[..] else {
+            panic!("children have one step in their caller");
+        };
+        let [SsrOccurrence::Component(_), SsrOccurrence::Row(_, key, 0)] = &shown[..] else {
+            panic!("the step leads through the component to its row");
+        };
+        rows.push(key.as_str().unwrap().to_owned());
+    }
+    assert_eq!(rows, ["a", "b"]);
 }

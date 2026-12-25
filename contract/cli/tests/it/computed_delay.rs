@@ -77,9 +77,7 @@ fn both_interval_endpoints_arm_and_fire() {
 #[test]
 fn invalid_delays_refuse_the_arm_and_keep_the_old_deadline() {
     let mut accepted = Vec::new();
-    for id in [
-        "zero", "negative", "fraction", "nan", "infinity", "overflow",
-    ] {
+    for id in ["nan", "infinity", "overflow"] {
         let mut runner = boot(COMPUTED);
         runner.advance(100.0).unwrap();
         if press(&mut runner, id).is_ok() {
@@ -92,6 +90,16 @@ fn invalid_delays_refuse_the_arm_and_keep_the_old_deadline() {
         assert_eq!(runner.timer_due_ms(), Some(250.0), "{id}");
     }
     assert!(accepted.is_empty(), "accepted {accepted:?}");
+}
+
+#[test]
+fn a_finite_delay_rounds_up_to_a_whole_millisecond_of_at_least_one() {
+    for (id, waits) in [("fraction", 2.0), ("zero", 1.0), ("negative", 1.0)] {
+        let mut runner = boot(COMPUTED);
+        runner.advance(100.0).unwrap();
+        press(&mut runner, id).unwrap();
+        assert_eq!(runner.timer_due_ms(), Some(100.0 + waits), "{id}");
+    }
 }
 
 #[test]

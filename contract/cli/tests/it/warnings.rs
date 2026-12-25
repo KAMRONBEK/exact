@@ -530,7 +530,7 @@ fn a_send_and_an_assignment_of_one_mutation_on_one_path_is_named_once_in_either_
     let (_, warnings) = contract::compile_warned(&after);
     assert_eq!(
         warnings[0].message,
-        "`go` both sends `saved` and assigns it on one path: it sends in `go` at line 11 and assigns in `go` at line 12. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `saved` keeps the assigned value (LLP 1016 D5), whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending(saved)`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
+        "`go` both sends `saved` and assigns it on one path: it sends in `go` at line 11 and assigns in `go` at line 12. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `saved` keeps the assigned value, whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending(saved)`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
     );
     // The reset written first drops the new request just the same.
     let before = go("saved = none\nsend saved = keep(count)");
@@ -1134,6 +1134,37 @@ fn a_full_width_box_with_padding_is_named_with_its_repair() {
     // A style's rows count as the node's, its own winning.
     let styled = "style Panel\n  padding=16 width=\"100%\"\n\ncomponent App\n  view\n    column\n      column class=Panel\n        text \"a\"\n      column class=Panel box-sizing=\"border-box\"\n        text \"b\"\n      column class=Panel padding=0\n        text \"c\"\n";
     assert_eq!(warned(styled), [(WIDTH_PADDING.to_string(), 7)]);
+}
+
+/// A native button is as wide as its parent, and a link in a block is inline on the web.
+#[test]
+fn a_full_width_button_or_link_with_padding_is_named_when_it_overflows() {
+    let source = r##"style Wide
+  padding=16 width="100%"
+
+style Save = Wide with
+  background-color="AccentColor"
+
+component App
+  view
+    column
+      button "native" class=Wide
+      button class=Save
+        text "a class"
+      button padding=16 width="100%" appearance="none"
+        text "inline"
+      button class=Save box-sizing="border-box"
+        text "repaired"
+      link href="/a" class=Wide
+        text "in a column"
+      box
+        button class=Save
+          text "in a block"
+        link href="/a" class=Wide
+          text "inline on the web"
+"##;
+    let named = [11, 13, 17, 20].map(|line| (WIDTH_PADDING.to_string(), line));
+    assert_eq!(warned(source), named);
 }
 
 #[test]

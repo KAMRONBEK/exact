@@ -34,7 +34,7 @@ pub(crate) fn app_with(root_text: &str) -> tempfile::TempDir {
         "root_text": root_text,
         "target": "android-arm64",
         "runtime_abi": 1,
-        "plan_format": 1,
+        "plan_format": exact_plan::FORMAT_VERSION,
         "schema_version": 1,
     });
     std::fs::write(

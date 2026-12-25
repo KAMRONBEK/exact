@@ -66,6 +66,7 @@ function browserInput(host,verb,id,motion,testing){
     n.onclick||Object.keys(n._events||{}).some(key=>key.startsWith('click:'));
   const eligible=verb==='scroll'?scrolls(horizontal?style.overflowX:style.overflowY):
     verb==='type'?node.matches('input:read-write,textarea:read-write')||node.isContentEditable:
+    verb==='enter'?node.matches('input:read-write[data-submit]')&&node.form:
     actionable(node)||node._eventRun;
   if(node.closest('[inert]'))return {reason:'the control is inert'};
   if(node.matches(':disabled')||node.closest('[aria-disabled="true"]'))return {reason:'the control is disabled'};
@@ -96,11 +97,22 @@ function browserInput(host,verb,id,motion,testing){
     // Keep the actual element. A render can reuse a test ID before mouseup.
     const receipt=host.delivery={node,id,secure:node.type==='password'};
     const events=new AbortController();
-    receipt.finish=()=>events.abort();
+    receipt.finish=()=>{
+      events.abort();
+      delete host.delivery;
+    };
     // Capture sees clicks even when a descendant stops propagation below the control.
     node.addEventListener('click',event=>{
       if(event.isTrusted)receipt.click=true;
     },{signal:events.signal});
+    if(verb==='enter'){
+      node.addEventListener('keydown',event=>{
+        if(event.isTrusted&&event.key==='Enter')receipt.enter=true;
+      },{capture:true,signal:events.signal});
+      node.form.addEventListener('submit',event=>{
+        if(event.isTrusted&&receipt.enter)receipt.submitted=true;
+      },{capture:true,signal:events.signal});
+    }
     for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','beforeinput','input']){
       addEventListener(kind,event=>{
         if(!event.isTrusted)return;
@@ -131,10 +143,44 @@ async function inputBox(verb,id){
   const box=await input(verb,id);
   for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...box,button:'left',clickCount:1});
 }
-async function requireFocus(id){
+async function requireFocus(verb,id){
   if(authored&&!await evaluate(`(()=>{const d=${surface}.delivery;
-    return d?.click&&!d.missed&&d.node===document.activeElement&&d.node===${surface}.node(d.id);
-  })()`))throw new InputRefusal('type',id,'the target did not receive focus');
+    if(d?.click&&!d.missed&&d.node===document.activeElement&&d.node===${surface}.node(d.id))return true;
+    d?.finish();
+    return false;
+  })()`))throw new InputRefusal(verb,id,'the target did not receive focus');
+}
+
+// DevTools searches open and closed shadow roots. It can also return text matches.
+async function checkPasswords(clip){
+  function overlaps({x,y,width,height}){
+    if(!(this instanceof HTMLInputElement)||this.type.toLowerCase()!=='password')return false;
+    if(!this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    const r=this.getBoundingClientRect();
+    return x<scrollX+r.right&&y<scrollY+r.bottom&&x+width>scrollX+r.left&&y+height>scrollY+r.top;
+  }
+  await call('DOM.enable');
+  try{
+    await call('DOM.getDocument',{depth:0});
+    const {searchId,resultCount}=await call('DOM.performSearch',{query:'input'});
+    try{
+      if(!resultCount)return;
+      const {nodeIds}=await call('DOM.getSearchResults',{searchId,fromIndex:0,toIndex:resultCount});
+      for(const nodeId of nodeIds){
+        const {object}=await call('DOM.resolveNode',{nodeId,objectGroup:searchId});
+        const {result}=await call('Runtime.callFunctionOn',{objectId:object.objectId,
+          functionDeclaration:overlaps.toString(),arguments:[{value:clip}],returnByValue:true});
+        if(result.value!==false)throw Error('Keep password fields outside the screenshot region');
+      }
+    }finally{
+      await Promise.all([
+        call('DOM.discardSearchResults',{searchId}),
+        call('Runtime.releaseObjectGroup',{objectGroup:searchId}),
+      ]);
+    }
+  }finally{
+    await call('DOM.disable');
+  }
 }
 
 // Take the reading synchronously with the revision that qualifies it. Wait
@@ -154,6 +200,24 @@ async function presented(documentId,op,value){
       if(url!==value||location.pathname+location.search+location.hash!==value)
         throw Error('Expected '+op+' to present '+value+', got '+url+' at '+location.href);
     }
+    if(op==='has')return {at,has:!!host.node(value)};
+    if(op==='screenshot'){
+      const node=host.node(value.test_id);
+      if(!node)return {at,missing:true};
+      const [left,top,width,height]=value.rect;
+      const {boundingClientRect:box,intersectionRect:visible}=await new Promise(resolve=>{
+        const observer=new IntersectionObserver(([entry])=>{observer.disconnect();resolve(entry)});
+        observer.observe(node);
+      });
+      if(host.frame().at.applied!==at.presented||host.node(value.test_id)!==node)continue;
+      const x=box.left+left,y=box.top+top;
+      const clip={x:Math.round(x+scrollX),y:Math.round(y+scrollY),width,height,scale:1};
+      const fits=(x,y)=>x>=visible.left&&y>=visible.top&&x+width<=visible.right&&y+height<=visible.bottom;
+      if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})||
+         !fits(x,y)||!fits(clip.x-scrollX,clip.y-scrollY))
+        return {at,reason:'keep the whole screenshot region inside the visible target'};
+      return {at,clip};
+    }
     if(op==='texts'){
       const node=value&&host.node(value);
       if(!node)return {at,missing:true};
@@ -164,14 +228,14 @@ async function presented(documentId,op,value){
       if(field)return {at,field};
       return {at,texts:host.texts(value)};
     }
-    if(op==='press'||op==='type'){
-      const d=host.delivery,id=op==='press'?value:value.test_id;
+    if(op==='press'||op==='type'||op==='enter'){
+      const d=host.delivery,id=op==='type'?value.test_id:value;
       d?.finish();
-      delete host.delivery;
       if(!d?.pointerdown||!d.click||d.missed||d.id!==id){
         const cause=d?.missed||(!d?.click&&d?.origin&&'click from '+d.origin+' did not reach the control');
         return {at,reason:'the target did not receive the trusted press'+(cause?': '+cause:'')};
       }
+      if(op==='enter'&&!d.submitted)return {at,reason:'Enter did not submit the field'};
       if(op==='type'){
         const field=host.node(id);
         if(!field||field!==d.node)return {at,reason:'the edit target changed'};
@@ -190,9 +254,10 @@ async function presented(documentId,op,value){
 async function observe(op,value){
   const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)})`);
   at=found.at;
+  if(found.clip)await checkPasswords(found.clip);
   if(found.secure)throw Error('Cannot compare secure text for '+value+' ('+found.secure+')');
   if(found.field)throw Error('Cannot compare text for `'+value+'` because it contains field `'+found.field+'`. Assert on the field or on the text node directly.');
-  if(found.missing)throw new InputRefusal('expect text',value,'missing mounted target',true);
+  if(found.missing)throw new InputRefusal(op==='texts'?'expect text':op,value.test_id??value,'missing mounted target',true);
   if(found.reason)throw new InputRefusal(op,value.test_id??value,found.reason);
   return found;
 }
@@ -450,6 +515,87 @@ function readSelected(host,{expected,property},revision){
     throw Error('The presentation changed while reading the selection; read it again');
   return host.readSelected(expected,property);
 }
+// Runs in the page in one task. Range rectangles follow the browser's breaks,
+// alignment, bidi runs and scrolling. An empty string measures the font ascent
+// and descent without shaping the page's text a second time.
+function textGeometry(root,nodes,at){
+  const {owns}=document.body.sessionHost;
+  if(!owns?.(root))throw Error('Inspect a node mounted by this web session');
+  const pending={status:'pending',reason:'Wait for presentation and font loading, then inspect again.'};
+  if(at.applied!==at.presented||document.fonts.status==='loading')return pending;
+  const range=document.createRange(),fonts=new Map(),rows=[],checked=new Set();
+  let context;
+  const unsupported=reason=>({kind:'unsupported',reason});
+  function readText(element,style){
+    const runs=Array.from(element.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE);
+    if(!runs.length)return;
+    if(element.childElementCount)return unsupported('Mixed inline content');
+    if(style.writingMode!=='horizontal-tb'||!style.font)return unsupported('Writing mode or font');
+    // Ellipsis affects the inline content of the line's own block.
+    let block=style;
+    for(let n=element.parentElement;n&&(block.display==='inline'||block.display==='contents');n=n.parentElement)
+      block=getComputedStyle(n);
+    if(block.textOverflow!=='clip')return unsupported('Ellipsis');
+    for(let n=element;n&&!checked.has(n);n=n.parentElement){
+      const s=n===element?style:getComputedStyle(n);
+      if(s.webkitLineClamp!=='none')return unsupported('Line clamping');
+      if(s.transform!=='none'||s.translate!=='none'||s.rotate!=='none'||s.scale!=='none'||s.zoom!=='1')
+        return unsupported('Transformed text');
+    }
+    for(let n=element;n&&!checked.has(n);n=n.parentElement)checked.add(n);
+    if(!fonts.has(style.font)){
+      context??=document.createElement('canvas').getContext('2d');
+      if(!context)return unsupported('Font metrics unavailable');
+      context.font=style.font;
+      fonts.set(style.font,context.measureText(''));
+    }
+    const {fontBoundingBoxAscent:ascent,fontBoundingBoxDescent:descent}=fonts.get(style.font);
+    const lines=new Map();
+    for(const run of runs){
+      range.selectNodeContents(run);
+      for(const rect of range.getClientRects()){
+        if(rect.height!==ascent+descent)return unsupported('Font metrics differ from the laid-out range');
+        const line=lines.get(rect.top);
+        if(!line)lines.set(rect.top,{left:rect.left,right:rect.right,baseline:rect.top+ascent,ascent,descent});
+        else{
+          line.left=Math.min(line.left,rect.left);
+          line.right=Math.max(line.right,rect.right);
+        }
+      }
+    }
+    return {kind:'advance',lines:[...lines.values()]};
+  }
+  nodes.forEach((element,node)=>{
+    if(!root.contains(element)||!owns(element))return;
+    const style=getComputedStyle(element);
+    if(style.visibility!=='visible'||!element.getClientRects().length)return;
+    const row={node,test_id:element.dataset.testid??null};
+    if(element.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-exact-editor]')||style.webkitTextSecurity!=='none'){
+      rows.push({...row,text:{kind:'protected'}});
+      return;
+    }
+    const {left,top,right,bottom}=element.getBoundingClientRect();
+    rows.push({...row,box:{left,top,right,bottom},text:readText(element,style)});
+  });
+  return document.fonts.status==='loading'?pending:{status:'ready',presented:at.presented,nodes:rows};
+}
+
+async function inspectLines(query){
+  return evaluate(`(()=>{
+    const host=${surface},query=${JSON.stringify(query)};
+    const revision=self.exactSessionDocument===${JSON.stringify(documentId)}?
+      query.source_revision:${JSON.stringify(launchRevision)};
+    const nodes=document.body.querySelectorAll('[data-site]');
+    const site=query.expected?
+      (${readSelected})(host,{expected:query.expected,property:null},revision).inspected:
+      host.inspect(query.id);
+    const root=query.expected?nodes[query.expected.node]:host.node(query.id);
+    const at=host.selectionRevision?.()??host.frame().at;
+    const geometry=(${textGeometry})(root,nodes,at);
+    return {at,result:{Ok:{published_site:{...site,source_revision:revision,geometry}}}};
+  })()`);
+}
+
 async function act(record,receipt){
   const [op,value]=typeof record==='string'?[record,undefined]:Object.entries(record)[0];
   if(op==='close'){await stop();return 'closed';}
@@ -479,6 +625,25 @@ async function act(record,receipt){
   if(op==='set_token'&&value.publication.reopen)return reopenEdit(value.publication.reopen,value.publication.revision,value.offer);
   if(op==='set_token'||op==='set_style')return keepEdit(op,value);
   if(authored&&op==='texts')return {texts:(await observe(op,value)).texts};
+  if(authored&&op==='has')return {has:(await observe(op,value)).has};
+  if(authored&&op==='screenshot'){
+    const before=await observe(op,value);
+    const {data}=await call('Page.captureScreenshot',{clip:before.clip,captureBeyondViewport:false});
+    const after=await observe(op,value);
+    if(before.at.presented!==after.at.presented||JSON.stringify(before.clip)!==JSON.stringify(after.clip))
+      throw Error('The screenshot region changed during capture. Wait for a stable frame.');
+    return {screenshot:data};
+  }
+  if(authored&&op==='enter'){
+    await inputBox(op,value);
+    await requireFocus(op,value);
+    const key={key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+    await call('Input.dispatchKeyEvent',{type:'keyDown',...key,text:'\r'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',...key});
+    await observe(op,value);
+    const {verdict}=await evaluate(surface+'.frame()');
+    return {input:{verdict,through:'platform'}};
+  }
   const kind=op==='type'?'input':'click',before=(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
   let secureType;
   switch(op){
@@ -492,10 +657,10 @@ async function act(record,receipt){
     case 'press': await inputBox('press',value);break;
     case 'type': {
       await inputBox('type',value.test_id);
-      await requireFocus(value.test_id);
+      await requireFocus(op,value.test_id);
       await call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:process.platform==='darwin'?4:2,commands:['selectAll']});
       await call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65});
-      await requireFocus(value.test_id);
+      await requireFocus(op,value.test_id);
       secureType=await typeText(value.text);
       break;
     }
@@ -661,7 +826,9 @@ async function recoverRefusal(lines){
 try{
   server=await serve(join(dir,initialSite));
   const {executable,unavailable}=chromium();if(unavailable)throw Error(unavailable);
-  browser=spawn(executable,['--headless=new','--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+  // Fix rasterization before layout. Rescaling a screenshot can change text edges.
+  const scale=authored?['--force-device-scale-factor=1']:[];
+  browser=spawn(executable,['--headless=new',...scale,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit);
@@ -702,6 +869,12 @@ try{
         continue;
       }
       if(record.select_node){emit(await selectNode(record.select_node));continue;}
+      if(booted&&record.published_site?.text_lines){
+        const reply=await inspectLines(record.published_site);
+        at=reply.at;
+        emit(reply);
+        continue;
+      }
       if(record.type)receipt={};
       const result=await act(record,receipt);
       let offer_url;

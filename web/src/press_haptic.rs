@@ -26,14 +26,11 @@ pub(crate) fn marker(plan: &Plan, id: NodesId, tag: &str) -> Option<&'static str
     .then_some("data-exact-press-owner")
 }
 
-pub(crate) fn install(arguments: &str) -> String {
-    format!("({})({arguments});", include_str!("press-haptic.js"))
+pub(crate) fn install(arguments: &str, fieldset: bool) -> String {
+    let source = crate::control_emission::disabled_guard(include_str!("press-haptic.js"), fieldset);
+    format!("({source})({arguments});")
 }
 
-pub(crate) fn publish(page: &mut Page) {
-    page.html.push_str("<script>");
-    page.html
-        .push_str(&install("document.currentScript.parentElement"));
-    page.html.push_str("</script>");
-    page.has_inline_script = true;
+pub(crate) fn publish(page: &mut Page, fieldset: bool) {
+    page.run_once(&install("document.currentScript.parentElement", fieldset));
 }

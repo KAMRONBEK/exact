@@ -2,6 +2,11 @@
 //! Only the ordinary publisher touches the style cascade (LLP 1190 C9.2).
 use super::*;
 
+pub(super) enum Update {
+    Offsets(Vec<Position>),
+    Fields(Refresh),
+}
+
 pub(super) struct Refresh {
     bindings: Vec<(usize, Field)>,
     values: Vec<f64>,
@@ -18,57 +23,78 @@ impl Rows {
         turn: &Turn<'_>,
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
-    ) -> Result<Option<Refresh>, Failure> {
+    ) -> Result<Option<Update>, Failure> {
         let Some(mut plan) = forest.retained_styles(self.region, p) else {
             return Ok(None);
         };
         let mut updates = Refresh {
             bindings: plan.bindings().collect(),
-            values: Vec::with_capacity(self.kept.len() * plan.bindings().len()),
+            values: Vec::new(),
             changed_reads: Vec::new(),
         };
         let projection = self.projection.as_deref();
         let numbers = projection.map_or(&[][..], |p| &p.numbers);
-        let values = &mut updates.values;
         let at_region = |e: Trap| e.at(exact_core_eval::ReadSite::Region(self.region));
-        // Projection setup checked each row has a single leaf and one shared slot.
-        if plan.prepared(numbers) {
+        // Complete projections read one fixed slot. Only the displacements
+        // survive each row. A failed conversion discards the entire group.
+        if let Some(group) = projection.filter(|_| plan.prepared(numbers)) {
+            let mut offsets = Vec::with_capacity(group.bases.len());
             let items = self.kept.iter().map(|k| &k.item);
-            if !plan
-                .refresh_numbers(p, scope, items, numbers, values)
-                .map_err(at_region)?
-            {
+            let stopped = plan
+                .refresh_numbers(p, scope, items, numbers, |i, values| {
+                    let Some(offset) = updates.displacement(group.bases[i], values) else {
+                        return false;
+                    };
+                    offsets.push(offset);
+                    true
+                })
+                .map_err(at_region)?;
+            turn.table_work().count(|c| {
+                c.bindings_run += (offsets.len() * numbers.len() + stopped.unwrap_or(0)) as u64;
+                c.rows_visited += (offsets.len() + usize::from(stopped.is_some())) as u64;
+            });
+            return Ok(stopped.is_none().then_some(Update::Offsets(offsets)));
+        }
+        let values = &mut updates.values;
+        values.reserve_exact(self.kept.len() * updates.bindings.len());
+        let mut empty = BTreeSet::new();
+        for (index, kept) in self.kept.iter().enumerate() {
+            let ([slot], []) = (kept.slots.as_slice(), kept.nested.as_slice()) else {
+                return Ok(None);
+            };
+            let fields = Some(previous.fields(*slot));
+            let refresh = |scope: &mut dyn Scope| {
+                plan.refresh(p, scope, &kept.item, index, fields, values, numbers)
+            };
+            let (ready, mut reads) =
+                reading_with(scope, core::mem::take(&mut empty), refresh).map_err(at_region)?;
+            if !ready {
                 return Ok(None);
             }
-        } else {
-            let mut empty = BTreeSet::new();
-            for (index, kept) in self.kept.iter().enumerate() {
-                let ([slot], []) = (kept.slots.as_slice(), kept.nested.as_slice()) else {
-                    return Ok(None);
-                };
-                let fields = Some(previous.fields(*slot));
-                let refresh = |scope: &mut dyn Scope| {
-                    plan.refresh(p, scope, &kept.item, index, fields, values, numbers)
-                };
-                let (ready, mut reads) =
-                    reading_with(scope, core::mem::take(&mut empty), refresh).map_err(at_region)?;
-                if !ready {
-                    return Ok(None);
-                }
-                if reads != *kept.reads {
-                    updates.changed_reads.push((index, reads));
-                } else if reads.len() <= 1 {
-                    // Removing the single shared input keeps the root allocation.
-                    reads.pop_first();
-                    empty = reads;
-                }
+            if reads != *kept.reads {
+                updates.changed_reads.push((index, reads));
+            } else if reads.len() <= 1 {
+                // Removing the single shared input keeps the root allocation.
+                reads.pop_first();
+                empty = reads;
             }
         }
         turn.table_work().count(|c| {
             c.bindings_run += updates.values.len() as u64;
             c.rows_visited += self.kept.len() as u64;
         });
-        Ok(Some(updates))
+        if let Some(group) = projection.filter(|_| updates.changed_reads.is_empty()) {
+            let rows = updates.values.chunks_exact(updates.bindings.len());
+            let mut offsets = Vec::with_capacity(group.bases.len());
+            for (&base, values) in group.bases.iter().zip(rows) {
+                let Some(offset) = updates.displacement(base, values) else {
+                    return Ok(Some(Update::Fields(updates)));
+                };
+                offsets.push(offset);
+            }
+            return Ok(Some(Update::Offsets(offsets)));
+        }
+        Ok(Some(Update::Fields(updates)))
     }
 
     pub(super) fn publish_styles(
@@ -127,7 +153,11 @@ impl Rows {
                 && !old.first_else
                 && turn.declaration(*id) == Some(label.declaration)
                 && turn.collection(*id).is_none()
-                && same_fields(previous.fields(*id), &label.fields)
+                && previous
+                    .fields(*id)
+                    .iter()
+                    .map(|(f, _)| f)
+                    .eq(&label.fields)
         }) {
             return Ok(None);
         }
@@ -141,22 +171,29 @@ impl Rows {
         let mut total = self.bytes;
         #[cfg(test)]
         let mut eager = total;
+        let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
         for (index, row) in self.kept.iter().enumerate() {
-            let ((key, text, budget), mut reads) = reading_with(scope, empty, |scope| {
-                label.refresh(
-                    p,
-                    &self.context,
-                    scope,
-                    &row.item,
-                    index,
-                    &self.path,
-                    &row.identity,
-                )
+            let slot = row.slots[0];
+            let old = current.row(slot).ok_or(CoreFault::StaleSlot)?;
+            let (text, mut reads) = reading_with(scope, empty, |scope| {
+                label.refresh(p, &self.context, scope, &row.item, index)
             })
             .map_err(at_region)?;
-            let bytes = budget
-                .checked_add(row.key_bytes)
+            // Paths and invariant fields keep their original charge. If the row
+            // overflows, render in declaration order to report the failing binding.
+            let bytes = row
+                .bytes
+                .checked_sub(old.label_bytes()?)
+                .and_then(|b| b.checked_add(text.as_ref().map_or(0, Value::text_len)))
                 .ok_or(CoreFault::IntegerOverflow)?;
+            let budget = bytes
+                .checked_sub(row.key_bytes)
+                .ok_or(CoreFault::IntegerOverflow)?;
+            if budget > exact_plan::strings::MAX_STRING {
+                return Ok(None);
+            }
+            let mut key = exact_core_regions::template::address(&self.path, &row.identity);
+            key.push_str("/0");
             total = total
                 .checked_sub(row.bytes)
                 .and_then(|t| t.checked_add(bytes))
@@ -168,7 +205,7 @@ impl Rows {
                     return Err(at_region(Trap::ValueTooLarge { pc: 0 }).into());
                 }
             }
-            edits.push((row.slots[0], key, text));
+            edits.push((slot, key, text));
             if reads != *row.reads {
                 patch
                     .kept
@@ -205,6 +242,7 @@ impl Rows {
         } else {
             // A refused binding can remove the text field. Keep the exact value
             // and read set from this evaluation on the ordinary placement path.
+            let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
             let updates = edits
                 .into_iter()
                 .map(|(id, key, text)| Placed::Update {
@@ -213,7 +251,10 @@ impl Rows {
                         row: exact_core::keyed::text::Row {
                             key,
                             text,
-                            test_id: None,
+                            test_id: current
+                                .row(id)
+                                .and_then(|r| r.text_role()?.1)
+                                .map(Value::str),
                         },
                         declaration: label.declaration,
                         kind: exact_core::layout_seam::LayoutKind::Text,
@@ -677,27 +718,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
-impl Rows {
-    pub(super) fn offsets(&self, updates: &Refresh) -> Option<Vec<Position>> {
-        let projection = self.projection.as_ref()?;
-        if !updates.changed_reads.is_empty() {
-            return None;
-        }
-        let mut offsets = Vec::with_capacity(projection.bases.len());
-        let rows = updates.values.chunks_exact(updates.bindings.len());
-        for (&(id, x, y), values) in projection.bases.iter().zip(rows) {
-            // Invariant axes stay at their original solver coordinates.
-            let (mut dx, mut dy) = (0, 0);
-            for (&(_, field), &n) in updates.bindings.iter().zip(values) {
-                match field {
-                    Field::Style(P::LEFT, true) => dx = pixel(n)?.checked_sub(x)?,
-                    Field::Style(P::TOP, true) => dy = pixel(n)?.checked_sub(y)?,
-                    _ => return None,
-                }
+impl Refresh {
+    fn displacement(&self, (id, x, y): Position, values: &[f64]) -> Option<Position> {
+        // Invariant axes stay at their original solver coordinates.
+        let (mut dx, mut dy) = (0, 0);
+        for (&(_, field), &n) in self.bindings.iter().zip(values) {
+            match field {
+                Field::Style(P::LEFT, true) => dx = pixel(n)?.checked_sub(x)?,
+                Field::Style(P::TOP, true) => dy = pixel(n)?.checked_sub(y)?,
+                _ => return None,
             }
-            offsets.push((id, dx, dy));
         }
-        Some(offsets)
+        Some((id, dx, dy))
     }
 }
 

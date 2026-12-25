@@ -21,7 +21,7 @@ function attachLayoutPan(node, type, run) {
         start.composedPath().find(el => layoutPans.has(el)) !== node) return;
     const key = node.dataset.k;
     const eligible = () => r.isConnected && r.contains(node) && node.dataset.k === key &&
-      !node._retired && !node.closest('[disabled],[inert],[hidden]') && !node.matches(':disabled');
+      !node._retired && !node.closest(':is([disabled],:disabled):not(fieldset),[inert],[hidden]') && !node.matches(':disabled');
     if (!eligible()) return;
     const pointer = start.pointerId;
     const listeners = new AbortController();

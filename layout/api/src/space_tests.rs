@@ -109,6 +109,10 @@ fn compact_space_matches_normalize_and_fast_hash() {
             node_flags: SubtreeHints::NODE_NO_OWN_INLINE_BASIS | SubtreeHints::NODE_FIXED_PX_INLINE,
             ..Default::default()
         },
+        SubtreeHints {
+            node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_BASIS,
+            ..Default::default()
+        },
     ];
     for mode in [
         WritingMode::HorizontalTb,

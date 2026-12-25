@@ -1,4 +1,35 @@
 #[test]
+fn a_publication_resolves_its_own_colors_in_reused_plan_buffers() {
+    use exact_kernel_style::style::theme;
+    use exact_plan_kernel_helpers::bridge;
+
+    let (_temp, request) = crate::regressions_tests::fixture(
+        "component App\n  view\n    text \"Token\" color=\"matrix.mode\"\n",
+    );
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma matrix\naxes\n  mode = normal | compact\ntheme\n  matrix.mode = #123456 scheme=fixed\n    when mode=compact: #654321\n",
+    )
+    .unwrap();
+    let (mut plan, map) =
+        contract::compile_path_mapped_with_omissions(&request.app.join("app.contract"), false)
+            .unwrap();
+    // Seed both cached modes at the same addresses without relying on allocator reuse.
+    let name = plan.theme[0].name.0 as usize;
+    plan.strings.set(name, "matrix.ink");
+    for tuple in [0, 1] {
+        bridge::theme_table_at(&plan, tuple);
+    }
+    plan.strings.set(name, "matrix.mode");
+    crate::lower_plan(&mut plan, map.admitted_manifest().unwrap().0, true).unwrap();
+    for (tuple, expected) in [(0, "#123456ff"), (1, "#654321ff")] {
+        let _scope = theme::bind(&bridge::theme_table_at(&plan, tuple));
+        assert_eq!(theme::declared("matrix.mode").as_deref(), Some(expected));
+        assert_eq!(theme::declared("matrix.ink"), None);
+    }
+}
+
+#[test]
 fn cold_viewport_answers_only_open_gates() {
     let source = include_str!("../tests/fixtures/viewport/gated.contract");
     for (threshold, expected) in [("640", "0"), ("390", "390")] {
@@ -475,12 +506,18 @@ component App:
     for (url, prefix) in [
         ("/regions/app.js", "/regions/"),
         ("/assets/:id", "/assets/"),
+        ("/routes/0.html", "/routes/"),
+        ("/routes/0", "/routes/"),
     ] {
         check(&format!(r#"item "{url}""#), url, prefix);
     }
     for (url, prefix) in [
         ("/exact-pkg/old", "/exact-pkg/"),
         ("/routes.json", "/routes.json"),
+        (
+            "/exact-modules.0123456789ab.mjs",
+            "/exact-modules.0123456789ab.mjs",
+        ),
     ] {
         check(&format!(r#"redirect "{url}" -> home"#), url, prefix);
     }
@@ -701,8 +738,7 @@ fn seeded_external_paths_skip_only_sibling_markdown_links_in_discovery() {
     let page = crate::projection::project_plan(
         plan,
         &runner,
-        &map,
-        &request.app,
+        Some((&map, &request.app)),
         &[],
         &mut census,
         (false, false),
@@ -965,7 +1001,8 @@ component App:
         );
         let catalog = read(regions["templates"]["catalog"].as_str().unwrap());
         if helpers.is_empty() {
-            assert!(!read("catalog/index.html").contains("<script"));
+            let catalog = read("catalog/index.html").replace(crate::native_route::RELOAD, "");
+            assert!(!catalog.contains("<script"));
         }
         assert!(!home.contains("Refresh"));
         assert!(home.contains(r"/*\u003ctx.art>*/"));

@@ -124,7 +124,7 @@ impl RoleEdit {
         let word = &self.word;
         match &self.fix {
             Fix::Bare(role) => format!(
-                "{}: a role is spelled `-exact-<role>` (LLP 1081; {LISTED})",
+                "{}: a role is spelled `-exact-<role>` ({LISTED})",
                 write(role)
             ),
             Fix::Spelling(role) => {
@@ -147,7 +147,7 @@ impl RoleEdit {
     pub(crate) fn clause(&self) -> String {
         let word = &self.word;
         match &self.fix {
-            Fix::Bare(role) => format!("write `{role}` for `{word}` (LLP 1081)"),
+            Fix::Bare(role) => format!("write `{role}` for `{word}`"),
             Fix::Spelling(role) => {
                 format!("write `{role}` for `{word}`, which is not a role ({LISTED})")
             }

@@ -1,0 +1,5 @@
+check = "cargo test -p exact-apple-stamp --test stamp_tests empirical_q1_corpus_count -- --ignored --nocapture"
+gate = false
+package = "exact-apple-stamp"
+paths = ["apple", "apps"]
+reason = "Classifies every app with an app.contract for both development hosts and prints the LLP 1172.010 Q1 count. The cost grows with the number of apps, so only hello blocks, in apple-stamp."

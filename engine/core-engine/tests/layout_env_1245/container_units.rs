@@ -579,7 +579,7 @@ fn moving_edge_keeps_the_controller_and_scroll_reader_while_the_policy_changes()
         assert_eq!(mounted(&mut engine, &scene, "moving-edge-root"), route);
         assert_eq!(mounted(&mut engine, &scene, "moving-edge-scroll"), list);
         let chrome = scene.row::<Chrome>(route.node).unwrap().0;
-        assert_eq!((chrome.large, chrome.scroll), (1, list.node));
+        assert_eq!((chrome.title_mode, chrome.scroll), (1, list.node));
         let data = scene
             .row::<NativeViewData>(route.node)
             .unwrap()
@@ -629,7 +629,7 @@ fn duo_status_bar_toggles_on_the_same_controller_and_scroll_view() {
         assert_eq!(mounted(&mut engine, &scene, "status-bar-root"), route);
         assert_eq!(mounted(&mut engine, &scene, "status-bar-scroll"), scroll);
         let chrome = scene.row::<Chrome>(route.node).unwrap().0;
-        assert_eq!((chrome.large, chrome.scroll), (0, scroll.node));
+        assert_eq!((chrome.title_mode, chrome.scroll), (0, scroll.node));
         assert_eq!(
             scene.row::<SystemBars>(route.node).unwrap().0.visibility,
             visibility
@@ -726,4 +726,238 @@ fn duo_more_reads_the_nearest_kind_as_containment_changes() {
             assert_eq!(node_text(&mut engine, &scene, name), expected, "{name}");
         }
     }
+}
+
+#[test]
+fn duo_geometry_reads_the_content_root_and_stops_self_measurement() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut engine = grouped::uikit(&plan, host(sample_at(951., 669.).viewport()));
+    let mut scene = Snapshot::default();
+    engine.open("/combos").unwrap();
+    sync_snapshot(&mut engine, &mut scene);
+    let press = |e: &mut CoreEngine, s: &mut Snapshot, id: &str| {
+        let node = node_id(e, id);
+        assert_eq!(
+            e.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(e.run(), Verdict::Accepted);
+        sync_snapshot(e, s);
+    };
+    press(&mut engine, &mut scene, "open-geometry");
+    assert_eq!(engine.url(), "/safe-areas/geometry");
+    let page = mounted(&mut engine, &scene, "screen-sa-geometry");
+    let units = mounted(&mut engine, &scene, "sa-geometry-units");
+    // Keep the window fixed. Change only the page, then only its right edge.
+    for (width, right) in [
+        (951., 84.),
+        (300., 0.),
+        (584., 84.),
+        (584., 85.),
+        (951., 84.),
+    ] {
+        let sample = OwnerSample {
+            width,
+            height: 669.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top: 82.,
+                right,
+                bottom: 34.,
+                left: 0.,
+            },
+        };
+        assert_eq!(engine.update_owner(page, Some(sample)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(mounted(&mut engine, &scene, "sa-geometry-units"), units);
+        let (_, _, w, h) = node_frame(&mut engine, &scene, "sa-geometry-units");
+        assert_eq!(w, (width - right) / 2.);
+        assert!((h - 55.3).abs() < 1. / 64., "height {h}");
+        for id in ["sa-geometry-units-verdict", "sa-geometry-spaces-verdict"] {
+            assert_eq!(
+                node_text(&mut engine, &scene, id),
+                "as expected",
+                "{id} at {width} - {right}"
+            );
+        }
+        let wide = width - right >= 500.;
+        let (x, y, ..) = node_frame(&mut engine, &scene, "sa-geometry-chip-Folds");
+        let (u, v, ..) = node_frame(&mut engine, &scene, "sa-geometry-chip-Bands");
+        assert_eq!((u > x, v > y), (wide, !wide));
+        assert_eq!(engine.update_owner(page, Some(sample)), Verdict::Idle);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+    press(&mut engine, &mut scene, "sa-geometry-measure");
+    let value = node_text(&mut engine, &scene, "sa-geometry-window");
+    let (_, page_top, ..) = node_frame(&mut engine, &scene, "screen-sa-geometry");
+    let (_, port_top, ..) = node_frame(&mut engine, &scene, "sa-geometry-scroll");
+    assert!(
+        value.starts_with(&format!(
+            "Viewport at tap  16, {}\n",
+            page_top + port_top + 16.
+        )),
+        "{value}"
+    );
+    press(&mut engine, &mut scene, "sa-geometry-loop");
+    assert_eq!(node_frame(&mut engine, &scene, "sa-geometry-grower").2, 9.);
+    assert!(engine.take_revision().unwrap().is_none());
+    press(&mut engine, &mut scene, "sa-geometry-next");
+    assert_eq!(node_frame(&mut engine, &scene, "sa-geometry-grower").2, 17.);
+    assert!(engine.take_revision().unwrap().is_none());
+}
+
+#[cfg(all(exact_native, exact_hatches))]
+#[test]
+fn duo_filter_bar_reserves_only_its_height_for_the_selected_list() {
+    use exact_engine_api::Event;
+    use exact_scene::{Chrome, Hatch, Host, Tier};
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut engine = grouped::uikit(&plan, host(sample_at(466., 678.).viewport()));
+    engine.open("/safe-areas/bars").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "screen-bars");
+    let list = mounted(&mut engine, &scene, "bars-list");
+    let bar = mounted(&mut engine, &scene, "bars-filters");
+    for (button, depth, edge) in [
+        (None, 52., "top"),
+        (Some("bars-expand"), 88., "top"),
+        (Some("bars-toggle"), 88., "none"),
+        (Some("bars-toggle"), 88., "top"),
+        (Some("bars-expand"), 52., "top"),
+    ] {
+        if let Some(name) = button {
+            let node = node_id(&mut engine, name);
+            engine.post(Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert_eq!(mounted(&mut engine, &scene, "bars-list"), list);
+        assert_eq!(scene.row::<Chrome>(page.node).unwrap().0.scroll, list.node);
+        let terms = engine
+            .scroll_terms(scene.header.revision, list.node)
+            .unwrap();
+        assert_eq!(terms.overlap.top, depth);
+        assert_eq!(scene.tier(bar.node, Host::Uikit), Some(Tier::View));
+        let data = scene
+            .row::<Hatch>(bar.node)
+            .expect("mounted bar binding")
+            .1
+            .strip_prefix("scroll-edge-bar\0")
+            .unwrap();
+        assert_eq!(
+            exact_core_eval::native_props::string_property(data, "edge").as_deref(),
+            Some(edge)
+        );
+        assert!(scene.row::<Hatch>(list.node).is_none());
+    }
+}
+
+#[test]
+fn split_width_follows_the_route_in_one_window() {
+    use exact_engine_api::Event;
+    let plan = compile(
+        r#"
+routes nav:
+  tab library "/" split width=440 minPane=390 maxPane=610:
+    article "/article"
+    second "/second"
+  tab other "/other"
+component App:
+  action next:
+    nav = push(nav, "/second")
+  action switchTab:
+    nav = select(nav, "other")
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "library":
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="list":
+            button testId="next" press=next "Next"
+            button testId="switch" press=switchTab "Switch"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="article":
+            text "Reading"
+"#,
+    );
+    let viewport = |w| sample_at(w, 800.).viewport();
+    let mut engine = CoreEngine::new(&plan, 1, host(viewport(1200.))).unwrap();
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut CoreEngine, list, detail| {
+        sync_snapshot(engine, &mut scene);
+        assert_eq!(engine.column_rects()[0].width_px, list);
+        assert_eq!(node_frame(engine, &scene, "list").2, list as f32);
+        assert_eq!(node_frame(engine, &scene, "article").2, detail as f32);
+    };
+    check(&mut engine, 440, 760);
+    assert_eq!(engine.set_split_width(2, 500), Verdict::AppRefused);
+    for (report, list) in [(200, 390), (500, 500), (900, 610), (500, 500)] {
+        let pass = engine.viewport_layout_pass();
+        assert_eq!(engine.set_split_width(1, report), Verdict::Accepted);
+        check(&mut engine, list, 1200 - list);
+        assert_eq!(engine.viewport_layout_pass(), pass + 1);
+    }
+    assert_eq!(engine.set_split_width(1, 500), Verdict::Idle);
+    assert!(engine.take_revision().unwrap().is_none());
+    let node = node_id(&mut engine, "next");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/second");
+    check(&mut engine, 500, 700);
+    engine.post(Event::Back);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/article");
+    check(&mut engine, 500, 700);
+    engine.resize(viewport(700.));
+    check(&mut engine, 460, 240);
+    engine.resize(viewport(500.));
+    check(&mut engine, 500, 500);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    engine.resize(viewport(1200.));
+    check(&mut engine, 500, 700);
+    let node = node_id(&mut engine, "switch");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/other");
+    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    engine.reset("/article");
+    check(&mut engine, 500, 700);
+}
+
+#[test]
+fn dragging_the_outer_split_can_shrink_the_inner_split_to_its_minimum() {
+    let plan = compile(
+        r#"
+routes nav:
+  folders "/" split width=240 minPane=200 maxPane=600:
+    folder "/folder" split width=300 minPane=220 maxPane=420:
+      note "/note"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width=1000 height=800:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(1200., 800.).viewport())).unwrap();
+    engine.open("/note").unwrap();
+    let widths = |e: &CoreEngine| {
+        e.column_rects()
+            .into_iter()
+            .map(|c| c.width_px)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(&engine), [240, 300, 460]);
+    assert_eq!(engine.set_split_width(1, 600), Verdict::Accepted);
+    assert_eq!(widths(&engine), [540, 220, 240]);
+    assert_eq!(engine.set_split_width(1, 240), Verdict::Accepted);
+    assert_eq!(widths(&engine), [240, 300, 460]);
+    assert_eq!(engine.set_split_width(2, 420), Verdict::Accepted);
+    assert_eq!(widths(&engine), [240, 420, 340]);
 }

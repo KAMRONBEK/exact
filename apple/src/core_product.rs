@@ -55,23 +55,14 @@ const LINKS: exact_core_plan::Links = {
     not(any(exact_apple_world, exact_core_dynamic, exact_text_root))
 ))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
-#[cfg(all(
-    exact_core_product,
-    not(exact_apple_world),
-    exact_core_dynamic,
-    not(exact_canvas_images)
-))]
+#[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
 const LINKS: exact_core_plan::Links =
-    exact_core_link::dynamic(COLUMN).with_clipboard_writer(cfg!(feature = "clipboard-writer"));
-#[cfg(all(
-    exact_core_product,
-    not(exact_apple_world),
-    exact_core_dynamic,
-    exact_canvas_images
-))]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
+    exact_core_link::dynamic_window(COLUMN, cfg!(exact_canvas_images))
+        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+        .with_wakelock(cfg!(exact_wakelock));
 #[cfg(any(not(exact_core_product), exact_apple_world))]
-pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN)
+pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true)
+    .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
     .with_wakelock(cfg!(any(exact_wakelock, test)))
     .with_orientationlock(cfg!(test));
 
@@ -315,8 +306,10 @@ pub unsafe extern "C" fn exact_mac_table_matches(
     len: usize,
     identifiers: *const u8,
     count: usize,
+    activation: bool,
+    type_select: bool,
 ) -> bool {
-    use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
+    use exact_core_plan::{native_tables::workspace_table, node_bindings, BindingKey};
     let bytes = core::slice::from_raw_parts(bytes, len);
     crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
     let plan = input.plan();
@@ -330,8 +323,11 @@ pub unsafe extern "C" fn exact_mac_table_matches(
     });
     crate::let_or_return!(Some((i, _)) = tables.next() => false);
     tables.next().is_none()
-        && workspace_columns(plan, exact_plan::NodesId(i as u32))
-            .is_ok_and(|columns| columns.iter().map(|s| s.as_bytes()).eq(ids))
+        && workspace_table(plan, exact_plan::NodesId(i as u32)).is_ok_and(|table| {
+            table.unsupported_double_click(plan, activation).is_none()
+                && table.unsupported_type_select(plan, type_select).is_none()
+                && table.columns.iter().map(|s| s.as_bytes()).eq(ids)
+        })
 }
 
 pub(super) const INSPECTION_TABLES: u128 = LINKS.inspection_tables::<{ LINKS.selection() }>();
@@ -381,6 +377,8 @@ pub(super) fn engine<M: Measurer>(
         Admission::new,
     )
 }
+
+pub const ROUTES_LINKED: bool = exact_core_engine::routes(&LINKS);
 
 #[cfg(exact_host_appkit)]
 pub const PAGE_LINKED: bool = match LINKS.data {
@@ -453,6 +451,8 @@ fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
     engine.set_native_button_sizing(true);
+    #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+    engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including
     // secondary windows that run their launch actions inside the constructor.
     #[cfg(exact_host_appkit)]

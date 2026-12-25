@@ -214,6 +214,14 @@ fn native_frames(device: &ID3D11Device, context: &ID3D11DeviceContext) {
       box(position="absolute", left=92, top=0, width=22, height=60, background-color="#0000ff")
       text("Ab", position="absolute", left=88, top=4, font-size=20, color="#00ff00")
 "##;
+    const MARKED: &str = r##"component App:
+  view:
+    column(width=288, height=60, background-color="#ffffff"):
+      text(font-size=24):
+        text "Find "
+        text "Ticket" background-color="#00ff00"
+        text " home"
+"##;
     let renderer = DeviceText::new(device).unwrap();
     for (source, dpi, quads, labels) in [
         (include_str!("labels.contract"), 96, 2, 5),
@@ -225,6 +233,7 @@ fn native_frames(device: &ID3D11Device, context: &ID3D11DeviceContext) {
             1,
         ),
         (STACK, 144, 2, 2),
+        (MARKED, 144, 2, 1),
         (include_str!("labels.contract"), 144, 10, 5),
         (include_str!("labels.contract"), 120, 8, 5),
     ] {

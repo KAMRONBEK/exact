@@ -87,9 +87,13 @@ where
         self.presented()?.controls.iter().find(|c| c.node == node)
     }
 
-    pub(super) fn begin_slider(&mut self, x: f32) {
+    pub(super) fn begin_slider(&mut self, x: f32, y: f32) {
         let Some(node) = self.pressed else { return };
-        let Some(bounds) = self.range_control(node).map(|c| c.rect) else {
+        let Some(bounds) = self
+            .range_control(node)
+            .filter(|c| c.covers(x.floor() as i32, y.floor() as i32))
+            .map(|c| c.rect)
+        else {
             return;
         };
         self.slider = Some(Slider {

@@ -1030,6 +1030,7 @@ dependencies = [
  "exact-game-audio",
  "exact-game-camera",
  "exact-game-clips",
+ "exact-game-clips-indexed",
  "exact-game-collide",
  "exact-game-core",
  "exact-game-input",
@@ -1616,6 +1617,7 @@ version = "0.1.0"
 dependencies = [
  "exact-game-2d",
  "exact-game-core",
+ "exact-game-input",
  "exact-game-native",
  "exact-game-render-core",
  "exact-game-scenario",
@@ -1628,6 +1630,7 @@ version = "0.1.0"
 dependencies = [
  "exact-game-3d",
  "exact-game-core",
+ "exact-game-input",
  "exact-game-native",
  "exact-game-post",
  "exact-game-render-core",

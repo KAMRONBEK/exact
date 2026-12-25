@@ -4,8 +4,11 @@ routes nav:
   home "/"
   note "/note" window=reuse:
     when signedIn else redirect login
-  away "/away"
+  away "/away" ?source: string = ""
   login "/login"
+  order "/open" ?source: string identity Order window=reuse
+  singleton "/single" ?source: string window=single
+  fresh "/new" ?source: string window=new
 
 component App:
   resource page = exactPage() as shape PageState
@@ -13,6 +16,23 @@ component App:
   state rows = range(80)
   state requests = 0
   state starred = false
+  state deliveries = 0
+  state draft = "empty"
+  action orders:
+    openWindow(path("order", source="orders-demo://orders/42"))
+    nav = push(nav, path("order", source="orders-demo://orders/17"))
+  action duplicate:
+    openWindow(path("order", source="orders-demo://orders/42"), reuse=false)
+  action edit:
+    draft = "unsent"
+  action follow(url: string):
+    if url == path("singleton", source="utility://quiet"):
+      setWindowOpacity(0.75)
+    else:
+      deliveries = deliveries + 1
+      if url == path("singleton", source="utility://refused"):
+        openWindow(draft)
+      nav = go(nav, url)
   action putAway:
     exitFullscreen()
     setPageZoom(1)
@@ -43,7 +63,7 @@ component App:
     signedIn = false
     nav = reset(nav, "/login")
   view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+    main navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
       text `${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}` testId="page"
       text `Window ${page.name}.` testId="window-name"
       if top(nav).name == "home":
@@ -53,6 +73,7 @@ component App:
               row height=40:
                 button press=popOut testId=`open-${i}`:
                   text `Message ${i}`
+          button "Orders" press=orders testId="orders"
           button press=again testId="again":
             text `Reuse ${requests}` testId="requests"
           button press=fresh testId="fresh":
@@ -78,3 +99,17 @@ component App:
         text "Other" testId="other"
       if top(nav).name == "login":
         text "Signed out" testId="login"
+      if top(nav).name == "order":
+        outlet
+        button "Edit" press=edit testId="edit"
+        button "Duplicate" press=duplicate testId="duplicate"
+        button "Sign out" press=signOut testId="reset"
+      if top(nav).name == "singleton" || top(nav).name == "fresh":
+        text searchParam(top(nav), "source") testId="source"
+      text `${deliveries} opens ${draft}` testId="deliveries"
+
+component Order:
+  props:
+    source: string
+  view:
+    text source testId="source"

@@ -97,6 +97,11 @@ neither the request nor the cache.
 
 **Frame encoding.** The encoder reserves room for the arena and the frame's eight-byte checksum together. Appending the checksum can otherwise double the output buffer and copy the entire arena again. A live handoff checks commands and lengths. A recording also checks the arena.
 
+**Web device limits.** A scene can outgrow a shared vertex buffer even when each mesh fits.
+For both submitted bytes and local frames, the ring names the resource, its requested size,
+the device limit and how to reduce the request. Texture readback counts the buffer it
+allocates, with each row rounded up to a multiple of 256 bytes. A request at the limit fits.
+
 **What every implementation holds:**
 - **Handles carry a device generation.** A lost device ends its generation; the world is untouched and its GPU state is rebuilt in the next (LLP 1172.018 E12).
 - **A picture reaches the screen without a readback, by one of three stated routes.** Where the platform composes the canvas (the web, Apple, and Android's surfaces), the game presents to its own surface. Where Exact's renderer composes the window and its backend can share a device with the game's (Linux), the canvas is a texture the painter samples. Where it cannot (Windows, where the painter is on Direct3D 11 and `wgpu` on Direct3D 12), the game hands over a completed image by LLP 1149 D10's contract: the adapter's identity, the format, the generation, the producer's completion and the consumer's release. The interface carries all three targets from the slice; the second and third are built with LLP 1177's M3.
@@ -256,6 +261,7 @@ The web host’s source ceilings cover shared code. Standalone games under `game
 
 - **A sidecar schema.** Component and field names, JSON forms and debug formatting are written at build to a file beside the binary. Development hosts and tools read it to decode a world. A release links ids, tags, the binary codec and validators.
 - Resource access errors include the Rust type name on native hosts and in development builds. Release Wasm omits that diagnostic string. The sidecar still identifies the resource.
+- When a save has a field of another shape or lacks one, native builds and development pages use the current schema to name the field and tag (E0147). For a field that the build no longer has, they name the type and the tag (E0148). Only a refused load looks these up. Published pages keep the type id (E0126, E0123 and E0122) and omit the named diagnostics from their refusal table.
 - The web build compares the sorted set of sidecar names of at least four characters found in the stripped Wasm against the page’s `namesHeld` for that toolchain. The refusal names the toolchain and lists every addition and removal. For the first unlisted name it gives the byte offset and quotes any nearby text. If the prefix looks like a Rust path, the build suggests `Registrar::named_look` for custom looks. A match in a path or a longer label still counts.
 - For each Wasm module, the build reports all function categories that exceed their byte ceilings in a single refusal. For each category it gives the total, the limit and up to three of the largest matching bodies by demangled name and byte count. When float formatting exceeds its limit, a float clamp symbol or Rust’s clamp panic text suggests checking runtime bounds. These clues do not identify a caller or change the limits.
 - Both ordered map refusals point to `exact_game_core::data::OrderedMap`. The slice sort refusal recommends `shared_sort_by` for a comparator or `shared_sort_by_key` for a `u64` key and explains that both preserve the input order of equal items.

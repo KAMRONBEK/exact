@@ -8,6 +8,12 @@ private func isGlassMaterial(_ material: UInt32) -> Bool {
   material == 21 || material == 22
 }
 
+// `progressive-blur` is the last material in kernel MATERIALS: a backdrop blur at the top of the view
+// that fades to clear at its bottom, sized by the view's own bounds.
+// `ProgressiveBlur.swift` draws it, and only a plan that names it links that file.
+private let progressiveMaterial: UInt32 = 37
+private func progressiveBlurHook(_: some UIView, _: Float?) {}
+
 @MainActor
 func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
   guard let row: ExactSceneMaterial = host.snapshot?.row(id, .material) else { return false }
@@ -107,11 +113,25 @@ private final class GlassEffectView: UIVisualEffectView {
   var isGroup = false
   var applied: ExactSceneMaterial?
   var press: GlassPress?
+  var cornerRadii: [CGFloat]?
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     return (hit === self || hit === contentView) ? nil : hit
   }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layoutProgressiveBlurHook(self)
+  }
+}
+private func layoutProgressiveBlurHook(_: some UIView) {}
+
+@MainActor
+func removeEmptyMaterial(from view: UIView) {
+  guard let effect = view.subviews.first as? GlassEffectView, effect.contentView.subviews.isEmpty
+  else { return }
+  effect.removeFromSuperview()
 }
 
 // A text view scrolls and can move its subviews by the text inset during rotation.
@@ -176,10 +196,11 @@ private final class GlassHost {
     if old?.material != row.material || old?.group != row.group
       || old?.group_spacing != row.group_spacing || old?.interactive != row.interactive
       || old?.tinted != row.tinted || old?.tint_light != row.tint_light
-      || old?.tint_dark != row.tint_dark
+      || old?.tint_dark != row.tint_dark || old?.blur_radius != row.blur_radius
     {
       effect.applied = row
       applyEffect(to: effect, row)
+      progressiveBlurHook(effect, row.material == progressiveMaterial ? row.blur_radius : nil)
       if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
         if effect.press == nil {
           let press = GlassPress(target: nil, action: nil)
@@ -193,11 +214,29 @@ private final class GlassHost {
     }
 
     let corners = session.layers[id] ?? (hostView.layer.cornerRadius > 0 ? hostView.layer : nil)
-    clipCorners(id, from: corners)
+    clipCorners(id, from: corners, on: session)
   }
 
-  func clipCorners(_ id: UInt32, from paintLayer: CALayer?) {
+  func clipCorners(_ id: UInt32, from paintLayer: CALayer?, on session: SessionView) {
     guard let ev = entries[id] else { return }
+    if #available(iOS 26.0, *) {
+      // Glass draws a square under a layer mask. It takes its corners from the configuration only.
+      let isGlass = !ev.isGroup && isGlassMaterial(ev.applied?.material ?? 0)
+      let radii = isGlass ? session.fittedCorners(id) : nil
+      if ev.cornerRadii != radii {
+        ev.cornerRadii = radii
+        let fixed = radii?.map { UICornerRadius.fixed($0) }
+        ev.cornerConfiguration = .corners(
+          topLeftRadius: fixed?[0], topRightRadius: fixed?[1], bottomLeftRadius: fixed?[3],
+          bottomRightRadius: fixed?[2])
+      }
+      if isGlass {
+        if ev.layer.mask != nil { ev.layer.mask = nil }
+        if ev.layer.cornerRadius != 0 { ev.layer.cornerRadius = 0 }
+        ev.clipsToBounds = true
+        return
+      }
+    }
     if let m = paintLayer?.mask as? CAShapeLayer, let p = m.path {
       let c = (ev.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
       (c.frame, c.contentsScale, c.path) = (m.frame, m.contentsScale, p)
@@ -231,7 +270,7 @@ private final class GlassHost {
     if !removingNode { session?.remountMaterialChildren(of: id) }
   }
 
-  private func applyEffect(to ev: UIVisualEffectView, _ row: ExactSceneMaterial) {
+  private func applyEffect(to ev: GlassEffectView, _ row: ExactSceneMaterial) {
     ev.contentView.backgroundColor = nil
     if row.group != 0 {
       if #available(iOS 26.0, *) {
@@ -262,6 +301,8 @@ private final class GlassHost {
             return UIColor(white: 1.0, alpha: material == 22 ? 0.18 : 0.42)
           }
       }
+    } else if row.material == progressiveMaterial {
+      ev.effect = nil
     } else {
       ev.effect = UIBlurEffect(style: blurStyle(for: row.material))
     }
@@ -340,7 +381,7 @@ extension SessionView {
   }
 
   func clipMaterialCorners(_ id: UInt32, _ layer: CALayer?) {
-    glassHost?.clipCorners(id, from: layer)
+    glassHost?.clipCorners(id, from: layer, on: self)
   }
 
   func retireMaterialView(_ id: UInt32, _ view: UIView, keepingDisplay: Bool = false) {

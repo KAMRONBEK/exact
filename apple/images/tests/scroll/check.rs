@@ -1335,7 +1335,13 @@ fn image_placement_answers_and_gestures_follow_the_displayed_revision() {
         )
     };
     assert!(notice(list));
+    let live = |host: &mut Host, on| {
+        let engine = host.session().base.engine().unwrap();
+        engine.engine.set_scroll_interactive(on);
+    };
+    live(&mut host, true);
     assert!(unsafe { scroll(raw, h.session, &list, 600., 600., true) });
+    live(&mut host, false);
     let append = host.target("append");
     assert!(host.press(append));
     assert!(notice(list), "rest must drain the earlier append");

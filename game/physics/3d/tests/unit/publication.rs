@@ -27,9 +27,12 @@ fn every_swept_response_has_a_distinct_publication_trace() {
         added_shapes::point_hull_armed(every_response),
     ];
     println!("all responses: {digests:#018x?}");
+    // The body that an off-centre wall strikes in the first trace gets its second
+    // push at the end of the substep, with the same speed as in a world without
+    // the other pairs. An earlier pin held a push at the time of their events.
     assert_eq!(
         digests,
-        [0x4ca3a9d56ee4d205, 0x7a88b3c0ff10fc83, 0xeb0f3131645130bd]
+        [0x4a4ef7a59f163cfb, 0x7a88b3c0ff10fc83, 0xeb0f3131645130bd]
     );
 }
 

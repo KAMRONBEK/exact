@@ -8,12 +8,11 @@ import { cargoEnv } from './line.mjs';
 
 export const DEFAULT_BUILD_JOBS = '4';
 
+const cacheId = key => createHash('sha256').update(key).digest('hex').slice(0, 16);
+
 /** Short deterministic key for a build configuration `(engineCommit, profile, target)`. */
 export function buildCacheKey({ engineCommit, profile = 'dev', target = 'host' }) {
-  return createHash('sha256')
-    .update(`${engineCommit}\0${profile}\0${target}`)
-    .digest('hex')
-    .slice(0, 16);
+  return cacheId(`${engineCommit}\0${profile}\0${target}`);
 }
 
 /**
@@ -21,8 +20,7 @@ export function buildCacheKey({ engineCommit, profile = 'dev', target = 'host' }
  * Lives strictly outside `game/` so it never dirties `line.mjs` `OUTPUTS.names` or `fs.watch`.
  */
 export function devCacheRoot(gameDir, env = process.env) {
-  const canonical = realpathSync(resolve(gameDir));
-  const id = createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+  const id = cacheId(realpathSync(resolve(gameDir)));
   const base =
     env.EXACT_GAME_DEV_CACHE ||
     join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'exact3-game-dev');
@@ -42,7 +40,7 @@ export function snapshotCargoEnv(game, { targetDir, flags = [], env = process.en
   };
 }
 
-async function runCargo({ game, snapshotDir, targetDir, env }, command, flags) {
+async function runCargo({ game, snapshotDir, targetDir, env, spawn = Bun.spawn }, command, flags) {
   mkdirSync(targetDir, { recursive: true });
   const t0 = performance.now();
   const args = [
@@ -53,7 +51,7 @@ async function runCargo({ game, snapshotDir, targetDir, env }, command, flags) {
     ...(existsSync(join(snapshotDir, 'Cargo.lock')) ? ['--locked'] : []),
     ...flags,
   ];
-  const child = Bun.spawn(args, {
+  const child = spawn(args, {
     cwd: snapshotDir,
     stdout: 'pipe',
     stderr: 'pipe',
@@ -90,20 +88,22 @@ export function compileNativeCandidate(inputs) {
 export function compileWasmCandidate(inputs) {
   const target = 'wasm32-unknown-unknown';
   const stem = inputs.game.name.replace(/-/g, '_');
-  return build(inputs, ['--target', target, '--lib'], target, `${stem}.wasm`);
+  const preview = inputs.profile === 'release'
+    ? inputs
+    : { ...inputs, env: { CARGO_PROFILE_DEV_DEBUG: '0', ...(inputs.env ?? process.env) } };
+  return build(preview, ['--target', target, '--lib'], target, `${stem}.wasm`);
 }
 
+// This host tool prints the schema once per edit. Build and run it with the same profile.
+const schemaArgs = ['--example', 'schema', '--quiet', '--config', 'profile.dev.opt-level=0'];
+
 export async function compileSchemaCandidate(inputs) {
-  const { code, stderr, ms: schemaMs } = await runCargo(inputs, 'build', ['--example', 'schema', '--quiet']);
+  const { code, stderr, ms: schemaMs } = await runCargo(inputs, 'build', schemaArgs);
   return { ok: code === 0, stderr, schemaMs };
 }
 
 export async function generateSchemaSource(inputs) {
-  const { stdout, stderr, code, ms: schemaMs } = await runCargo(inputs, 'run', [
-    '--example',
-    'schema',
-    '--quiet',
-  ]);
+  const { stdout, stderr, code, ms: schemaMs } = await runCargo(inputs, 'run', schemaArgs);
   const ok = code === 0 && Boolean(stdout.trim());
   return { ok, code, schemaMs, stdout, stderr, schemaSource: ok ? stdout : null };
 }

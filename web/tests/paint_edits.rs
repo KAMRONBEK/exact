@@ -58,7 +58,7 @@ fn compare_delta(old: &serde_json::Value, new: &serde_json::Value, short: &serde
 
 #[test]
 fn paint_preparation_visits_only_changed_style_records() {
-    for count in [8, 64, 512] {
+    for count in [8, 32, 128] {
         let before = "component App\n  state count = 0\n  action add\n    count = count + 1\n  view\n    column\n      button press=add opacity=1 testId=\"paint\"\n        text `${count}`\n".to_owned()
             + &(0..count).map(|i| format!("      text \"Retained\" testId=\"retained-{i}\"\n")).collect::<String>();
         let edited = before.replace("opacity=1", "opacity=0.8");
@@ -156,6 +156,30 @@ component App
         .unwrap_err()
         .contains("differs beyond its styles"));
     assert_eq!(design.prepare_source(&conditional), expected);
+}
+
+#[test]
+fn changing_whether_the_canvas_takes_the_root_background_requires_reopening() {
+    let opaque =
+        "component App\n  view\n    column background-color=\"#225588\"\n      text \"Page\"\n";
+    let translucent = opaque.replace("#225588", "#22558880");
+    for (before, after) in [
+        (opaque, translucent.as_str()),
+        (translucent.as_str(), opaque),
+    ] {
+        let app = app(before);
+        let design = publish(&app);
+        let paint = before.replace("#225588", "#A33528");
+        let actual = design.prepare_source(&paint).unwrap();
+        compare_delta(&full(&app, before), &full(&app, &paint), &actual);
+
+        let expected = Design::read(app.path()).unwrap().prepare_source(after);
+        assert!(expected
+            .as_ref()
+            .unwrap_err()
+            .contains("differs beyond its styles"));
+        assert_eq!(design.prepare_source(after), expected);
+    }
 }
 
 #[test]

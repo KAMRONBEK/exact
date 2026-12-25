@@ -300,27 +300,39 @@ fn llp1223_multifile_check_and_machine_fixes() {
         .unwrap()
         .contains("xs.length"));
 
-    // Case 3: `string??` -> `option<option<string>>` (clears `syntax-nested-optional` so semantic
-    // `type-option-option` explains the wrapper-shape rule), plus idiom rewrites `.contains` & `Math.floor`.
+    // Case 3: a nested optional becomes a record with a name the file leaves free.
     let app3_path = dir.join("app3.contract");
     std::fs::write(
-        &app3_path,
-        "component App:\n  state nested: string?? = none\n  view:\n    text(\"ok\")\n",
+        dir.join("lib.contract"),
+        "type Address = { street: string }\n",
     )
     .unwrap();
-    let (fixed3, applied3) = contract::check_and_fix_path(&app3_path).unwrap();
-    assert!(applied3 > 0, "T?? must apply syntax-nested-optional fix");
-    assert!(std::fs::read_to_string(&app3_path)
-        .unwrap()
-        .contains("option<option<string>>"));
-    assert!(
-        fixed3
-            .diagnostics
-            .iter()
-            .all(|d| d.error.id != "syntax-nested-optional"),
-        "syntax-nested-optional must be cleared: {:?}",
-        fixed3.diagnostics
-    );
+    for (taken, names) in [
+        ("", ["Maybe", "Maybe2"]),
+        ("type Maybe = { a: number }\n", ["Maybe2", "Maybe3"]),
+        ("enum Maybe = \"a\" | \"b\"\n", ["Maybe2", "Maybe3"]),
+        (
+            "use Address as Maybe from \"./lib.contract\"\n",
+            ["Maybe2", "Maybe3"],
+        ),
+    ] {
+        let source = format!("{taken}component App:\n  state a: string?? = none\n  state b: Id<App, number>?? = none\n  state c: option<string>? = none\n  view:\n    text(\"ok\")\n");
+        std::fs::write(&app3_path, source).unwrap();
+        let (fixed3, applied3) = contract::check_and_fix_path(&app3_path).unwrap();
+        let repaired3 = std::fs::read_to_string(&app3_path).unwrap();
+        assert!(fixed3.ok, "{repaired3}\n{:?}", fixed3.diagnostics);
+        assert_eq!(applied3, 5, "{repaired3}");
+        let [text, id] = names;
+        for written in [
+            format!("  state a: {text}? = none\n"),
+            format!("  state b: {id}? = none\n"),
+            format!("  state c: {text}? = none\n"),
+            format!("\ntype {text} = {{ value: string? }}\n"),
+            format!("\ntype {id} = {{ value: Id<App, number>? }}\n"),
+        ] {
+            assert!(repaired3.contains(&written), "{written}{repaired3}");
+        }
+    }
 
     let app3b_path = dir.join("app3b.contract");
     std::fs::write(

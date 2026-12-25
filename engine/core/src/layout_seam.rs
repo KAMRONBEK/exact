@@ -20,8 +20,19 @@ pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
-#[cfg(exact_markdown_runs)]
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
+/// The reader also takes the text's declared atoms and the faces its app supplies.
+#[cfg(exact_inline_atoms)]
+pub type MarkdownRuns =
+    alloc::rc::Rc<dyn Fn(&str, &ComputedStyle, &AtomSource) -> Vec<OwnedTextRun>>;
+/// The `atoms` and `atomFaces` of one text, as their tables' text (LLP 1045.000 D2, D3).
+#[cfg(exact_inline_atoms)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AtomSource {
+    pub kinds: alloc::string::String,
+    pub faces: alloc::string::String,
+}
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
@@ -44,8 +55,11 @@ use crate::{
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Ref;
 
-/// Maximum layout depth accepted by admission.
-pub const MAX_LAYOUT_DEPTH: u16 = 128;
+/// Maximum depth of one flat layout chain, matching the format's site depth.
+pub const MAX_LAYOUT_DEPTH: u16 = 256;
+/// Whether a native button's text reservation, the titles named by `-exact-sizing-titles`,
+/// takes part in its size.
+pub const SIZING_TITLES: bool = cfg!(any(not(exact_core_product), exact_sizing_titles));
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;
@@ -324,8 +338,8 @@ pub struct Extended {
     /// The border a host paints, resolved to the widths and colours a paint is built
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
-    // Scrollports and text interiors are mutually exclusive. Both keep four
-    // edges in `padding`. A field uses the two vertical edges for its
+    // Scrollports, text interiors and route boxes are mutually exclusive.
+    // Each keeps four edges in `padding`. A field uses the two vertical edges for its
     // reveal margins. Only a scrollport sets the scroll presence bit.
     bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,
@@ -337,13 +351,20 @@ pub struct Extended {
     pub snap: u8,
     /// Keep scroll presence and indicator policy in their wire bits. This leaves
     /// room for a frozen root size without growing the stored extension.
-    scroll_flags: u8,
+    edge_flags: u8,
 }
 // The reporting axis can change at identical bounds. Keep it for change
 // detection beside snap state, outside the layout wire format.
 const HORIZONTAL_SCROLL: u8 = 1 << 7;
+// Taking the bottom edge can leave a fitted route’s frame unchanged.
+const IGNORES_BOTTOM: u8 = 1 << 6;
 
 impl Extended {
+    #[cfg(exact_native)]
+    pub fn ignores_bottom(&self) -> bool {
+        self.edge_flags & IGNORES_BOTTOM != 0
+    }
+
     /// Extra fields kept beside the wire row for change detection and native projection.
     pub(crate) fn has_extra(&self) -> bool {
         #[cfg(exact_typography)]
@@ -351,7 +372,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
-            || self.horizontal_scroll()
+            || self.edge_flags & (HORIZONTAL_SCROLL | IGNORES_BOTTOM) != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
     }
@@ -359,7 +380,7 @@ impl Extended {
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | (self.scroll_flags & !HORIZONTAL_SCROLL)
+            | (self.edge_flags & !(HORIZONTAL_SCROLL | IGNORES_BOTTOM))
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6
@@ -378,6 +399,11 @@ impl Extended {
 const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
 
 impl LayoutOutput {
+    // Bits 4 and 5 distinguish ordinary sticky boxes, a field at zero top,
+    // and a box that also meets the drawn header constraints (LLP 1263.004).
+    const STICKY: u8 = 1 << 4;
+    const STICKY_FIELD_TOP: u8 = 1 << 5;
+    const STICKY_BOX_TOP: u8 = Self::STICKY | Self::STICKY_FIELD_TOP;
     const PINNED_BOTTOM: u8 = 1 << 6;
     /// Keep demand changes visible even when the image frame stays the same.
     pub const IMAGE_SIZE: u8 = 1 << 7;
@@ -427,11 +453,15 @@ impl LayoutOutput {
     }
     #[inline]
     pub fn sticky_top_edge(self) -> bool {
-        self.appearance & (1 << 5) != 0
+        self.appearance & Self::STICKY_BOX_TOP == Self::STICKY_BOX_TOP
+    }
+    #[cfg(exact_native)]
+    pub fn sticky_field_top(self) -> bool {
+        self.appearance & Self::STICKY_FIELD_TOP != 0
     }
     #[inline]
     pub fn sticky(self) -> bool {
-        self.appearance & (1 << 4) != 0
+        self.appearance & Self::STICKY_BOX_TOP != 0
     }
 }
 /// A product with a border-style declaration retains its painted sides.
@@ -484,6 +514,8 @@ impl core::fmt::Debug for Shared {
 pub(crate) struct LayoutRow {
     #[cfg(exact_markdown_runs)]
     markdown: bool,
+    #[cfg(exact_inline_atoms)]
+    atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
     kind: LayoutKind,
@@ -511,7 +543,8 @@ pub(crate) struct LayoutRow {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    let layout = if cfg!(exact_typography) { 216 } else { 208 };
+    let layout = if cfg!(exact_typography) { 216 } else { 208 }
+        + if cfg!(exact_inline_atoms) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
     assert!(core::mem::size_of::<Extended>() <= 120);
 };
@@ -531,11 +564,11 @@ pub struct LayoutSeam {
     #[cfg(exact_markdown_runs)]
     markdown_runs: Option<MarkdownRuns>,
     #[cfg(test)]
-    output_reads: core::cell::Cell<usize>,
+    output_reads: core::cell::Cell<u32>,
     #[cfg(test)]
     recomputed: usize,
     #[cfg(test)]
-    pub(crate) mount_cascades: usize,
+    pub(crate) mount_cascades: u32,
     token_work: crate::style_ir::TokenWork,
     /// The session's column of the kernel's text-style table, by its index.
     column: u8,
@@ -680,9 +713,6 @@ impl LayoutSeam {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
         self.rows.get(id).map(LayoutRow::output)
-    }
-    pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.extended_with(id, Some(read_border))
     }
     pub(super) fn extended_with(
         &self,
@@ -903,6 +933,8 @@ impl LayoutSeam {
         let row = LayoutRow {
             #[cfg(exact_markdown_runs)]
             markdown: false,
+            #[cfg(exact_inline_atoms)]
+            atoms: None,
             formatted_time: false,
             reads_body: false,
             kind,
@@ -992,18 +1024,21 @@ impl LayoutSeam {
             }
         }
         if let Some(d) = driver.as_mut() {
-            let mut next = before;
-            while let Some(r) = next
-                .and_then(|b| self.rows.get(b))
-                .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
-            {
-                next = r.next;
-            }
-            d.place_before(id, parent, next)?;
+            d.place_before(id, parent, self.in_flow(before))?;
         }
         self.sync_paragraph_runs(id, Some(parent), driver)?;
         self.needs_flush = true;
         Ok(())
+    }
+    /// `next`, or the first sibling after it that the solver has among the parent's children.
+    fn in_flow(&self, mut next: Option<SlotId>) -> Option<SlotId> {
+        while let Some(r) = next
+            .and_then(|b| self.rows.get(b))
+            .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
+        {
+            next = r.next;
+        }
+        next
     }
     fn detach_from_parent(
         &mut self,

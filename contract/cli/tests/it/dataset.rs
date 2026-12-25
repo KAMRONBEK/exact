@@ -3,8 +3,8 @@
 //! dataset, not module props; a word a host writes, or one HTML does not
 //! spell, is refused; and a word `app.json` does not declare fails the bake.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel_style::{NodeType, PropId};
 use std::path::PathBuf;
 
@@ -65,13 +65,13 @@ fn words_lower_to_one_sorted_row_that_follows_state() {
 
 #[test]
 fn a_module_tags_words_are_its_dataset_not_its_props() {
-    let r = boot("component A\n  view\n    ghostty-terminal testId=\"term\" cwd=\"/tmp\" data-title=\"Shell\"\n");
+    let r = boot("component A\n  view\n    ghostty-terminal testId=\"term\" cwd=\"/tmp\" --accent=\"red\" data-title=\"Shell\"\n");
     let key = r.kernel().find_by_test_id("term")[0];
     let node = r.kernel().node_by_key(key).unwrap();
     assert_eq!(node.node_type, NodeType::NativeView);
     assert_eq!(
         node.props.str(PropId::NativeViewProps),
-        Some(r#"{"cwd":"/tmp"}"#)
+        Some(r#"{"--accent":"red","cwd":"/tmp"}"#)
     );
     assert_eq!(
         node.props.str(PropId::Dataset),

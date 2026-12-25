@@ -45,8 +45,9 @@ fn cold_rows() {
     let p = PlanRef::new(plan());
     let links = dynamic(StyleColumn::Web);
     let regions = links.regions.unwrap();
+    let styles = links.region_styles::<{ u32::MAX }>();
     let (forest, forest_blocks, forest_bytes) = held("forest", || {
-        (regions.lower)(&p, links.body.lower, links.styles, links.columns, None).unwrap()
+        (regions.lower)(&p, links.body.lower, styles, links.columns, None).unwrap()
     });
     drop(forest);
     let style = links.styles.unwrap();

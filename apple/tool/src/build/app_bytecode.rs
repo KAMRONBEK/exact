@@ -60,7 +60,14 @@ pub(super) fn resolve(
             .ok_or("missing TypeScript declarations for app.ts")?;
         let expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+        let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+        if map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| m.json.pointer("/share_target/handle").is_some())
+        {
+            env.include_reads(dir, "share.ts")
+                .map_err(|e| format!("share.ts: {e}"))?;
+        }
         let actor = map.admitted_manifest().and_then(|(m, _)| m.data_actor());
         return calls::compile_app(
             dir,

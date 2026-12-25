@@ -1,0 +1,26 @@
+routes nav:
+  reader "/":
+    settings "/settings"
+
+component App:
+  state readings = false persist
+  action follow(url: string):
+    nav = go(nav, url)
+  action close:
+    nav = back(nav)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow navigationBack="close":
+      for e in stack(nav) key=e.id:
+        if e.name == "reader":
+          column navigationKey=e.id.toString():
+            Options(bind=readings)
+            link "Settings" href="/settings"
+        if e.name == "settings":
+          column navigationKey=e.id.toString() navigationPresentation="modal":
+            Options(bind=readings)
+            button "Done" press=close id="close"
+
+component Options(visible: bool, update: action(bool)):
+  bind visible = update
+  view:
+    input type="checkbox" switch checked=visible change=update aria-label="Show readings"

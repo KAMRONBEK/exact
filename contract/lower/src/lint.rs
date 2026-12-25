@@ -26,8 +26,8 @@ pub(crate) fn unknown_tag(tag: &str, span: Span) -> LowerError {
 /// are refused by what they would need, not as misspellings.
 pub(crate) fn fragmentation(name: &str) -> Option<&'static str> {
     Some(match name {
-        "column-span" => "is CSS Multi-column Layout's spanning element, which exact3 does not implement (only `column-span: none` exists, LLP 1093 §1); end the column flow and put the spanning content after it",
-        "page-break-before" | "page-break-after" | "page-break-inside" => "controls where content breaks across printed pages, and exact3 does not print (LLP 1093 §5); in a multi-column flow `break-before`, `break-after` and `break-inside` take `column`, `avoid-column` and `avoid`",
+        "column-span" => "is CSS Multi-column Layout's spanning element, which exact3 does not implement (only `column-span: none` exists); end the column flow and put the spanning content after it",
+        "page-break-before" | "page-break-after" | "page-break-inside" => "controls where content breaks across printed pages, and exact3 does not print; in a multi-column flow `break-before`, `break-after` and `break-inside` take `column`, `avoid-column` and `avoid`",
         _ => return None,
     })
 }
@@ -109,44 +109,37 @@ fn logical(name: &str) -> Option<String> {
         ),
         "-block-start" => side("top"),
         "-block-end" => side("bottom"),
-        "-inline-start" => format!("{} in a left-to-right flow", side("left")),
-        "-inline-end" => format!("{} in a left-to-right flow", side("right")),
         _ => return None,
     })
 }
 
+fn physical_edges(logical: &str) -> &'static [&'static str] {
+    match logical {
+        "inset-block-start" => &["top", "inset"],
+        "inset-block-end" => &["bottom", "inset"],
+        "inset-inline-start" | "inset-inline-end" => &["left", "right", "inset"],
+        "padding-inline" | "padding-inline-start" | "padding-inline-end" => {
+            &["padding", "padding-left", "padding-right"]
+        }
+        "margin-inline" | "margin-inline-start" | "margin-inline-end" => {
+            &["margin", "margin-left", "margin-right"]
+        }
+        "padding-block" => &["padding", "padding-top", "padding-bottom"],
+        "margin-block" => &["margin", "margin-top", "margin-bottom"],
+        _ => &[],
+    }
+}
+
 /// A physical and a logical declaration can address the same used edge (`LLP 1261.001`).
 pub(crate) fn inset_conflict(attrs: &[Attr]) -> Option<LowerError> {
-    for logical in attrs.iter().filter(|a| {
-        a.written
-            && (a.name.starts_with("inset-")
-                || matches!(
-                    a.name.as_str(),
-                    "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
-                ))
-    }) {
-        let physical = attrs.iter().find(|a| {
-            a.written
-                && matches!(
-                    (logical.name.as_str(), a.name.as_str()),
-                    ("inset-block-start", "top" | "inset")
-                        | ("inset-block-end", "bottom" | "inset")
-                        | (
-                            "inset-inline-start" | "inset-inline-end",
-                            "left" | "right" | "inset"
-                        )
-                        | (
-                            "padding-inline",
-                            "padding" | "padding-left" | "padding-right"
-                        )
-                        | (
-                            "padding-block",
-                            "padding" | "padding-top" | "padding-bottom"
-                        )
-                        | ("margin-inline", "margin" | "margin-left" | "margin-right")
-                        | ("margin-block", "margin" | "margin-top" | "margin-bottom")
-                )
-        });
+    for logical in attrs.iter().filter(|a| a.written) {
+        let physical = physical_edges(&logical.name);
+        if physical.is_empty() {
+            continue;
+        }
+        let physical = attrs
+            .iter()
+            .find(|a| a.written && physical.contains(&a.name.as_str()));
         if let Some(physical) = physical {
             return Some(LowerError {
                 id: "lower-attr-value",
@@ -292,6 +285,8 @@ fn overlap(a: &str, b: &str) -> bool {
         || prefix(b, a)
         || family(a, b)
         || family(b, a)
+        || physical_edges(a).contains(&b)
+        || physical_edges(b).contains(&a)
         || rows(a)
             .iter()
             .any(|row| rows(b).contains(row) && (*row != StyleId::Animation || !animation_parts))
@@ -368,28 +363,23 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
 
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
     let hint = match replacement {
-        None if a.name.starts_with("--")
-            && matches!(&a.value, Expr::Str(text, _) if crate::var_tokens::reads_owner(text)) =>
-        {
-            ". Contract cannot capture the declaring box's insets. Use env(safe-area-inset-*) for the window or pad a stationary overlay outside the scroller with local insets".into()
-        }
-        None if a.name.starts_with("--") => {
-            "; run `contract migrate <file.contract>` to inline local CSS properties, or declare a shared design token in app.forma".into()
+        None if a.name == "swipeIndicator" => {
+            ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
         None if crate::fields::placeholder_hint(&a.name).is_some() => {
             crate::fields::placeholder_hint(&a.name).unwrap_or_default()
         }
         Some(new @ ("press" | "change" | "input")) => format!(
-            "; `{}` is `{new}` here: a handler is named for its event (LLP 1005 §3)",
+            "; `{}` is `{new}` here: a handler is named for its event",
             a.name
         ),
         // CSS's own shorthand, not a nickname: Contract takes the longhand.
         Some(new @ "background-color") if a.name == "background" => {
-            format!("; CSS's `background` shorthand is not taken here: a colour is `{new}` (LLP 1017 §8.1)")
+            format!("; CSS's `background` shorthand is not taken here: a colour is `{new}`")
         }
         Some(new) if new.starts_with(":active ") => active_migration_hint(&a.name, new),
         Some(new) => format!(
-            "; `{}` is spelled `{new}` here, the web's name (LLP 1017 §8.1)",
+            "; `{}` is spelled `{new}` here, the web's name",
             a.name
         ),
         None if fragmentation(&a.name).is_some() => {
@@ -667,7 +657,8 @@ pub fn lint_unused_with_views(
     // only what needs no context: a literal value outside SVG (whose
     // attributes lowering renames). An attribute's name, a value read from a
     // prop, and a row whose meaning depends on its element are the caller's.
-    fn literal(nodes: &[Node], out: &mut Vec<Span>) {
+    // A literal video policy has the same tag and choices at every call.
+    fn literal<'a>(nodes: &'a [Node], out: &mut Vec<&'a Attr>) {
         for n in nodes {
             match n {
                 Node::Element {
@@ -675,13 +666,15 @@ pub fn lint_unused_with_views(
                     attrs,
                     children,
                     ..
-                } if tag != "svg" => {
-                    out.extend(attrs.iter().filter_map(|a| {
-                        matches!(a.value, Expr::Str(..) | Expr::Number(..)).then_some(a.span)
+                } => {
+                    out.extend(attrs.iter().filter(|a| {
+                        a.name.starts_with("--")
+                            || tag != "svg" && matches!(a.value, Expr::Str(..) | Expr::Number(..))
                     }));
-                    literal(children, out);
+                    if tag != "svg" {
+                        literal(children, out);
+                    }
                 }
-                Node::Element { .. } => {}
                 node => {
                     for list in node.child_lists() {
                         literal(list, out);
@@ -690,17 +683,23 @@ pub fn lint_unused_with_views(
             }
         }
     }
-    let mut spans = Vec::new();
+    let mut literals = Vec::new();
     for (i, c) in file.components.iter().enumerate() {
         if unused(i) {
-            literal(&c.view, &mut spans);
+            literal(&c.view, &mut literals);
         }
     }
-    if spans.is_empty() {
+    if literals.is_empty() {
         return Vec::new();
     }
     let mut errors = lint_components(file, views, unused);
-    errors.retain(|e| e.id == "lower-attr-value" && spans.contains(&e.span));
+    errors.retain(|e| {
+        literals.iter().any(|a| {
+            (e.id == "lower-attr-value" && a.span == e.span)
+                || (a.name == crate::media::VIDEO_POLICY
+                    && (a.span == e.span || a.value.span() == e.span))
+        })
+    });
     errors
 }
 
@@ -750,6 +749,10 @@ fn lint_components(
                                 && !native::declared(cx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())
                         }) {
+                            if a.name == crate::media::VIDEO_POLICY {
+                                errors.extend(crate::media::check_video_policy(tag, a).err());
+                                continue;
+                            }
                             if a.name == "a11y-merge" {
                                 if !matches!(a.value, Expr::Bool(_, _)) {
                                     errors.push(LowerError {
@@ -766,7 +769,7 @@ fn lint_components(
                             }
                             if a.name == "gesture"
                                 || dataset::paint_part(&a.name)
-                                || dataset::word(&a.name).is_some()
+                                || dataset::authored(tag, &a.name)
                             {
                                 errors.extend(dataset::refused(a));
                                 continue;
@@ -937,7 +940,6 @@ fn lint_components(
 /// What to write for a CSS property Exact does not take, on an element or in a `style`.
 pub(crate) fn css_hint(name: &str) -> Option<String> {
     match name {
-        "writing-mode" => Some("; Contract supports horizontal writing only. Omit `writing-mode` for horizontal layout. Vertical and sideways layout are unavailable".into()),
         "contain-intrinsic-size" => Some(
             "; `contain-intrinsic-size` is not admitted because one value estimates the width as well as the height; write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
                 .into(),
@@ -947,7 +949,7 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
                 .into(),
         ),
         "contain-intrinsic-block-size" => Some(
-            "; Contract supports horizontal writing only; write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
+            ". Boxes flow horizontally. Write `contain-intrinsic-height=\"auto <n>px\"` (or `\"none\"`) instead"
                 .into(),
         ),
         // CSS 2.1 §17.6.2's collapsing model is not implemented; the separated one with no spacing

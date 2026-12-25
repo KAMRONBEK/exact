@@ -622,7 +622,8 @@ extension ExactMacAppDelegate {
     func settle() {
       precondition(scriptAppScrollSettle(host, list))
       if macCoreOffMain {
-        until("scroll settlement") { covered() }
+        // Settlement waits for rows and edits that core still owes.
+        until("scroll settlement") { !scroll.isLiveScrolling && covered() }
       }
     }
     var late = 0

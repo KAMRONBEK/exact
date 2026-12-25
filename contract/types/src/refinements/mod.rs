@@ -97,8 +97,22 @@ pub(crate) fn check(
                 }
             }
         }
+        for ((shape, field), value) in &vn.field_defaults {
+            let key = RefinementTarget::ShapeField {
+                shape: shape.clone(),
+                field: field.clone(),
+            };
+            if let Some(r) = checker.by_target.get(&key).copied() {
+                checker.verify_expr(&value.expression(), r, &empty, &scope);
+            }
+        }
         // Check prop defaults against `RefinementTarget::Prop`.
         for ((comp, prop), def_expr) in &vn.prop_defaults {
+            // One already refused has no value to judge.
+            let refused = |n: &Expr| checker.sink.errors.iter().any(|e| e.span == n.span());
+            if def_expr.walk().any(refused) {
+                continue;
+            }
             let key = RefinementTarget::Prop {
                 component: comp.clone(),
                 prop: prop.clone(),

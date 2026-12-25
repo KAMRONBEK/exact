@@ -35,27 +35,27 @@ fn macos_release_passes_options_to_the_right_driver_stage() {
     for unsigned in [true, false] {
         let compile = super::macos_release_swift_flags(false);
         let link = super::macos_release_link_flags(unsigned, &[]).unwrap();
-        for flag in [
-            "-internalize-at-link",
-            "-conditional-runtime-records",
-            "-mergeable-traps",
-        ] {
+        for flag in ["-internalize-at-link", "-mergeable-traps"] {
             assert!(
                 compile.windows(2).any(|pair| pair == ["-Xfrontend", flag]),
                 "{compile:?}"
             );
         }
         assert!(!compile.iter().any(|arg| arg == "-mergeable-symbols"));
+        let own_swift = super::macos_release_swift_flags(true);
+        for flags in [&compile, &own_swift] {
+            assert!(!flags.contains(&"-conditional-runtime-records".into()));
+        }
         assert!(link.iter().any(|arg| arg == "-no-stdlib-rpath"));
         let passes = |flag: &str| link.windows(2).any(|pair| pair == ["-Xlinker", flag]);
         for flag in [
             "-dead_strip_dylibs",
             "-no_exported_symbols",
-            "-objc_stubs_small",
             "-no_function_starts",
         ] {
             assert!(passes(flag), "{link:?}");
         }
+        assert!(!passes("-objc_stubs_small"), "{link:?}");
         assert_eq!(passes("-no_adhoc_codesign"), !unsigned);
         // Preserve DWARF for dsymutil and the Rust thread-local zero-fill layout.
         assert!(!link
@@ -741,19 +741,6 @@ fn video_controls_link_only_when_reachable() {
 }
 
 #[test]
-fn package_views_select_shown_input_before_a_view_mounts() {
-    use super::super::captured_inputs::CapturedInputs;
-    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
-    let mut hosts = SwiftHooks::default();
-    let inputs = |hosts: &SwiftHooks| {
-        CapturedInputs::for_plan(&plan, false, false, false, hosts.needs_shown_input(false))
-    };
-    assert!(inputs(&hosts).is_none());
-    hosts.native_views = true;
-    assert!(inputs(&hosts).is_some_and(|inputs| inputs.shown));
-}
-
-#[test]
 fn simulator_edits_keep_one_object_per_source_and_reset_on_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path();
@@ -1020,7 +1007,6 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         &notes.name,
         false,
         false,
-        false,
         Vec::new(),
         &notes,
     )
@@ -1061,7 +1047,6 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     let mut local_opts = super::publication::plist_options(
         "org.exact.localfoo",
         &resolved.product,
-        false,
         false,
         false,
         Vec::new(),
@@ -1411,7 +1396,7 @@ fn only_observed_editors_link_selection_beside_a_search_field() {
             let links = emitted(hooks);
             assert_eq!(links.contains("struct TextAreaSelections"), !observed);
             assert_eq!(links.contains("extension SearchClear"), observed);
-            assert_eq!(links.contains("r.selection_change"), observed);
+            assert_eq!(links.contains("r.editor_events"), observed);
         }
     }
 }

@@ -35,7 +35,8 @@ impl AdmissionHost {
     pub fn is_text_export(self, plan: &Plan, name: &str, arity: u64) -> bool {
         let selected = match self {
             Self::AppKit => crate::MAC_TEXT_EXPORT || cfg!(exact_mac_export_check),
-            _ => cfg!(feature = "text-export"),
+            Self::Portable => cfg!(feature = "text-export"),
+            _ => false,
         };
         selected && crate::code::text_export(name, arity) && plan.module_named(name).is_none()
     }

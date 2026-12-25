@@ -6,40 +6,80 @@ fn emit(clock: bool, selection: LinkSelection) -> (String, String) {
     (header, swift)
 }
 
+fn alias((header, swift): &(String, String), name: &str, symbol: &str) {
+    assert!(header.contains(&format!("{symbol}(")), "{symbol}");
+    let binding = format!("let exact_session_{name} = {symbol}");
+    assert!(swift.lines().any(|line| line == binding), "{binding}");
+}
+
 fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
+    let alias = "let exact_session_drive = ";
     (
-        header.lines().any(|line| line.contains("_drive(")),
-        swift
-            .lines()
-            .any(|line| line.starts_with("let exact_session_drive = ")),
+        header.contains("_drive("),
+        swift.lines().any(|l| l.starts_with(alias)),
     )
 }
 
 #[test]
-fn image_take_selects_paired_only_when_reports_selected() {
-    for (reports, accessible, expected) in [
-        (false, false, "exact_images_clock_shown_take"),
-        (false, true, "exact_images_clock_shown_take_accessible"),
-        (true, false, "exact_images_clock_shown_take_paired"),
-        (
-            true,
-            true,
-            "exact_images_clock_shown_take_accessible_paired",
-        ),
+fn viewport_updates_follow_the_publisher_that_queued_the_press() {
+    for (companion, prefix) in [
+        (true, "exact_images_clock_shown_"),
+        (false, "exact_clock_shown_"),
     ] {
-        let (_, swift) = emit(
+        let (header, swift) = emit(
             true,
             LinkSelection {
-                reports,
-                companion: true,
-                accessible,
+                native: true,
+                navigation: true,
+                back_history: true,
+                companion,
                 ..Default::default()
             },
         );
+        for entry in [
+            "press",
+            "traverse",
+            "update_owner",
+            "update_owner_with_keyboard",
+            "update_controller",
+            "update_controller_regions",
+            "update_controller_chain",
+            "update_controller_native",
+            "resize_with_insets",
+            "resize_with_sample",
+            "resize_placed",
+            "resize_placed_chain",
+            "resize_native",
+            "keyboard_settled",
+        ] {
+            assert!(header.contains(&format!(" {prefix}{entry}(")), "{entry}");
+            assert!(
+                swift.contains(&format!("let exact_session_{entry} = {prefix}{entry}\n")),
+                "{entry}"
+            );
+        }
         assert!(
-            swift.contains(&format!("let exact_session_take = {expected}\n")),
-            "reports={reports} accessible={accessible}: {swift}"
+            swift.contains("let exact_session_viewport_cover = exact_clock_shown_viewport_cover\n")
         );
+    }
+}
+
+#[test]
+fn image_take_selects_paired_only_when_reports_selected() {
+    for (reports, accessible, suffix) in [
+        (false, false, ""),
+        (false, true, "_accessible"),
+        (true, false, "_paired"),
+        (true, true, "_accessible_paired"),
+    ] {
+        let links = LinkSelection {
+            reports,
+            companion: true,
+            accessible,
+            ..Default::default()
+        };
+        let symbol = format!("exact_images_clock_shown_take{suffix}");
+        alias(&emit(true, links), "take", &symbol);
     }
 }
 
@@ -96,7 +136,7 @@ fn canvas_clock_links_do_not_emit_a_turn_record_reader() {
 }
 
 #[test]
-fn captured_dialog_links_only_sheet_measurement_without_navigation() {
+fn captured_dialog_links_measure_only_sheets_and_named_panels_without_navigation() {
     let plan = |role: &str| {
         contract::compile(&format!(
             r#"component App:
@@ -108,22 +148,41 @@ fn captured_dialog_links_only_sheet_measurement_without_navigation() {
         ))
         .unwrap()
     };
-    let links = |role: &str| {
+    let links = |plan: &exact_plan::Plan| {
         emit(
             true,
             LinkSelection {
                 native: true,
-                dialog_sheet: crate::selection::dialog_sheet(&plan(role)),
+                dialog_owner: crate::selection::dialog_sheet(plan)
+                    || exact_apple_stamp::popovers::has_panel(plan),
                 ..Default::default()
             },
         )
         .1
     };
-    let sheet = links("");
+    let sheet = links(&plan(""));
     assert!(sheet.contains("exact_session_update_controller ="));
     assert!(sheet.contains("exact_session_update_owner ="));
     assert!(!sheet.contains("exact_session_set_modal_bounds"));
-    assert!(!links("role=\"alertdialog\"").contains("exact_session_update_owner"));
+    assert!(!links(&plan("role=\"alertdialog\"")).contains("exact_session_update_owner"));
+    let panel = |role: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="details"
+      column id="details" popover="auto" {role}:
+        button "Done" role="menuitem" popovertarget="details" popovertargetaction="hide"
+"#
+        ))
+        .unwrap()
+    };
+    let adaptive = panel("navigationDetent=\"medium large\"");
+    assert!(crate::selection::alerts(&adaptive));
+    assert!(!crate::selection::dialog_sheet(&adaptive));
+    assert_eq!(links(&adaptive), sheet);
+    assert_eq!(links(&panel("")), sheet);
+    assert!(!links(&panel("role=\"menu\"")).contains("exact_session_update_owner"));
 }
 
 #[test]
@@ -143,49 +202,34 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
     };
     let (plain_h, plain_s) = links(false, false, false);
     assert!(!plain_h.contains("take_window_intent"));
+    assert!(!plain_h.contains("traverse") && !plain_s.contains("traverse"));
     assert!(!plain_h.contains("update_owner"));
     assert!(!plain_s.contains("exact_session_create_in_app"));
 
-    let (nav_h, nav_s) = links(true, false, false);
-    for sym in [
-        "exact_session_target_id",
-        "exact_session_set_modal_bounds",
-        "exact_session_update_owner",
-        "exact_session_update_owner_with_keyboard",
-        "exact_session_update_controller",
-        "exact_session_update_controller_regions",
-        "exact_session_update_controller_chain",
-        "exact_session_next_view_geometry",
-        "exact_session_update_view_geometry",
-        "exact_session_next_scroll_sample",
-        "exact_session_update_scroll_geometry",
-        "exact_session_scroll_terms",
-        "exact_session_scroll_padding",
-        "exact_session_scroll_clearance",
-        "exact_session_navigation_clearance",
-        "exact_session_take_window_intent",
-        "exact_session_sync_auth_fence",
-        "exact_session_export_nav",
-        "exact_session_restore_nav",
-        "exact_session_create_in_app",
-    ] {
-        assert!(nav_s.contains(sym), "missing Swift alias {sym}");
+    for styled in [false, true] {
+        let bindings = links(true, styled, false);
+        let constructor = if styled {
+            "create_styled_in_app"
+        } else {
+            "create_in_app"
+        };
+        for name in "target_id set_modal_bounds update_owner update_owner_with_keyboard
+        update_controller update_controller_regions update_controller_chain
+        next_view_geometry update_view_geometry next_scroll_sample update_scroll_geometry
+        scroll_terms scroll_padding scroll_clearance navigation_clearance take_window_intent
+        sync_auth_fence export_nav restore_nav"
+            .split_ascii_whitespace()
+            .chain([constructor])
+        {
+            alias(&bindings, name, &format!("exact_clock_shown_{name}"));
+        }
     }
-    assert!(nav_h.contains("exact_clock_shown_create_in_app("));
-    assert!(nav_h.contains("exact_clock_shown_take_window_intent("));
-
-    let (live_h, live_s) = links(true, false, true);
+    let live = links(true, false, true);
+    let (nav_h, nav_s) = links(true, false, false);
     for reader in ["inset_readers", "sheet_preferences", "route_stops"] {
         assert!(!nav_h.contains(reader) && !nav_s.contains(reader));
-        assert!(live_h.contains(&format!("exact_clock_shown_{reader}(")));
-        assert!(live_s.contains(&format!(
-            "let exact_session_{reader} = exact_clock_shown_{reader}"
-        )));
+        alias(&live, reader, &format!("exact_clock_shown_{reader}"));
     }
-
-    let (styled_h, styled_s) = links(true, true, false);
-    assert!(styled_s.contains("exact_session_create_styled_in_app"));
-    assert!(styled_h.contains("exact_clock_shown_create_styled_in_app("));
 }
 
 #[test]
@@ -207,7 +251,7 @@ fn dialog_products_select_their_constructor_and_acknowledgement_together() {
         let mut create = format!("{prefix}create_styled_inputs");
         let mut header = String::new();
         let mut swift = String::new();
-        dialogs.emit(&mut create, &mut header, &mut swift);
+        dialogs.emit(&mut create, &mut header, &mut swift, false);
         assert_eq!(create, format!("{prefix}create_styled_inputs_dialogs"));
         assert!(header.contains(&format!("{prefix}acknowledge_dialogs")));
         assert!(header.contains(&format!("{prefix}set_presented_dialogs")));
@@ -242,7 +286,7 @@ fn back_guard_products_use_the_ordinary_acknowledgement() {
             let mut constructor = format!("{prefix}{kind}");
             let mut header = String::new();
             let mut swift = String::new();
-            selected.emit(&mut constructor, &mut header, &mut swift);
+            selected.emit(&mut constructor, &mut header, &mut swift, false);
             assert_eq!(constructor, format!("{prefix}{kind}_back_guards"));
             assert!(header.is_empty() && swift.is_empty());
         }
@@ -252,22 +296,71 @@ fn back_guard_products_use_the_ordinary_acknowledgement() {
 #[test]
 fn compile_clock_check_refuses_divergent_flags_and_archives() {
     let flags = crate::strings(&["-D", "CLOCK", "-D", "CAPTURED_CLOCK"]);
-    let inputs = Some(CapturedInputs {
-        clock: true,
-        shown: true,
-    });
+    let inputs = Some(CapturedInputs::CLOCK_SHOWN);
     assert!(check_clock(true, inputs, "inputs", &flags).is_ok());
-    let wrong_swift = check_clock(true, inputs, "inputs", &flags[..2]).unwrap_err();
-    assert!(wrong_swift
-        .to_string()
-        .contains("disagree with the plan clock selection"));
-    let wrong_archive = check_clock(true, inputs, "shown", &flags).unwrap_err();
-    assert!(wrong_archive
-        .to_string()
-        .contains("disagree with the plan clock selection"));
     assert!(check_clock(false, None, "images_shown", &[]).is_ok());
-    assert!(check_clock(false, None, "vectors", &[])
-        .unwrap_err()
-        .to_string()
-        .contains("disagree with the plan clock selection"));
+    for result in [
+        check_clock(true, inputs, "inputs", &flags[..2]),
+        check_clock(true, inputs, "shown", &flags),
+        check_clock(false, None, "vectors", &[]),
+    ] {
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("disagree with the plan clock selection"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn only_keyed_or_reloadable_windows_link_back_history() {
+    for (file, keyed) in [
+        ("apps/notes/release/app.contract", false),
+        ("apple/tool/tests/navigation/back_history.contract", true),
+    ] {
+        let compiled =
+            contract::compile_path_ported_for_target(&crate::root().join(file), "ios").unwrap();
+        let plan = match &compiled {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            contract::PortCompiled::Collection(app) => app.plan.plan(),
+        };
+        assert!(plan.router.is_some());
+        for reloadable in [false, true] {
+            let mut hooks = super::super::swift_hooks::SwiftHooks::default();
+            hooks.account_view = matches!(compiled, contract::PortCompiled::Collection(_));
+            hooks.configure_window_hosts(plan, true, false, false, false, reloadable);
+            let mut sources = Vec::new();
+            hooks.attach_window_sources(&mut sources);
+            let linked = sources.iter().any(|p| p.ends_with("HistoryPop.swift"));
+            assert_eq!(
+                linked,
+                keyed || reloadable,
+                "{file} reloadable={reloadable}"
+            );
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert_eq!(swift.contains("struct HistoryPops"), !linked);
+            assert_eq!(
+                swift.contains("exact_account_view_traverse"),
+                hooks.account_view && linked
+            );
+        }
+    }
+}
+
+#[test]
+fn package_views_and_context_clicks_select_shown_input_before_a_view_mounts() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    for (native_views, context_events) in [(false, false), (true, false), (false, true)] {
+        let hosts = super::super::swift_hooks::SwiftHooks {
+            native_views,
+            context_events,
+            ..Default::default()
+        };
+        let shown = hosts.needs_shown_input(false);
+        let inputs = CapturedInputs::for_plan(&plan, false, false, false, shown);
+        let expected = native_views || context_events;
+        assert_eq!(inputs.is_some_and(|inputs| inputs.shown), expected);
+        assert_eq!(hosts.needs_native_hints(&plan), expected);
+    }
 }

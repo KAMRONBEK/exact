@@ -67,6 +67,10 @@ impl DevelopmentSites {
                 end: range[1],
             },
             tokens: Vec::new(),
+            #[cfg(not(exact_core_product))]
+            header: None,
+            #[cfg(not(exact_core_product))]
+            presenter: None,
             contract_revision: None,
             instance: None,
         })

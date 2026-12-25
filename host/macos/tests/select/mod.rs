@@ -14,6 +14,32 @@ fn choosing_a_pickup_location() {
 }
 
 #[test]
+#[ignore = "exercises the native pop-up with Core on a worker"]
+fn controlled_selection_on_a_worker() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), include_str!("app.json")).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        concat!(
+            include_str!("app.contract"),
+            r#"      list virtualized=true height=100:
+        for i in range(8) key=`r${i}`:
+          row height=40:
+            text `Row ${i}`
+"#
+        ),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-worker-pickup"),
+        "Pickup",
+        include_str!("PickupWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "builds a range control and exercises native actions offscreen"]
 fn range_actions_follow_the_authored_step() {
     let app = tempfile::tempdir().unwrap();
@@ -73,13 +99,24 @@ fn popup_titles_fit_the_available_row() {
         app.path().join("app.contract"),
         r#"component Frequency:
   state period = "Daily"
+  state reminders = false
+  state notes = ""
+  state day = "2026-01-02"
+  state time = "12:30"
   view:
     column width="100%" height="100%":
-      list listStyle="inset-grouped" height=240:
+      list listStyle="inset-grouped" height=260:
         section:
-          row:
+          label:
+            text testId="title":
+              text "Reminders"
+            input type="checkbox" bind=reminders testId="reminders"
+          label:
+            text "Mirror"
+            input type="checkbox" switch bind=reminders testId="mirror"
+          label:
             text "Frequency"
-            select bind=period aria-label="Frequency" testId="grouped":
+            select bind=period testId="grouped":
               option "Daily"
               option "Weekly"
               option "Monthly"
@@ -92,6 +129,21 @@ fn popup_titles_fit_the_available_row() {
           option "Daily"
           option "Weekly"
           option "Monthly"
+      label height=42:
+        text "Day"
+        input type="date" bind=day testId="day"
+      label height=42:
+        text "Time"
+        input type="time" bind=time testId="time"
+      label height=50:
+        textarea bind=notes testId="notes"
+        text "Notes" user-select="text"
+      label height=38:
+        text "Volume"
+        input type="range" value=50 testId="volume" width=120
+      label height=50:
+        text "Example"
+        textarea readonly=true placeholder="No example" testId="example"
       row width=194:
         select value="Monthly" font-size=24 flex-grow=1 min-width=0 aria-label="largeFont" testId="largeFont":
           option "Monthly"

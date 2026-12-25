@@ -5,6 +5,14 @@ import { repoLinkResolves, repoLinkUrl, resolveAnchor, routeNamer, slugger, spli
 import { siteOverview } from '../tools/page-lists.ts';
 import { updateVersionsRegistrySource } from '../tools/snapshot-version.ts';
 
+test('every compiler ID opens its own entry after the reference is split', async () => {
+  const page = await Bun.file(new URL('../../../contract/reference/DIAGNOSTICS.md', import.meta.url)).text();
+  const { anchors } = splitDocHeadings(marked.lexer(page), '/docs/reference/compiler-diagnostics', true, plain);
+  for (const [, id] of page.matchAll(/^### `([^`]+)`$/gm)) {
+    expect(anchors.get(id)?.fragment, id).toBe(id);
+  }
+});
+
 test('split docs guide resolves authored #overview-2 to the destination page fragment (#overview)', () => {
   const md = [
     '# Guide',

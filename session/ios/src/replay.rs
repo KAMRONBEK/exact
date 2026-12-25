@@ -143,6 +143,41 @@ impl Ios {
         &mut self,
         mut record: Record,
     ) -> Result<(Answered, JournalDisposition), Box<Diagnostic>> {
+        if self.live || matches!(record, Record::OpenLive(_)) {
+            if self.held_clock || !self.journal.is_empty() {
+                return Err(refused(
+                    "Close the replayable host before opening on live time.",
+                ));
+            }
+            if let Record::Open(url) = record {
+                record = Record::OpenLive(url);
+            }
+            let opening = matches!(record, Record::OpenLive(_));
+            if let (false, Some(carrier)) = (self.live, &self.carrier) {
+                let notice = carrier.release_notice();
+                let watch = releases::Releases::watch(&self.socket, notice);
+                self.releases = Some(watch.map_err(refused)?);
+            }
+            let mut answer = match record {
+                Record::Drag { duration_ms, .. } => self.drag(&record, duration_ms),
+                _ => self.exchange(&record),
+            };
+            if matches!(answer, Ok(Answered::Opened(Ok(_)))) {
+                self.live = true;
+                self.open_reused = Some(self.open_reused.is_some());
+            } else if !self.live {
+                // Clock setup precedes routing. Only a fresh listener can safely retry.
+                self.end_live();
+            } else if let (true, Err(error)) = (opening && self.stream.is_some(), &mut answer) {
+                // The engine navigated before UIKit refused the frame, and a live run keeps
+                // no journal to return by.
+                error.message.push_str(
+                    ". The session left the live app. Close the host, then open it again.",
+                );
+                self.end_live();
+            }
+            return Ok((answer?, JournalDisposition::Omit));
+        }
         if matches!(record, Record::Open(_)) {
             let answer = self.open_event(&record)?;
             if matches!(answer, Answered::Opened(Ok(_))) {
@@ -208,7 +243,16 @@ impl Ios {
         Ok((answer, disposition))
     }
 
+    fn end_live(&mut self) {
+        self.stream = None;
+        self.releases = None;
+        if let Some(carrier) = &mut self.carrier {
+            carrier.retire();
+        }
+    }
+
     fn open_event(&mut self, record: &Record) -> Result<Answered, Box<Diagnostic>> {
+        self.held_clock = true;
         let started = !self.journal.is_empty();
         let previous = started.then(|| self.reached()).transpose()?;
         let at = self.at;
@@ -480,6 +524,9 @@ impl HostedCalls for Ios {
     }
 
     fn reopen(&mut self, point: ReplayPoint, check: ReplayCheck<'_>) -> Result<Reopened, String> {
+        if self.live {
+            return Err("The live iOS host has no replay checkpoints.".into());
+        }
         if point.events > self.journal.len() || point.edits > self.edits.len() {
             return Err("the iOS journal no longer holds this checkpoint".into());
         }

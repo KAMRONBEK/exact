@@ -30,8 +30,11 @@ must be Lean's own (`propext`, `Classical.choice`, `Quot.sound`).
   the same code and environment), whenever the extracted `machine::step`
   returns, `Contract.Vm.step` runs on to a related machine, returns the same
   value with the same effects, or traps with the corresponding trap
-  (`TrapRel`). Every opcode (`Exec*.lean`, one theorem each) and a callback
-  body's end (`BodyEnd.lean`).
+  (`TrapRel`). The proof covers instructions produced by `encIns`
+  (`Exec*.lean`) and a callback body's end (`BodyEnd.lean`). It does not
+  cover the Rust arms for `CallFn` or `CountScalars`. The model runs
+  shared functions in `VmRows` and decodes a scalar count as a call to
+  `Array.from(...).length`, which `encIns` encodes as `Call`.
 - `machine_run_ok` (`Fix.lean`, with `Run.lean`): whenever the extracted
   `machine::run` returns, the model's interpreter `Contract.Vm.runFrom`
   (with enough fuel) returns the same value and effects, or traps

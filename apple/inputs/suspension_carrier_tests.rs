@@ -11,7 +11,7 @@ extern "C" {
     fn exact_clock_shown_carrier_poll(
         raw: *mut c_void,
         context: *mut c_void,
-        start: extern "C" fn(*mut c_void, *mut c_void),
+        start: extern "C" fn(*mut c_void, *mut c_void, u32),
         abort: extern "C" fn(*mut c_void, u64),
     );
     fn exact_clock_shown_carrier_deliver(

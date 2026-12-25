@@ -7,16 +7,38 @@
 //! lookup groups and the constant derives its own evaluations compute.
 
 use exact_core::keyed::schedule::{PackedSite, Site};
-use exact_core_eval::Step;
+use exact_core_eval::{calls, Step};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{
     ArmsId, Code, NodesId, Opcode, Plan, RegionKind, RegionsId, SlotsId, Stdlib, Value,
 };
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
+
+impl super::DevScope<'_> {
+    /// Answer an at-read derive from the index. The reader can stand in a row below the
+    /// derive's owner, so the key reads only the frames up to the owner.
+    pub(super) fn owned_lookup(&mut self, derive: u32) -> Option<Value> {
+        let row = self.plan.unsettled_body(derive)?;
+        if self.tracked_reads.is_some() || self.state.index.lookups.is_empty() {
+            return None;
+        }
+        let end = row.owner.map_or(Some(0), |arm| {
+            let region = Some(self.plan.arm(arm).region.0);
+            Some(self.frames.iter().rposition(|f| f.region() == region)? + 1)
+        })?;
+        let mut owner = super::DevScope {
+            frames: &self.frames[..end],
+            extra_derives: self.extra_derives,
+            tracked_reads: None,
+            ..*self
+        };
+        owner.lookup(row.body)
+    }
+}
 
 /// Flat CSR storage for sorted child lists per parent node or arm.
 pub(super) struct ChildLists {
@@ -91,7 +113,7 @@ pub struct IndexTables {
     pub(super) root_children: Box<[PackedSite]>,
     pub(super) children_by_parent: ChildLists,
     pub(super) children_by_arm: ChildLists,
-    pub(super) each_by_parent: HashMap<NodesId, RegionsId>,
+    pub(super) window_regions: HashMap<NodesId, RegionsId>,
     pub(super) slots_by_owner: HashMap<ArmsId, Box<[SlotsId]>>,
     /// Immutable root derives (read no slots, resources, mutations, frames, or clock).
     pub(super) is_const_derive: Box<[bool]>,
@@ -144,7 +166,7 @@ impl IndexTables {
         let mut root_items = Vec::new();
         let mut parent_entries = Vec::with_capacity(plan.nodes.len());
         let mut arm_entries = Vec::new();
-        let mut each_by_parent = HashMap::new();
+        let mut window_regions = HashMap::new();
         let mut push = |parent: Option<NodesId>, arm: Option<ArmsId>, order: u32, item| {
             let item = PackedSite::new(item).expect("Format 7 limits table indices to 24 bits");
             if let Some(p) = parent {
@@ -163,9 +185,9 @@ impl IndexTables {
             if plan.is_component_region(rid) {
                 continue;
             }
-            if r.kind == RegionKind::Each {
-                if let Some(p) = r.parent {
-                    each_by_parent.entry(p).or_insert(rid);
+            if let (RegionKind::Each, Some(parent)) = (r.kind, r.parent) {
+                if exact_core_plan::lists::enabled(&plan, parent) {
+                    window_regions.entry(parent).or_insert(rid);
                 }
             }
             push(r.parent, r.arm, r.order, Site::Branch(rid.0));
@@ -223,7 +245,7 @@ impl IndexTables {
             root_children,
             children_by_parent,
             children_by_arm,
-            each_by_parent,
+            window_regions,
             slots_by_owner,
             is_const_derive: is_const_derive.into_boxed_slice(),
             lookups,
@@ -302,7 +324,6 @@ impl PlanIndex {
 }
 
 fn compute_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [u8]) -> bool {
-    use Opcode as Op;
     if state[id] != 0 {
         return state[id] == 2 && memo[id];
     }
@@ -311,26 +332,67 @@ fn compute_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [
     let is_const = d.owner.is_none()
         && instructions(&plan.code_at(d.body)).all(|op| {
             op.is_ok_and(|inst| match inst.op {
-                Op::LoadSlot | Op::LoadItem | Op::LoadIndex | Op::LoadBound | Op::LoadParam => {
-                    false
-                }
-                op if exact_core_eval::reads_resource(op) => false,
-                Op::PendingMutation
-                | Op::FailedMutation
-                | Op::FailureMutation
-                | Op::Command
-                | Op::NativeProps => false,
-                Op::Call => inst.args[0] as u32 != Stdlib::PerformanceNow as u32,
-                Op::LoadDerive => {
+                Opcode::LoadSlot => false,
+                Opcode::LoadDerive => {
                     let child = inst.args[0] as usize;
                     child < memo.len() && compute_const_derive(plan, child, memo, state)
                 }
-                _ => true,
+                _ => reads_nothing(&inst),
             })
         });
     memo[id] = is_const;
     state[id] = 2;
     is_const
+}
+
+/// Whether an instruction other than a slot or derive load gives the same value everywhere.
+fn reads_nothing(inst: &Instruction) -> bool {
+    use Opcode as Op;
+    match inst.op {
+        Op::LoadItem | Op::LoadIndex | Op::LoadBound | Op::LoadParam => false,
+        op if exact_core_eval::reads_resource(op) => false,
+        Op::PendingMutation
+        | Op::FailedMutation
+        | Op::FailureMutation
+        | Op::Command
+        | Op::NativeProps => false,
+        Op::Call => inst.args[0] as u32 != Stdlib::PerformanceNow as u32,
+        _ => true,
+    }
+}
+
+/// Whether `code` has the same value on a page and in the app that opens it. It then reads only
+/// root state that starts from constants, with no saved slot, address or locale behind it.
+pub(super) fn opens_alike(plan: &Plan, code: Code) -> bool {
+    let host = [plan.router, plan.locale, plan.format];
+    let (mut codes, mut seen) = (vec![code], HashSet::new());
+    while let Some(code) = codes.pop() {
+        if !seen.insert((code.offset, code.len)) {
+            continue;
+        }
+        let alike = instructions(&plan.code_at(code)).all(|op| {
+            op.is_ok_and(|inst| {
+                let id = inst.args[0] as u32;
+                match inst.op {
+                    Opcode::LoadSlot => {
+                        let slot = &plan.slots[id as usize];
+                        codes.push(slot.init);
+                        slot.owner.is_none() && !slot.persist && !host.contains(&Some(SlotsId(id)))
+                    }
+                    Opcode::LoadDerive => {
+                        codes.push(plan.derives[id as usize].body);
+                        true
+                    }
+                    Opcode::Call => Stdlib::from_wire(id as u8).is_some_and(calls::pure),
+                    _ => reads_nothing(&inst),
+                }
+            })
+        });
+        if !alike {
+            return false;
+        }
+    }
+    true
 }
 
 /// Recognize an equality filter with an optional First on its result.

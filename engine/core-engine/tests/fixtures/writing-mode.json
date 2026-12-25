@@ -1,0 +1,10 @@
+[
+  ["column", "height=130", 20, [300, 130, 0]],
+  ["column", "height=130 align-self=\"flex-start\"", 20, [96, 130, 0]],
+  ["column", "align-self=\"flex-start\"", 20, [24, 400, 0]],
+  ["column", "max-height=130 align-self=\"flex-start\"", 20, [96, 130, 0]],
+  ["row height=200 align-items=\"center\"", "height=130", 20, [96, 130, 35]],
+  ["scroll height=200", "height=130 align-self=\"flex-start\"", 20, [96, 130, 0]],
+  ["column height=200", "align-self=\"flex-start\"", 20, [48, 200, 0]],
+  ["column", "align-self=\"flex-start\"", 50, [24, 1000, 0]]
+]

@@ -67,6 +67,7 @@ final class MotionHost: NSObject {
 
   private weak var session: SessionView?
   private var pressStates: [UInt32: PressState] = [:]
+  let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
   private struct ExitLayer {
     let layer: CALayer
@@ -122,6 +123,7 @@ final class MotionHost: NSObject {
         ghost.layer.removeFromSuperlayer()
       }
     }
+    host.timelines.detach()
     host.activeGhosts.removeAll()
     host.pressStates.removeAll()
     host.animStates.removeAll()
@@ -144,6 +146,7 @@ final class MotionHost: NSObject {
       syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
+    timelines.sync(self, session)
   }
 
   func reapplyTransforms(_ revision: SceneRevision, on session: SessionView) {
@@ -200,6 +203,7 @@ final class MotionHost: NSObject {
     for id in Array(animStates.keys) {
       syncKeyframes(id, on: session)
     }
+    timelines.sync(self, session)
     for (id, state) in pressStates where state.isPressed {
       applyPressVisual(id, row: state.row, pressed: true, animated: false, on: session)
     }
@@ -424,17 +428,20 @@ final class MotionHost: NSObject {
 
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
+    timelines.remove(id)
     let old = pressStates.removeValue(forKey: id)?.control
     old?.removeTarget(self, action: nil, for: .allEvents)
     if let control = view as? UIControl, control !== old {
       control.removeTarget(self, action: nil, for: .allEvents)
     }
     let paintLayer = paintLayerFor(id, on: session)
+    let siblings = keyframePaint(paintLayer, session, id)
     clearPress(id, view.layer, paintLayer, on: session)
     if let state = animStates.removeValue(forKey: id) {
       for key in state.keys {
-        removeKeyframe(key, view: view, paintLayer: paintLayer)
+        removeKeyframe(key, view: view, paintLayer: siblings)
       }
+      keyframeShadows(session, id).forEach { $0.opacity = 1 }
     }
     clearPaintAnimations(paintLayer)
     pruneGhosts(attachedTo: view.layer, paintLayer: paintLayer)
@@ -785,10 +792,7 @@ final class MotionHost: NSObject {
     if spec.paused {
       return Self.directedProgress(spec, atLocalTime: state.pausedTimes[idx] ?? 0.0) != nil
     }
-    if state.completedSpecs.contains(idx) {
-      return spec.fillsAfter
-    }
-    return false
+    return state.completedSpecs.contains(idx) && spec.fillsAfter
   }
 
   private func pruneOverriddenEarlierKeys(
@@ -796,7 +800,7 @@ final class MotionHost: NSObject {
     spec: MotionAnimSpec,
     state: inout AnimState,
     view: UIView?,
-    paintLayer: CALayer?
+    paintLayer: KeyframePaint
   ) {
     let overridden = Self.animatedKeyPaths(of: spec)
     guard !overridden.isEmpty else { return }
@@ -813,7 +817,7 @@ final class MotionHost: NSObject {
   private func pruneAllOverriddenEarlierKeys(
     state: inout AnimState,
     view: UIView?,
-    paintLayer: CALayer?
+    paintLayer: KeyframePaint
   ) {
     for (j, spec) in state.enterSpecs.enumerated()
     where specHoldsCommittedPose(spec, at: j, in: state) {
@@ -841,6 +845,7 @@ final class MotionHost: NSObject {
     let prefix = "exact.keyframe.\(specIndex)."
     let view = session.views[nodeId]
     let paintLayer = paintLayerFor(nodeId, on: session)
+    let siblings = keyframePaint(paintLayer, session, nodeId)
     let size = targetBoundsSize(for: nodeId, view: view, on: session)
     let basis = KeyframeBasis(
       size: size, alpha: restingAlpha(for: nodeId, on: session),
@@ -851,12 +856,12 @@ final class MotionHost: NSObject {
 
     withoutMotionActions {
       for key in state.keys where key.hasPrefix(prefix) {
-        removeKeyframe(key, view: view, paintLayer: paintLayer)
+        removeKeyframe(key, view: view, paintLayer: siblings)
       }
       state.keys.removeAll { $0.hasPrefix(prefix) }
       if spec.fillsAfter {
         pruneOverriddenEarlierKeys(
-          overridingIndex: specIndex, spec: spec, state: &state, view: view, paintLayer: paintLayer)
+          overridingIndex: specIndex, spec: spec, state: &state, view: view, paintLayer: siblings)
       }
       animStates[nodeId] = state
       applyPose(
@@ -901,7 +906,9 @@ final class MotionHost: NSObject {
         retireKeyframes(id, departing: false, on: session)
         return
       }
-      enterSpecs = decoded.enter
+      if timelines.drives(id) { retireKeyframes(id, departing: false, on: session) }
+      let driven = timelines.update(id, decoded.timeline, decoded.enter)
+      enterSpecs = driven ? [] : decoded.enter
       exitSpecs = decoded.exit
       hasPct = enterSpecs.contains { spec in
         spec.stops.contains { s in
@@ -916,6 +923,7 @@ final class MotionHost: NSObject {
     let parentId = snapshot.parent(id)
     let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
+    let siblings = keyframePaint(paintLayer, session, id)
     let viewLayerId = view.map { ObjectIdentifier($0.layer) }
     let paintLayerId = paintLayer.map { ObjectIdentifier($0) }
     let size = targetBoundsSize(for: id, view: view, on: session)
@@ -943,6 +951,7 @@ final class MotionHost: NSObject {
       var layers: [CALayer] = []
       if let view { layers.append(view.layer) }
       if let paint = independentLayer(paintLayer, beside: view) { layers.append(paint) }
+      keyframeShadows(session, id).forEach { layers.append($0) }
       return layers
     }
 
@@ -1045,7 +1054,7 @@ final class MotionHost: NSObject {
               existing.runToken = nextRunToken
               nextRunToken &+= 1
               for key in existing.keys {
-                removeKeyframe(key, view: view, paintLayer: paintLayer)
+                removeKeyframe(key, view: view, paintLayer: siblings)
               }
               existing.keys = []
               existing.pendingDelayedSpecs.removeAll()
@@ -1062,7 +1071,7 @@ final class MotionHost: NSObject {
                 if !reattachRunning {
                   let prefix = "exact.keyframe.\(idx)."
                   for key in existing.keys where key.hasPrefix(prefix) {
-                    removeKeyframe(key, view: view, paintLayer: paintLayer)
+                    removeKeyframe(key, view: view, paintLayer: siblings)
                   }
                   existing.keys.removeAll { $0.hasPrefix(prefix) }
                 }
@@ -1094,7 +1103,7 @@ final class MotionHost: NSObject {
                   poseChanged = true
                 }
               }
-              pruneAllOverriddenEarlierKeys(state: &existing, view: view, paintLayer: paintLayer)
+              pruneAllOverriddenEarlierKeys(state: &existing, view: view, paintLayer: siblings)
               if poseChanged {
                 let finalPose = committedPose(for: existing, basis: rest)
                 transition(from: pose, to: finalPose, resting: rest.transform)
@@ -1140,7 +1149,7 @@ final class MotionHost: NSObject {
 
     if !state.completedSpecs.isEmpty || !state.committedPose.isEmpty {
       withoutMotionActions {
-        pruneAllOverriddenEarlierKeys(state: &state, view: view, paintLayer: paintLayer)
+        pruneAllOverriddenEarlierKeys(state: &state, view: view, paintLayer: siblings)
         if !state.committedPose.isEmpty {
           transition(from: MotionPose(), to: state.committedPose, resting: rest.transform)
         }
@@ -1150,10 +1159,40 @@ final class MotionHost: NSObject {
     animStates[id] = state
   }
 
+  func seek(_ id: UInt32, specs: [MotionAnimSpec], progress: Double?, on session: SessionView) {
+    guard let state = animStates[id] else { return }
+    let view = session.views[id]
+    let basis = KeyframeBasis(
+      size: state.lastSize, alpha: CGFloat(state.lastRestingEffect ?? 1),
+      transform: restingTransform(for: id, size: state.lastSize, on: session),
+      background: state.lastRestingBg)
+    var pose = MotionPose()
+    if let progress {
+      for spec in specs {
+        let directed: Double?
+        if state.reducedMotion {
+          directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
+        } else {
+          let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)
+          let time = spec.infinite ? max(0, Double(spec.delayMs) / 1000) : progress * end
+          directed = Self.directedProgress(spec, atLocalTime: time)
+        }
+        if let directed { pose.merge(sampleSpec(spec, atProgress: directed, basis: basis)) }
+      }
+    }
+    animStates[id]?.committedPose = pose
+    applyPose(
+      pose, replacing: state.committedPose, for: id, view: view,
+      paintLayer: paintLayerFor(id, on: session), restTransform: basis.transform,
+      isDark: state.isDark, on: session)
+    reapplyPressedIfNeeded(id, on: session)
+  }
+
   private func clearEnterAnimations(_ state: AnimState, id: UInt32, on session: SessionView) {
     let view = session.views[id]
     let paintLayer = paintLayerFor(id, on: session)
-    for key in state.keys { removeKeyframe(key, view: view, paintLayer: paintLayer) }
+    let siblings = keyframePaint(paintLayer, session, id)
+    for key in state.keys { removeKeyframe(key, view: view, paintLayer: siblings) }
     guard !state.committedPose.isEmpty else { return }
     withoutMotionActions {
       restoreReleasedChannels(
@@ -1163,6 +1202,7 @@ final class MotionHost: NSObject {
   }
 
   private func retireKeyframes(_ id: UInt32, departing: Bool, on session: SessionView) {
+    timelines.remove(id)
     guard let old = animStates.removeValue(forKey: id) else { return }
     if departing { return }
     clearEnterAnimations(old, id: id, on: session)
@@ -1193,19 +1233,7 @@ extension SessionView {
     MotionHost.attached(to: self)?.retire(id, on: self)
   }
 
-  func resetRecycledMotionView(_ id: UInt32, _ view: UIView) {
-    MotionHost.attached(to: self)?.resetRecycled(id, view, on: self)
-  }
-
-  func resetPooledMotionLayer(_ layer: CALayer) {
-    MotionHost.attached(to: self)?.resetPooledLayer(layer)
-  }
-
   func refreshMotionAppearance() {
     MotionHost.attached(to: self)?.refreshAppearance(on: self)
-  }
-
-  func detachMotionHost() {
-    MotionHost.detach(from: self)
   }
 }

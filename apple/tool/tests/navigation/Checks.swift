@@ -37,7 +37,7 @@ final class NavigationChecks {
     })
   }
   func press(_ name: String) {
-    guard let c = button(name), let w = host?.window else {
+    guard let c = button(name), let w = c.window else {
       check(false, "control \(name)")
       return
     }
@@ -461,8 +461,8 @@ final class NavigationChecks {
       headingInset(h)
       return
     }
-    if argument("--nested-sheet") != nil {
-      nestedSheet(h)
+    if let mode = argument("--nested-sheet") {
+      mode == "picker" ? sheetPicker(h) : nestedSheet(h)
       return
     }
     if let sample = argument("--scroll-inset-limit") {
@@ -480,6 +480,7 @@ final class NavigationChecks {
       emptyFirstScroll(h)
       return
     }
+    if let mode = argument("--segments") { return searchSwitch(h, mode) }
     if argument("--late-navigation-scroll") != nil {
       lateScroll(h)
       return
@@ -875,6 +876,7 @@ final class NavigationChecks {
       let safe = page.view.safeAreaLayoutGuide.layoutFrame
       let edge = close.convert(close.bounds, to: page.view).maxY
       let height: CGFloat = (3...6).contains(stage) ? 288 : 240
+      let guide = safe.maxY + (stage == 11 ? 17 : 0)
       let large = stage == 5
       check(host.viewportCover == (stage >= 9), "window fit")
       check(nav.isNavigationBarHidden == (stage == 4), "sheet bar")
@@ -884,7 +886,7 @@ final class NavigationChecks {
         abs(edge - start - height) < 0.5 && start >= safe.minY - 0.5,
         "body from \(start) to \(edge) in \(safe)")
       check(
-        large ? safe.height > height : abs(edge - safe.maxY) < 0.5,
+        large ? safe.height > height : abs(edge - guide) < 0.5,
         "guide \(safe) edge \(edge) page \(page.view.bounds) nav \(nav.view.safeAreaInsets)")
       switch stage {
       case 1: page.additionalSafeAreaInsets = .init(top: 9, left: 13, bottom: 17, right: 0)
@@ -897,9 +899,10 @@ final class NavigationChecks {
       case 7: page.additionalSafeAreaInsets.bottom = 0
       case 8: press("Cover window")
       case 9: page.additionalSafeAreaInsets.bottom = 17
-      case 10: nav.additionalSafeAreaInsets.bottom = 11
-      case 11: page.additionalSafeAreaInsets = .zero
-      case 12: nav.additionalSafeAreaInsets = .zero
+      case 10, 11: press("Toggle bottom edge")
+      case 12: nav.additionalSafeAreaInsets.bottom = 11
+      case 13: page.additionalSafeAreaInsets = .zero
+      case 14: nav.additionalSafeAreaInsets = .zero
       default:
         finish()
         return

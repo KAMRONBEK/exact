@@ -8,6 +8,10 @@ use crate::ast::{
 use crate::Span;
 use std::collections::BTreeSet;
 
+mod refused;
+pub use refused::asks_guards;
+use refused::{guards_around, names_read, not_refused};
+
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.
 pub const ROUTE_ENTRY_VAR: &str = "@e";
 /// Internal tab loop variable synthesized by declarative `outlet` expansion.
@@ -166,42 +170,55 @@ pub fn guard_root_resources(file: &File, cond: &Expr) -> Vec<String> {
     if root.resources.is_empty() {
         return Vec::new();
     }
-    let resource_names: BTreeSet<&str> = root.resources.iter().map(|r| r.name.as_str()).collect();
-    let mut visited_derives: BTreeSet<String> = BTreeSet::new();
-    let mut found: BTreeSet<String> = BTreeSet::new();
-    let mut work: Vec<String> = {
-        let mut bound = BTreeSet::new();
-        let mut idents = BTreeSet::new();
-        collect_expr_idents(cond, &mut bound, &mut idents);
-        idents.into_iter().collect()
-    };
-    while let Some(ident) = work.pop() {
-        if resource_names.contains(ident.as_str()) {
-            found.insert(ident);
-            continue;
-        }
-        if visited_derives.insert(ident.clone()) {
-            if let Some(d) = root.derives.iter().find(|d| d.name == ident) {
-                let mut bound = BTreeSet::new();
-                let mut idents = BTreeSet::new();
-                collect_expr_idents(&d.expr, &mut bound, &mut idents);
-                work.extend(idents);
-            }
-        }
-    }
-    found.into_iter().collect()
+    let names = names_read(file, cond);
+    let mut found: Vec<_> = (root.resources.iter().map(|r| r.name.clone()))
+        .filter(|name| names.contains(name))
+        .collect();
+    found.sort();
+    found
 }
 
 /// Whether `file` declares any resource-backed route guard (`R(guard) != empty`, `LLP 1212.001` D2).
 pub fn has_settled_route_guards(file: &File) -> bool {
-    let Some(routes) = &file.routes else {
-        return false;
-    };
-    routes.rows.iter().any(|row| {
-        row.guard
-            .as_ref()
-            .is_some_and(|g| !guard_root_resources(file, &g.condition).is_empty())
-    })
+    let routes = file.routes.iter().flat_map(|routes| &routes.rows);
+    routes.into_iter().any(|row| waits_for_resource(file, row))
+}
+
+fn waits_for_resource(file: &File, row: &RouteDecl) -> bool {
+    let guard = row.guard.as_ref();
+    guard.is_some_and(|g| !guard_root_resources(file, &g.condition).is_empty())
+}
+
+/// While a guard waits and the open page has one, its own or that of a route around it. The guard that
+/// waits can be that of a page below, and the guards of the pages above it are not asked until then.
+fn open_page_waits(routes: &RoutesDecl) -> Expr {
+    let span = routes.span;
+    let guarded = (routes.rows.iter()).filter(|row| guards_around(routes, row).next().is_some());
+    let either = |a, b| Expr::Binary(BinOp::Or, Box::new(a), Box::new(b), span);
+    let open = guarded
+        .map(|row| top_is(routes, &row.name, span))
+        .reduce(either);
+    let hold = Expr::Ident(ROUTE_HOLD_SLOT.into(), span);
+    match open {
+        Some(open) => Expr::Binary(BinOp::And, Box::new(hold), Box::new(open), span),
+        None => hold,
+    }
+}
+
+/// `top(nav).name == "<name>"`.
+fn top_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
+    let top = Expr::Call(
+        "top".into(),
+        vec![Expr::Ident(routes.slot.clone(), span)],
+        span,
+    );
+    let top = Expr::Member(Box::new(top), "name".into(), span);
+    Expr::Binary(
+        BinOp::Eq,
+        Box::new(top),
+        Box::new(Expr::Str(name.into(), span)),
+        span,
+    )
 }
 
 fn not_route_hold(span: Span) -> Expr {
@@ -212,15 +229,59 @@ fn not_route_hold(span: Span) -> Expr {
     )
 }
 
-/// Expand every `outlet` node in `view` using `file.routes`, returning `Some(view)`
-/// when at least one `outlet` was expanded.
+/// Expand every `outlet` node in `view` using `file.routes`. What a view without an `outlet` holds
+/// stands aside as a whole while the guard of the open page waits for its resource. Returns `None`
+/// when neither applies, also for a view that is expanded already.
 pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
     let routes = file.routes.as_ref()?;
-    if !has_outlet(view) {
+    let outlet = has_outlet(view);
+    if !outlet && (!has_settled_route_guards(file) || Node::walk(view).any(reads_route_hold)) {
         return None;
     }
     let mut out = view.to_vec();
-    rewrite_nodes(&mut out, file, routes).then_some(out)
+    if outlet {
+        return rewrite_nodes(&mut out, file, routes).then_some(out);
+    }
+    let mut held = build_pending_outlet_node(routes, routes.span);
+    let Node::When {
+        cond, otherwise, ..
+    } = &mut held
+    else {
+        return None;
+    };
+    *cond = open_page_waits(routes);
+    match &mut out[..] {
+        // The root of a view is an element, so the condition goes inside it.
+        [Node::Element { children, .. }] if !children.is_empty() => {
+            *otherwise = std::mem::take(children);
+            children.push(held);
+        }
+        [root @ (Node::Element { .. } | Node::Use { .. })] => {
+            let span = root.span();
+            *otherwise = vec![root.clone()];
+            *root = Node::Element {
+                tag: "column".into(),
+                positional: Vec::new(),
+                attrs: Vec::new(),
+                children: vec![held],
+                span,
+                instance: 0,
+            };
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
+fn reads_route_hold(node: &Node) -> bool {
+    let Node::When { cond, .. } = node else {
+        return false;
+    };
+    let first = match cond {
+        Expr::Binary(BinOp::And, first, ..) => first,
+        cond => cond,
+    };
+    matches!(first, Expr::Ident(name, _) if name == ROUTE_HOLD_SLOT)
 }
 
 fn has_outlet(nodes: &[Node]) -> bool {
@@ -342,23 +403,9 @@ fn build_split_empty_nodes(
             span,
         );
         let cond = if tabbed {
-            let tab_matches = Expr::Binary(
-                BinOp::Eq,
-                Box::new(Expr::Member(
-                    Box::new(Expr::Ident(ROUTE_TAB_VAR.into(), span)),
-                    "name".into(),
-                    span,
-                )),
-                Box::new(Expr::Member(
-                    Box::new(Expr::Ident(routes.slot.clone(), span)),
-                    "tab".into(),
-                    span,
-                )),
-                span,
-            );
             Expr::Binary(
                 BinOp::And,
-                Box::new(tab_matches),
+                Box::new(compare_tab(BinOp::Eq, routes, span)),
                 Box::new(top_is_row),
                 span,
             )
@@ -479,23 +526,9 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
     } else {
         let mut fallback = wrap(default_comp);
         for (rname, comp) in route_overrides.into_iter().rev() {
-            let cond = Expr::Binary(
-                BinOp::Eq,
-                Box::new(Expr::Member(
-                    Box::new(Expr::Call(
-                        "top".into(),
-                        vec![Expr::Ident(routes.slot.clone(), span)],
-                        span,
-                    )),
-                    "name".into(),
-                    span,
-                )),
-                Box::new(Expr::Str(rname.into(), span)),
-                span,
-            );
             fallback = vec![Node::When {
                 tag: 0,
-                cond,
+                cond: top_is(routes, rname, span),
                 then: wrap(Some(comp)),
                 otherwise: fallback,
                 span,
@@ -510,6 +543,19 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
         otherwise: Vec::new(),
         span,
     }
+}
+
+/// Compare a panel's tab with the selected one.
+fn compare_tab(op: BinOp, routes: &RoutesDecl, span: Span) -> Expr {
+    let member = |of: &str, name: &str| {
+        Box::new(Expr::Member(
+            Box::new(Expr::Ident(of.into(), span)),
+            name.into(),
+            span,
+        ))
+    };
+    let tab = member(ROUTE_TAB_VAR, "name");
+    Expr::Binary(op, tab, member(&routes.slot, "tab"), span)
 }
 
 fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
@@ -543,38 +589,49 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             body: arms,
             span,
         };
+        let mut attrs = vec![
+            Attr {
+                name: "role".into(),
+                value: Expr::Str("tabpanel".into(), span),
+                span,
+                written: false,
+            },
+            Attr {
+                name: "id".into(),
+                value: panel_id,
+                span,
+                written: false,
+            },
+            Attr {
+                name: "position".into(),
+                value: Expr::Str("absolute".into(), span),
+                span,
+                written: false,
+            },
+            Attr {
+                name: "inset".into(),
+                value: Expr::Number(0.0, span),
+                span,
+                written: false,
+            },
+        ];
+        if !empty_nodes.is_empty() {
+            // An empty detail is no visit, so the panel cannot take its
+            // inertness from its visits.
+            attrs.push(Attr {
+                name: "inert".into(),
+                value: compare_tab(BinOp::Ne, routes, span),
+                span,
+                written: false,
+            });
+        }
         let mut panel_children = Vec::with_capacity(1 + empty_nodes.len());
         panel_children.push(stack_each);
         panel_children.extend(empty_nodes);
         let panel = Node::Element {
             tag: "column".into(),
             positional: Vec::new(),
-            attrs: vec![
-                Attr {
-                    name: "role".into(),
-                    value: Expr::Str("tabpanel".into(), span),
-                    span,
-                    written: false,
-                },
-                Attr {
-                    name: "id".into(),
-                    value: panel_id,
-                    span,
-                    written: false,
-                },
-                Attr {
-                    name: "position".into(),
-                    value: Expr::Str("absolute".into(), span),
-                    span,
-                    written: false,
-                },
-                Attr {
-                    name: "inset".into(),
-                    value: Expr::Number(0.0, span),
-                    span,
-                    written: false,
-                },
-            ],
+            attrs,
             children: panel_children,
             span,
             instance: 0,
@@ -648,37 +705,45 @@ fn build_route_arms(file: &File, routes: &RoutesDecl, settled_guards: bool) -> V
         } else {
             base_cond
         };
-        arms.push(Node::When {
+        let when = |cond, page| Node::When {
             tag: 0,
             cond,
-            then: vec![Node::Use {
-                name: comp_name.clone(),
-                args,
-                children: Vec::new(),
-                span,
-            }],
+            then: vec![page],
             otherwise: Vec::new(),
             span,
-        });
+        };
+        let page = Node::Use {
+            name: comp_name.clone(),
+            args,
+            children: Vec::new(),
+            span,
+        };
+        // The branch that names the route stays plain, since later passes look for it.
+        let page = match not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
+            Some(drawn) => when(drawn, page),
+            None => page,
+        };
+        arms.push(when(cond, page));
     }
     arms
 }
 
 fn decode_typed_route_value(
     raw: Expr,
-    kind: &crate::RouteParamKindAst,
-    default_value: Option<&str>,
-    prop_ty: Option<&crate::TypeExpr>,
+    param: crate::RouteParam<'_>,
+    prop_ty: Option<&TypeExpr>,
     span: Span,
 ) -> Expr {
-    use crate::{RouteParamKindAst, TypeExpr};
-    let Some(prop_ty) = prop_ty else {
-        return raw;
+    use crate::RouteParamKindAst;
+    let carrier = match prop_ty {
+        Some(TypeExpr::Named(name, _)) => name.as_str(),
+        Some(TypeExpr::Id(_, IdCarrier::Number, _)) => "number",
+        Some(TypeExpr::Id(_, IdCarrier::String, _)) => "string",
+        _ => return raw,
     };
-    match (kind, prop_ty) {
-        (RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt, TypeExpr::Named(t, _))
-            if t == "number" =>
-        {
+    let default_value = param.default_value;
+    match (param.kind, carrier) {
+        (RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt, "number") => {
             let fallback: f64 = default_value
                 .and_then(|d| d.parse::<f64>().ok())
                 .unwrap_or(0.0);
@@ -691,7 +756,7 @@ fn decode_typed_route_value(
                 span,
             }
         }
-        (RouteParamKindAst::Bool, TypeExpr::Named(t, _)) if t == "bool" => {
+        (RouteParamKindAst::Bool, "bool") => {
             if default_value == Some("true") {
                 Expr::Binary(
                     BinOp::Ne,
@@ -708,21 +773,84 @@ fn decode_typed_route_value(
                 )
             }
         }
-        (_, TypeExpr::Named(t, _)) if t == "string" => {
-            if let Some(def) = default_value {
-                if !def.is_empty() {
-                    let is_empty = Expr::Call("isEmpty".into(), vec![raw.clone()], span);
-                    return Expr::Ternary(
-                        Box::new(is_empty),
-                        Box::new(Expr::Str(def.to_owned(), span)),
-                        Box::new(raw),
-                        span,
-                    );
-                }
+        (_, "string") => {
+            if let Some(def) = default_value.filter(|s| !s.is_empty()) {
+                let is_empty = Expr::Call("isEmpty".into(), vec![raw.clone()], span);
+                return Expr::Ternary(
+                    Box::new(is_empty),
+                    Box::new(Expr::Str(def.to_owned(), span)),
+                    Box::new(raw),
+                    span,
+                );
             }
             raw
         }
         _ => raw,
+    }
+}
+
+/// The child name as written in a relative `path()` call.
+pub fn relative_path(args: &[Expr]) -> Option<&str> {
+    match args.first()? {
+        Expr::Str(key, _) if key.starts_with("./") => Some(key),
+        _ => None,
+    }
+}
+
+/// Bind a child path like a partially applied action. The view reads the
+/// visit directly. A lifted action captures only the parameters it uses.
+pub(super) fn bind_child_paths(
+    routes: &RoutesDecl,
+    index: usize,
+    entry: &str,
+    instance: u32,
+    view: &mut std::collections::BTreeMap<String, Expr>,
+    actions: &mut Vec<(String, Expr)>,
+    captures: &mut Vec<(crate::Param, Expr, String)>,
+) {
+    use crate::RouteParamKindAst::*;
+    let row = &routes.rows[index];
+    let children = routes
+        .rows
+        .iter()
+        .filter(|r| r.mount.is_some() && r.parent == Some(index));
+    if children.clone().next().is_none() {
+        return;
+    }
+    let span = row.span;
+    let entry = Expr::Ident(entry.into(), span);
+    let params = Expr::Member(Box::new(entry), "params".into(), span);
+    let mut values = Vec::new();
+    let mut held = Vec::new();
+    for name in row.pattern.split('/').filter_map(|s| s.strip_prefix(':')) {
+        let param = row.param(name).expect("path capture");
+        let carrier = match param.kind {
+            SafeInt | SafeUint => "number",
+            Bool => "bool",
+            Text | Enum(_) => "string",
+        };
+        let ty = TypeExpr::Named(carrier.into(), span);
+        let raw = Expr::Member(Box::new(params.clone()), name.into(), span);
+        let value = decode_typed_route_value(raw, param, Some(&ty), span);
+        let hidden = format!("@capture:{instance}:path:{name}");
+        let binding = crate::Param {
+            name: hidden.clone(),
+            ty: Some(ty),
+            span,
+        };
+        captures.push((binding, value.clone(), String::new()));
+        values.push(value);
+        held.push(Expr::Ident(hidden, span));
+    }
+    for child in children {
+        let key = format!("./{}", child.name.rsplit('.').next().unwrap());
+        let path = |args: &[Expr]| {
+            let mut prefix = vec![Expr::Str(child.name.clone(), span)];
+            prefix.extend_from_slice(args);
+            Expr::Call("path".into(), prefix, span)
+        };
+        view.insert(key.clone(), path(&values));
+        actions.push((key, path(&held)));
     }
 }
 
@@ -731,89 +859,45 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
     let Some(comp) = file.components.iter().find(|c| c.name == comp_name) else {
         return Vec::new();
     };
-    let params: Vec<&str> = row
-        .pattern
-        .split('/')
-        .filter_map(|s| s.strip_prefix(':'))
-        .collect();
+    let entry = || Expr::Ident(ROUTE_ENTRY_VAR.into(), span);
+    let field = |name: &str| Expr::Member(Box::new(entry()), name.into(), span);
     let mut args = Vec::new();
     for prop in &comp.props {
-        if params.contains(&prop.name.as_str()) {
-            let raw = Expr::Member(
-                Box::new(Expr::Member(
-                    Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
-                    "params".into(),
+        let value = if let Some(param) = row.param(&prop.name) {
+            let raw = if param.is_query {
+                Expr::Call(
+                    "searchParam".into(),
+                    vec![entry(), Expr::Str(prop.name.clone(), span)],
                     span,
-                )),
-                prop.name.clone(),
-                span,
-            );
-            let val = if let Some(pp) = row.path_params.iter().find(|p| p.name == prop.name) {
-                decode_typed_route_value(raw, &pp.kind, None, prop.ty.as_ref(), span)
+                )
             } else {
-                raw
+                Expr::Member(Box::new(field("params")), prop.name.clone(), span)
             };
-            args.push(Attr {
-                name: prop.name.clone(),
-                value: val,
+            decode_typed_route_value(raw, param, prop.ty.as_ref(), span)
+        } else {
+            match prop.name.as_str() {
+                "url" => field("url"),
+                "entry" => entry(),
+                "visitId" => Expr::Template(vec![TemplatePart::Expr(field("id"))], span),
+                _ => continue,
+            }
+        };
+        // Apply the ID type only after decoding the carrier and its default.
+        let value = match &prop.ty {
+            Some(TypeExpr::Id(entity, carrier, _)) => Expr::ParseId {
+                entity: entity.clone(),
+                carrier: *carrier,
+                expr: Box::new(value),
                 span,
-                written: false,
-            });
-        } else if let Some(qp) = row.query_params.iter().find(|q| q.name == prop.name) {
-            let raw = Expr::Call(
-                "searchParam".into(),
-                vec![
-                    Expr::Ident(ROUTE_ENTRY_VAR.into(), span),
-                    Expr::Str(qp.name.clone(), span),
-                ],
-                span,
-            );
-            let val = decode_typed_route_value(
-                raw,
-                &qp.kind,
-                qp.default_value.as_deref(),
-                prop.ty.as_ref(),
-                span,
-            );
-            args.push(Attr {
-                name: prop.name.clone(),
-                value: val,
-                span,
-                written: false,
-            });
-        } else if prop.name == "url" {
-            args.push(Attr {
-                name: "url".into(),
-                value: Expr::Member(
-                    Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
-                    "url".into(),
-                    span,
-                ),
-                span,
-                written: false,
-            });
-        } else if prop.name == "entry" {
-            args.push(Attr {
-                name: "entry".into(),
-                value: Expr::Ident(ROUTE_ENTRY_VAR.into(), span),
-                span,
-                written: false,
-            });
-        } else if prop.name == "visitId" {
-            args.push(Attr {
-                name: "visitId".into(),
-                value: Expr::Template(
-                    vec![TemplatePart::Expr(Expr::Member(
-                        Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
-                        "id".into(),
-                        span,
-                    ))],
-                    span,
-                ),
-                span,
-                written: false,
-            });
-        }
+            },
+            _ => value,
+        };
+        args.push(Attr {
+            name: prop.name.clone(),
+            value,
+            span,
+            written: false,
+        });
     }
     args
 }
@@ -1014,9 +1098,13 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
         }
         other => other,
     };
-    entry_route(inner).filter(|(_, var)| {
-        var == ROUTE_ENTRY_VAR || var.starts_with(&format!("{ROUTE_ENTRY_VAR}#"))
-    })
+    entry_route(inner).filter(|(_, var)| is_outlet_entry(var))
+}
+
+/// Whether `var` is the loop variable of an expanded `outlet`, renamed or not.
+fn is_outlet_entry(var: &str) -> bool {
+    let rest = var.strip_prefix(ROUTE_ENTRY_VAR);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
 }
 
 fn entry_route(inner: &Expr) -> Option<(String, String)> {
@@ -1040,6 +1128,92 @@ fn entry_route(inner: &Expr) -> Option<(String, String)> {
         }
         _ => None,
     }
+}
+
+/// A fixed subsection and its screen share one arm per visit. Walk substituted
+/// expressions so a prop or a chain of derives cannot hide a different owner.
+pub(super) fn visit_inputs(
+    root: &super::Component,
+    owners: &[super::Owner],
+    visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
+    errors: &mut Vec<super::SyntaxError>,
+) -> Vec<(usize, usize, bool)> {
+    use super::Owner;
+    use std::collections::BTreeMap;
+    if visits.is_empty() {
+        return Vec::new();
+    }
+    let slots: BTreeMap<_, _> = root
+        .states
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.name.as_str(), i))
+        .collect();
+    let settled: BTreeSet<_> = root
+        .resources
+        .iter()
+        .map(|r| r.name.as_str())
+        .chain(root.mutations.iter().map(|m| m.name.as_str()))
+        .chain(root.derives.iter().map(|d| d.name.as_str()))
+        .collect();
+    let mut inputs = Vec::new();
+    'request: for (resource, r) in root.resources.iter().enumerate() {
+        let Some((owner, entry)) = visits.get(&r.name) else {
+            continue;
+        };
+        let reads = r.request_reads();
+        let mut pending: Vec<_> = reads.iter().map(|id| (id.clone(), None)).collect();
+        let mut required = BTreeSet::new();
+        while let Some((name, before)) = pending.pop() {
+            let refuse = |why: &str| {
+                let resource = r.name.split('#').next().unwrap();
+                let input = name.split('#').next().unwrap();
+                super::SyntaxError {
+                    id: "syntax-child-request-state",
+                    message: format!(
+                        "Route resource `{resource}` cannot read `{input}` {why}. \
+                         Pass a route parameter or move the source to the root."
+                    ),
+                    span: r.span,
+                }
+            };
+            let Some(&slot) = slots.get(name.as_str()) else {
+                if visits.contains_key(&name)
+                    || (before.is_some() && settled.contains(name.as_str()))
+                {
+                    errors.push(refuse("before its input state initializes"));
+                    continue 'request;
+                }
+                if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
+                    errors.push(refuse("outside its visit"));
+                    continue 'request;
+                }
+                continue;
+            };
+            if owners[slot] == Owner::Root {
+                continue;
+            }
+            if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {
+                errors.push(refuse("from another owner"));
+                continue 'request;
+            }
+            if before.is_some_and(|i| slot >= i) {
+                errors.push(refuse("before it initializes"));
+                continue 'request;
+            }
+            if required.insert(slot) {
+                let mut init = BTreeSet::new();
+                collect_expr_idents(&root.states[slot].expr, &mut BTreeSet::new(), &mut init);
+                pending.extend(init.into_iter().map(|id| (id, Some(slot))));
+            }
+        }
+        inputs.extend(
+            required
+                .into_iter()
+                .map(|slot| (resource, slot, !reads.contains(&root.states[slot].name))),
+        );
+    }
+    inputs
 }
 
 /// List of all active `Entry` visits currently on route `route_name`.
@@ -1103,6 +1277,11 @@ pub(super) fn route_visits_expr(
         )
     } else {
         name_eq
+    };
+    let row = routes.rows.iter().find(|row| row.name == route_name);
+    let pred = match row.and_then(|row| not_refused(file, routes, row, "@re")) {
+        Some(asked) => Expr::Binary(BinOp::And, Box::new(pred), Box::new(asked), span),
+        None => pred,
     };
     Expr::Call(
         "filter".into(),
@@ -1247,7 +1426,11 @@ fn build_zero_expr(
                 }
             }
         },
-        TypeExpr::Enum(values, _) => Expr::Str(values.first().cloned().unwrap_or_default(), span),
+        TypeExpr::Enum(values, _) => Expr::Typed(
+            Box::new(Expr::Str(values.first().cloned().unwrap_or_default(), span)),
+            ty.clone(),
+            span,
+        ),
         TypeExpr::Id(entity, carrier, _) => Expr::ParseId {
             entity: entity.clone(),
             carrier: *carrier,

@@ -1,70 +1,86 @@
-use crate::{WgpuDevice, convert as cv};
+use crate::{WgpuDevice, convert as cv, submit::error_scopes};
 use exact_gpu_device::*;
-use std::num::NonZeroU64;
 #[cfg(not(target_arch = "wasm32"))]
 use std::task::{Context, Poll, Waker};
-pub(crate) const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
+use std::{
+    num::NonZeroU64,
+    sync::{Arc, OnceLock},
+};
+const TIMESTAMP_SLOTS: usize = 8;
+const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
 
-/// Per-frame GPU timestamp query set and staging readback buffers.
+enum Completion {
+    #[cfg(not(target_arch = "wasm32"))]
+    Sampled,
+    Mapped(bool),
+}
+
+struct TimestampMap {
+    generation: u32,
+    submission: SubmissionId,
+    ready: Arc<OnceLock<Completion>>,
+}
+
+/// One submission owns the slot until poll consumes its map result and unmaps it.
 pub(crate) struct FrameTimestamps {
-    pub(crate) set: wgpu::QuerySet,
+    set: wgpu::QuerySet,
     resolve_buf: wgpu::Buffer,
     read_buf: wgpu::Buffer,
-    capacity: u32,
+    mapping: Option<TimestampMap>,
     passes: Vec<u32>,
-    overflow: Vec<u32>,
 }
 
 impl FrameTimestamps {
-    pub(crate) fn new(raw: &wgpu::Device, pass_count: u32) -> Self {
-        let count = pass_count.min(MAX_TIMESTAMP_PASSES as u32);
+    fn new(raw: &wgpu::Device) -> Self {
+        let count = MAX_TIMESTAMP_PASSES as u32;
         let bytes = u64::from(count) * 16;
         let set = raw.create_query_set(&wgpu::QuerySetDescriptor {
             label: None,
             ty: wgpu::QueryType::Timestamp,
             count: count * 2,
         });
-        let resolve_buf = raw.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: bytes,
-            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let read_buf = raw.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let buffer = |usage| {
+            raw.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as Usage;
         Self {
             set,
-            resolve_buf,
-            read_buf,
-            capacity: count,
+            resolve_buf: buffer(Usage::QUERY_RESOLVE | Usage::COPY_SRC),
+            read_buf: buffer(Usage::COPY_DST | Usage::MAP_READ),
+            mapping: None,
             passes: Vec::with_capacity(count as usize),
-            overflow: Vec::new(),
         }
     }
 
-    pub(crate) fn alloc(&mut self, pass: u32) -> Option<u32> {
-        let slot = self.passes.len() as u32;
-        if slot >= self.capacity {
-            self.overflow.push(pass);
-            return None;
-        }
+    pub(crate) fn alloc(&mut self, pass: u32) -> Option<(&wgpu::QuerySet, u32)> {
+        let slot = self.passes.len();
         self.passes.push(pass);
-        Some(slot)
+        (slot < MAX_TIMESTAMP_PASSES).then_some((&self.set, slot as u32))
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.passes.is_empty()
+    pub(crate) fn pending(&self) -> bool {
+        self.mapping.is_some()
+    }
+
+    fn query_count(&self) -> u32 {
+        self.passes.len().min(MAX_TIMESTAMP_PASSES) as u32 * 2
+    }
+
+    fn map(&self, ready: Arc<OnceLock<Completion>>) {
+        let bytes = u64::from(self.query_count()) * 8;
+        self.read_buf
+            .map_async(wgpu::MapMode::Read, ..bytes, move |result| {
+                let _ = ready.set(Completion::Mapped(result.is_ok()));
+            });
     }
 
     pub(crate) fn encode_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        let query_count = (self.passes.len() as u32) * 2;
-        if query_count == 0 {
-            return;
-        }
+        let query_count = self.query_count();
         encoder.resolve_query_set(&self.set, 0..query_count, &self.resolve_buf, 0);
         encoder.copy_buffer_to_buffer(
             &self.resolve_buf,
@@ -78,7 +94,16 @@ impl FrameTimestamps {
 
 /// Converts a pair of hardware timestamp counter ticks `(start, end)` and the queue's
 /// `period_ns` (nanoseconds per tick) into an elapsed pass duration in nanoseconds.
-pub(crate) fn ticks_to_nanos(start: u64, end: u64, period_ns: f32) -> Option<u64> {
+pub(crate) fn ticks_to_nanos(
+    backend: wgpu::Backend,
+    start: u64,
+    end: u64,
+    period_ns: f32,
+) -> Option<u64> {
+    // Metal writes MTLCounterErrorValue into each sample it cannot resolve.
+    if backend == wgpu::Backend::Metal && (start == u64::MAX || end == u64::MAX) {
+        return None;
+    }
     if !period_ns.is_finite() || period_ns <= 0.0 {
         return None;
     }
@@ -164,68 +189,115 @@ pub(crate) fn diagnostic(
 }
 
 impl WgpuDevice {
-    pub(crate) fn map_timestamps(&self, ts: FrameTimestamps) {
-        if ts.passes.is_empty() {
-            return;
+    // Metal can lose the device if it cannot allocate another counter sample
+    // buffer. Reserve the whole pool while the host can still retry untimed.
+    pub(crate) async fn reserve_timestamps(&mut self) -> Result<(), String> {
+        let guards = error_scopes(&self.raw);
+        let slots = (0..TIMESTAMP_SLOTS)
+            .map(|_| FrameTimestamps::new(&self.raw))
+            .collect();
+        for scope in guards.map(wgpu::ErrorScopeGuard::pop) {
+            if let Some(e) = scope.await {
+                return Err(format!(
+                    "timestamp allocation failed: {e}; fix: retry without timestamps"
+                ));
+            }
         }
-        let tx = self.tx.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.raw.poll(wgpu::PollType::Poll).map_err(|e| {
+            format!("timestamp allocation failed: {e}; fix: retry without timestamps")
+        })?;
+        if self.loss_signal.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("device lost reserving timestamps; fix: retry without timestamps".into());
+        }
+        self.timestamps = slots;
+        Ok(())
+    }
+
+    pub(crate) fn map_timestamps(&mut self, mut ts: FrameTimestamps) {
+        let ready = Arc::new(OnceLock::new());
+        ts.mapping = Some(TimestampMap {
+            generation: self.generation(),
+            submission: self.current,
+            ready: ready.clone(),
+        });
+        // On Metal, resolving before completion can return the previous
+        // submission's final samples. Defer the resolve without blocking draws.
+        match self.adapter.backend {
+            #[cfg(not(target_arch = "wasm32"))]
+            wgpu::Backend::Metal => self.queue.on_submitted_work_done(move || {
+                let _ = ready.set(Completion::Sampled);
+            }),
+            _ => ts.map(ready),
+        }
+        self.timestamps.push(ts);
+    }
+
+    pub(crate) fn poll_timestamps(&mut self) {
         let generation = self.generation();
-        let submission = self.current;
-        let period_ns = self.queue.get_timestamp_period();
-        let passes = ts.passes;
-        let overflow = ts.overflow;
-        let mapped = ts.read_buf.clone();
-        let pending = self.readbacks.clone();
-        pending.fetch_add(1, std::sync::atomic::Ordering::Release);
-        ts.read_buf.map_async(wgpu::MapMode::Read, .., move |result| {
-            match result {
-                Ok(()) => {
-                    let data = mapped
-                        .get_mapped_range(..)
-                        .expect("completed mapping owns the whole timestamp buffer");
-                    for (slot, pass) in passes.into_iter().enumerate() {
-                        let base = slot * 16;
-                        let start = u64::from_le_bytes(
-                            data[base..base + 8].try_into().expect("start tick bytes"),
-                        );
-                        let end = u64::from_le_bytes(
-                            data[base + 8..base + 16]
-                                .try_into()
-                                .expect("end tick bytes"),
-                        );
-                        tx.send(Reply {
-                            submission,
-                            generation,
-                            body: ReplyBody::PassTime {
-                                pass,
-                                nanos: ticks_to_nanos(start, end, period_ns),
-                            },
-                        });
+        self.timestamps.retain_mut(|ts| {
+            let Some(map) = &ts.mapping else { return true };
+            let current = map.generation == generation
+                && !self.lost
+                && !self.loss_signal.load(std::sync::atomic::Ordering::Relaxed);
+            let mapped = match map.ready.get() {
+                None => return true,
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Completion::Sampled) => {
+                    if !current {
+                        ts.mapping = None;
+                        ts.passes.clear();
+                        return true;
                     }
-                    drop(data);
-                    mapped.unmap();
-                    for pass in overflow {
-                        tx.send(Reply {
-                            submission,
-                            generation,
-                            body: ReplyBody::PassTime { pass, nanos: None },
-                        });
+                    let guards = error_scopes(&self.raw);
+                    let mut encoder = self.raw.create_command_encoder(&Default::default());
+                    ts.encode_resolve(&mut encoder);
+                    self.queue.submit([encoder.finish()]);
+                    if self.loss_signal.load(std::sync::atomic::Ordering::Relaxed) {
+                        return false;
                     }
+                    let ready = Arc::new(OnceLock::new());
+                    ts.map(ready.clone());
+                    let errors = guards.map(|s| crate::submit::poll_native_error(s.pop()));
+                    if errors.iter().all(Option::is_none) {
+                        ts.mapping = Some(TimestampMap { ready, ..*map });
+                        return true;
+                    }
+                    // A rejected resolve leaves old bytes in the readback buffer.
+                    false
                 }
-                Err(e) => {
-                    tx.send(Reply {
-                        submission,
+                Some(Completion::Mapped(ok)) => *ok,
+            };
+            if current {
+                let bytes = u64::from(ts.query_count()) * 8;
+                let data = if mapped {
+                    ts.read_buf.get_mapped_range(..bytes).ok()
+                } else {
+                    None
+                };
+                let period = self.queue.get_timestamp_period();
+                for (slot, &pass) in ts.passes.iter().enumerate() {
+                    let nanos = data.as_ref().and_then(|data| {
+                        let pair = data.get(slot * 16..slot * 16 + 16)?;
+                        let start = u64::from_le_bytes(pair[..8].try_into().ok()?);
+                        let end = u64::from_le_bytes(pair[8..].try_into().ok()?);
+                        ticks_to_nanos(self.adapter.backend, start, end, period)
+                    });
+                    self.replies.push(Reply {
                         generation,
-                        body: ReplyBody::Fault {
-                            command_index: None,
-                            reason: format!(
-                                "timestamp readback mapping: {e}; fix: resubmit after device recovery"
-                            ),
-                        },
+                        submission: map.submission,
+                        body: ReplyBody::PassTime { pass, nanos },
                     });
                 }
             }
-            pending.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            // Only a confirmed mapping can be read, unmapped and reused.
+            if !mapped {
+                return false;
+            }
+            ts.read_buf.unmap();
+            ts.passes.clear();
+            ts.mapping = None;
+            true
         });
     }
 
@@ -587,7 +659,6 @@ impl WgpuDevice {
         d: &PassDesc,
         commands: &[Command],
         timestamp: Option<(&wgpu::QuerySet, u32)>,
-        deferred_pass_time: bool,
     ) {
         let colors: Vec<_> = d
             .colors
@@ -680,12 +751,6 @@ impl WgpuDevice {
                     _ => unreachable!("validated pass commands"),
                 }
             }
-        }
-        if !deferred_pass_time {
-            self.reply(ReplyBody::PassTime {
-                pass: d.pass,
-                nanos: None,
-            });
         }
     }
     /// Copies `texture`, as `d` describes it, to a buffer and replies its bytes as `id`.
@@ -998,3 +1063,7 @@ pub(crate) fn build_render_pipeline(
         cache: None,
     })
 }
+
+#[cfg(test)]
+#[path = "timestamp_tests.rs"]
+mod timestamp_tests;

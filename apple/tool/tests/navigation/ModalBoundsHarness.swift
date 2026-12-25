@@ -11,22 +11,6 @@ final class DraggingSheet: UINavigationController {
   var dragging = true
   override var isBeingDismissed: Bool { dragging || super.isBeingDismissed }
 }
-enum SceneTable: UInt32 { case paintorder = 1 }
-
-struct ExactSceneHeader { var whole: UInt32 = 0 }
-struct ExactSceneEntry {
-  var visit: UInt64 = 0
-  var node: UInt32 = 0
-  var outlet: UInt32 = 0
-  var order: UInt32 = 0
-  var presentation: UInt32 = 0
-  var route: UInt32 = 0
-  var modal_group: UInt32 = 0
-  var column: UInt32 = 0
-  var backGuarded: Bool = false
-  var stackOrder: UInt32 { order }
-}
-
 struct ProbeNode { let generation: UInt32 }
 final class Snapshot {
   var generation: UInt32 = 1
@@ -111,6 +95,7 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveDriver: UIPercentDrivenInteractiveTransition?
@@ -120,7 +105,7 @@ final class SessionView: UIView {
 
   func take() { takeCount += 1 }
   var posts = 0
-  func runPosted() { posts += 1 }
+  func runPosted(completion: ((Bool) -> Void)? = nil) { posts += 1 }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) { refused = msg }
   func worked(_ name: String, _ id: UInt32) {}

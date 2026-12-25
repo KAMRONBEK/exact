@@ -89,7 +89,7 @@ describe('shop publication', () => {
         fetch(request) {
           const path = new URL(request.url).pathname;
           if (/^\/regions\/[\w-]+\.js$/.test(path)) return new Response(Bun.file(join(site, path)));
-          if (path === '/exact-modules.mjs' || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
+          if (/^\/exact-modules\.[0-9a-f]{12}\.mjs$/.test(path) || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
             return new Response(Bun.file(join(site, path)));
           }
           const row = documentFor(routes, path);

@@ -72,11 +72,17 @@ fn a_step_is_held_exactly_when_a_body_of_the_plan_uses_it() {
     assert_eq!(
         functions.map(|step| step.name).collect::<Vec<_>>(),
         [
+            "atan2",
             "calendar_diff",
+            "cbrt",
+            "exp",
             "format_date",
             "format_decimal",
+            "log",
+            "pow",
             "round",
             "sin",
+            "sqrt",
             "to_fixed",
             "to_string",
             "to_upper_case",
@@ -109,4 +115,22 @@ fn a_step_is_held_exactly_when_a_body_of_the_plan_uses_it() {
     );
     assert_eq!(unused + lacking, steps.len());
     assert!(unused > 0 && lacking > 0);
+}
+
+#[test]
+fn the_derive_step_matches_the_fixed_product() {
+    let send = PRODUCTS.iter().find(|p| p.name == "send").unwrap();
+    let child = "component App:\n  state n = 1\n  view:\n    Child(n=n)\ncomponent Child(n: number):\n  derive ids = range(n)\n  view:\n    column:\n      text `${ids.length}`\n      text `${ids.length}!`\n";
+    for (source, expected, other) in [
+        (send.contract, "load_derive", "load_shared_derive"),
+        (child, "load_shared_derive", "load_derive"),
+    ] {
+        let compiled = plan(source);
+        let links = exact_core_link::emit(&compiled).unwrap();
+        let held = |s: &call_steps::Step| links.contains(&format!("::{}::{},", s.table, s.name));
+        assert!(links.contains(&format!("op::{expected},")));
+        assert_eq!(call_steps::refusals("derive", &compiled, held), [""; 0]);
+        let extra = call_steps::refusals("derive", &compiled, |s| held(s) || s.name == other);
+        assert_eq!(extra.len(), 1);
+    }
 }

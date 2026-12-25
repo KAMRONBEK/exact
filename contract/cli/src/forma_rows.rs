@@ -85,7 +85,7 @@ fn plain(e: &Expr) -> bool {
 
 /// A layout row's refusal (LLP 1122 D14), and where to edit it instead.
 fn layout(row: &str) -> String {
-    format!("`{row}` is a layout row: layout is the author's (LLP 1122 D14); edit it in the source, or at a param's or token's rung where it reads one")
+    format!("`{row}` is a layout row: layout is the author's; edit it in the source, or at a param's or token's rung where it reads one")
 }
 
 /// Whether `set-row` edits `a`'s row on a style: a paint row (history

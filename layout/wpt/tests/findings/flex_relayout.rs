@@ -1,6 +1,155 @@
 use super::*;
 use crate::seeds::HARNESS;
 
+pub(crate) const RESIZED_COLUMN: &str = r##"<style>
+    html, body { height:100% }
+    .column { display:flex; flex-direction:column }
+    #stack { height:100% }
+    .inner { max-height:100% }
+    .pane { overflow-y:hidden; flex:1 1 auto }
+    </style><body onload="resizeStack()">
+    <div id="stack" class="column" data-expected-height="70">
+      <div class="column inner" data-expected-height="70">
+        <div class="pane" data-expected-height="70">
+          <ul><li>One row.</li><li>Two</li><li>Three</li></ul>
+        </div>
+      </div>
+    </div>
+    <script>
+      function resizeStack() {
+        document.body.offsetHeight;
+        document.body.style.height = '24px';
+        document.body.offsetHeight;
+        document.body.style.height = '70px';
+        document.body.offsetHeight;
+        checkLayout('#stack');
+      }
+    </script>"##;
+
+pub(crate) fn unclipped_column() -> String {
+    // The last word can wrap. The 125 px outer column leaves room to
+    // observe an extra line beyond the list's natural 86 px height.
+    RESIZED_COLUMN
+        .replace("One row.", &format!("{} W", "W".repeat(44)))
+        .replace("'70px'", "'125px'")
+        .replacen(r#"height="70""#, r#"height="125""#, 1)
+        .replace(r#"height="70""#, r#"height="86""#)
+}
+
+#[test]
+fn a_resized_column_caps_its_inner_column_at_the_current_height() {
+    let run = fixture(RESIZED_COLUMN, "", HARNESS);
+    assert!(matches!(run.outcome, Outcome::Matched), "{:?}", run.outcome);
+    assert_eq!((run.reading.harness_tests, run.reading.calls), (1, 1));
+    assert_eq!((run.reading.elements, run.reading.expectations), (3, 3));
+    let html = run.html.unwrap();
+    assert_eq!(html.matches("display:list-item;").count(), 3);
+    assert!(html.contains(">One row.</li>"));
+    assert_eq!(html.matches("document.body.offsetHeight;").count(), 3);
+    let stale = RESIZED_COLUMN.replace("'70px'", "'24px'");
+    assert!(matches!(fixture(&stale, "", HARNESS).outcome, Outcome::Differs(d) if d.got == "24"));
+
+    let tall = unclipped_column();
+    let run = fixture(&tall.replace("=\"86\"", "=\"70\""), "", HARNESS);
+    assert!(matches!(run.outcome, Outcome::Differs(d) if d.got == "86"));
+    admit(&tall, "");
+    refuse(&tall.replace(" W</li>", " WW</li>"), "", "list context");
+}
+
+#[test]
+fn a_height_write_needs_a_unit_unless_its_value_is_zero() {
+    let resized = |value: &str, height: i32| {
+        RESIZED_COLUMN
+            .replace("70px", value)
+            .replace(r#"height="70""#, &format!(r#"height="{height}""#))
+    };
+    for zero in ["0", "-.0", "+0e-55", "0e300", "0px"] {
+        assert_eq!(crate::values::dimension(zero), Some((0., "px")));
+        admit(&resized(zero, 0), "");
+    }
+    // An invalid write leaves the previous 24 px height in the browser.
+    for invalid in ["1e-46", "+1E-46", "-1e-50", "-1e-46px"] {
+        refuse(&resized(invalid, 24), "", "list context");
+        assert_eq!(crate::values::dimension(invalid), None);
+    }
+}
+
+#[test]
+fn each_list_item_needs_one_line_after_the_marker_indent() {
+    let row = |n| RESIZED_COLUMN.replace("One row.", &"W".repeat(n));
+    // The body has 784 px. After the 40 px indent, 46 em fit and 47 do not.
+    admit(&row(46), "");
+    let stray = RESIZED_COLUMN.replace("<ul>", "<li>Outside</li><ul>");
+    refuse(&stray, "", "element li");
+    for page in [
+        row(47),
+        RESIZED_COLUMN
+            .replace("<ul>", "<ul><ul>")
+            .replace("</ul>", "</ul></ul>"),
+        RESIZED_COLUMN.replace("One row.", "<span>One</span>"),
+        RESIZED_COLUMN.replace("<ul>", r#"<ul style="padding:0">"#),
+        RESIZED_COLUMN.replace("<li>", r#"<li style="display:block">"#),
+        RESIZED_COLUMN.replace("max-height:100%", "width:20px"),
+        RESIZED_COLUMN.replace("max-height:100%", "align-self:center"),
+        RESIZED_COLUMN.replace("overflow-y:hidden", "overflow:visible"),
+        RESIZED_COLUMN.replace("<li>", r#"<li dir="rtl">"#),
+        RESIZED_COLUMN.replace("<ul>", r#"<ul id="log">"#),
+        RESIZED_COLUMN.replace("data-expected-height", "data-expected-width"),
+        RESIZED_COLUMN.replace("style.height", "style.width"),
+        RESIZED_COLUMN.replace("checkLayout(", "checkLayout('#stack'); checkLayout("),
+    ] {
+        refuse(&page, "", "list context");
+    }
+    for rule in [
+        ".pane{justify-items:center}",
+        ".pane{line-height:12px}",
+        ".pane{white-space:pre}",
+        ".pane{font-size:20px}",
+        ".pane{font-family:sans-serif}",
+        ".pane{display:none}",
+        ".inner{writing-mode:vertical-rl}",
+        "body{block-size:20px}",
+        "body{margin:0}",
+        "#stack{justify-self:center}",
+        ".inner{flex-wrap:wrap}",
+        ".inner{max-width:60px}",
+        ".pane{width:1px}",
+        "li::before{content:'';display:block}",
+    ] {
+        let page = format!("<style>{rule}</style>{RESIZED_COLUMN}");
+        refuse(&page, "", "list context");
+    }
+}
+
+#[test]
+fn list_selectors_must_stay_stable_when_the_body_and_log_change() {
+    let page = |selector| format!("<style>{selector}{{height:70px}}</style>{RESIZED_COLUMN}");
+    admit(&page(".pane"), "");
+    for selector in ["body[style] .pane", "body > div:last-of-type .pane"] {
+        refuse(&page(selector), "", "list context");
+    }
+}
+
+#[test]
+fn the_list_height_requires_standards_mode() {
+    let content = r#"<style>
+        #t {display:flex; flex-direction:column}
+        .pane {overflow:hidden}
+        </style>
+        <div id="t" data-expected-height="50">
+            <div class="pane"><ul><li>One</li></ul></div>
+        </div>"#;
+    admit(content, CHECK);
+    let run = crate::evaluate(
+        &format!("{HARNESS}{content}{CHECK}"),
+        "flex.html",
+        &crate::seeds::fixture_files(),
+        &crate::Font::read(None).unwrap(),
+        |_| true,
+    );
+    assert!(matches!(run.outcome, Outcome::Unsupported(reason) if reason == "list context"));
+}
+
 const BADGE: &str = r#"<div class="badge">Test</div>"#;
 
 pub(crate) const ABSOLUTE: &str = r#"

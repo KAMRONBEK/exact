@@ -5,7 +5,7 @@
 **Scope:** Demand-driven paginated resources for collection and search in `apps/shop` (`P1`, `P9`, `P11`, `P12`, `P13`, `P14`, `P17`, `P18`).
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `plan/`, `engine/core-data/`, `engine/core-engine/`, `web/`
 **Related:** LLP 0000, LLP 1016.001, LLP 1017.000, LLP 1054.000.006, LLP 1161.001, LLP 1161.002, LLP 1172 (P1, P9, P11, P12, P13, P14, P17, P18), LLP 1190 C6, LLP 1248, LLP 1259.002
-**Governs:** `contract/syntax/src/ast.rs`, `contract/types/src/pages.rs`, `contract/lower/src/pages.rs`, `plan/tables/format.json`, `engine/core-data/src/pages.rs`, `engine/core-plan/src/state/append.rs`, `web/src/sources.rs`, `web/src/sources-pages.js`, `apps/shop/app.contract`
+**Governs:** `contract/syntax/src/ast.rs`, `contract/types/src/pages.rs`, `contract/lower/src/pages.rs`, `plan/tables/format.json`, `engine/core-data/src/pages.rs`, `engine/core-plan/src/state/append.rs`, `web/src/sources.rs`, `web/src/sources_platform.rs`, `web/src/sources-pages.js`, `apps/shop/app.contract`
 
 ## Properties
 

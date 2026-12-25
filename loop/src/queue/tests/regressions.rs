@@ -253,3 +253,40 @@ fn a_unit_moved_on_main_uses_its_integrated_package_owner() {
     );
     assert_eq!(git(repo.directory.path(), &["rev-parse", "main"]).unwrap(), main);
 }
+
+#[test]
+fn package_directories_take_the_same_processes_for_any_number_of_manifests() {
+    let mut processes = Vec::new();
+    for size in [2, 40] {
+        let repo = Repo::new();
+        for n in 0..size {
+            let manifest = format!("[package]\nname = 'extra-{n}'\nversion = '0.1.0'\n");
+            repo.write(&format!("many/extra {n}/Cargo.toml"), &manifest);
+        }
+        repo.write("many/twice/Cargo.toml", "[package]\nname = 'extra-0'\nversion = '0.1.0'\n");
+        repo.write("many/broken/Cargo.toml", "[package\n");
+        let binary = repo.directory.path().join("many/binary/Cargo.toml");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(binary, b"name = '\xff'\n").unwrap();
+        repo.commit();
+        let root = repo.directory.path();
+        let link = format!("160000,{},many/link/Cargo.toml", "1".repeat(40));
+        git(root, &["update-index", "--add", "--cacheinfo", &link]).unwrap();
+        let tree = git(root, &["write-tree"]).unwrap();
+        let work = Work::default();
+        let mut refusals = Vec::new();
+        let packages = revision_packages(root, tree.trim(), &work, &mut refusals).unwrap();
+        for n in 1..size {
+            assert_eq!(packages[&format!("extra-{n}")], Some(format!("many/extra {n}")));
+        }
+        assert_eq!(packages["extra-0"], None, "two directories claim the name");
+        assert_eq!(packages["leaf"], Some("leaf".into()));
+        assert_eq!(refusals.len(), 3, "{refusals:?}");
+        for (refusal, name) in refusals.iter().zip(["link", "binary", "broken"]) {
+            let expected = format!("Cargo metadata: many/{name}/Cargo.toml in {}: ", tree.trim());
+            assert!(refusal.starts_with(&expected), "{refusal}");
+        }
+        processes.push(work.counts().git_subprocesses);
+    }
+    assert_eq!(processes, [2, 2]);
+}

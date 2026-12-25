@@ -3,7 +3,7 @@
 //! `math: None` and link zero bytes of comparison-tree evaluation.
 use super::*;
 use exact_core::{
-    layout_seam::{FontCalculation, LayoutEnv},
+    layout_seam::{FontCalculation, FontSize, LayoutEnv, MeasureFont},
     style_ir::{BodyFont, ComputedStyle, StyleValue},
 };
 pub use exact_layout::{
@@ -23,6 +23,8 @@ pub struct MathEnv<'a> {
     document: &'a LayoutEnv,
     input_px: f64,
     root_font: f32,
+    /// The element's used line height in px, asked only by a length that reads it.
+    line: Option<&'a dyn Fn() -> Option<f64>>,
     font: Option<(f32, &'a Cell<FontCalculation>)>,
     local: [i32; 5],
     regional: Option<&'a [[i32; 4]; 5]>,
@@ -38,6 +40,7 @@ impl<'a> From<&'a LayoutEnv> for MathEnv<'a> {
             document,
             input_px: 0.,
             root_font: BodyFont::default().points(),
+            line: None,
             font: None,
             local: [0; 5],
             regional: None,
@@ -96,6 +99,10 @@ impl MathEnv<'_> {
     }
 
     fn font_percent(&self, amount: f64) -> Option<f64> {
+        // The scalar path retains an authored zero percentage on the result.
+        if self.font.is_none() && amount == 0. {
+            return Some(0.);
+        }
         let (parent, _) = self.font?;
         self.mark_font(|r| r.reads_parent = true);
         Some(f64::from(parent) * amount / 100.)
@@ -150,7 +157,11 @@ impl MathEnv<'_> {
             Some(area) => (0., *area.get(usize::from(var))?),
             None => fallback?,
         };
-        Some(linear(f64::from(percent), f64::from(px)))
+        Some(if percent == 0. {
+            CalcExpression::pixels(f64::from(px))
+        } else {
+            linear(f64::from(percent), f64::from(px))
+        })
     }
 
     fn region_depth(&self, region: u8, edge: u8) -> Option<f64> {
@@ -204,6 +215,8 @@ pub enum MathOp {
     Env(u8, f32),
     Viewport(ViewportAxis, f32),
     Rem(f64),
+    /// Line heights of the element itself.
+    Lh(f64),
     Px(f64),
     PercentF64(f64),
     ViewportF64(ViewportAxis, f64),
@@ -313,6 +326,11 @@ fn px_leaf(op: MathOp, env: &MathEnv<'_>) -> Option<Option<f64>> {
         MathOp::Px(v) => Some(v),
         MathOp::Points(v) => Some(f64::from(v)),
         MathOp::Rem(v) => Some(env.rem(v)),
+        // Every line of a terminal is one row, and its driver measures none.
+        MathOp::Lh(n) => match env.line {
+            Some(line) => line().map(|line| line * n),
+            None => Some(f64::from(crate::terminal::ROW_PX) * n),
+        },
         MathOp::Viewport(axis, n) => Some(env.viewport_length(axis, f64::from(n))),
         MathOp::Container(axis, n) => Some(env.container_length(axis, n)),
         MathOp::ViewportF64(axis, n) => Some(env.viewport_length(axis, n)),
@@ -441,7 +459,7 @@ fn linear(percent: f64, px: f64) -> CalcExpression {
 
 #[inline]
 fn linear_px(px: f64) -> CalcValue {
-    CalcValue::Linear(linear(0., px))
+    CalcValue::Linear(CalcExpression::pixels(px))
 }
 
 fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
@@ -536,6 +554,7 @@ pub fn eval_ops<'a>(
                 LengthValue::Percent(p / 100.0)
             })
         }
+        MathOp::Calc(0., _) => expression(ops, root, env, signed, intern_calc),
         MathOp::Calc(p, v) => {
             let expr = linear(f64::from(p), f64::from(v));
             let val = if signed {
@@ -559,10 +578,14 @@ pub fn eval_ops<'a>(
 
 // Check that a `MathOp` subtree is pure-scalar, dimensionally valid, and within `CalcValue`'s
 // 64-node cap so `expression` can run `eval_scalar` directly without heap allocations.
-fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
+fn scalar_check(ops: &[MathOp], idx: u16, percent: &mut bool) -> Option<(i8, usize)> {
     const MAX: usize = 64;
     let op = *ops.get(usize::from(idx))?;
     match op {
+        MathOp::Percent(0.) | MathOp::PercentF64(0.) | MathOp::Calc(0., _) => {
+            *percent = true;
+            Some((1, 1))
+        }
         MathOp::Percent(_)
         | MathOp::PercentF64(_)
         | MathOp::Calc(..)
@@ -570,7 +593,7 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
         | MathOp::Auto => None,
         MathOp::Number(_) => Some((0, 1)),
         MathOp::Negate(i) | MathOp::Invert(i) => {
-            let (p, n) = scalar_check(ops, i)?;
+            let (p, n) = scalar_check(ops, i, percent)?;
             let pow = if matches!(op, MathOp::Invert(_)) {
                 p.checked_neg()?
             } else {
@@ -584,10 +607,10 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
                 matches!(op, MathOp::Product(..)),
                 matches!(op, MathOp::Min(..) | MathOp::Max(..)),
             );
-            let (mut pow, mut nodes) = scalar_check(ops, s)?;
+            let (mut pow, mut nodes) = scalar_check(ops, s, percent)?;
             nodes = nodes.saturating_add(usize::from(cmp));
             for i in (s + 1)..end {
-                let (rp, rn) = scalar_check(ops, i)?;
+                let (rp, rn) = scalar_check(ops, i, percent)?;
                 pow = if mul {
                     pow.checked_add(rp)?
                 } else if pow == rp {
@@ -603,9 +626,9 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
             (nodes <= MAX).then_some((pow, nodes))
         }
         MathOp::Clamp(lo, val, hi) => {
-            let (pow, mut nodes) = scalar_check(ops, val)?;
+            let (pow, mut nodes) = scalar_check(ops, val, percent)?;
             for arm in [lo, hi].into_iter().filter(|&a| a != u16::MAX) {
-                let (p, n) = scalar_check(ops, arm)?;
+                let (p, n) = scalar_check(ops, arm, percent)?;
                 if p != pow {
                     return None;
                 }
@@ -630,8 +653,18 @@ fn expression(
     if let Some(px) = px_leaf(op, env) {
         return clamp_px(narrow_px(px?), signed);
     }
-    if scalar_check(ops, root).is_some() {
-        return clamp_px(narrow_px(eval_scalar(ops, root, env)?), signed);
+    let mut percent = false;
+    if scalar_check(ops, root, &mut percent).is_some() {
+        let px = narrow_px(eval_scalar(ops, root, env)?);
+        if percent {
+            let value = CalcExpression {
+                px: f64::from(if signed { px } else { px.max(0.) }),
+                percent: AuthoredPercentage::from_basis_points(0),
+                ..Default::default()
+            };
+            return Some(LengthValue::Calc(intern_calc(value.into())));
+        }
+        return clamp_px(px, signed);
     }
     let calc = eval_calc(ops, root, env)?;
     if !calc.reads_basis() {
@@ -667,9 +700,41 @@ pub fn eval_table<'a>(
 // Only drivers with a box calculation need to retain and roll back its root.
 pub(super) struct BoxMath {
     resolve: MathResolver,
+    lines: Option<LineHeight>,
+    /// The font of the box being solved, when `lines` reads it.
+    font: Option<FontSize>,
     pub root: BodyFont,
     pub before: Option<BodyFont>,
     pub(super) nodes: BTreeSet<SlotId>,
+}
+
+/// The used line height of a font in px.
+type LineHeight = fn(&TextSource, FontSize) -> Option<f64>;
+
+/// The height a font declares for its lines, or that of a line in its first available face.
+fn line_height(source: &TextSource, font: FontSize) -> Option<f64> {
+    if let Some(px) = font.leading() {
+        return Some(f64::from(px));
+    }
+    let font = MeasureFont {
+        size: font,
+        typography: None,
+        runs: None,
+    };
+    let (line, points) = source.unwrapped("0", font, i32::MAX).ok()?;
+    Some(points.map_or(f64::from(line.height) / 64., |p| f64::from(p[1])))
+}
+
+/// Resolve `lh` in a driver that [`with_math`] prepared. Without a length in `lh`, nothing
+/// measures a line.
+pub fn with_lines(mut driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    if let Some(math) = (&mut *driver as &mut dyn core::any::Any)
+        .downcast_mut::<CoreLayoutDriver>()
+        .and_then(|inner| inner.math.as_deref_mut())
+    {
+        math.lines = Some(line_height);
+    }
+    Ok(driver)
 }
 
 /// Attach a CSS math/environment length resolver to a `CoreLayoutDriver` or terminal driver.
@@ -691,6 +756,8 @@ pub fn with_math(
             .collect();
         Box::new(BoxMath {
             resolve: resolver,
+            lines: None,
+            font: None,
             root: BodyFont::default(),
             before: None,
             nodes,
@@ -721,16 +788,6 @@ pub(crate) fn has_math(style: &ComputedStyle) -> bool {
 }
 
 impl CoreLayoutDriver {
-    pub(crate) fn resolve_math(
-        &mut self,
-        id: u32,
-        signed: bool,
-        initial: LengthValue,
-        padding: Option<usize>,
-    ) -> Result<(LengthValue, Option<i32>), CoreFault> {
-        self.resolve_before_extension((id, 0.), signed, initial, padding, [0; 4])
-    }
-
     pub(super) fn resolve_before_extension(
         &mut self,
         (id, input_px): (u32, f64),
@@ -766,8 +823,12 @@ impl CoreLayoutDriver {
             }
             local[4] = (local[4] - by[2]).max(0);
         }
+        let measurer = &self.measurer;
+        let line = math.lines.zip(math.font);
+        let line = line.map(|(height, font)| move || height(&measurer.borrow(), font));
         let input = MathEnv {
             input_px,
+            line: line.as_ref().map(|line| line as &dyn Fn() -> Option<f64>),
             pane: slot.and_then(|s| self.observations.as_ref()?.queries.get(&s)),
             rtl: self.math_slot.is_some_and(|(_, rtl)| rtl),
             document: &env,
@@ -788,6 +849,9 @@ impl CoreLayoutDriver {
         }
         if sources.local_edges != 0 || sources.region_edges != 0 {
             let slot = slot.ok_or(CoreFault::InvalidPlan)?;
+            exact_core::layout_diagnostics! {
+                self.inset_changes.reads |= sources.local_edges;
+            }
             self.observe_reader(slot, sources.region_edges != 0, sources.view_edges);
         }
         let mut limit = 0;
@@ -844,6 +908,27 @@ impl CoreLayoutDriver {
         }
         if changed && self.txn_active {
             self.undo.push(DriverUndo::MathReader(slot, !present));
+        }
+    }
+
+    /// Whether `style` has a calculation, which is noted for `slot` with the font that its `lh`
+    /// reads. A line of a field is a line of its text, without the height of the editor.
+    pub(crate) fn track_math(&mut self, slot: SlotId, style: &ComputedStyle) -> bool {
+        let present = self.math.is_some() && has_math(style);
+        self.set_math_tracked(slot, present);
+        let math = self.math.as_deref_mut().filter(|_| present);
+        if let Some(math) = math.filter(|m| m.lines.is_some()) {
+            math.font = Some(font_size(LayoutKind::Text, style));
+        }
+        present
+    }
+
+    /// Solve lengths again after the host's faces have changed.
+    pub(crate) fn restyle_lines(&mut self) {
+        if self.math.as_ref().is_some_and(|m| m.lines.is_some()) {
+            // These styles solved before, and a face changes nothing that can refuse one.
+            let solved = self.restyle_math_nodes();
+            debug_assert!(solved.is_ok());
         }
     }
 

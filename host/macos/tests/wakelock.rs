@@ -54,15 +54,18 @@ fn only_bound_plans_link_the_reader_for_the_selected_session() {
 }
 
 #[test]
-fn shared_archives_refuse_a_plan_that_requires_the_reader() {
+fn shared_archives_read_a_wake_lock_only_in_development() {
     let plan =
         contract::compile("component App:\n  view:\n    text \"Play\" wakelock=\"screen\"\n")
             .unwrap();
-    let (selected, _) =
-        preview_recipe_args(&plan, &MacosAppConfig::defaults_for("Player"), false).unwrap();
-    let error = exact_apple_tool::build::core_archive_recipe("out", &selected.archive_plan, None)
-        .unwrap_err();
-    assert!(format!("{error:?}").contains("wakelock"));
+    let config = MacosAppConfig::defaults_for("Player");
+    let recipe = |release| {
+        let (selected, _) = preview_recipe_args(&plan, &config, release).unwrap();
+        exact_apple_tool::build::core_archive_recipe("out", &selected.archive_plan, None)
+    };
+    assert!(format!("{:?}", recipe(true).unwrap_err()).contains("wakelock"));
+    let flags = recipe(false).unwrap().join(" ");
+    assert!(flags.contains("'exact_wakelock'") && flags.contains("'exact_core_dynamic'"));
 }
 
 #[test]

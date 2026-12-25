@@ -90,7 +90,7 @@ done
     tool(
         "codesign",
         r#"
-if [ -f "$4/Assets.car" ]; then
+if [ -f "$4/StandaloneIcon.png" ]; then
     name=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$4/Info.plist")
     test "$name" = AppIcon
 fi
@@ -111,8 +111,13 @@ case "$1" in
       esac
       shift
     done
-    cmp icon.png "$catalog/$name.appiconset/Icon.png"
-    touch "$bundle/StandaloneIcon.png"
+    if [ -d "$catalog/LaunchBackground.colorset" ]; then
+      cp "$catalog/LaunchBackground.colorset/Contents.json" "$bundle/colour.json"
+    fi
+    if [ -n "${name:-}" ]; then
+      cmp icon.png "$catalog/$name.appiconset/Icon.png"
+      touch "$bundle/StandaloneIcon.png"
+    fi
     if [ -f omit-catalog ]; then exit 0; fi
     echo "$platform $minimum" > "$bundle/Assets.car" ;;
   --sdk)
@@ -157,8 +162,19 @@ fn account_archive_uses_the_scene_catalogue_read_by_swift() {
     fs::copy(fixture.join("app.json"), tools.join("app.json")).unwrap();
     let app = tools.join("app.contract");
     let mut directories = std::collections::BTreeSet::new();
-    for (column, admission) in [("column:", false), ("column color-scheme=\"dark\":", true)] {
-        fs::write(&app, source.replace("column:", column)).unwrap();
+    for (column, admission, detail) in [
+        ("column:", false, false),
+        ("column color-scheme=\"dark\":", true, false),
+        ("column:", false, true),
+    ] {
+        let mut text = source.replace("column:", column);
+        if detail {
+            text = text.replace(
+                "action signIn:",
+                "action signIn(e: MouseEvent):\n    let count = e.detail",
+            );
+        }
+        fs::write(&app, text).unwrap();
         let output = link_command(tools, tools, "linker")
             .env("EXACT_HOURLY_PRIVATE_TARGET", tools)
             .args(["build", "simulator", "--app"])
@@ -181,6 +197,7 @@ fn account_archive_uses_the_scene_catalogue_read_by_swift() {
             "{args}"
         );
         assert_eq!(flags.contains("exact_scene_admission"), admission, "{args}");
+        assert_eq!(flags.contains("exact_press_detail"), detail, "{args}");
         let directory = args
             .lines()
             .skip_while(|arg| *arg != "--target-dir")
@@ -261,7 +278,7 @@ fn seeded_path_build_uses_manifest_identity_in_the_receipt_and_plist() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn direct_links_publish_only_the_declared_app_icon() {
+fn direct_links_publish_the_declared_icon_without_relaxing_image_transport() {
     let temp = tempfile::tempdir().unwrap();
     let tools = temp.path();
     install_link_tools(tools);
@@ -273,7 +290,7 @@ fn direct_links_publish_only_the_declared_app_icon() {
     )
     .unwrap();
     let source = app.join("app.contract");
-    fs::write(&source, "component App:\n  view:\n    text \"Food\"\n").unwrap();
+    fs::write(&source, include_str!("ratchet_inputs/images.contract")).unwrap();
 
     let write_icon = |size: &str| {
         let json = serde_json::json!({
@@ -303,6 +320,7 @@ fn direct_links_publish_only_the_declared_app_icon() {
     let check = |target: &str, sdk: &str| {
         let bundle = build(target, "linker");
         let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+        assert!(!plist.contains("NSAppTransportSecurity"), "{plist}");
         assert!(
             plist.contains("<key>CFBundleIconName</key><string>AppIcon</string>"),
             "{plist}"
@@ -337,6 +355,86 @@ fn direct_links_publish_only_the_declared_app_icon() {
     write_icon("512x512");
     assert_eq!(build("simulator", "linker"), simulator);
     check_no_icon(&simulator);
+
+    let launch = |bundle: &Path| {
+        let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+        plist.contains("<key>UIColorName</key><string>LaunchBackground</string>")
+    };
+    assert!(!launch(&simulator));
+    fs::remove_file(app.join("omit-catalog")).unwrap();
+    let mut manifest = serde_json::json!({
+        "app": {"name":"Food", "id":"io.example.food"}, "background_color": "#1a1040"
+    });
+    let write = |manifest: &serde_json::Value| {
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    };
+    write(&manifest);
+    assert_eq!(build("simulator", "linker"), simulator);
+    assert!(launch(&simulator) && simulator.join("Assets.car").is_file());
+    let colours = fs::read_to_string(simulator.join("colour.json")).unwrap();
+    assert!(colours.contains("\"0x1A\""), "{colours}");
+    assert!(!fs::read_to_string(simulator.join("Info.plist"))
+        .unwrap()
+        .contains("CFBundleIcons"));
+    manifest["icons"] = serde_json::json!([{"src":"icon.png","sizes":"1024x1024"}]);
+    write(&manifest);
+    assert_eq!(build("device", "linker"), device);
+    assert!(launch(&device) && device.join("StandaloneIcon.png").is_file());
+
+    let archived = tools.join("Launch.xcassets");
+    let output = link_command(tools, &app, "xcode")
+        .env("EXACT_DEVICE_ICON_CATALOG", &archived)
+        .args(["build", "device", "core", "--app", "app.contract"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(launch(&device) && !device.join("Assets.car").exists());
+    assert!(archived
+        .join("LaunchBackground.colorset/Contents.json")
+        .is_file());
+    assert!(!archived.join("AppIcon.appiconset").exists());
+
+    let mut manifest = serde_json::json!({
+        "app": {"name":"Food", "id":"io.example.food"},
+        "icons":[{"src":"icon.png"}],
+        "alternate_icons": [{"name":"Alt","icons":[{"src":"icon.png"}]}]
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let archive = || {
+        let mut cmd = link_command(tools, &app, "xcode");
+        cmd.args(["build", "device", "core", "--app", "app.contract"]);
+        cmd
+    };
+    let missing = archive()
+        .env_remove("EXACT_DEVICE_ICON_CATALOG")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&missing.stdout).contains("archive worker"),
+        "{missing:?}"
+    );
+    let catalog = tools.join("Assets.xcassets");
+    let export = || {
+        archive()
+            .env("EXACT_DEVICE_ICON_CATALOG", &catalog)
+            .output()
+            .unwrap()
+    };
+    std::os::unix::fs::symlink(&app, &catalog).unwrap();
+    assert!(!export().status.success());
+    assert!(!app.join("Alt.appiconset").exists());
+    fs::remove_file(&catalog).unwrap();
+    manifest.as_object_mut().unwrap().remove("icons");
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let linked = export();
+    assert!(linked.status.success(), "{linked:?}");
+    check_no_icon(&device);
+    assert_eq!(
+        fs::read(catalog.join("Alt.appiconset/Icon.png")).unwrap(),
+        fs::read(app.join("icon.png")).unwrap()
+    );
+    assert!(catalog.join("Alt.appiconset/Contents.json").is_file());
+    assert!(!catalog.join("AppIcon.appiconset").exists());
 }
 
 #[test]

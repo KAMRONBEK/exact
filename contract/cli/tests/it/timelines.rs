@@ -4,9 +4,9 @@
 //! timeline drives paint rows only (Q1): a bound animation whose keyframes
 //! animate layout or geometry is refused when the app compiles.
 
+use crate::exact_runner::Kernel;
 use crate::exact_runner::{agent, DataError, DataSource, Event, Runner};
 use exact_kernel_style::timeline::{AnimationTimeline, Axis, DragTimeline, TimelineScope};
-use crate::exact_runner::Kernel;
 use exact_plan::{Plan, Value};
 
 struct NoData;
@@ -144,7 +144,6 @@ fn a_timeline_drives_paint_rows_only() {
                 contract::compile(&app(keyframes, &format!("{animation} {bound}"))).unwrap_err();
             assert_eq!(error.id, "lower-timeline-row", "{keyframes}: {error}");
             assert!(error.message.contains("paint rows only"), "{error}");
-            assert!(error.message.contains("LLP 1057.003"), "{error}");
         }
         // Unbound, or bound to the clock, the same keyframes play as ever.
         contract::compile(&app(keyframes, "animation=\"k 1s both\"")).unwrap();

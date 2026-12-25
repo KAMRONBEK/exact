@@ -23,3 +23,37 @@ The map omits source text and leaves rewritten lines unmapped. A subsequent
 TypeScript build without maps removes the previous map from the output directory.
 See the [web build reference](../web/REFERENCE.md#private-typescript-source-maps)
 for browser frames.
+
+## Profile one TypeScript call locally
+
+Use the `app.plan` and `app.ibc` from the same native build. From the repository
+root, run the [development example](ibex/examples/profile_call.rs) with a
+fixture on standard input. Here `load` accepts one number, waits for the
+result of `read`, then returns.
+
+```sh
+cargo run --locked -p exact-js-ibex --example profile_call -- "$build" > call.cpuprofile <<'EOF'
+{
+  "source": "load",
+  "args": [5],
+  "replies": [{"operation": "local/meter#read", "result": "ready"}]
+}
+EOF
+```
+
+Supply replies in request order. The example checks their names and types
+against the compiled plan and rejects missing or unused replies. It runs
+the app bytecode on this machine without invoking native providers. Open the
+private CPU profile in a compatible viewer. Times cover execution of the
+function and its continuations, excluding module preparation and waits
+for provider replies. The profiler is a development dependency.
+
+Replace `"result": "ready"` with `"reject": true` to simulate a rejected
+provider call. If the app does not recover, add `"expect_failure": true`
+beside `"source"`. This records a runtime error, including a rejected promise
+or a result that failed conversion. The recording keeps an `exact.failed`
+flag and omits the failure detail. For an exception, `exact.throw_frames`
+holds the VM's positions in the bundle, innermost first. The list can be
+empty, for example after a rejected promise with no throw. The runner
+ignores writable `.stack` text. An unexpected success, missing reply,
+invalid bytecode or exhausted budget still stops the run.

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { agentInstructions } from '../tools/agent-instructions.ts';
 import { descriptionOf, repeatedDescriptionProblems, sectionDescriptionProblems } from '../tools/descriptions.ts';
 import { markdownHeadings, pageMarkdown } from '../tools/markdown-headings.ts';
 import { recipeIndex, recipeLead, recipeProblems } from '../tools/recipes.ts';
@@ -163,6 +164,39 @@ description: "${description}"
     '  /feedback-setext.md: no policy-aware feedback block naming this page below the H1',
     '  /empty.md: an empty heading: ##',
     '  /empty.md: a level 3 heading below a level 1 heading: ### After an empty H2',
+  ]);
+}));
+
+test('the Markdown checker expects the feedback command of the version a page documents', () => withHeadingSite((dir, write) => {
+  const origin = 'https://feedback.example';
+  const description = 'A guide for testing which feedback command a page gives.';
+  const pages = [
+    { version: 'latest', path: '/docs/guide', documents: 'latest' },
+    { version: 'exact2', path: '/docs/exact2/guide', documents: 'exact2' },
+    { version: 'exact3', path: '/docs/exact3/guide', documents: 'exact3' },
+    { version: 'exact3', path: '/docs/exact3/legacy', documents: 'exact2' },
+    { version: 'exact2', path: '/docs/exact2/current', documents: 'exact3' },
+  ];
+  write('content/pages.json', JSON.stringify(pages.map(({ version, path }) => ({ version, path, title: 'Guide', description }))));
+  for (const { version, path, documents } of pages) {
+    const archived = version !== 'latest';
+    const callout = archived
+      ? `> ## Archived documentation\n> For the latest documentation, fetch: ${origin}/llms.txt\n> Fetch the archived index at: ${origin}/docs/${version}/llms.txt\n`
+      : `> ## Documentation index\n> Fetch the complete documentation index at: ${origin}/llms.txt\n`;
+    const fields = `title: "Guide"\ndescription: "${description}"${archived ? `\nversion: "${version}"\narchived: true` : ''}`;
+    write(`dist${path}.md`, `---\n${fields}\n---\n\n${callout}\n# Guide\n\n${agentInstructions(origin + path, documents)}\nSome text.\n`);
+  }
+  write('dist/404.md', '# Page not found\n');
+  write('dist/llms.txt', `[Guide](${origin}/docs/guide.md)`);
+  write('dist/sitemap.md', `[Guide](${origin}/docs/guide.md) | Type: Guide`);
+  const check = Bun.spawnSync([process.execPath, 'tools/markdown-check.ts', 'dist'], {
+    cwd: dir, env: { ...process.env, SITE_ORIGIN: origin, FORCE_COLOR: '0', NO_COLOR: '1' },
+  });
+  expect(check.exitCode).toBe(1);
+  expect(check.stderr.toString().trimEnd().split('\n')).toEqual([
+    'markdown-check: 2 problems',
+    '  /docs/exact3/legacy.md: no policy-aware feedback block naming this page below the H1',
+    '  /docs/exact2/current.md: no policy-aware feedback block naming this page below the H1',
   ]);
 }));
 

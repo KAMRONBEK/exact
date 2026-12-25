@@ -1,33 +1,28 @@
 use super::*;
+pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
 use exact_schema::{PropId, StyleId};
 
-/// A release plan has to supply the raster header. The payload may arrive at runtime.
-pub fn uses_image_data(plan: &exact_plan::Plan) -> bool {
-    let raster = |s: &str| {
-        let s = s.trim_start_matches(' ');
-        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
-            s.get(..prefix.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
-        })
+/// Generate both Apple loaders from the same headers as Contract admission.
+pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
+    // Erase the AppKit flight discriminator and UIKit waiter rank in ordinary image builds.
+    let (test, field) = if cache_only {
+        (
+            "kind == 3",
+            "let value: T?\n  init(_ value: T?) { self.value = value }",
+        )
+    } else {
+        ("false", "var value: T? { nil }\n  init(_ value: T?) {}")
     };
-    let mut open = false;
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
-    {
-        let mut found = false;
-        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
-        return_if!(found => true);
-    }
-    // A helper or template may supply the header separately from a live payload.
-    open && plan.strings.iter().any(|s| raster(s))
+    format!(
+        "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n\
+         struct CacheOnlyField<T: Hashable>: Hashable {{\n  {field}\n}}\n{}",
+        image_data_swift(data)
+    )
 }
 
-/// Generate both Apple loaders from the same headers as Contract admission.
-pub fn image_data_swift(enabled: bool) -> String {
+fn image_data_swift(enabled: bool) -> String {
     if !enabled {
         return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
     }
@@ -36,6 +31,11 @@ pub fn image_data_swift(enabled: bool) -> String {
         RASTER_DATA_IMAGE_PREFIXES.iter().map(|h| h.len()).max().unwrap(),
         include_str!("../../../image-pipeline/ImageData.swift")
     )
+}
+
+/// An atom's icon can be a picture that only a running app names.
+pub fn uses_images(plan: &exact_plan::Plan) -> bool {
+    selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
@@ -58,6 +58,31 @@ pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
         &["ImageDecodeScheduler", "ImageDiskCache", "ImagePixels"],
     );
     sources.swift(image_load, "swift/ImageLoad");
+}
+
+impl swift_hooks::SwiftHooks {
+    pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
+        self.image_data = self.images && (reloadable || uses_image_data(plan));
+        self.image_cache_only =
+            self.images && (reloadable || contract::cache_only_image(plan).is_some());
+        self.image_edges = self.images && (reloadable || uses_edges(plan));
+        self.symbol_paint = self.images && (reloadable || uses_symbol_paint(plan));
+    }
+}
+
+impl core_product::Selected {
+    pub(super) fn image_readers(
+        &self,
+        plan: &exact_plan::Plan,
+        resident: bool,
+        canvas: Option<canvas::Configuration>,
+    ) -> (bool, bool, ImageEvents) {
+        let shared = resident || self.is_dynamic_core();
+        let images = canvas.map_or_else(|| shared || uses_images(plan), |c| c.images);
+        let control_hit = images && (shared || selection::image_control_hit(plan));
+        let events = ImageEvents::select(plan, images, shared && canvas.is_none());
+        (images, control_hit, events)
+    }
 }
 
 /// Select the callbacks separately. An app that handles only failures
@@ -280,6 +305,26 @@ let titles: @convention(c) (
     }
 
     #[test]
+    fn stamp_templates_link_empty_vectors_image_events_and_taps_inside_buttons() {
+        use core_product::{Own, Selected};
+        let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+        for (action, resident, shared) in [
+            (BuildAction::LinkOwn(Own::DynamicCore), false, true),
+            (BuildAction::Compile, true, true),
+            (BuildAction::LinkOwn(Own::Core), false, false),
+            (BuildAction::ModuleHost(Path::new("kit")), false, true),
+        ] {
+            let host = Selected::of(&action);
+            let (images, hit, events) = host.image_readers(&plan, resident, None);
+            assert_eq!(
+                host.vector_data(&plan, resident, false).unwrap(),
+                shared.then(|| vec![0; 4])
+            );
+            assert_eq!([images, hit, events.load, events.error], [shared; 4]);
+        }
+    }
+
+    #[test]
     fn image_results_link_only_the_selected_callbacks() {
         for (binding, load, error) in [
             ("", false, false),
@@ -320,6 +365,21 @@ let titles: @convention(c) (
     }
 
     #[test]
+    fn cache_reader_follows_the_loading_choice() {
+        let plan = contract::compile(include_str!("../../tests/images/offline.contract")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_image_readers(&plan, false);
+        assert!(!hooks.image_cache_only);
+        hooks.images = true;
+        hooks.select_image_readers(&plan, false);
+        assert!(hooks.image_cache_only);
+        hooks.row_raster = true;
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert!(links.contains("func rowRasterNeedsImageView("));
+    }
+
+    #[test]
     fn image_data_decoder_follows_the_image_source() {
         use crate::build::swift_hooks::SwiftHooks;
         for (expression, selected) in [
@@ -348,12 +408,13 @@ let titles: @convention(c) (
             );
             let plan = contract::compile(&source).unwrap();
             let mut links = String::new();
-            SwiftHooks {
+            let mut hooks = SwiftHooks {
                 images: true,
-                image_data: uses_image_data(&plan),
                 ..Default::default()
-            }
-            .emit(&mut links);
+            };
+            hooks.select_image_readers(&plan, false);
+            assert!(!hooks.image_cache_only);
+            hooks.emit(&mut links);
             assert_eq!(
                 links.contains("Data(base64Encoded:"),
                 selected,

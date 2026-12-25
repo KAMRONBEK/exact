@@ -79,6 +79,7 @@ impl Parser<'_> {
             });
         }
         for a in declared {
+            Self::check_property_owner(&a.name, a.span, &within)?;
             let name = part_attr(&part, &a.name);
             if attrs.iter().any(|b| b.name == name) {
                 return Err(SyntaxError {

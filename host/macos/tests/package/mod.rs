@@ -1,5 +1,8 @@
 use super::*;
 
+mod modules;
+use modules::check_app_modules;
+
 pub(super) enum WindowMode {
     Offscreen,
     Visible,
@@ -12,7 +15,7 @@ pub(super) fn window_plist(
     root: &Path,
     name: &str,
     mode: WindowMode,
-) {
+) -> String {
     let plist = contents.join("Info.plist");
     fs::copy(shipped.join("Info.plist"), &plist).unwrap();
     let stamp = |args: [&str; 4]| {
@@ -33,6 +36,7 @@ pub(super) fn window_plist(
     if matches!(mode, WindowMode::Offscreen) {
         stamp(["-insert", "LSBackgroundOnly", "-bool", "YES"]);
     }
+    suite
 }
 
 #[test]
@@ -62,9 +66,44 @@ fn seeded_bundle_damage_preserves_the_previous_release() {
 }
 
 #[test]
-#[ignore = "builds and verifies a real UDZO disk image with hdiutil"]
+#[ignore = "mounts a UDZO image and verifies the app before and after copying it"]
 fn seeded_bundle_damage_preserves_a_verified_image() {
     check_damaged_bundle(true);
+}
+
+fn check_image_install(dmg: &Path) {
+    let dir = tempfile::tempdir().unwrap();
+    let volume = dir.path().join("volume");
+    let app = volume.join("Sample.app");
+    let copy = dir.path().join("Sample.app");
+    let verify = |path: &Path| {
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(path)
+            .status()
+    };
+    fs::create_dir(&volume).unwrap();
+    assert!(Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-readonly", "-nobrowse", "-mountpoint"])
+        .arg(&volume)
+        .arg(dmg)
+        .status()
+        .unwrap()
+        .success());
+    // Detach before asserting so a broken signature cannot leave a mounted volume.
+    let link = fs::read_link(volume.join("Applications"));
+    let mounted = verify(&app);
+    let copied = Command::new("/usr/bin/ditto").arg(&app).arg(&copy).status();
+    assert!(Command::new("/usr/bin/hdiutil")
+        .arg("detach")
+        .arg(&volume)
+        .status()
+        .unwrap()
+        .success());
+    assert_eq!(link.unwrap(), Path::new("/Applications"));
+    assert!(copied.unwrap().success());
+    let installed = verify(&copy).unwrap();
+    assert!(mounted.unwrap().success() && installed.success());
 }
 
 fn check_damaged_bundle(build_image: bool) {
@@ -74,6 +113,9 @@ fn check_damaged_bundle(build_image: bool) {
     let executable = bundle.join("Contents/MacOS/Sample");
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     fs::copy("/usr/bin/true", &executable).unwrap();
+    let helpers = bundle.join("Contents/Helpers");
+    fs::create_dir(&helpers).unwrap();
+    fs::copy("/usr/bin/true", helpers.join("tool")).unwrap();
     let plist = bundle.join("Contents/Info.plist");
     fs::write(
         &plist,
@@ -119,11 +161,14 @@ fn check_damaged_bundle(build_image: bool) {
         let package = package_dmg(&product, dir.path(), None).unwrap();
         assert_eq!(package.dmg, dmg);
         assert_eq!(fs::metadata(&dmg).unwrap().len(), package.dmg_bytes);
+        check_image_install(&dmg);
     } else {
         fs::write(&dmg, b"previous release").unwrap();
     }
     let image = fs::read(&dmg).unwrap();
     assert!(!image.is_empty());
+    let why = package_dmg(&product, dir.path(), Some("Example")).unwrap_err();
+    assert!(why.contains("sign the app and helper together"), "{why}");
     fs::write(plist, b"invalid").unwrap();
     let failure = package_dmg(&product, dir.path(), None).unwrap_err();
     assert!(failure.contains("verify signature"), "{failure}");
@@ -197,6 +242,8 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[probe, "report", png], png);
     refuse(&[probe, png, "shot.png"], probe);
     refuse(&[png, "shot.png"], probe);
+    let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
+    refuse(&misspelled, "The nearest is --exact-snapshot-png.");
     let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
@@ -215,6 +262,9 @@ fn check_refusals(
     let script = &probe["script"];
     assert_eq!(script["missed"], serde_json::json!(steps), "{probe}");
     assert_eq!(script["steps"], 0, "{probe}");
+    let reasons = script["reasons"].as_array().unwrap();
+    let explained: Vec<_> = reasons.iter().map(|row| &row["step"]).collect();
+    assert_eq!(explained, steps.iter().collect::<Vec<_>>(), "{probe}");
     for metric in ["median_ms", "p95_ms", "max_ms"] {
         assert_eq!(script[metric].as_f64(), Some(0.0), "{probe}");
     }
@@ -231,25 +281,50 @@ pub(super) fn check_focus(probe: &serde_json::Value, focused: &str, steps: u64, 
     assert_eq!(probe["focused_test_id"], focused, "{probe}");
 }
 
-pub(super) fn control_replies<const N: usize>(
-    executable: &Path,
-    requests: [&str; N],
-) -> [serde_json::Value; N] {
-    use std::io::ErrorKind::{ConnectionRefused, NotFound};
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
+/// A hidden development app and its control socket. The app ends with it.
+pub(super) struct Control {
+    child: Option<std::process::Child>,
+    executable: std::path::PathBuf,
+    dir: tempfile::TempDir,
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("control");
-    let mut child = Command::new(executable)
-        .args(["--exact-background", "--exact-control-socket"])
-        .arg(&socket)
-        .spawn()
-        .unwrap();
-    let call = |request: &str| -> std::io::Result<serde_json::Value> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+impl Control {
+    pub(super) fn start(executable: &Path, args: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let child = Command::new(executable)
+            .args(["--exact-background", "--exact-control-socket"])
+            .arg(dir.path().join("control"))
+            .args(args)
+            .spawn()
+            .unwrap();
+        let control = Self {
+            child: Some(child),
+            executable: executable.to_owned(),
+            dir,
+        };
+        let ping = control.send(r#"{"op":"ping"}"#);
+        assert_eq!(
+            (&ping["ok"], &ping["host"]),
+            (&true.into(), &"macos".into())
+        );
+        control
+    }
+
+    pub(super) fn send(&self, request: &str) -> serde_json::Value {
+        self.call(request)
+            .unwrap_or_else(|e| panic!("control request {request} failed with {e}"))
+    }
+
+    fn call(&self, request: &str) -> std::io::Result<serde_json::Value> {
+        use std::io::ErrorKind::{ConnectionRefused, NotFound};
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        // The first run of a new build is slow on a busy Mac.
+        let limit = Duration::from_secs(60);
+        let deadline = Instant::now() + limit;
         let mut stream = loop {
-            match UnixStream::connect(&socket) {
+            match UnixStream::connect(self.dir.path().join("control")) {
                 Ok(stream) => break stream,
                 Err(e)
                     if matches!(e.kind(), NotFound | ConnectionRefused)
@@ -260,26 +335,36 @@ pub(super) fn control_replies<const N: usize>(
                 Err(e) => return Err(e),
             }
         };
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(limit))?;
         writeln!(stream, "{request}")?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         Ok(serde_json::from_str(&line)?)
-    };
-    let mut send = |request: &str| {
-        call(request).unwrap_or_else(|e| {
+    }
+
+    pub(super) fn close(mut self) {
+        assert_eq!(self.send(r#"{"op":"close"}"#)["ok"], true);
+        let child = self.child.take().unwrap();
+        assert!(wait_for_probe(&self.executable, child).success());
+    }
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("control request {request} failed with {e}")
-        })
-    };
-    let ping = send(r#"{"op":"ping"}"#);
-    let replies = requests.map(&mut send);
-    let closed = send(r#"{"op":"close"}"#);
-    assert!(wait_for_probe(executable, child).success());
-    assert_eq!(ping["ok"], true);
-    assert_eq!(ping["host"], "macos");
-    assert_eq!(closed["ok"], true);
+        }
+    }
+}
+
+pub(super) fn control_replies<const N: usize>(
+    executable: &Path,
+    requests: [&str; N],
+) -> [serde_json::Value; N] {
+    let control = Control::start(executable, &[]);
+    let replies = requests.map(|request| control.send(request));
+    control.close();
     replies
 }
 
@@ -558,16 +643,40 @@ final class Typist: ExactNativeInstance {
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
 
+    // The report says why it left out each step, and the later steps still run.
+    let reasons = [
+        ("wait-for:playtest:60001", "whole number from 1 to 60000"),
+        ("bench-press:playtest:5001", "whole number from 1 to 5000"),
+        ("shortcut:cmd+z", "aria-keyshortcuts"),
+        ("tap:playtest", "No step has this name"),
+        ("sleep:500", "No step has this name"),
+        ("press:absent", "No element with this testId"),
+        ("press:locked", "disabled"),
+        ("bench-press:locked:3", "0 of 3 presses"),
+        ("wait:soon", "wait:250"),
+        ("resize:big", "resize:<width>:<height>"),
+        ("hover:absent", "No element with this testId"),
+        ("scroll:playtest:far", "scroll:list:300"),
+        ("wait-for:absent:25", "in time"),
+    ];
+    let explained = check_refusals(run, &reasons.map(|(step, _)| step));
+    for (row, (step, reason)) in
+        (explained["script"]["reasons"].as_array().unwrap().iter()).zip(reasons)
+    {
+        let given = row["reason"].as_str().unwrap();
+        assert!(given.contains(reason), "{step}: {given}");
+    }
+
     // An already mounted target must not yield to the queued callback.
     let misses = [
         "press:locked",
         "press:Step",
         "wait-for:playtest",
-        "wait-for:playtest:5001",
+        "wait-for:playtest:60001",
         "wait-for::25",
     ];
     let early = run(&format!(
-        "press:playtest;wait-for:locked:5000;{}",
+        "press:playtest;wait-for:locked:60000;{}",
         misses.join(";")
     ));
     let ready = run("press:playtest;wait-for:Step:2000;press:Step");
@@ -773,162 +882,6 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
     assert_eq!(defaults("read", &[]), b"7\n");
 }
 
-#[test]
-#[ignore = "links and launches a routed AppKit release without native chrome"]
-fn routed_home_links_with_the_minimal_session() {
-    let ws = workspace_root();
-    let out = ws.join("target/macos-routed-home");
-    let product = build_app(
-        &ws.join("host/macos/tests/package/routed"),
-        &release_in(out.clone()),
-    )
-    .unwrap();
-    assert!(product.no_std);
-    let probe = run_with_probe(&product.executable, &out.join("home.json"));
-    assert_eq!(probe["window_count"], 1);
-    assert_eq!(probe_texts(&probe), ["Home"]);
-}
-
-#[test]
-#[ignore = "builds Shop and navigates to its AppKit entry control"]
-fn shop_loads_local_modules_in_the_search_tab() {
-    shop_search(false);
-}
-
-#[test]
-#[ignore = "builds release Shop with the AppKit list worker and navigates to its entry control"]
-fn shop_loads_local_modules_on_the_list_worker() {
-    shop_search(true);
-}
-
-fn shop_search(release: bool) {
-    let dir = tempfile::tempdir().unwrap();
-    let product = build_app(
-        &workspace_root().join("apps/shop"),
-        &MacosBuildOptions {
-            release,
-            out_dir: Some(dir.path().join("out")),
-            unsigned: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let receipt =
-        fs::read_to_string(product.bundle.join("Contents/Resources/ExactModules.json")).unwrap();
-    assert!(receipt.contains("local/item-entry") && receipt.contains("local/item-code"));
-    let probe = run_with_probe_and_script(
-        &product.executable,
-        &dir.path().join("report.json"),
-        Some("press:tab-search"),
-    );
-    assert!(
-        probe_texts(&probe).contains(&"Search products by name."),
-        "{probe}"
-    );
-}
-
-fn check_app_modules(cache: &Path) {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    fs::write(app.join("app.contract"), include_str!("Panel.contract")).unwrap();
-    fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(
-        app.join("modules/apple/Panel.swift"),
-        include_str!("../NativePanel.swift"),
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{
-        "app":{"id":"org.example.launchparts","name":"LaunchParts"},
-        "modules":["sample-panel","later-panel"],
-        "launch":["reader","gate"],
-        "host":{"macos":{"resources":[{"from":"sample","to":"Resources/Example/data.txt"}]}}
-    }"#,
-    )
-    .unwrap();
-    fs::write(app.join("sample"), "sample data").unwrap();
-    for (name, source) in [
-        (
-            "reader",
-            r#"import Foundation
-enum ReaderLaunch: ExactLaunchPart {
-  static func launch() throws -> () -> Void {
-    let file = Bundle.main.resourceURL!.appendingPathComponent("Example/data.txt")
-    print(try String(contentsOf: file, encoding: .utf8))
-    return { print("reader closed") }
-  }
-}"#,
-        ),
-        (
-            "gate",
-            r#"import Foundation
-enum GateLaunch: ExactLaunchPart {
-  static func launch() throws -> () -> Void {
-    print("gate open")
-    if CommandLine.arguments.contains("--refuse") { throw CocoaError(.userCancelled) }
-    return { print("gate closed") }
-  }
-}"#,
-        ),
-    ] {
-        let root = app.join(format!("modules/{name}/apple/launch"));
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join(format!("{name}.swift")), source).unwrap();
-    }
-    let host = exact_macos::build::build_or_stamp_dev_host_generation(app, cache, Some(3)).unwrap();
-    assert!(host.bundle.starts_with(cache.join("app-gen-3")));
-    let log = app.join("events");
-    for mode in ["--refuse", "--refuse-props", "normal", "--close-at-quit"] {
-        let report = app.join(format!("{mode}.json"));
-        let mut cmd = Command::new(&host.executable);
-        cmd.current_dir(app)
-            .env("CFFIXED_USER_HOME", app)
-            .args([
-                "--exact-background",
-                "--exact-exit-after-probe",
-                "--exact-probe",
-            ])
-            .arg(&report)
-            .stdout(fs::File::create(&log).unwrap());
-        if mode != "normal" {
-            cmd.arg(mode);
-        }
-        if mode != "--refuse" {
-            cmd.args([
-                "--exact-script",
-                "scroll:rows:900;scroll-settle:rows;press:other",
-            ]);
-        }
-        let status = run_probe_command(&host.executable, &mut cmd);
-        let events = fs::read_to_string(&log).unwrap();
-        if mode == "--refuse" {
-            assert!(!status.success() && !report.exists());
-            assert_eq!(events, "sample data\ngate open\nreader closed\n");
-        } else {
-            assert!(status.success());
-            let scene = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
-            let labels = probe_texts(&scene);
-            assert!(
-                labels.contains(&"mounted") && !labels.contains(&"stale"),
-                "{scene}"
-            );
-            assert_eq!(scene["script"]["steps"], 3, "{scene}");
-            assert_eq!(scene["script"]["missed"], serde_json::json!([]), "{scene}");
-            assert_eq!(scene["window_count"], 2, "{scene}");
-            let recovery = if mode == "--refuse-props" {
-                "panel recovered\n"
-            } else {
-                ""
-            };
-            assert_eq!(
-                events,
-                format!("sample data\ngate open\n{recovery}panel module closed\nauxiliary module closed\ngate closed\nreader closed\n")
-            );
-        }
-    }
-}
-
 pub(super) fn check_image_results(app: &Path, out: &Path) {
     let fixture = r#"component App:
   state fallback = false
@@ -1070,6 +1023,8 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
       input value=query submit=send pointer-events="none" aria-label="Ghost" testId="ghost" width=120 height=24
       input type="date" bind=day min="2026-01-01" max="2026-12-31" aria-label="Day" testId="day"
       input type="time" bind=clock min="09:00" max="17:00" aria-label="Clock" testId="clock"
+      input type="date" bind=day readonly=true aria-label="Fixed day" testId="fixed-day"
+      input type="time" bind=clock readonly=true aria-label="Fixed clock" testId="fixed-clock"
       text `echo:${query}` testId="echo"
       text `Sent ${sent}` testId="sent"
       text `Blurs ${blurs}` testId="blurs"
@@ -1126,6 +1081,8 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
         "type:clock:24:00",
         "type:clock:08:59",
         "type:clock:17:01",
+        "type:fixed-day:2026-03-04",
+        "type:fixed-clock:11:00",
     ];
     let refused = check_refusals(run, &invalid);
     for value in ["2026-01-01", "10:00"] {
@@ -1330,3 +1287,87 @@ fn probe_submits_a_field_without_a_scroll_view() {
         assert!(probe_texts(&probe).contains(&"Count 2"), "{name} {probe}");
     }
 }
+
+#[test]
+#[ignore = "builds and launches a localized development app"]
+fn development_window_uses_the_device_language_and_hour_cycle() {
+    localized_window("", "")
+}
+
+#[test]
+#[ignore = "builds and launches a localized collection app"]
+fn collection_window_uses_the_device_language_and_hour_cycle() {
+    localized_window(
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+"#,
+        r#"      list virtualized=true height=240 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.id
+"#,
+    )
+}
+
+fn localized_window(declarations: &str, list: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let strings = app.join("strings");
+    fs::create_dir_all(&strings).unwrap();
+    fs::write(strings.join("en.json"), r#"{"label":"Title"}"#).unwrap();
+    fs::write(strings.join("de.json"), r#"{"label":"Titel"}"#).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    let source = r#"component App:
+  state initial = t("label")
+  action english:
+    setLocale("en")
+  action restore:
+    setLocale("")
+  view:
+    column:
+      text initial
+      text t("label")
+      text formatTime(46800000, 0, "short")
+      button "English" press=english testId="english"
+      button "System" press=restore testId="restore"
+"#;
+    fs::write(
+        app.join("app.contract"),
+        format!("{declarations}{source}{list}"),
+    )
+    .unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    for (script, label) in [
+        ("press:english", "Title"),
+        ("press:english;press:restore", "Titel"),
+    ] {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args([
+            "-AppleLanguages",
+            "(de-AT)",
+            "-AppleLocale",
+            "en_US@hours=h23",
+            "--exact-background",
+            "--exact-script",
+            script,
+            "--exact-exit-after-probe",
+            "--exact-probe",
+        ])
+        .arg(&report)
+        .arg("--exact-origin-dir")
+        .arg(dir.path().join("data"));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        assert!(texts.starts_with(&["Titel", label, "13:00"]), "{texts:?}");
+    }
+}
+
+mod helpers;

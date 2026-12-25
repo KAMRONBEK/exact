@@ -1,6 +1,6 @@
 --- a/delivery/src/record.rs
 +++ b/delivery/src/record.rs
-@@ -355,6 +355,10 @@ fn take(file: &File, shared: bool) -> io::Result<bool> {
+@@ -355,6 +355,10 @@
      } else {
          NonBlockingLockExclusive
      };

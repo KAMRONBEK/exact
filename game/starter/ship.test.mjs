@@ -12,12 +12,13 @@ import { NIGHTLY } from '../web/build.mjs';
 import { proofWasm } from '../scripts/artifact.mjs';
 import { BODIES, main, run } from '../dev/tool.mjs';
 import { ownManifest, scaffold, seedLock } from '../dev/new.mjs';
+import { decodePng } from '../dev/inspect.mjs';
 import { ship, stableAllowance } from '../dev/ship.mjs';
-import { ENGINE, git, scratch, stateOf, withMember } from '../dev/tests/games.mjs';
+import { ENGINE, git, refusesStaleShaders, scratch, stateOf, withMember } from '../dev/tests/games.mjs';
 
 const read = (...path) => readFileSync(join(...path), 'utf8'), status = () => git(ENGINE, 'status', '--porcelain', '--untracked-files=all');
 const root = scratch('ship'), state = stateOf(), commands = { ...BODIES, ship }, { commit } = state(ENGINE);
-afterAll(root.remove);
+afterAll(root.remove, 120_000);
 
 test.serial('a 3D copy takes the stable allowance for each quality', async () => {
   const starter = (await import('./3d/page.mjs')).default;
@@ -60,8 +61,10 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a backdated edit to a sound
     cpSync(join(ENGINE, 'game/web/bytes-recorded.json'), join(dir, 'page-records.json'));
     symlinkSync(ENGINE, join(dir, 'engine'), 'dir');
     cpSync(join(ENGINE, 'rust-toolchain.toml'), join(dir, 'rust-toolchain.toml'));
+    // Exercise the native host's feature probe in both examples without building the GPU stack.
     const manifest = read(fixture, 'Cargo.toml')
-      .replace('exact-game-web-sounding', 'chimes').replaceAll('path = "..', 'path = "engine/game/web');
+      .replace('exact-game-web-sounding', 'chimes').replaceAll('path = "..', 'path = "engine/game/web')
+      + `\n[target.'cfg(not(target_arch = "wasm32"))'.dependencies]\nthiserror = "2"\n`;
     writeFileSync(join(dir, 'Cargo.toml'), ownManifest(manifest, Bun.TOML.parse(read(ENGINE, 'game/Cargo.toml')), commit));
     writeFileSync(join(dir, 'page.mjs'), read(fixture, 'page.mjs').replace("package: 'exact-game-web-sounding'", "package: 'chimes', seed: 1"));
     writeFileSync(join(dir, 'examples/schema.rs'), 'fn main() { exact_game_web::schema::print::<chimes::Sounding>(1); }');
@@ -135,6 +138,16 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
       const page = Bun.spawn([process.execPath, 'game/web/build.mjs', '--game', heron, '--development'], { cwd: ENGINE, stdout: 'inherit', stderr: 'inherit' });
       assert.equal(await page.exited, 0, 'the development page of a copy builds');
       assert(existsSync(join(heron, 'web/dist/index.html')));
+      if (process.platform === 'darwin') {
+        await main(['--dir', heron, 'ship', '--mac'], { state, commands });
+        const [zip] = new Bun.Glob('target/*/mac/delivery-*/Play/night-heron-Mac.zip').scanSync({ cwd: heron, absolute: true });
+        const opened = join(root.dir, kind, 'opened');
+        await run(['/usr/bin/ditto', '-x', '-k', zip, opened], { cwd: heron });
+        await run(['/usr/bin/codesign', '--verify', '--strict', join(opened, 'night-heron.app')], { cwd: heron });
+        const { rgba } = decodePng(readFileSync(join(zip, '../first.png')));
+        assert(new Set(new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4)).size > 1, 'the packaged game draws a picture');
+        if (kind === '2d') await refusesStaleShaders(heron, join(opened, 'night-heron.app'), () => main(['--dir', heron, 'ship', '--mac'], { state, commands }));
+      }
       assert.equal(status(), before, 'no file of the engine changed');
     }, 7_200_000);
 

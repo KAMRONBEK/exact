@@ -9,6 +9,11 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     ("local-action-calls-an-action-prop", super::STEPPER),
     ("uses-read-an-inject", injects::BADGES),
     ("injected-action-through-wrappers", injects::CHOICES),
+    ("uses-omit-a-callback", super::OPTIONAL),
+    (
+        "merged-button-names-its-children",
+        super::repeated_children::MERGED,
+    ),
     (
         "uses-set-aria-state-from-a-bool-prop",
         r#"component App:
@@ -31,6 +36,37 @@ component Disclosure:
 test "flip":
   tap "flip"
   tap "flip"
+"#,
+    ),
+    (
+        "uses-size-their-component",
+        r#"style Fill:
+  flex=1  min-width=0
+style Fixed:
+  width=120
+style Wide(w: number):
+  width=w
+component App:
+  state n = 20
+  action grow:
+    n = n + 10
+  view:
+    column:
+      button "grow" press=grow testId="grow"
+      Tile(label="a", style=[Fill])
+      Tile(label="b", style=[Wide(n * 2)])
+      Tile(label="c", style=[n > 20 ? Fixed : none])
+      Tile(label="d")
+component Tile:
+  props:
+    label: string
+    style: sizing?
+  view:
+    row style=[style] testId=label:
+      text label
+test "grow":
+  tap "grow"
+  tap "grow"
 "#,
     ),
     (
@@ -1144,13 +1180,10 @@ component Badge:
   view:
     text "Badge" color=(dark ? "#ffffff" : "#000000")
 "##;
-    assert!(matches!(
+    super::assert_both_refused(
         super::compile_both_source(scheme).unwrap(),
-        (
-            super::Outcome::Refused("lower-scheme-color"),
-            super::Outcome::Refused("lower-scheme-color")
-        )
-    ));
+        "lower-scheme-color",
+    );
 }
 
 #[test]
@@ -1170,13 +1203,10 @@ component Badge:
   view:
     text "Badge" border=(dark ? "1px solid #000" : "1px solid #fff")
 "##;
-    assert!(matches!(
+    super::assert_both_refused(
         super::compile_both_source(scheme).unwrap(),
-        (
-            super::Outcome::Refused("lower-scheme-color"),
-            super::Outcome::Refused("lower-scheme-color")
-        )
-    ));
+        "lower-scheme-color",
+    );
     // The same shorthand chosen by an ordinary condition stays compiled once.
     let (plan, inline) =
         super::accepted(&scheme.replace("m.prefersColorScheme == \"dark\"", "true"));
@@ -1262,13 +1292,7 @@ component Badge
 "#,
     )
     .unwrap();
-    assert!(matches!(
-        super::compile_both_path(&entry).unwrap(),
-        (
-            super::Outcome::Refused("lower-font-face"),
-            super::Outcome::Refused("lower-font-face")
-        )
-    ));
+    super::assert_both_refused(super::compile_both_path(&entry).unwrap(), "lower-font-face");
 
     let source = std::fs::read_to_string(&entry).unwrap();
     for attr in ["font-weight=700", "font-style=\"italic\""] {
@@ -1336,13 +1360,7 @@ component Badge
         "forma app\n\ntheme\n  appFace: family = \"Bundled\"\n",
     )
     .unwrap();
-    assert!(matches!(
-        super::compile_both_path(&entry).unwrap(),
-        (
-            super::Outcome::Refused("lower-font-face"),
-            super::Outcome::Refused("lower-font-face")
-        )
-    ));
+    super::assert_both_refused(super::compile_both_path(&entry).unwrap(), "lower-font-face");
 }
 
 #[test]

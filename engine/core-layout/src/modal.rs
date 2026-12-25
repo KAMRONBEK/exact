@@ -26,6 +26,7 @@ impl CoreLayoutDriver {
 
     /// Dialogs fit the block axis. Popovers fit both axes.
     pub(crate) fn fit_top_layer(out: &mut BoxStyle, kind: LayoutKind, space: Constraints) {
+        let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
             out.position = Position::Absolute;
@@ -55,13 +56,22 @@ impl CoreLayoutDriver {
             if axis == 0 && dialog {
                 continue;
             }
-            for side in if axis == 0 { [1, 3] } else { [0, 2] } {
+            let sides = if axis == 0 { [1, 3] } else { [0, 2] };
+            // Explicit insets and auto margins place the box in its document viewport.
+            if positioned
+                && sides
+                    .iter()
+                    .any(|&side| out.inset[side] != LengthValue::Auto)
+            {
+                continue;
+            }
+            for side in sides {
                 out.inset[side] = LengthValue::Auto;
                 if matches!(out.margin[side], LengthValue::Auto) {
                     out.margin[side] = LengthValue::Px(0.);
                 }
             }
-            if matches!(out.size[axis], LengthValue::Auto) {
+            if out.size[axis] == LengthValue::Auto && !out.max_size[axis].is_intrinsic_keyword() {
                 let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
                     resolve(out.padding[0], width, 0.)
                         + resolve(out.padding[2], width, 0.)
@@ -99,6 +109,7 @@ impl CoreLayoutDriver {
             self.undo.push(DriverUndo::Covered(id, !covered));
         }
         self.restyle_slot(id)?;
+        system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
 
@@ -143,7 +154,7 @@ impl CoreLayoutDriver {
         meta.root_mut().space = Some(space);
         let is_top = meta.kind.is_top_layer();
         if let Some(viewport) = meta.viewport() {
-            let vp = if meta.kind == LayoutKind::Dialog {
+            let vp = if is_top {
                 self.dialog_viewport(id, space)
             } else {
                 self.viewport_box_style(space)
@@ -208,85 +219,56 @@ impl CoreLayoutDriver {
         let Some(parent) = meta.parent else {
             return meta.placed_offset;
         };
+        let owner = || self.observations.as_ref()?.owners.get(&slot);
+        let find = |slot: Option<SlotId>| Some((slot?, self.nodes.find(&slot_key(slot?))?));
         if meta.viewport().is_some() {
-            if let Some(owner) = self.observations.as_ref().and_then(|s| s.owners.get(&slot)) {
+            let mut at = meta.placed_offset;
+            if let Some(owner) = owner() {
                 let [top, _, _, left] = owner.clearance();
-                return LayoutPoint {
-                    x: meta.placed_offset.x + LayoutUnit::from_raw(left),
-                    y: meta.placed_offset.y + LayoutUnit::from_raw(top),
-                };
+                at.x = at.x + LayoutUnit::from_raw(left);
+                at.y = at.y + LayoutUnit::from_raw(top);
+                return at;
             }
-            let mut origin = LayoutPoint::default();
-            let mut cur = Some(parent);
-            while let Some(p) = cur {
-                let Some(pm) = self.nodes.find(&slot_key(p)) else {
-                    break;
-                };
-                let step = self.dom_offset(p, pm);
-                origin = LayoutPoint {
-                    x: origin.x + step.x,
-                    y: origin.y + step.y,
-                };
-                if pm.viewport().is_some() {
-                    break;
+            let mut cur = find(Some(parent));
+            while let Some((p, pm)) = cur {
+                // A hidden box has no place to subtract.
+                if !pm.participates {
+                    return meta.placed_offset;
                 }
-                cur = pm.parent;
+                let step = self.dom_offset(p, pm);
+                at.x = at.x - step.x;
+                at.y = at.y - step.y;
+                cur = find(pm.parent.filter(|_| pm.viewport().is_none()));
             }
-            return LayoutPoint {
-                x: meta.placed_offset.x - origin.x,
-                y: meta.placed_offset.y - origin.y,
-            };
+            return at;
         }
-        let dom_parent_key = self.key_of(parent);
+        let (placed_parent, mut at) = self.placement_past_tables(meta);
         // A mounted controller already places the pane. Subtracting intervening
         // static boxes again moves its content outside the controller.
-        if meta.placed_parent == dom_parent_key
-            || self
-                .observations
-                .as_ref()
-                .is_some_and(|s| s.owners.contains_key(&slot))
-        {
-            return meta.placed_offset;
+        if placed_parent == self.key_of(parent) || owner().is_some() {
+            return at;
         }
-        if let Some(anon) = self.table_anon_offset(meta.placed_parent, parent) {
-            return LayoutPoint {
-                x: meta.placed_offset.x + anon.x,
-                y: meta.placed_offset.y + anon.y,
-            };
-        }
-        let mut sum_x: i64 = 0;
-        let mut sum_y: i64 = 0;
-        let mut cur = meta.parent;
-        while let Some(p_slot) = cur {
-            let Some(p_meta) = self.nodes.find(&slot_key(p_slot)) else {
-                break;
-            };
-            if p_meta.key == meta.placed_parent {
+        let mut cur = find(Some(parent));
+        while let Some((p, pm)) = cur.filter(|(_, pm)| pm.key != placed_parent) {
+            let (next_parent, mut step) = self.placement_past_tables(pm);
+            let mut above = next_parent.and_then(|key| self.key_to_slot.find(&key).copied());
+            if pm.parent.is_none() || pm.viewport().is_some() {
+                step = self.dom_offset(p, pm);
+                above = None;
+            }
+            at.x = at.x - step.x;
+            at.y = at.y - step.y;
+            if next_parent == placed_parent {
                 break;
             }
-            let at = if p_meta.parent.is_none() || p_meta.viewport().is_some() {
-                self.dom_offset(p_slot, p_meta)
-            } else {
-                p_meta.placed_offset
-            };
-            sum_x += i64::from(at.x.raw());
-            sum_y += i64::from(at.y.raw());
-            if p_meta.placed_parent == meta.placed_parent {
-                break;
-            }
-            cur = p_meta.parent;
+            cur = find(above.or(pm.parent));
         }
-        LayoutPoint {
-            x: LayoutUnit::from_raw((i64::from(meta.placed_offset.x.raw()) - sum_x) as i32),
-            y: LayoutUnit::from_raw((i64::from(meta.placed_offset.y.raw()) - sum_y) as i32),
-        }
+        at
     }
 
     pub(crate) fn scene_slot(&self, key: SceneKey) -> Option<SlotId> {
-        if key.1 != 0 || key.0.is_anonymous_text() {
-            return None;
-        }
-        self.key_to_slot.find(&key.0).copied()
+        let named = key.1 == 0 && !key.0.is_anonymous_text();
+        named.then(|| self.key_to_slot.find(&key.0).copied())?
     }
 
     pub(crate) fn apply_geometry_op(
@@ -351,7 +333,8 @@ impl CoreLayoutDriver {
 fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior> {
     let p = geometry.padding;
     if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-        || cfg!(exact_native) && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
+        || cfg!(any(exact_native, feature = "field-insets"))
+            && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
         || cfg!(all(exact_native, exact_select_control)) && kind == LayoutKind::Select
     {
         let b = geometry.border;
@@ -387,10 +370,6 @@ pub(crate) fn refused(refusal: LayoutRefusal) -> CoreFault {
     CoreFault::LayoutRefused(match refusal {
         LayoutRefusal::GridTrackLimit { .. } => Key::GridTrackLimit,
         LayoutRefusal::UnsupportedWritingMode => Key::WritingMode,
-        // The core hands a block one alignment only: a positioned box's own.
-        LayoutRefusal::UnlinkedSolver("block alignment" | "positioned block alignment") => {
-            Key::PositionedBlockAlignment
-        }
         LayoutRefusal::UnlinkedSolver("flex") => Key::UnlinkedFlex,
         LayoutRefusal::UnlinkedSolver("grid") => Key::UnlinkedGrid,
         LayoutRefusal::UnlinkedSolver("inline" | "shaping") => Key::UnlinkedInline,

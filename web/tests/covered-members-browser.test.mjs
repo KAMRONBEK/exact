@@ -5,42 +5,12 @@ import { join } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { documentFor } from './routes-publication.mjs';
 import { fixtureReady } from './support/browser.mjs';
-
-function once(source, from, to) {
-  if (source.split(from).length !== 2) throw Error('Expected one covered-member probe anchor: ' + from);
-  return source.replace(from, to);
-}
-
-function instrument(source, eager, detail, perVisit) {
-  const flat = source.includes(scopeCovered);
-  if (eager === 'full-version') {
-    source = once(source, 'const inputs=version(site,key,true);if(',
-      'const inputs=version(site,key);if(');
-  } else if (eager === 'no-members') {
-    source = once(source, scopeCovered, scopeCovered + 'return old;');
-  } else if (eager) {
-    const check = 'if(shapeSameInputs(inputs,old.memberInputs.slice(old.memberInputs.length-inputs.length))){cacheMembership(old,inputs);return old;}';
-    source = once(source, check, '');
-  }
-  const visit = flat ? 'JSON.stringify(key(v,site))' : 'JSON.stringify(key(v))';
-  source = once(source, visit, '(covered&&coveredVisits++,' + visit + ')');
-  if (detail) {
-    const emit = "return emit(v,id+':'+ordinal";
-    source = once(source, emit, "if(covered&&id==='-1')coveredDetail++;" + emit);
-  }
-  const read = flat ? 'members(site,key)' : 'members()';
-  const collect = 'const next=' + read + ',live=';
-  const start = perVisit ? 'const start=coveredVisits;' : '';
-  const key = flat ? "key" : "identity.slice(identity.indexOf('|')+1)";
-  const record = perVisit ? `memberWalks.push([JSON.parse(${key}).at(-1)[1].split(':',1)[0],coveredVisits-start]);` : '';
-  return once(source, collect,
-    'const next=(()=>{' + start + 'covered=true;try{return ' + read + '}finally{covered=false;' + record + '}})(),live=');
-}
+import { countPayloadReads, countVisibleComparisons, instrument, once, renewed, scopeCovered } from './support/covered-members.mjs';
+import { checkedSource, inlineDevelopment } from './support/route-scripts.mjs';
 
 const frames = 'new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))';
 const modes = ['dev', 'release'];
 const sizes = [8, 512];
-const scopeCovered = 'function scopeCovered(identity,old,version,members,site,key){';
 const selections = [
   { fixture: 'members', mounted: n => n },
   { fixture: 'member-scroller', mounted: n => n },
@@ -102,23 +72,21 @@ describe('covered collection membership', () => {
     const hasResource = fixture === 'member-selector-array' || !selector && !owned && !withChunks && !replacing && !fixture.startsWith('member-gates');
     const root = join(temp ?? process.env.EXACT_TURN_CASES, name);
     served = readFileSync(root + '.html', 'utf8');
-    if (hasResource) served = once(served, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
     const shared = /^member-(?:draft-)?(shared|routed|deep-|leaf)/.test(fixture);
     const probe = source => mutate(counted ? instrument(source, eager, shared, perVisit) : source);
     const map = served.match(/<script type="importmap">(.*?)<\/script>/s);
     const entries = map ? Object.entries(JSON.parse(map[1]).integrity) : [];
     const sri = source => 'sha256-' + Bun.CryptoHasher.hash('sha256', source, 'base64url');
-    const originals = entries.map(([path, digest]) => {
-      const source = readFileSync(join(root, path), 'utf8');
-      expect(sri(source)).toBe(digest);
-      return source;
-    });
+    const originals = entries.map(([path, integrity]) =>
+      checkedSource(root, { path, integrity, encoding: 'base64url' }));
     // Selectors can put the reader and its name table in separate modules.
     const changed = withChunks ? originals.map(js => js.includes('function scopeCovered(')
       ? kernelSeed(probe(js)) : requestSeed ? requestSeed(js) : js)
       : entries.length ? probe(originals.join('\0')).split('\0') : [];
     chunks = new Map(entries.map(([path], i) => [path, changed[i]]));
     const documentProbe = html => {
+      if (mode === 'dev') html = inlineDevelopment(root, html);
+      if (hasResource) html = once(html, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
       if (!map) return kernelSeed(probe(html));
       for (const [path, digest] of entries) html = html.replace(digest, sri(chunks.get(path)));
       return html;
@@ -411,21 +379,22 @@ describe('covered collection membership', () => {
         expect(await evaluate("get('draft').value")).toBe('k');
       }, { fixture, kernelSeed });
 
-  for (const mode of modes) for (const fixture of ['member-request', 'member-request-group']) {
-    test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
+  for (const fixture of ['member-request', 'member-request-group']) {
+    for (const mode of modes) {
+      test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
+    }
+    // Queuing live controls for a second activation leaves the kernel without a model.
+    test('release request chunks refuse a kernel that stays in early mode (' + fixture + ')', async () => {
+      const kernels = [];
+      const seed = js => {
+        kernels.push(js);
+        return once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);');
+      };
+      await expect(gateFlip('release', fixture, seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
+      expect(kernels).toHaveLength(1);
+      expect(kernels[0].match(/function control(?:Activate|Release)\(/g)).toBeNull();
+    }, 30000);
   }
-
-  // The kernel adopts the live document; a kernel that stays in early mode
-  // queues its adopted controls for an activation that never runs, and an
-  // edit is undone.
-  test('release request chunks refuse a kernel that stays in early mode', async () => {
-    let seeded = 0;
-    // The probe also passes each document; only the kernel carries the anchor.
-    const seed = js => js.includes('function scopeCovered(')
-      ? (seeded++, once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);')) : js;
-    await expect(gateFlip('release', 'member-request', seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
-    expect(seeded).toBeGreaterThan(0);
-  }, 30000);
 
   test('release request chunks fall back to cold Home without the local name table', async () => {
     const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';
@@ -438,8 +407,8 @@ describe('covered collection membership', () => {
     }, {
       fixture: 'member-request-group',
       requestSeed: js => {
-        if (!js.includes(declaration)) return js.replace('if(loaded)regionFallback(e,error);',
-          'sessionStorage.coldReason=String(error);if(loaded)regionFallback(e,error);');
+        if (!js.includes(declaration)) return js.replace('if(loaded||travel)regionFallback(e,error);',
+          'sessionStorage.coldReason=String(error);$&');
         removed++;
         return once(js, declaration, '');
       },
@@ -492,22 +461,6 @@ describe('covered collection membership', () => {
         }, { fixture: 'member-request-' + kind, counted: true, perVisit: true });
       });
     }
-  }
-
-  function countVisibleComparisons(source) {
-    const read = 'const inputs=version(site,key);';
-    source = once(source, read, read + `if(members&&JSON.parse(key).at(-1)[1].split(':',1)[0]==='0')
-      globalThis.readVisible=fresh=>{
-        const resource=fresh&&resources[0],original=resource?.value;
-        if(resource)resource.value=original.slice();
-        try{return compareVisible(()=>shapeSameInputs(version(site,key),inputs))}
-        finally{if(resource)resource.value=original}
-      };`);
-    const compare = 'for(let i=0;i<a.length;i++)if(!cacheEqual(a[i],b[i]))return false;';
-    return once(source, compare, `for(let i=0;i<a.length;i++){
-      if(comparingVisible){if(a[i]===true)visibleComparisons++;if(a===resources[0]?.value)payloadReads++}
-      if(!cacheEqual(a[i],b[i]))return false;
-    }`);
   }
 
   async function visibleGroupReadings(mode, seed = source => source) {
@@ -615,14 +568,6 @@ describe('covered collection membership', () => {
     return send('Emulation.setDeviceMetricsOverride', { width: 800, height, mobile: false, deviceScaleFactor: 1 });
   }
 
-  function countPayloadReads(source) {
-    const covered = 'scopeCovered(identity,old,version,members,site,key):old';
-    source = once(source, covered, 'compareMembers(()=>scopeCovered(identity,old,version,members,site,key)):old');
-    const read = 'for(let i=0;i<a.length;i++)if(!cacheEqual(a[i],b[i]))return false;';
-    return once(source, read,
-      'for(let i=0;i<a.length;i++){if(comparingMembers&&a===resources[0].value)payloadReads++;if(!cacheEqual(a[i],b[i]))return false;}');
-  }
-
   async function equalReplyReadings(fixture, seed = s => s) {
     const readings = [];
     for (const mode of modes) for (const size of sizes) {
@@ -636,7 +581,6 @@ describe('covered collection membership', () => {
         await fixtureReady({ evaluate }, 'equal resource reply', `get('status')?.textContent==='ready'`);
         expect(requests).toBe(2);
         const replyReads = await evaluate('payloadReads');
-        if (fixture === 'member-equal') expect(replyReads).toBeGreaterThanOrEqual(size);
         const turns = [];
         for (let turn = 1; turn <= 10; turn++) {
           const ms = await evaluate(`(()=>{payloadReads=0;const start=performance.now();click('increment');return performance.now()-start})()`);
@@ -652,15 +596,21 @@ describe('covered collection membership', () => {
 
   for (const [fixture, label] of [['member-equal', 'COVERED'], ['member-shared-equal', 'SHARED']]) {
     test(fixture + ' reads zero payload elements on ten turns after an equal reply', async () => {
-      const readings = await equalReplyReadings(fixture);
-      console.info(label + '_EQUAL_REPLY=' + JSON.stringify(readings));
-      expect(readings.map(({ turns }) => turns.map(({ reads }) => reads))).toEqual(
-        modes.flatMap(() => sizes.map(() => Array(10).fill(0))));
+      const kept = await equalReplyReadings(fixture);
+      const copied = await equalReplyReadings(fixture, renewed);
+      console.info(label + '_EQUAL_REPLY=' + JSON.stringify({ kept, copied }));
+      expect(kept.map(({ replyReads }) => replyReads)).toEqual([0, 0, 0, 0]);
+      if (fixture === 'member-equal') {
+        for (const { size, replyReads } of copied) expect(replyReads).toBeGreaterThanOrEqual(size);
+      }
+      for (const { turns } of [...kept, ...copied]) {
+        expect(turns.map(({ reads }) => reads)).toEqual(Array(10).fill(0));
+      }
     }, 30000);
 
     test(fixture + ' rereads the entire payload on every turn when keeping the old reference', async () => {
       const equal = '{cacheMembership(old,inputs);return old;}';
-      const readings = await equalReplyReadings(fixture, source => once(source, equal, 'return old;'));
+      const readings = await equalReplyReadings(fixture, source => once(renewed(source), equal, 'return old;'));
       console.info(label + '_EQUAL_REPLY_SEED=' + JSON.stringify(readings));
       expect(readings.map(({ size, turns }) => turns.filter(({ reads }) => reads >= size).length))
         .toEqual([10, 10, 10, 10]);
@@ -752,8 +702,8 @@ describe('covered collection membership', () => {
 
   test('retaining a pruned viewport cache restores the stale draft', async () => {
     const readings = await retirementReadings((source, kind) => kind === 'window'
-      ? once(source, "next.entries.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}",
-        "if(!viewportRegions.has(id))next.entries.delete('b|'+id);")
+      ? once(source, "b.entries?.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}",
+        "if(!viewportRegions.has(id))b.entries?.delete('b|'+id);")
       : source);
     console.info('COVERED_VIEWPORT_CACHE_SEED=' + JSON.stringify(readings));
     expect(readings.map(({ drafts }) => drafts)).toEqual(modes.flatMap(() => [['edited0', 'edited7'], ['edited0', '']]));
@@ -1100,7 +1050,7 @@ describe('covered collection membership', () => {
       await fixtureReady({ evaluate }, 'refused decoded reply', 'globalThis.equalIdentity!==undefined');
       return await evaluate('globalThis.equalIdentity');
     }, { fixture: 'member-equal', mutate: source => {
-      source = once(source, 'entry.memberInputs=inputs;',
+      source = once(renewed(source), 'entry.memberInputs=inputs;',
         `entry.memberInputs=inputs;
         if(globalThis.rejectEqual&&previous.includes(resources[0].value)===false&&inputs.includes(resources[0].value)){
           globalThis.rejectEqual=false;globalThis.rejectedMembership={entry,previous,inputs};

@@ -248,3 +248,63 @@ return sdk.answer("pull", ["t1"]);
 host_replies = [
   '{"op":"fetch","status":200,"headers":[["content-type","application/json"]],"body":"7"}',
 ]
+
+# Native release entries. The reference runs the staged TypeScript with
+# a fixed chain ID response. Its transport is unavailable to stateless calls.
+
+[[release]]
+name = "viem"
+source = '''import { keccak256, toHex } from "viem";
+export function run(n: string) { return keccak256(toHex(n)); }'''
+input = "abc"
+answer = "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
+first = "node_modules/ws/"
+
+[[release]]
+name = "viem-esm"
+source = '''import { keccak256, toHex } from "./leaves.js";
+export function run(n: string) { return keccak256(toHex(n)); }'''
+leaves = '''export { toHex } from "./node_modules/viem/_esm/utils/encoding/toHex.js";
+export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";'''
+types = '''export { toHex, keccak256 } from "viem";'''
+input = "abc"
+answer = "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
+first = "viem/_esm/utils/encoding/toBytes.js:98:"
+
+[[release]]
+name = "@noble/hashes"
+source = '''import { sha256 } from "@noble/hashes/sha256";
+export function run(n: string) { return sha256(n).at(0) ?? 0; }'''
+input = "abc"
+answer = 186
+first = "@noble/hashes/esm/_md.js:92:"
+
+[[release]]
+name = "@noble/curves"
+source = '''import { secp256k1 } from "@noble/curves/secp256k1";
+export function run(n: string) { return secp256k1.getPublicKey(n).length; }'''
+input = "0000000000000000000000000000000000000000000000000000000000000001"
+answer = 33
+first = "@noble/hashes/esm/utils.js:120:"
+
+[[release]]
+name = "zod"
+source = '''import { z } from "zod";
+export function run(n: string) { return z.object({name: z.string()}).parse({name:n}).name; }'''
+input = "sample"
+answer = "sample"
+first = "zod/v4/core/util.js:130:"
+
+# Reconstruct the HTTP transport directly from the pinned ESM file.
+[[release]]
+name = "viem-http"
+source = '''import { http } from "./leaves.js";
+export async function run(n: string) {
+  const { request } = http(n, { retryCount: 0 })({});
+  return await request({ method: "eth_chainId" });
+}'''
+leaves = '''export { http } from "./node_modules/viem-http/_esm/clients/transports/http.js";'''
+types = '''export { http } from "viem-http";'''
+input = "https://fixture.invalid/"
+answer = "0x1"
+first = "viem-http/_esm/utils/rpc/http.js:41:"

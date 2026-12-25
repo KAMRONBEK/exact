@@ -4,7 +4,7 @@ use super::*;
 use crate::no_std_prelude::*;
 use crate::{
     grapheme,
-    items::Flow,
+    items::{Flow, Item, ItemKind},
     whitespace::{wrapping_mode, wraps},
 };
 use exact_layout::{
@@ -493,7 +493,21 @@ async fn breaks_in_flow(
                 .then_some(BreakKind::Emergency)
         }
     };
-    let opts = (config, before_space);
+    // Between two inlines the box around both decides (CSS Text 3 §5.1): the box of the next
+    // text, or the paragraph when another inline opens there. Two `nowrap` texts can be in one
+    // box that does not wrap, which a paragraph of runs does not hold, so they stay together.
+    let around = |byte| {
+        let at = projected.map_or(byte, |p| p.original[flow.index(byte)]);
+        let ends = |edge: &Item| matches!(edge.kind, ItemKind::InlineBoxEnd { .. });
+        let next = config(byte);
+        (wraps(next.white_space) && source.edges_at(at).any(ends)).then(|| {
+            let closes = source.closing_style(at, at).is_some();
+            closes
+                .then_some(next)
+                .unwrap_or_else(|| (&styles[0]).into())
+        })
+    };
+    let opts = (config, before_space, around);
     tailored_from(&flow.text, opts, clusters, &words, state, work, emit).await;
     recorded
 }
@@ -502,7 +516,7 @@ pub fn tailored(text: &str, config: CssLineBreakConfig, words: &[usize]) -> Vec<
     crate::work::finish(async {
         let mut work = crate::work::Work::default();
         let clusters = grapheme::boundary_steps_compact(text, 0, None, &mut work).await;
-        let opts = (|_| config, |_, _, _| None);
+        let opts = (|_| config, |_, _, _| None, |_| None);
         let init = BreakState::default();
         tailored_from(text, opts, &clusters, words, init, &mut work, &mut |b| {
             breaks.push(b)
@@ -513,9 +527,10 @@ pub fn tailored(text: &str, config: CssLineBreakConfig, words: &[usize]) -> Vec<
 }
 async fn tailored_from(
     text: &str,
-    (at, before_space): (
+    (at, before_space, around): (
         impl Fn(usize) -> CssLineBreakConfig,
         impl Fn(usize, char, CssLineBreakConfig) -> Option<BreakKind>,
+        impl Fn(usize) -> Option<CssLineBreakConfig>,
     ),
     clusters: &grapheme::GraphemeBounds,
     words: &[usize],
@@ -529,7 +544,7 @@ async fn tailored_from(
                        state: BreakState,
                        next: [Option<Token>; 3],
                        ascii: bool| {
-        let config = at(byte - before.len_utf8());
+        let mut config = at(byte - before.len_utf8());
         let right = next[0];
         let kind = if mandatory(a) {
             BreakKind::Forced
@@ -537,9 +552,13 @@ async fn tailored_from(
             BreakKind::End
         } else if let Some(kind) = before_space(byte, before, config) {
             kind
-        } else if !wraps(config.white_space) {
-            return;
         } else {
+            if !wraps(config.white_space) {
+                match around(byte) {
+                    Some(c) if wraps(c.white_space) && !matches!(before, ' ' | '\t') => config = c,
+                    _ => return,
+                }
+            }
             let (after, b) = if ascii {
                 let nb = text.as_bytes()[byte];
                 (nb as char, ASCII_LINE_BREAK[nb as usize])
@@ -625,7 +644,8 @@ async fn tailored_from(
                 let skip = byte < bytes.len()
                     && prev_b.is_ascii_alphanumeric()
                     && bytes[byte].is_ascii_alphanumeric()
-                    && can_skip(at(byte - 1));
+                    && can_skip(at(byte - 1))
+                    && (wraps(at(byte - 1).white_space) || around(byte).is_none_or(can_skip));
                 if !skip {
                     let right = bytes.get(byte).copied().map(ascii_token);
                     emit_at(byte, prev.ch, prev.class, state, [right, None, None], true);

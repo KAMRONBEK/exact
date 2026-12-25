@@ -48,6 +48,7 @@ struct NodeTypeRow {
 struct PropRow {
     #[serde(default)]
     image_hint: Option<(Vec<String>, String)>,
+    widget_aria: Option<(String, Option<i32>)>,
     id: u16,
     name: String,
     kind: String,

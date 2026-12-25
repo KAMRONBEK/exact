@@ -1,4 +1,6 @@
-use crate::{tool_digest, BuildError, BuildRequest, Location, ToolDigest, ToolOutput};
+use crate::{
+    cannot_start, tool_digest, BuildError, BuildRequest, Location, ToolDigest, ToolOutput,
+};
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -79,7 +81,7 @@ pub fn types(
             command.env("GOGC", "1000").env("GOMEMLIMIT", "128MiB");
         }
     }
-    let out = output(&mut command)?;
+    let out = output(&mut command).map_err(|error| cannot_start(checker, error))?;
     let raw = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         return Err(diagnostic(

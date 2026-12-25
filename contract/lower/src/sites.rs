@@ -4,9 +4,11 @@
 //! a `class=` style, or from the tag itself. [`lower_all`](crate::lower_all)
 //! returns it beside the plan; the plan's bytes never carry any of it.
 
-use contract_syntax::{Component, Expanded, Instance, Node, Span};
+use contract_syntax::{Component, Expanded, Expr, Instance, Node, Span};
+use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
+use std::collections::BTreeSet;
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,21 @@ pub struct BindingSpans {
     literal_props: bool,
     pub props: std::collections::BTreeMap<(u32, u16), Span>,
     pub events: std::collections::BTreeMap<(u32, u32), Span>,
+}
+
+/// Host-dependent fields by qualified name, shared by admission and web publication.
+pub type EventFields = std::collections::BTreeMap<&'static str, EventField>;
+
+/// Reads of one event field.
+#[derive(Debug, Clone)]
+pub struct EventField {
+    /// First source location for the host diagnostic.
+    pub first: Span,
+    /// Handlers that read the field, including through a component action.
+    pub actions: std::collections::BTreeSet<exact_plan::ActionsId>,
+    /// Actions that need the field only if one of these callback slots reads it.
+    pub forwarded:
+        std::collections::BTreeMap<exact_plan::ActionsId, std::collections::BTreeSet<u32>>,
 }
 
 /// Where every row the map describes came from, in plan order.
@@ -104,20 +121,68 @@ pub struct Sites {
     pub binding_spans: Option<BindingSpans>,
     /// Names of root tool declarations, in plan order, for host admission.
     pub tool_names: Box<[Span]>,
-    /// Authored sheet heights on modal routes, for host admission.
-    pub modal_detents: Box<[Span]>,
-    /// First read of the click count, for hosts that cannot supply it.
-    pub mouse_detail: Option<Span>,
+    /// Drop handlers on fully mounted tile grids.
+    pub grid_reorder: std::collections::BTreeSet<Span>,
+    /// Reads of host-dependent fields, keyed by qualified name.
+    pub event_fields: EventFields,
+    pub(crate) current_action: Option<exact_plan::ActionsId>,
+    pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
+    reads_saved_focus: bool,
+    /// Suppression checkboxes, once per declaration.
+    pub alert_checkboxes: std::collections::BTreeSet<Span>,
+    /// First button receiving an ordered snapshot of row keys.
+    pub list_action: Option<Span>,
+    /// First keyed list selection binding.
+    pub list_selection: Option<Span>,
+    /// First query of a split decision.
+    pub split_read: Option<Span>,
+    /// First preferred width requested by a form sheet.
+    pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
+    /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// First node with inline atoms, for host admission.
+    pub atoms: Option<Span>,
+    /// First node with inline atoms that is not a `text` with `atomFaces`.
+    pub unfaced_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First drop that needs a host with section-local row positions.
+    pub section_reorder: Option<Span>,
+    /// First keyboard dismissal request on a multiline editor.
+    pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
+    /// Authored uses of each inline SVG filter element, before component reuse.
+    pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First explicit default button in a header or alert.
+    pub return_default: Option<Span>,
+    /// First keyframe with independent horizontal and vertical scale.
+    pub scale_pair: Option<Span>,
+    /// First request for the distances of SwiftUI, for host admission.
+    pub system_spacing: Option<Span>,
+    /// First Markdown field with a block handle.
+    pub block_handles: Option<Span>,
+    /// Explicit iframe sizing declarations, including the default `auto`.
+    pub frame_sizing: std::collections::BTreeSet<Span>,
+    /// First tooltip invoker for host admission.
+    pub interest: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
+}
+
+/// Layout facts kept only in the development map. The live route selects its bar.
+#[derive(Clone, Copy, Debug)]
+pub enum Presentation {
+    /// Two direct labels or the first departure from that layout.
+    Grouped(Result<&'static str, (Span, &'static str)>),
+    /// The mounted route decides whether this header projects.
+    Header,
 }
 
 /// One plan node's declaration.
@@ -147,6 +212,8 @@ pub struct NodeSite {
     pub looks: Vec<(&'static str, Vec<(StyleId, Origin)>)>,
     /// The button's compile-time appearance decision, absent on other tags.
     pub button: Option<ButtonSite>,
+    /// Grouped row or header to explain at inspection time.
+    pub presentation: Option<Presentation>,
     /// The part its element is named as (LLP 1139 D2, D5): what the
     /// selection report's `library` joins, since `part=` reaches no host.
     pub part: Option<String>,
@@ -249,7 +316,105 @@ impl Origin {
     }
 }
 
+/// A state write, a comparison or a source can carry the event inside another value.
+pub(crate) fn carries(event: &str, ty: &Ty, shapes: &Shapes) -> bool {
+    fn visit<'a>(
+        event: &str,
+        ty: &'a Ty,
+        shapes: &'a Shapes,
+        seen: &mut BTreeSet<&'a str>,
+    ) -> bool {
+        match ty {
+            Ty::List(t) | Ty::BoundedList(t, _) | Ty::Option(t) => visit(event, t, shapes, seen),
+            Ty::Record(name) if name == event => true,
+            Ty::Record(name) if seen.insert(name) => shapes
+                .map
+                .get(name)
+                .is_some_and(|fields| fields.iter().any(|(_, t)| visit(event, t, shapes, seen))),
+            Ty::TaggedEnum(name) if seen.insert(name) => shapes.tagged_enums[name]
+                .iter()
+                .any(|(_, fields)| fields.iter().any(|(_, t)| visit(event, t, shapes, seen))),
+            _ => false,
+        }
+    }
+    visit(event, ty, shapes, &mut BTreeSet::new())
+}
+
 impl Sites {
+    pub(crate) fn compare_events(&mut self, a: &Ty, b: &Ty, shapes: &Shapes, span: Span) {
+        // Comparing an option with none never inspects its payload.
+        if carries("FocusEvent", a, shapes) && carries("FocusEvent", b, shapes) {
+            self.read_event_field("FocusEvent", "within", span, None);
+        }
+    }
+
+    pub(crate) fn read_event_field(
+        &mut self,
+        shape: &str,
+        field: &str,
+        span: Span,
+        source: Option<(&Expr, &Scope)>,
+    ) {
+        let name = match (shape, field) {
+            ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
+            ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
+            ("MouseEvent", "detail") => "MouseEvent.detail",
+            ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
+            ("FocusEvent", "within") => {
+                self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
+                    if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
+                "FocusEvent.within"
+            }
+            _ => return,
+        };
+        let read = self.event_fields.entry(name).or_insert_with(|| EventField {
+            first: span,
+            actions: Default::default(),
+            forwarded: Default::default(),
+        });
+        if let Some(action) = self.current_action {
+            read.actions.insert(action);
+        }
+    }
+
+    pub(crate) fn connect_saved_focus(&mut self, plan: &exact_plan::Plan) {
+        let Some(read) = self.event_fields.get_mut("FocusEvent.within") else {
+            return;
+        };
+        if self.focus_stores.is_empty() {
+            return;
+        }
+        // A parameter can also receive a saved event through an authored
+        // argument or a component callback. A direct listener alone cannot.
+        if self.reads_saved_focus
+            || plan.handlers.iter().any(|h| {
+                read.actions.contains(&h.action)
+                    && plan
+                        .action(h.action)
+                        .params
+                        .iter()
+                        .take(h.args.len as usize)
+                        .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == "FocusEvent")
+            })
+            || plan
+                .component_use_actions
+                .iter()
+                .any(|a| read.actions.contains(&a.target))
+        {
+            read.actions.append(&mut self.focus_stores);
+        }
+    }
+
+    pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
+        use exact_kernel_style::{NodeType, PropId};
+        let name = match (tag.node_type, tag.fixed_props) {
+            (NodeType::SvgFilter, _) => "filter",
+            (NodeType::SvgFe, [(PropId::Fe, name)]) => *name,
+            _ => return,
+        };
+        self.svg_filters.entry(name).or_default().insert(span);
+    }
+
     pub(crate) fn record_bindings(
         &mut self,
         node: exact_plan::NodesId,
@@ -394,26 +559,31 @@ impl Sites {
             } else {
                 Box::default()
             },
-            modal_detents: if capture == CaptureSites::Admission {
-                file.routes
-                    .iter()
-                    .flat_map(|routes| &routes.rows)
-                    .filter(|row| {
-                        matches!(
-                            row.presentation.as_deref(),
-                            Some("modal" | "modal-on-compact")
-                        )
-                    })
-                    .flat_map(|row| &row.fields)
-                    .filter(|field| field.name == "detents")
-                    .map(|field| field.span)
-                    .collect()
-            } else {
-                Box::default()
-            },
-            mouse_detail: None,
+            grid_reorder: Default::default(),
+            event_fields: Default::default(),
+            current_action: None,
+            focus_stores: Default::default(),
+            reads_saved_focus: false,
+            alert_checkboxes: Default::default(),
+            list_action: None,
+            list_selection: None,
+            split_read: None,
+            form_width: None,
             share_paths: Default::default(),
+            share_files: Default::default(),
+            atoms: None,
+            unfaced_atoms: None,
             backdrop: None,
+            section_reorder: None,
+            textarea_dismissal: None,
+            default_focus: None,
+            svg_filters: Default::default(),
+            return_default: None,
+            scale_pair: None,
+            system_spacing: None,
+            block_handles: None,
+            frame_sizing: Default::default(),
+            interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
@@ -498,6 +668,7 @@ pub(crate) fn node_site(
         omitted: Vec::new(),
         looks,
         button,
+        presentation: None,
         part: None,
         library: None,
     }

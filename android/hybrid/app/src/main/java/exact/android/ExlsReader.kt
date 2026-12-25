@@ -4,13 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 
-/**
- * Pure-Kotlin fail-closed `EXLS` v1 launch manifest reader (`LLP 1240.002` D3, `P13`, `P18`).
- *
- * Allows `ExactActivity.onCreate()` to fire route-independent, guard-safe launch requests
- * BEFORE `Native.ensureLoaded()` runs `System.loadLibrary("exact_android")`, overlapping
- * DNS + TCP + TLS + first HTTP RTT with JNI loading and Activity creation.
- */
+/** Read only rows safe to send before the session opens (LLP 1240.002 D3). */
 object ExlsReader {
     private const val MAX_BYTES = 65_536
     private const val MAX_ROWS = 8
@@ -18,24 +12,18 @@ object ExlsReader {
     private const val MAX_BODY_BYTES = 32_768
     private const val FLAG_HAS_ROUTE_GUARDS = 1
     private const val FLAG_HAS_ROUTE_DEPENDENT = 2
+    private const val FLAG_HAS_LIMITS = 4
 
     data class Row(
         val method: String,
         val url: String,
         val headers: List<Pair<String, String>>,
         val body: ByteArray,
+        /** The milliseconds the source allows, or 0. */
+        val limitMs: Int = 0,
     )
 
-    data class Manifest(
-        val flags: Int,
-        val planSha256Prefix: ByteArray,
-        val preUrlRows: List<Row>,
-    ) {
-        val hasRouteGuards: Boolean get() = (flags and FLAG_HAS_ROUTE_GUARDS) != 0
-        val hasRouteDependent: Boolean get() = (flags and FLAG_HAS_ROUTE_DEPENDENT) != 0
-    }
-
-    fun decode(bytes: ByteArray, allowCleartextHttp: Boolean): Manifest? {
+    fun decode(bytes: ByteArray, allowCleartextHttp: Boolean): List<Row>? {
         if (bytes.size < 17 || bytes.size > MAX_BYTES) return null
         if (bytes[0] != 'E'.code.toByte() || bytes[1] != 'X'.code.toByte() ||
             bytes[2] != 'L'.code.toByte() || bytes[3] != 'S'.code.toByte()
@@ -47,9 +35,8 @@ object ExlsReader {
         val version = buf.short.toInt() and 0xFFFF
         if (version != 1) return null
         val flags = buf.short.toInt() and 0xFFFF
-        if ((flags and (FLAG_HAS_ROUTE_GUARDS or FLAG_HAS_ROUTE_DEPENDENT).inv()) != 0) return null
-        val prefix = ByteArray(8)
-        buf.get(prefix)
+        if ((flags and (FLAG_HAS_ROUTE_GUARDS or FLAG_HAS_ROUTE_DEPENDENT or FLAG_HAS_LIMITS).inv()) != 0) return null
+        buf.long // The package verifier checks the plan digest.
         val count = buf.get().toInt() and 0xFF
         if (count > MAX_ROWS) return null
 
@@ -91,10 +78,12 @@ object ExlsReader {
             if (blen < 0 || blen > MAX_BODY_BYTES || blen > buf.remaining()) return null
             val body = ByteArray(blen)
             if (blen > 0) buf.get(body)
-            rows.add(Row(method, url, headers, body))
+            val limited = (flags and FLAG_HAS_LIMITS) != 0
+            if (limited && buf.remaining() < 4) return null
+            rows.add(Row(method, url, headers, body, if (limited) buf.int else 0))
         }
         if (buf.remaining() != 0) return null
-        return Manifest(flags, prefix, rows)
+        return rows
     }
 
     internal fun isAllowedUrl(url: String, allowCleartextHttp: Boolean): Boolean {

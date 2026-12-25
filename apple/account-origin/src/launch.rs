@@ -183,6 +183,8 @@ impl Launch<NativeDirectory> {
             draw: Rc::new(draw),
             #[cfg(not(target_os = "android"))]
             row_pairs,
+            #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+            display_scale: exact_apple_session::display::scale(),
         };
         let config = DoorConfig {
             second_client,

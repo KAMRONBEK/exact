@@ -154,7 +154,7 @@ export function windowModeTests(publish, inBrowsers, fixtures) {
             expect(results.idleSeed).toMatchObject({ pinLookups: 1, pinWrites: 0, pinPaints: 0 });
             expect(() => checkWork(results.idleSeed, [])).toThrow('pinLookups');
           }
-          expect(await page.getByTestId('retained-0').textContent()).toBe('for(const node of old.values())node.remove();');
+          expect(await page.getByTestId('retained-0').textContent()).toBe('if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();');
           expect(errors).toEqual([]);
         } catch (error) {
           failures.push([fixture, development, error.stack].join(' '));

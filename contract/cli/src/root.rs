@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
+static BUILT_IN: OnceLock<&Path> = OnceLock::new();
 
 /// The checkout this process reads exact3's files from: the one an
-/// executable found as it started ([`find_for_executable`]), else the one
-/// this library was compiled in. The second is right for an app's build
-/// script, which Cargo compiles in the checkout that runs it.
+/// executable found as it started ([`find_for_executable`]), else an
+/// installed core, else the one it was built in ([`checkout`]).
 pub fn sdk_root() -> &'static Path {
     ROOT.get_or_init(|| {
         // The bootstrap supplies the installed core. A directly invoked
@@ -25,8 +25,38 @@ pub fn sdk_root() -> &'static Path {
                 (bin.ends_with("bin") && core.join("modules/registry/declarations").is_dir())
                     .then(|| core.to_path_buf())
             })
-            .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
+            .unwrap_or_else(checkout)
     })
+}
+
+/// Names the checkout a program is built in. Call it first in `main` with the
+/// program's `CARGO_MANIFEST_DIR`, which is `depth` directories below that
+/// checkout. A library holding this path could not be shared between checkouts.
+pub fn built_in(package: &'static str, depth: usize) {
+    if let Some(checkout) = Path::new(package).ancestors().nth(depth) {
+        let _ = BUILT_IN.set(checkout);
+    }
+}
+
+/// The checkout this code was built in. A program names it with [`built_in`], so
+/// this still returns its path once it is gone. A library built outside the
+/// checkout, as for most apps' build scripts, holds the path (`build.rs`).
+/// Otherwise the program is in this workspace: a test here, or a program without
+/// `built_in`. The checkout is then above the package Cargo runs, or above the
+/// program.
+pub fn checkout() -> PathBuf {
+    if let Some(named) = BUILT_IN.get() {
+        return named.to_path_buf();
+    }
+    #[cfg(outside_checkout)]
+    if let Some(checkout) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2) {
+        return checkout.into();
+    }
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .and_then(|from| Some(from.ancestors().find(|dir| is_checkout(dir))?.into()))
+        .unwrap_or_default()
 }
 
 /// An installed executable uses the core chosen by the bootstrap.
@@ -76,6 +106,6 @@ pub fn find_for_executable() -> Result<(), String> {
     Ok(())
 }
 
-fn is_checkout(dir: &Path) -> bool {
+pub(crate) fn is_checkout(dir: &Path) -> bool {
     dir.join("contract/cli/Cargo.toml").is_file()
 }

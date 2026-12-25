@@ -7,6 +7,20 @@ component App:
   state shares = 0
   state bodies = 0
   state keys = 0
+  state reveals = 0
+  state revealed = false
+  state grades = 0
+  action grade:
+    grades = grades + 1
+    revealed = false
+  action reveal:
+    revealed = true
+    reveals = reveals + 1
+  action undoGrade:
+    reveals = 0
+    revealed = false
+  action newWindow:
+    openWindow(path("home"), reuse=false)
   state count = 0
   state editing = false
   state homeKeys = 0
@@ -41,29 +55,44 @@ component App:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       for entry in stack(nav) key=entry.id:
         if entry.name == "study":
-          column navigationKey=`${entry.id}` navigationPresentation="fullscreen" keydown=studyKey position="absolute" inset=0 padding=60:
+          column navigationKey=`${entry.id}` navigationPresentation="fullscreen" background-color="#ffffff" keydown=studyKey position="absolute" inset=0 padding=60:
             text `Count ${count} Home ${homeKeys}`
             if editing:
               input aria-label="Answer" width="15rem" height=44
             else:
-              button "Edit" press=edit
+              button "Edit" -exact-menu="go" press=edit
             button "Help" command="show-modal" commandfor="help"
             dialog id="help" role="alertdialog" aria-label="Help":
               text "Right advances."
               button "Done" command="close" commandfor="help"
-            button "Close" press=leave
+            button "Tools" -exact-menu="menu(Study Tools)" press=edit
+            button "Close" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+Shift+K" press=leave
         else:
           column navigationKey=`${entry.id}` keydown=homeKey navigationBar="auto" position="absolute" inset=0:
             header:
               h1 "Notes"
+              button "Start" -exact-menu="file" aria-keyshortcuts="Meta+Shift+J" disabled=revealed press=reveal
               button "Share" aria-keyshortcuts="Meta+Shift+S" disabled=useBody press=share
             text `Share ${shares} Body ${bodies} Field ${keys}` height=48
             input aria-label="Editor" keydown=observe width=240 height=44
-            button "Use body" press=switchToBody height=44
+            button "Use body" -exact-menu="app" press=switchToBody height=44
             button "Body" aria-keyshortcuts="Meta+Shift+S" disabled=(!useBody || bodies > 0) press=body
-            button "Study" press=openStudy
+            button "Study" -exact-menu="about" press=openStudy
+            button "Reveal" -exact-menu="menu(Study)" press=reveal
+            button "Hidden" -exact-menu="menu(Study) separator" aria-keyshortcuts="Meta+Shift+K" display="none" press=body
+            if useBody:
+              button "Grade" -exact-menu="menu(Study) separator" aria-keyshortcuts="Meta+G" disabled=(!revealed) press=grade
+            else:
+              button "Grade" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+Shift+K Meta+Shift+L" disabled=(!revealed) press=grade
+            button "Undo" -exact-menu="menu(Study) separator" display=(useBody ? "none" : "flex") press=undoGrade
+            button "Finish" -exact-menu="file" aria-keyshortcuts="Meta+Shift+J" disabled=(!revealed) press=grade
+            button "Another deck" -exact-menu="file" press=newWindow
+            button "Reset cards" -exact-menu="menu(Study Tools)" press=undoGrade
+            button "Answer" -exact-menu="menu(Study Tools)" aria-label=(revealed ? "Hide answer" : "Show answer") aria-pressed=revealed press=undoGrade
+            text `Grades ${grades}`
+            text `Reveals ${reveals}`
             button "Open sheet" press=show height=44
       dialog id="popup" aria-label="Options" width="100%" height=240:
         column:
           button "Popup" aria-keyshortcuts="Meta+Shift+P Meta+G" press=share height=44
-          button "Dismiss" press=dismiss height=44
+          button "Dismiss" -exact-menu="file" aria-keyshortcuts="Meta+Shift+J" press=dismiss height=44

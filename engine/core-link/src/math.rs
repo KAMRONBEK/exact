@@ -14,44 +14,16 @@ use std::sync::{Once, OnceLock, RwLock};
 
 #[derive(PartialEq)]
 pub(crate) enum Source {
-    Dimension(u32, Option<Combine>),
-    FontTemplate(Node),
+    Dimension(u32),
+    Template(Node),
 }
 
 impl Source {
     pub(crate) fn lower(&self, ops: &mut Vec<MathOp>) -> Option<u16> {
         match self {
-            Self::FontTemplate(tree) => lower_node(tree, ops),
-            Self::Dimension(id, combine) => with_entry(*id, |entry| {
-                let root = lower_dimension(&entry.dim, ops)?;
-                combine.map_or(Some(root), |op| op.apply(ops, root))
-            }),
+            Self::Template(tree) => lower_node(tree, ops),
+            Self::Dimension(id) => with_entry(*id, |entry| lower_dimension(&entry.dim, ops)),
         }
-    }
-}
-
-/// Combine the statically linked reading with one live length. Operand roots
-/// are adjacent in the math table, including when the first one has children.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Combine {
-    Sum,
-    Min,
-    Max,
-}
-
-impl Combine {
-    fn apply(self, ops: &mut Vec<MathOp>, fixed: u16) -> Option<u16> {
-        if usize::from(fixed) + 1 != ops.len() {
-            return None;
-        }
-        ops.push(MathOp::InputPx);
-        let root = u16::try_from(ops.len()).ok()?;
-        ops.push(match self {
-            Self::Sum => MathOp::Sum(fixed, 2),
-            Self::Min => MathOp::Min(fixed, 2),
-            Self::Max => MathOp::Max(fixed, 2),
-        });
-        Some(root)
     }
 }
 
@@ -117,7 +89,7 @@ pub(crate) fn resolve_font(
 }
 
 pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
-    exact_core_layout::with_math(driver, resolve_at)
+    exact_core_layout::with_math(driver, resolve_at).and_then(exact_core_layout::with_lines)
 }
 
 /// Convert `LayoutEnv` into a `kernel_style::Env` solely for dynamic CSS `env()` fallback
@@ -239,6 +211,7 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
         }
         Node::Value(v, Unit::Viewport(u)) => Some(Op::ViewportF64(lower_viewport_unit(*u), *v)),
         Node::Value(v, Unit::Rem) => Some(Op::Rem(*v)),
+        Node::Value(v, Unit::Lh) => Some(Op::Lh(*v)),
         Node::Env(EnvTerm::InputPx) => Some(Op::InputPx),
         Node::Env(EnvTerm::Inset(edge)) => Some(Op::EnvInset(*edge as u8)),
         Node::Env(EnvTerm::Region(region, edge)) => Some(Op::Region(*region as u8, *edge as u8)),
@@ -328,6 +301,16 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
     }
 }
 
+/// Whether the interned calculation `id` reads the line height of its element.
+pub(crate) fn in_lines(id: u32) -> bool {
+    with_entry(id, |entry| Some(reads_lines(&entry.ops()?.1))).unwrap_or(false)
+}
+
+/// Whether an expression reads the line height of its element.
+pub(crate) fn reads_lines(ops: &[MathOp]) -> bool {
+    ops.iter().any(|op| matches!(op, MathOp::Lh(_)))
+}
+
 /// Whether a change to the layout environment can invalidate this expression.
 pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| {
@@ -362,6 +345,7 @@ pub(crate) fn format_op(op: MathOp) -> String {
         Op::Env(e, v) => format!("Op::Env({e}, {})", f32_lit(v)),
         Op::Viewport(a, v) => format!("Op::Viewport(Axis::{a:?}, {})", f32_lit(v)),
         Op::Rem(v) => format!("Op::Rem({})", f64_lit(v)),
+        Op::Lh(v) => format!("Op::Lh({})", f64_lit(v)),
         Op::Px(v) => format!("Op::Px({})", f64_lit(v)),
         Op::PercentF64(v) => format!("Op::PercentF64({})", f64_lit(v)),
         Op::Container(a, v) => format!("Op::Container(Axis::{a:?}, {})", f64_lit(v)),

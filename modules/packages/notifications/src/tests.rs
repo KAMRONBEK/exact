@@ -4,15 +4,10 @@ use exact_module_schema::closure::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[test]
-fn local_only_links_zero_push_entitlements_and_remote_tap_without_navigate_is_preserved() {
-    let s = schema();
-    s.validate().unwrap();
-
-    // Closure-scoped P9 check: local-only app gets zero aps-environment / NSE / push grants.
-    let plan = AppModulePlan {
+fn plan_for(name: &str, target: Target) -> AppModulePlan {
+    AppModulePlan {
         app_id: "app.example".into(),
-        target: Target::Ios,
+        target,
         profile: DistributionProfile::AppStore,
         embed_mode: EmbedMode::Standalone,
         selected_providers: BTreeMap::new(),
@@ -23,12 +18,41 @@ fn local_only_links_zero_push_entitlements_and_remote_tap_without_navigate_is_pr
             id: "main".into(),
             reached_symbols: vec![SymbolRef::Operation {
                 package_id: PACKAGE_ID.into(),
-                name: "scheduleLocal".into(),
+                name: name.into(),
             }],
             link_ahead_slices: vec![],
             opted_in_activation_roots: vec![],
         }],
-    };
+    }
+}
+
+#[test]
+fn push_closure_checks_the_web_key_only_on_web() {
+    let s = schema();
+    let mut plan = plan_for("subscribePush", Target::Ios);
+    solve_closure(&[&s], &plan).unwrap();
+    plan.target = Target::Web;
+    for key in ["", "bad"] {
+        plan.config_values.insert(
+            PACKAGE_ID.into(),
+            BTreeMap::from([(local::WEB_VAPID.into(), key.into())]),
+        );
+        let errors = solve_closure(&[&s], &plan).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.fix.contains(local::WEB_VAPID)),
+            "{errors:?}"
+        );
+    }
+    let app: Json = serde_json::from_str(include_str!("../tests/alerts/app.json")).unwrap();
+    plan.config_values = serde_json::from_value(app["config"].clone()).unwrap();
+    solve_closure(&[&s], &plan).unwrap();
+}
+
+#[test]
+fn local_only_links_zero_push_entitlements_and_remote_tap_without_navigate_is_preserved() {
+    let s = schema();
+    s.validate().unwrap();
+    let plan = plan_for("scheduleLocal", Target::Ios);
     let local_only = solve_closure(&[&s], &plan).unwrap();
     assert!(local_only
         .linked_slices

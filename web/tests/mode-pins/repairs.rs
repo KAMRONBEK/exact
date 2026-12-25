@@ -14,7 +14,7 @@ fn covered_pin_publications() {
 component App
   state on = false
   action flip
-    on = not on
+    on = !on
   action pick(name: string)
     nav = select(nav, name)
   view
@@ -58,6 +58,18 @@ component App
     }
 }
 
+/// A press before the page's script runs is recorded, bound to its row's action, and replayed.
+const EARLY_PRESS: [&str; 4] = [
+    "r._log=[]",
+    "r.onclick=",
+    "acts.set(node,row.press)",
+    "drain(verdict",
+];
+
+fn replays_early_press(html: &str) -> bool {
+    EARLY_PRESS.iter().all(|step| html.contains(step))
+}
+
 #[test]
 fn total_pin_publications() {
     let temp = tempfile::tempdir().unwrap();
@@ -98,9 +110,15 @@ theme
             if result.exit_code != 0 {
                 failures.push(format!("{name}/{development}: {:?}", result.findings));
             } else {
-                let html = std::fs::read(directory.join("index.html")).unwrap();
-                if let Some(difference) = publication_difference(&label, &html) {
-                    failures.push(difference);
+                // Both tests answer yes or no, so the axis default `compact` is unreachable.
+                let html = std::fs::read_to_string(directory.join("index.html")).unwrap();
+                let words = ["density=cozy", "density=roomy"];
+                failures.extend(pin_delivery_failure(&label, &html, &words));
+                if !development {
+                    assert!(replays_early_press(&html), "{label}");
+                    for step in EARLY_PRESS {
+                        assert!(!replays_early_press(&html.replace(step, "")), "{step}");
+                    }
                 }
             }
         }
@@ -125,7 +143,7 @@ fn fragment_sheet_publications() {
     let app = temp.path().join("guest");
     fixture(
         &app,
-        &format!("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"guest\"\n"),
+        &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"guest\"\n"),
     );
     for dev in [false, true] {
         std::fs::write(app.join("app.forma"), DESIGN).unwrap();
@@ -153,7 +171,7 @@ fn sibling_pin_publications() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("siblings");
     for size in [8, 512] {
-        let mut source = format!("component App\n  state on = false\n  state quiet = false\n  state edited = false\n  action flip\n    on = not on\n  action idle\n    quiet = not quiet\n  action touch\n    edited = not edited\n  view\n    column\n{FLIP}      button \"Quiet\" press=idle testId=\"quiet\"\n      button \"Edit Child\" press=touch testId=\"touch\"\n      column {PIN} opacity=(quiet ? 0.5 : 1) testId=\"outer\"\n");
+        let mut source = format!("component App\n  state on = false\n  state quiet = false\n  state edited = false\n  action flip\n    on = !on\n  action idle\n    quiet = !quiet\n  action touch\n    edited = !edited\n  view\n    column\n{FLIP}      button \"Quiet\" press=idle testId=\"quiet\"\n      button \"Edit Child\" press=touch testId=\"touch\"\n      column {PIN} opacity=(quiet ? 0.5 : 1) testId=\"outer\"\n");
         for id in 0..size {
             let attr = if id == 0 {
                 " opacity=(edited ? 0.5 : 1)"
@@ -204,7 +222,7 @@ fn fragment_token_edit_publications() {
     let app = temp.path().join("guest");
     fixture(
         &app,
-        &format!("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n      column gap=\"spare\" testId=\"spare\"\n"),
+        &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n      column gap=\"spare\" testId=\"spare\"\n"),
     );
     let design = format!("{DESIGN}  spare = 2px\n");
     let path = app.join("app.forma");

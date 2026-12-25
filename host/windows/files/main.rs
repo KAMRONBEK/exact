@@ -13,7 +13,7 @@ use std::{
 
 #[cfg(test)]
 #[path = "../tests/files/folder.rs"]
-mod tests;
+mod files_tests;
 
 const PAGE: usize = 128;
 const TEXT_BYTES: usize = 12 * 1024;
@@ -388,6 +388,7 @@ enum Request {
 struct DirectoryCalls(mpsc::SyncSender<(Request, Answer)>, PicturePreview);
 
 impl Sources for DirectoryCalls {
+    const FULL_SCREEN: bool = true;
     const DRAG_TEXT: bool = true;
     const COMMAND_BUTTONS: bool = true;
     const SCROLL_BUTTONS: bool = true;

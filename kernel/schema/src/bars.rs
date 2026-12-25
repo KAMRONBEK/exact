@@ -233,7 +233,7 @@ pub fn holds_heading<T: Tree>(tree: &T, node: T::Node) -> bool {
 struct Walk<N> {
     headings: Vec<N>,
     subtitle: Option<N>,
-    unplaced: bool,
+    unplaced: Option<N>,
     leading: Vec<N>,
     trailing: Vec<N>,
     items: Vec<N>,
@@ -259,10 +259,14 @@ impl<N: Copy + PartialEq> Walk<N> {
             if facts & fact::HEADING != 0 {
                 self.headings.push(child);
             } else if facts & fact::SEARCH != 0 {
-                self.unplaced |= self.search.is_some();
+                if self.search.is_some() {
+                    self.unplaced.get_or_insert(child);
+                }
                 self.search.get_or_insert(child);
             } else if facts & fact::TABLIST != 0 {
-                self.unplaced |= self.segments.is_some();
+                if self.segments.is_some() {
+                    self.unplaced.get_or_insert(child);
+                }
                 self.segments.get_or_insert(child);
             } else if facts & (fact::PRESS | fact::OPENS) != 0
                 || (facts & (fact::DISABLED | fact::LINK) != 0 && !holds_heading(tree, child))
@@ -283,7 +287,9 @@ impl<N: Copy + PartialEq> Walk<N> {
                 if !self.headings.is_empty() && facts & fact::PLAIN_TEXT != 0 {
                     self.subtitle.get_or_insert(child);
                 }
-                self.unplaced |= facts & fact::BOX == 0;
+                if facts & fact::BOX == 0 {
+                    self.unplaced.get_or_insert(child);
+                }
                 self.walk(tree, child, back_is_platforms);
             }
         }
@@ -297,17 +303,66 @@ pub fn header_shape<T: Tree>(
     route: T::Node,
     back_is_platforms: bool,
 ) -> Option<HeaderShape<T::Node>> {
-    let (header, facts) = tree.children(route).into_iter().find_map(|node| {
-        let facts = tree.facts(node);
-        (facts & fact::METADATA == 0).then_some((node, facts))
-    })?;
-    if facts & fact::HEADER == 0 {
-        return None;
+    project(tree, route, back_is_platforms, false, None).ok()
+}
+
+enum Missing {
+    Disabled,
+    Preceded,
+    Suppressed,
+    ExtraHeading,
+    Unplaced,
+}
+
+/// Explain the decision for a particular header. The Back button affects
+/// placement only.
+pub fn inspect_header<T: Tree>(
+    tree: &T,
+    route: T::Node,
+    header: T::Node,
+) -> Result<(), (T::Node, &'static str)> {
+    project(tree, route, false, true, Some(header))
+        .map(|_| ())
+        .map_err(|(node, reason)| {
+            let why = match reason {
+                Missing::Disabled => "navigationBar is none on this route",
+                Missing::Preceded => "the header must be the route's first child after metadata",
+                Missing::Suppressed => "the header is hidden, in a layer or has appearance none",
+                Missing::ExtraHeading => "a navigation bar takes only one heading",
+                Missing::Unplaced => "a header without a heading needs bar items only",
+            };
+            (node, why)
+        })
+}
+
+fn project<T: Tree>(
+    tree: &T,
+    route: T::Node,
+    back_is_platforms: bool,
+    live: bool,
+    expected: Option<T::Node>,
+) -> Result<HeaderShape<T::Node>, (T::Node, Missing)> {
+    if live && tree.facts(route) & fact::NO_BAR != 0 {
+        return Err((route, Missing::Disabled));
+    }
+    let (header, facts) = tree
+        .children(route)
+        .into_iter()
+        .find_map(|node| {
+            let facts = tree.facts(node);
+            (facts & fact::METADATA == 0).then_some((node, facts))
+        })
+        .ok_or((route, Missing::Preceded))?;
+    if facts & fact::HEADER == 0 || expected.is_some_and(|id| id != header) {
+        return Err((header, Missing::Preceded));
+    }
+    if live && facts & (fact::HIDDEN | fact::AUTHORED | fact::LAYER) != 0 {
+        return Err((header, Missing::Suppressed));
     }
     let mut walk = Walk {
         headings: Vec::new(),
         subtitle: None,
-        unplaced: false,
+        unplaced: None,
         leading: Vec::new(),
         trailing: Vec::new(),
         items: Vec::new(),
@@ -321,7 +376,7 @@ pub fn header_shape<T: Tree>(
             level @ 1..=6 => (Some(heading), level),
             _ => (Some(heading), 2),
         },
-        [] if !walk.unplaced
+        [] if walk.unplaced.is_none()
             && (!walk.items.is_empty()
                 || !walk.leading.is_empty()
                 || walk.search.is_some()
@@ -334,9 +389,10 @@ pub fn header_shape<T: Tree>(
             walk.trailing.splice(0..0, rest);
             (None, 0)
         }
-        _ => return None,
+        [_, second, ..] => return Err((second, Missing::ExtraHeading)),
+        [] => return Err((walk.unplaced.unwrap_or(header), Missing::Unplaced)),
     };
-    Some(HeaderShape {
+    Ok(HeaderShape {
         header,
         heading,
         subtitle: walk.subtitle,
@@ -358,12 +414,7 @@ pub fn header_bar<T: Tree>(
     route: T::Node,
     back_is_platforms: bool,
 ) -> Option<HeaderShape<T::Node>> {
-    if tree.facts(route) & fact::NO_BAR != 0 {
-        return None;
-    }
-    header_shape(tree, route, back_is_platforms).filter(|shape| {
-        tree.facts(shape.header) & (fact::HIDDEN | fact::AUTHORED | fact::LAYER) == 0
-    })
+    project(tree, route, back_is_platforms, true, None).ok()
 }
 
 /// Whether a `rel` value holds `token`: HTML's set of space-separated

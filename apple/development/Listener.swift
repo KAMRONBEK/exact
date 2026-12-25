@@ -2,21 +2,9 @@ import CryptoKit
 import Darwin
 import UIKit
 
-final class OpenPresentation {
-  enum End {
-    case presented
-    case refused(String)
-  }
-  private(set) var end: End?
-  var attempts = 0
-  func finish(_ result: End) {
-    if end == nil { end = result }
-  }
-}
-
-/// Sizes the opening scene before `exact_session_open`: routed plans probe a navigation controller's
-/// safe area so the first layout matches the mounted navigation bar, while flat plans use bounds.
+// A covered root uses its mounted view directly, including on routed launches.
 func sizeOpeningScene(_ host: SessionView) throws {
+  guard !host.viewportCover else { return }
   var size = host.bounds.size
   if try loadBundledPlan().withUnsafeBytes({
     exact_host_routes($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
@@ -41,25 +29,15 @@ func sizeOpeningScene(_ host: SessionView) throws {
 }
 
 extension SessionView {
-  /// Interactive human launch on the prebuilt resident host (LLP 1199 D3): sizes the opening
-  /// scene, opens the location, enables host presentation, lends the live wall clock after open,
-  /// and presents the first frame.
   func openInteractive(_ location: String) {
-    guard let session = session else { return }
-    do { try sizeOpeningScene(self) } catch {
-      refuse(String(describing: error))
-      return
-    }
-    let bytes = Array(location.utf8)
-    guard bytes.withUnsafeBufferPointer({ exact_session_open(session, $0.baseAddress, $0.count) })
-    else {
-      refuse(sessionError())
-      return
-    }
-    if let error = prepareOpeningViewport() {
-      refuse(error)
-      return
-    }
+    guard let session else { return }
+    do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
+    let covered = viewportCover
+    if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    var url = location
+    guard url.withUTF8({ exact_session_open(session, $0.baseAddress, $0.count) })
+    else { return refuse(sessionError()) }
+    if !covered, let error = prepareOpeningViewport() { return refuse(error) }
     hostStarted = true
     if !wake.live {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
@@ -70,9 +48,43 @@ extension SessionView {
   }
 }
 
+func listenerAddress(_ path: String) throws -> sockaddr_un {
+  var address = sockaddr_un()
+  address.sun_family = sa_family_t(AF_UNIX)
+  guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
+    throw NSError(domain: "shorten the listener socket path", code: 1)
+  }
+  withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+  return address
+}
+
+func withListenerAddress<T>(
+  _ address: inout sockaddr_un, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T
+) -> T {
+  withUnsafePointer(to: &address) { p in
+    p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
+    }
+  }
+}
+
 final class HostListener {
   let host: SessionView
   let state = exact_host_create()!
+  private var recording: FrameSpan?
+  private weak var dragView: UIScrollView?
+  private var dragEnded = false
+
+  @objc private func trackDrag(_ pan: UIPanGestureRecognizer) {
+    if pan.state == .ended { dragEnded = true }
+  }
+
+  private func detachDrag() {
+    dragView?.panGestureRecognizer.removeTarget(self, action: #selector(trackDrag))
+    dragView = nil
+    dragEnded = false
+  }
+
   var server: Int32 = -1, client: Int32 = -1
   var accepting: DispatchSourceRead?, reading: DispatchSourceRead?
   var buffer = Data()
@@ -91,19 +103,8 @@ final class HostListener {
     try sizeOpeningScene(host)
     server = socket(AF_UNIX, SOCK_STREAM, 0)
     guard server >= 0 else { throw NSError(domain: "create listener socket", code: Int(errno)) }
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
-      throw NSError(domain: "shorten the listener socket path", code: 1)
-    }
-    withUnsafeMutableBytes(of: &address.sun_path) { bytes in
-      bytes.copyBytes(from: Array(path.utf8) + [0])
-    }
-    let bound = withUnsafePointer(to: &address) { p in
-      p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-      }
-    }
+    var address = try listenerAddress(path)
+    let bound = withListenerAddress(&address) { Darwin.bind(server, $0, $1) }
     guard bound == 0, listen(server, 1) == 0 else {
       throw NSError(domain: "bind listener socket", code: Int(errno))
     }
@@ -112,6 +113,8 @@ final class HostListener {
     accepting?.resume()
   }
   deinit {
+    detachDrag()
+    recording?.invalidate()
     accepting?.cancel()
     reading?.cancel()
     if client >= 0 { Darwin.close(client) }
@@ -179,6 +182,9 @@ final class HostListener {
     }
   }
   func disconnect() {
+    detachDrag()
+    recording?.invalidate()
+    recording = nil
     reading?.cancel()
     reading = nil
     Darwin.close(client)
@@ -209,7 +215,8 @@ final class HostListener {
       let action = try JSONSerialization.jsonObject(with: Data(actionText.utf8)) as! [String: Any]
       if let error = action["error"] as? String { throw NSError(domain: error, code: 1) }
       let request = try? JSONSerialization.jsonObject(with: record) as? [String: Any]
-      let opening = request?["open"] != nil
+      let liveOpen = action["liveOpen"] as? Bool == true
+      let opening = liveOpen || request?["open"] != nil
       let wasStarted = host.hostStarted
       let startingRevision = host.snapshot?.header.revision ?? 0
       let startingRefusals = host.refusedChanges
@@ -221,11 +228,32 @@ final class HostListener {
       // An answer settled after its client left is dropped, never written to the next client.
       let answering = connection
       func reply(_ value: [String: Any]) { if connection == answering { send(value) } }
+      // A timer can run while an answer settles. On live time a read therefore answers in the
+      // turn that captured it, from the presentation this record already waited for.
+      let reads = host.wake.live && action["reads"] as? Bool == true
+      func settle(_ done: @escaping () -> Void) { if reads { done() } else { settled(done) } }
       func finish() {
-        settled { [self] in
+        settle { [self] in
           if let scroll = scrolled {
             let at = mainAxis(scroll)
             shown = ["offset": at.offset, "maximum": at.maximum]
+          }
+          func refuseOpening(_ error: String) {
+            exact_host_abort(state)
+            host.refuse(error)
+            reply(["frameRefusal": error, "editWork": ["open-publication-attempts": 0]])
+          }
+          let covered = opening && !wasStarted && host.viewportCover
+          if covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+          // Mount timers need their first deadline in the same time base as the wake.
+          if liveOpen && !host.wake.live {
+            guard exact_session_live_clock(host.session!, { hostNow() }) else {
+              return refuseOpening(host.sessionError())
+            }
+            host.wake.live = true
+          }
+          if let node = action["inspect"] as? NSNumber {
+            shown = ["node": node, "presenter": presenter(node.uint32Value)]
           }
           let data = try! JSONSerialization.data(
             withJSONObject: shown, options: [.fragmentsAllowed])
@@ -248,13 +276,7 @@ final class HostListener {
           let opened = ok?["opened"] as? [String: Any]
           let attempt = opening && opened?["Ok"] != nil ? OpenPresentation() : nil
           if let attempt {
-            if let error = host.prepareOpeningViewport() {
-              host.refuse(error)
-              reply([
-                "frameRefusal": error, "editWork": ["open-publication-attempts": attempt.attempts],
-              ])
-              return
-            }
+            if !covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
             host.hostStarted = true
             // Seeded: the development host runs on the machine's clock and arms its wake.
             if seed == "live-clock" {
@@ -279,7 +301,7 @@ final class HostListener {
               }
             #endif
           }
-          settled { [self] in
+          settle { [self] in
             do {
               if let attempt {
                 guard let end = attempt.end else {
@@ -408,11 +430,47 @@ final class HostListener {
                 value["textStyle"] = try platformTextStyle(host, node.uint32Value, reference)
               }
               reply(value)
+              // Taking the released work can deliver a cached response, and no settled turn
+              // follows here. Present the change and arm its timers.
+              if reads { host.take() }
             } catch { reply(["error": String(describing: error)]) }
           }
         }
       }
-      if let target = action["inputTarget"] as? String, action.keys.contains("press"),
+      if let name = action["startFrames"] as? String {
+        guard host.wake.live, host.hostStarted else {
+          return rejectInput("record", name, "run exact open ios / --live first")
+        }
+        if let recording {
+          return rejectInput("record", name, "stop \(recording.name) before starting another span")
+        }
+        let target = action["scrollId"] as? String
+        var view: UIScrollView?
+        if let target {
+          guard let node = action["node"] as? NSNumber else {
+            return rejectInput("record", target, "use a mounted scroll test id", missing: true)
+          }
+          guard let scroll = host.views[node.uint32Value] as? UIScrollView,
+            !(scroll is UITextView), visibleCentre(scroll) != nil
+          else {
+            return rejectInput("record", target, "use a visible scroll view")
+          }
+          view = scroll
+        }
+        recording = FrameSpan(name: name, target: target, scroll: view)
+      } else if let name = action["stopFrames"] as? String {
+        guard let span = recording else {
+          return rejectInput("record", name, "start a frame span first")
+        }
+        guard span.name == name else {
+          return rejectInput("record", name, "stop the active span \(span.name)")
+        }
+        recording = nil
+        switch span.end() {
+        case .success(let report): shown = report
+        case .failure(let error): return rejectInput("record", name, error.domain)
+        }
+      } else if let target = action["inputTarget"] as? String, action.keys.contains("press"),
         seed != "accepts-missing-press" || action["press"] is NSNumber
       {
         guard let node = action["press"] as? NSNumber else {
@@ -591,13 +649,24 @@ final class HostListener {
           _ = exact_session_back(host.session!)
           _ = exact_session_run(host.session!)
         #endif
+      } else if action["finishDrag"] as? Bool == true {
+        defer { detachDrag() }
+        guard let scroll = dragView, dragEnded, scroll.window != nil else {
+          return rejectInput(
+            "scroll", "drag", "UIKit did not finish a pan on the target. Reveal it and retry")
+        }
+        scrolled = scroll
+        platform = true
       } else if let target = action["inputTarget"] as? String, action.keys.contains("scroll") {
         // Move UIKit's scroll view and flush the offset captured by its delegate.
         guard let node = action["scroll"] as? NSNumber else {
           rejectInput("scroll", target, "use the test id of a mounted scroll view", missing: true)
           return
         }
-        guard let scroll = host.views[node.uint32Value] as? UIScrollView else {
+        let drag = action["drag"] as? Double
+        guard let scroll = host.views[node.uint32Value] as? UIScrollView,
+          drag == nil || !(scroll is UITextView)
+        else {
           rejectWrongKind("scroll", target, "use the test id of a scroll view")
           return
         }
@@ -606,6 +675,22 @@ final class HostListener {
           return
         }
         let at = mainAxis(scroll)
+        if let by = drag {
+          guard host.wake.live, let window = host.window, let centre = visibleCentre(scroll) else {
+            return rejectInput("scroll", target, "open with --live and reveal the scroll view")
+          }
+          let dx = at.across ? by / 2 : 0
+          let dy = at.across ? 0 : by / 2
+          let from = CGPoint(x: centre.x + dx, y: centre.y + dy)
+          let to = CGPoint(x: centre.x - dx, y: centre.y - dy)
+          guard window.bounds.contains(to), let hit = window.hitTest(from, with: nil),
+            hit === scroll || hit.isDescendant(of: scroll)
+          else { return rejectInput("scroll", target, "use a shorter drag inside the scroll view") }
+          dragView = scroll
+          scroll.panGestureRecognizer.addTarget(self, action: #selector(trackDrag))
+          shown = [[from.x, from.y], [to.x, to.y]]
+          return finish()
+        }
         let motion = action["motion"]
         var to =
           (motion as? String) == "End" ? at.maximum : (motion as? String) == "Start" ? 0 : at.offset
@@ -823,6 +908,35 @@ final class HostListener {
       ]
     }
   #endif
+  private func presenter(_ id: UInt32) -> Any {
+    guard let scene = host.snapshot, scene.node(id) != nil else { return "Unmounted" }
+    let accessibility = host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    #if NAVIGATION
+      for entry in scene.entries {
+        guard let chrome = host.chrome(entry.node), chrome.header == id else { continue }
+        guard chrome.bar != 2, let controller = host.controllers[entry.visit],
+          let nav = controller.navigationController, !nav.isNavigationBarHidden,
+          nav.navigationBar.window != nil, !nav.navigationBar.isHidden,
+          nav.navigationBar.topItem === controller.navigationItem
+        else { return "Unmounted" }
+        return ["NavigationBar": ["accessibility": accessibility]]
+      }
+    #endif
+    let views = scene.subtree([id]).compactMap { host.views[$0] }.filter { $0.window != nil }
+    guard !views.isEmpty else { return "Unmounted" }
+    let mounted = views.compactMap { $0 as? UILabel }
+    guard !mounted.isEmpty else { return "Content" }
+    for label in mounted {
+      if sequence(first: label as UIView, next: \.superview).contains(where: {
+        $0 is UITableViewCell || $0 is UICollectionViewCell
+      }) {
+        return "Content"
+      }
+    }
+    let labelsShown: [String: Any] = ["count": mounted.count, "accessibility": accessibility]
+    return ["Labels": labelsShown]
+  }
+
   func style(_ action: [String: Any]) -> Any {
     guard let id = (action["style"] as? NSNumber)?.uint32Value else { return NSNull() }
     func frame(_ node: UInt32) -> CGRect? {

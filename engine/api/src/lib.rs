@@ -119,7 +119,7 @@ pub trait Platform {
 }
 pub type Node = u32;
 /// Maximum UTF-8 bytes in a posted native keyboard record.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(any(exact_core_no_std, exact_core_product))))]
 pub const MAX_NATIVE_KEY_BYTES: usize = 256;
 
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
@@ -220,14 +220,50 @@ pub enum Event {
         node: Node,
         text: String,
     },
-    /// Primary release in layout pixels. Modifier bits 0 through 3 are Shift, Control,
-    /// Alt and Meta. Keyboard and assistive activation use Press.
     MousePress {
         node: Node,
-        x: f32,
-        y: f32,
-        modifiers: u8,
+        release: MouseRelease,
     },
+    /// A complete key press addressed to the focused control in an authored test.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Key {
+        node: Node,
+        key: String,
+    },
+    /// Reveal a mounted target in an authored test without activating it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Reveal {
+        node: Node,
+    },
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Touch(Touch),
+    /// A platform Back selection on the stack shown at this revision.
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    Traverse {
+        shown: Acknowledgement,
+        outlet: Node,
+        source: u64,
+        destination: u64,
+    },
+}
+
+/// A single pointer edge addressed to the mount where the test started the drag.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Touch {
+    pub node: Node,
+    pub mount: u32,
+    pub phase: TouchPhase,
+    pub offset: [f64; 2],
+    pub client: [f64; 2],
+}
+
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -244,10 +280,40 @@ pub enum FieldAction {
     Hover(bool),
 }
 
+/// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MouseRelease {
+    pub client: [f32; 2],
+    /// Present when the host places the control itself, relative to its border box.
+    pub border: Option<[f32; 2]>,
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    pub modifiers: u8,
+    pub detail: u32,
+}
+
+impl MouseRelease {
+    pub fn press(self, node: Node) -> Event {
+        Event::MousePress {
+            node,
+            release: self,
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        self.detail > 0
+            && self.modifiers <= 15
+            && self.client.into_iter().all(f32::is_finite)
+            && self
+                .border
+                .is_none_or(|p| p.into_iter().all(f32::is_finite))
+    }
+}
+
 /// A displayed command button, or a dismissal request addressed to the
 /// dialog itself when there is no button. The worker retains the visit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogInput {
+    pub release: Option<MouseRelease>,
     pub command: Option<String>,
     pub name: String,
     pub dialog: Node,
@@ -447,6 +513,22 @@ pub struct Site {
     /// The use site when this node comes from a shared component body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<ComponentUseSource>,
+    /// The mounted header's projection or the declaration that prevented it.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<Result<(), (u32, String)>>,
+    /// UIKit objects observed in the presenting window.
+    #[cfg(not(exact_core_product))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter: Option<Presenter>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Presenter {
+    Labels { count: u32, accessibility: bool },
+    NavigationBar { accessibility: bool },
+    Content,
+    Unmounted,
 }
 
 /// The authored call site of a mounted shared body.
@@ -635,26 +717,13 @@ pub struct DurableCompletion {
     pub outcome: Result<Vec<u8>, DurableFailure>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Cause<F = Box<ClockFiring>> {
+pub enum Cause {
     Open(String),
     Event(Event),
     Deliver(Ticket),
     Edit(String),
     /// One step of a native wake, with the arm captured when scheduling it.
-    ClockFired(F),
-}
-
-impl<F> Cause<F> {
-    #[doc(hidden)]
-    pub fn map_firing<G>(self, map: impl FnOnce(F) -> G) -> Cause<G> {
-        match self {
-            Self::Open(url) => Cause::Open(url),
-            Self::Event(event) => Cause::Event(event),
-            Self::Deliver(ticket) => Cause::Deliver(ticket),
-            Self::Edit(edit) => Cause::Edit(edit),
-            Self::ClockFired(firing) => Cause::ClockFired(map(firing)),
-        }
-    }
+    ClockFired(Box<ClockFiring>),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Write {
@@ -680,13 +749,9 @@ pub struct Read {
     pub scope: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(bound(
-    serialize = "F: Serialize, A: Serialize + Default + PartialEq",
-    deserialize = "F: Deserialize<'de>, A: Deserialize<'de> + Default"
-))]
-pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
+pub struct Turn {
     pub index: u64,
-    pub cause: Cause<F>,
+    pub cause: Cause,
     pub reads: Vec<Read>,
     pub writes: Vec<Write>,
     pub verdict: Verdict,
@@ -694,31 +759,8 @@ pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
     pub cancelled: Vec<Ticket>,
     pub url: String,
     /// The ingress reading carried by the posted input that ran.
-    #[serde(default, skip_serializing_if = "absent_arrival")]
-    pub arrival: A,
-}
-fn absent_arrival<A: Default + PartialEq>(arrival: &A) -> bool {
-    *arrival == A::default()
-}
-impl<F, A> Turn<F, A> {
-    #[doc(hidden)]
-    pub fn map_record<G, B>(
-        self,
-        firing: impl FnOnce(F) -> G,
-        arrival: impl FnOnce(A) -> B,
-    ) -> Turn<G, B> {
-        Turn {
-            index: self.index,
-            cause: self.cause.map_firing(firing),
-            reads: self.reads,
-            writes: self.writes,
-            verdict: self.verdict,
-            released: self.released,
-            cancelled: self.cancelled,
-            url: self.url,
-            arrival: arrival(self.arrival),
-        }
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<Arrival>,
 }
 pub trait Engine {
     type Capability: Clone + core::fmt::Debug;
@@ -885,6 +927,22 @@ pub struct ShownIdentity {
     pub construction: Construction,
 }
 
+impl Event {
+    /// An editor value waiting for the engine, including a provisional IME edit.
+    pub fn text_edit_node(&self) -> Option<Node> {
+        match self {
+            Self::Text { node, .. } => Some(*node),
+            #[cfg(exact_native)]
+            Self::Native {
+                target,
+                kind: exact_scene::NativeEvent::MarkedInput,
+                ..
+            } => Some(target.node),
+            _ => None,
+        }
+    }
+}
+
 /// Input posted by the trusted host against a displayed target.
 pub struct ShownInput {
     event: Event,
@@ -1041,6 +1099,9 @@ pub struct WindowFrames {
     pub content_safe: SafeAreaInsets,
     /// Window points per page point for the document allocation.
     pub page_zoom: f64,
+    /// Left and right screen areas in top-down allocation points.
+    pub auxiliary: [[f32; 4]; 2],
+    pub reads_auxiliary: bool,
 }
 
 /// Raw AppKit sheet measurements. All frames are in the sheet window's
@@ -1058,6 +1119,9 @@ pub struct SheetGeometry {
     pub content: SafeAreaInsets,
     pub screen: SafeAreaInsets,
     pub has_screen: u32,
+    /// As for WindowFrames, relative to the pane.
+    pub auxiliary: [[f32; 4]; 2],
+    pub reads_auxiliary: bool,
 }
 
 /// Extra document measurements in their own coordinate spaces. A missing
@@ -1071,19 +1135,23 @@ pub struct WindowInsets {
     pub frames: Option<WindowFrames>,
     /// Geometry-only reports retain the last system scheme.
     pub system_dark: Option<bool>,
+    /// Whether a screen reader runs. `None` retains the last report.
+    pub screen_reader: Option<bool>,
 }
 
 /// A native host reports all four insets with the viewport before opening the
 /// first covered layout and together on each change. The browser resolves CSS
 /// `env()` itself and uses the existing viewport path.
 pub trait InsetViewport: Engine {
-    /// Accept a complete viewport sample. Invalid sizes or nonfinite or
-    /// negative insets are refused before any work. An inset-only change
+    /// Refuse invalid sizes and nonfinite insets. Only AppKit accepts signed
+    /// view edges and reserves their positive part. An inset-only change
     /// lays out the styles that read an inset in one pass. With no visible
     /// reader it needs no layout or publication. An equal sample does no
     /// work. `Idle` means the host has no revision to take for this sample.
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict;
     /// Replace the view, window content and display edges in one layout transaction.
+    /// AppKit frames preserve signed view edges. Window content and display
+    /// clearances must remain nonnegative.
     fn resize_with_window_insets(
         &mut self,
         viewport: Viewport,

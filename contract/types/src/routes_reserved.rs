@@ -51,6 +51,19 @@ impl<'a> Pattern<'a> {
                 .all(|(a, b)| a.starts_with(':') || b.starts_with(':') || a == b)
     }
 
+    fn shared_url(&self, other: &Self, file: &File) -> Option<String> {
+        use exact_route::loc::url::web_path_key;
+        let a = Pattern {
+            path: &web_path_key(self.path, true)?,
+            ..*self
+        };
+        let b = Pattern {
+            path: &web_path_key(other.path, true)?,
+            ..*other
+        };
+        a.overlaps(&b).then(|| a.example(&b, file))?
+    }
+
     // Redirects must be structurally disjoint even when their types exclude
     // all common values. Cite a URL only if both domains admit it.
     pub(super) fn redirect_overlap(&self, other: &Self, file: &File) -> Option<String> {
@@ -92,6 +105,53 @@ impl<'a> Pattern<'a> {
     }
 }
 
+/// Check expanded children once page domains are known. Web reservations
+/// have their own ordering check over the complete table.
+pub fn check_mounts(file: &File) -> Result<(), TypeError> {
+    let Some(routes) = &file.routes else {
+        return Ok(());
+    };
+    if routes.fragments.is_empty() {
+        return Ok(());
+    }
+    let rows = &routes.rows;
+    // Use the location index for disjoint tables. Only a potential overlap
+    // needs a witness from the typed parameters and static page domains.
+    let patterns: Vec<_> = rows
+        .iter()
+        .filter(|r| !r.notfound)
+        .map(|r| exact_route::loc::PathPattern {
+            name: &r.name,
+            pattern: &r.pattern,
+            params: &[],
+        })
+        .collect();
+    if exact_route::loc::check_path_patterns(&patterns).is_ok() {
+        return Ok(());
+    }
+    let pattern = |i: usize| Pattern::route(&rows[i], file.route_static_pages(&rows[i].name));
+    for (i, row) in rows.iter().enumerate() {
+        let Some(at) = row.mount else { continue };
+        let a = pattern(i);
+        for (j, other) in rows.iter().enumerate() {
+            if other.notfound || (other.mount.is_some() && j >= i) {
+                continue;
+            }
+            if let Some(url) = a.shared_url(&pattern(j), file) {
+                return err(
+                    "route-pattern",
+                    format!(
+                        "{} mounted at {at} and {} at {} both match {url}. Choose disjoint patterns.",
+                        row.name, other.name, other.span
+                    ),
+                    row.span,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Diagnose the first offending pair without changing the row name in the
 /// lookup error, which locates the later declaration in the source file.
 pub fn conflict(
@@ -122,19 +182,11 @@ pub fn conflict(
             if captures_only && !(first.pattern.contains("/:") && row.pattern.contains("/:")) {
                 continue;
             }
-            let a_key = exact_route::loc::url::web_path_key(&first.pattern, true)?;
-            let b_key = exact_route::loc::url::web_path_key(&row.pattern, true)?;
-            let a = Pattern {
-                path: &a_key,
-                ..Pattern::route(first, pages(j))
-            };
-            let b = Pattern {
-                path: &b_key,
-                ..Pattern::route(row, pages(i))
-            };
-            if !a.overlaps(&b) {
+            let a = Pattern::route(first, pages(j));
+            let b = Pattern::route(row, pages(i));
+            let Some(url) = a.shared_url(&b, file) else {
                 continue;
-            }
+            };
             let pair = [first, row].map(|r| PathPattern {
                 name: &r.name,
                 pattern: &r.pattern,
@@ -145,9 +197,6 @@ pub fn conflict(
             if reserved && needs_plain.is_none() && check_reserved_path_patterns(&pair).is_ok() {
                 continue;
             }
-            let Some(url) = a.example(&b, file) else {
-                continue;
-            };
             let fix = if let Some(offender) = needs_plain {
                 format!("Overlapping capture routes need plain literal segments throughout the table. Use only ASCII letters, digits, -, ., _ or ~ in {} or choose disjoint patterns.", offender.name)
             } else if reserved {
@@ -155,9 +204,16 @@ pub fn conflict(
             } else {
                 "Choose disjoint patterns.".into()
             };
+            let origin = |r: &RouteDecl| {
+                r.mount.map_or_else(
+                    || r.name.clone(),
+                    |at| format!("{} (declared at {} and mounted at {at})", r.name, r.span),
+                )
+            };
             return Some(format!(
                 "{} and {} both match {url}. {fix}",
-                first.name, row.name
+                origin(first),
+                origin(row)
             ));
         }
     }
@@ -279,4 +335,74 @@ pub fn overlapping_captures(routes: &contract_syntax::RoutesDecl) -> bool {
         .filter(|r| !r.notfound)
         .map(|r| r.pattern.as_str());
     paths.clone().all(plain_pattern) && exact_route::loc::overlapping_captures(paths)
+}
+
+/// A named path becomes a string during lowering. Reject a call that could
+/// produce a different destination before that name is lost.
+pub fn check_reserved_paths(file: &File, root: &Component) -> Result<(), TypeError> {
+    let Some(routes) = &file.routes else {
+        return Ok(());
+    };
+    if file.fns.iter().any(|f| f.name == "path") {
+        return Ok(());
+    }
+    let extended = overlapping_captures(routes).then(|| table(routes));
+    // Only the expanded outlet knows each relative call's name and captures.
+    let bound = (!routes.fragments.is_empty())
+        .then(|| component_expressions(std::iter::once(root)))
+        .into_iter()
+        .flatten()
+        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == "path"));
+    for call in calls(file, "path").into_iter().chain(bound) {
+        let Expr::Call(_, args, span) = call else {
+            continue;
+        };
+        if let Some(table) = &extended {
+            reservations(table, args, *span)?;
+            continue;
+        }
+        let [Expr::Str(name, _), values @ ..] = args.as_slice() else {
+            continue;
+        };
+        let Some(index) = routes.rows.iter().position(|r| &r.name == name) else {
+            continue;
+        };
+        let pattern = &routes.rows[index].pattern;
+        if !pattern.contains(':') {
+            continue;
+        }
+        for earlier in &routes.rows[..index] {
+            if earlier.notfound || earlier.pattern.contains(':') {
+                continue;
+            }
+            let mut input = values.iter();
+            let mut literal = earlier
+                .pattern
+                .split('/')
+                .map(|s| exact_route::loc::decode_url(s, false));
+            let matches = pattern.split('/').all(|part| {
+                let Some(value) = literal.next() else {
+                    return false;
+                };
+                if !part.starts_with(':') {
+                    return exact_route::loc::decode_url(part, false) == value;
+                }
+                match input.next() {
+                    Some(Expr::Str(s, _)) => *s == value,
+                    Some(Expr::Number(n, _)) => n.to_string() == value,
+                    Some(Expr::Bool(b, _)) => b.to_string() == value,
+                    Some(Expr::NamedArg(..)) | None => false,
+                    Some(_) => true,
+                }
+            });
+            if matches && literal.next().is_none() {
+                return err(
+                    "route-unknown",
+                    format!("path(\"{name}\", ...) could open another destination. {} is reserved for {}. Use distinct path patterns or a non-reserved literal value.", earlier.pattern, earlier.name),
+                    *span,
+                );
+            }
+        }
+    }
+    Ok(())
 }

@@ -19,6 +19,26 @@ export class Refusal extends Error {
   }
 }
 
+const DEV_USAGE = 'game dev [--window] [--port N] [--once] [--stdin]';
+
+export function parseDevArgs(args = []) {
+  const opts = { window: false, port: 8000, once: false };
+  for (let i = 0; i < args.length; i += 1) {
+    const flag = args[i];
+    if (['--window', '--once', '--stdin'].includes(flag)) opts[flag.slice(2)] = true;
+    else if (flag !== '--port') throw new Refusal(`game dev has no option ${JSON.stringify(flag)}`, DEV_USAGE);
+    else {
+      const port = args[++i];
+      if (!/^\d+$/.test(port) || Number(port) > 65535) {
+        throw new Refusal('--port requires an integer 0..65535', DEV_USAGE);
+      }
+      opts.port = Number(port);
+    }
+  }
+  if (opts.stdin && (opts.once || opts.window)) throw new Refusal('--stdin needs a running web page', DEV_USAGE);
+  return opts;
+}
+
 /** What Git says of an engine checkout: its commit, and the inputs that differ from it, a file
  * an ignore rule hides among them. */
 export function engineState(engine) {
@@ -102,9 +122,15 @@ export function cargoEnv(game, flags = [], env = process.env) {
  * setting but its debug information, a build's or a target's but the job count, a compiler. */
 const changes = name => !STATED.includes(name) && name !== 'CARGO_BUILD_JOBS' && (/^CARGO_(?:BUILD|TARGET|UNSTABLE)_|^RUSTC(?:$|_)/.test(name) || (/^CARGO_PROFILE_/.test(name) && !/^CARGO_PROFILE_\w+_DEBUG$/.test(name)));
 
+const table = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Whether a configuration file's profiles state only their debug information, which moves no code. `strip` may keep the
+ * symbols and no less: the checks of a web delivery read a function's name. */
+const debugOnly = profiles => table(profiles) && Object.values(profiles).every(profile => table(profile) && Object.entries(profile).every(([key, value]) => (key === 'debug' && !table(value)) || (key === 'strip' && [false, 'none', 'debuginfo'].includes(value))));
+
 /** Configuration keys that affect a build and that no command overrides. */
 function* changing(stated) {
-  for (const key of ['env', 'patch', 'paths', 'profile', 'unstable']) if (stated[key] !== undefined) yield key;
+  for (const key of ['env', 'patch', 'paths', 'profile', 'unstable']) if (stated[key] !== undefined && !(key === 'profile' && debugOnly(stated.profile))) yield key;
   for (const key of Object.keys(stated.build ?? {})) if (!['jobs', 'rustflags', 'rustdocflags', 'target-dir'].includes(key)) yield `build.${key}`;
   for (const [target, table] of Object.entries(stated.target ?? {})) for (const key of Object.keys(table ?? {})) if (key !== 'rustflags') yield `target.${target}.${key}`;
 }

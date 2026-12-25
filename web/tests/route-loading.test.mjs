@@ -964,7 +964,7 @@ test('an excess resolver pass is refused by the same bound', async () => {
 });
 test('an extra source entry write is refused by the handoff bound', async () => {
   const site = manyRoutes(8, true);
-  const capture = 'if(!regionCapture(e))return;';
+  const capture = 'if(!again&&!regionCapture(e))return;';
   const press = text => replaceOnce(text, capture, capture+'navigation.updateCurrentEntry({state:navigation.currentEntry.getState()});');
   await assert.rejects(() => countPress(8, site, {press}), /writes the departing entry at most twice/);
 });

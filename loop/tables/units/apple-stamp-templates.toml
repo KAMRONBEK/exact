@@ -1,0 +1,18 @@
+check = "cargo test -p exact-apple-stamp --test stamp_tests seeded_template_refuses_unlisted_code"
+measured_ms = 548
+budget_ms = 1100
+readings_ms = [447, 448, 457, 467, 548]
+
+gate = true
+
+package = "exact-apple-stamp"
+
+paths = [
+    "apple",
+    "host/linux/tests/split.contract",
+    "scene/tables/scene.json",
+    "tools/browser/app.schema.json",
+    "engine/core-plan/tables/admission.in",
+]
+
+reason = "Stamps a host template for each kind of entry on both SDKs and checks that the catalogue and the stamper each give the expected answer. It reads no app of the repository, so a change to one does not select it."

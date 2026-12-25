@@ -1,0 +1,41 @@
+dialog[data-route-sheet][data-route-modal] {
+  box-sizing:border-box;
+  width:100%;
+  max-width:none;
+  max-height:none;
+  padding:0;
+  border:0;
+  color:inherit;
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+dialog[data-route-sheet]::backdrop {
+  background:var(--exact-scrim,rgb(0 0 0 / .2));
+}
+/*resize{*/[data-sheet-resize] {
+  display:none;
+}
+@media (width < 840px) {
+  [data-sheet-resize] {
+    display:block;
+    flex:none;
+    width:64px;
+    height:32px;
+    margin:0 auto;
+    border:0;
+    background:none;
+    color:inherit;
+    cursor:ns-resize;
+    touch-action:none;
+  }
+  [data-sheet-resize]::before {
+    content:"";
+    display:block;
+    width:36px;
+    height:5px;
+    margin:auto;
+    border-radius:3px;
+    background:currentColor;
+    opacity:.4;
+  }
+}/*}else{*//*}resize*/

@@ -446,6 +446,88 @@ fn log(s: &Session, expected: &str) {
 }
 
 #[test]
+fn detached_replies_spend_only_the_sending_mounts_ticket() {
+    for reply in [failure("old"), Ok(Value::Number(1.))] {
+        let mut s = recovery("then done");
+        let a = ask(&mut s);
+        // The data book observes the committed unmount before the next send.
+        let now = s.now();
+        s.data_mut().unwrap().detach(0, now);
+        let b = ask(&mut s);
+        assert!(s.take_cancelled().is_empty());
+        assert!(matches!(s.work_state(a), TicketState::Live));
+        s.deliver_answer_at(a, reply, None).unwrap();
+        assert!(matches!(s.work_state(a), TicketState::Consumed));
+        assert!(matches!(s.work_state(b), TicketState::Live));
+        assert!(s.deliver_answer_at(a, failure("duplicate"), None).is_err());
+        assert_eq!(s.slot(s.plan.mutations[0].slot), Some(&Value::NONE));
+        assert_eq!(s.due(), None);
+        log(&s, "");
+        s.settle_work(b, Some(Value::Number(2.))).unwrap();
+        log(&s, "+");
+    }
+}
+
+#[test]
+fn detached_writes_still_refresh_their_declared_targets() {
+    for success in [true, false] {
+        let mut s = boot(&plan(false));
+        s.take_http();
+        s.action(ActionsId(0), &[]).unwrap();
+        let a = s.take_http().pop().unwrap().capability;
+        let now = s.now();
+        s.data_mut().unwrap().detach(0, now);
+        s.action(ActionsId(0), &[]).unwrap();
+        let b = s.take_http().pop().unwrap().capability;
+        let value = success.then(|| answer(&mut s, a, 1));
+        s.settle_work(a, value).unwrap();
+        assert_eq!(s.take_http().len(), usize::from(success));
+        assert!(observed(&s, &[]).contains("false true false"));
+        s.settle_work(b, None).unwrap();
+        assert_eq!(s.take_http().len(), 1);
+    }
+}
+
+#[test]
+fn detached_work_is_bounded_and_clear_only_cancels_the_current_send() {
+    let mut s = recovery("then done");
+    let mut tickets = Vec::new();
+    for _ in 0..64 {
+        tickets.push(ask(&mut s));
+        let now = s.now();
+        s.data_mut().unwrap().detach(0, now);
+    }
+    assert!(s.action(ActionsId(0), &[]).is_err());
+    assert!(s.take_calls().is_empty());
+    s.deliver_answer_at(tickets[0], failure("old"), None)
+        .unwrap();
+    let live = ask(&mut s);
+    s.action(ActionsId(1), &[]).unwrap();
+    assert!(matches!(s.work_state(live), TicketState::Cancelled));
+    for &ticket in &tickets[1..] {
+        s.settle_work(ticket, Some(Value::Number(1.))).unwrap();
+    }
+    log(&s, "");
+}
+
+#[test]
+fn an_unmount_forgets_queued_handlers_but_keeps_queued_writes() {
+    let mut s = recovery("queue then done");
+    let a = ask(&mut s);
+    s.action(ActionsId(0), &[]).unwrap();
+    s.deliver_answer_unlanded(a, failure("queued"), None)
+        .unwrap();
+    let now = s.now();
+    s.data_mut().unwrap().detach(0, now);
+    assert!(matches!(s.due(), Some((_, crate::Due::Queue(0)))));
+    s.run_due().unwrap();
+    let detached = s.take_calls().pop().unwrap().capability;
+    s.settle_work(detached, Some(Value::Number(1.))).unwrap();
+    assert_eq!(s.due(), None);
+    log(&s, "");
+}
+
+#[test]
 fn accepted_failures_survive_immediate_retries() {
     for success in [true, false] {
         let mut s = recovery("then done");
@@ -712,4 +794,81 @@ component App
     };
     prepare();
     assert_eq!(work_tests::allocations(prepare), 0);
+}
+
+const CONDITIONAL_SAVE: &str = r#"source store(q: string) -> number:
+  url "https://door.example/save"
+  header "X-Title" "{q}"
+component App:
+  state editing = true
+  action toggle:
+    editing = !editing
+  view:
+    column:
+      button "Edit" press=toggle testId="toggle"
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store("title")
+  view:
+    button press=save testId="save":
+      text `${pending(saved)} ${failed(saved)}`
+"#;
+
+fn press(s: &mut Session, name: &str) {
+    s.dispatch(s.target(name).unwrap(), EventKind::Press, None)
+        .unwrap();
+}
+
+#[test]
+fn closed_editors_drop_a_failure_left_over_from_two_refused_turns() {
+    let source = CONDITIONAL_SAVE.replace(
+        "  action save:",
+        "    on failed(e):\n      saved = none\n  action save:",
+    );
+    let mut s = boot(&contract::compile(&source).unwrap());
+    press(&mut s, "save");
+    let cap = s.take_http().pop().unwrap().capability;
+    s.core.limits().outcome_records = s.core.outcomes().len() + 1;
+    assert!(s
+        .settle_reply(cap, Ok(Value::Number(9.)), |_, _| Err(
+            CoreFault::InvalidPlan
+        ))
+        .is_err());
+    assert!(matches!(s.work_state(cap), TicketState::Consumed));
+    assert_eq!(s.data().unwrap().pending_failures().len(), 1);
+    s.core.limits().outcome_records = usize::MAX;
+    press(&mut s, "toggle");
+    assert!(s.data().unwrap().pending_failures().is_empty());
+    assert_eq!(s.due(), None);
+    press(&mut s, "toggle");
+    assert!(observed(&s, &[]).contains("false false"));
+}
+
+#[test]
+fn an_idle_save_does_not_pin_the_sending_address() {
+    for (action, failed) in [
+        ("store(\"title\")\n    saved = none", false),
+        (r#"store("a\nb")"#, true),
+    ] {
+        let source = CONDITIONAL_SAVE.replace(r#"store("title")"#, action);
+        let mut s = boot(&contract::compile(&source).unwrap());
+        let save = s.target("save").unwrap();
+        let (_, context) = s.occurrence(save).unwrap();
+        let address = context.owner_address(s.plan.mutations[0].slot.0).unwrap();
+        let before = address.strong_count();
+        press(&mut s, "save");
+        assert_eq!(address.strong_count(), before);
+        assert_eq!(s.due(), None);
+        assert!(observed(&s, &[]).contains(&format!("false {failed}")));
+        if !failed {
+            assert!(s.data().unwrap().observers().unwrap().is_empty());
+        }
+        press(&mut s, "toggle");
+        assert!(s.data().unwrap().observers().unwrap().is_empty());
+        press(&mut s, "toggle");
+        assert!(observed(&s, &[]).contains("false false"));
+    }
 }

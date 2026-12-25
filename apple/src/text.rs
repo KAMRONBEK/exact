@@ -41,7 +41,7 @@ fn style(
 
 fn fill_styled(
     r: &Measurement<'_>,
-    _single_line: bool,
+    field: u32,
     mut push_run: impl FnMut(MeasureRun),
     mut push: impl FnMut(&str) -> (u32, u32),
 ) -> (MeasureParagraph, f32) {
@@ -68,8 +68,7 @@ fn fill_styled(
         hyphens: p.hyphens as u32,
         trim: p.text_box_trim as u32,
         edge: p.text_box_edge as u32,
-        #[cfg(exact_native)]
-        single_line_field: u32::from(_single_line),
+        field,
     };
     use exact_scene::text::AxisOffer::{Definite, MaxContent, MinContent};
     use exact_schema::WhiteSpace::{Nowrap, Pre};
@@ -87,11 +86,13 @@ fn fill_styled(
 
 impl StyledPlatform for PlatformStyledMeasure {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        self.request(r, false)
+        self.request(r, 0)
     }
-    #[cfg(exact_native)]
     fn measure_single_line_field(&self, r: &Measurement<'_>) -> Metrics {
-        self.request(r, true)
+        self.request(r, 1)
+    }
+    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
+        self.request(r, 2)
     }
 }
 
@@ -105,13 +106,13 @@ fn default_arena_size(r: &Measurement<'_>) -> usize {
 /// The returned byte arena backs the ranges in both records.
 pub fn styled_measurement(
     r: &Measurement<'_>,
-    single_line: bool,
+    field: u32,
 ) -> (Vec<MeasureRun>, MeasureParagraph, Vec<u8>, f32) {
     let mut arena = Vec::with_capacity(default_arena_size(r));
     let mut runs = Vec::with_capacity(r.runs.len());
     let (paragraph, width) = fill_styled(
         r,
-        single_line,
+        field,
         |run| runs.push(run),
         |text| {
             let off = u32::try_from(arena.len()).expect("measurement arena exceeds u32");
@@ -127,7 +128,7 @@ pub fn styled_measurement(
 #[doc(hidden)]
 pub fn with_styled_measurement<T>(
     r: &Measurement<'_>,
-    single_line: bool,
+    field: u32,
     call: impl FnOnce(&[MeasureRun], &MeasureParagraph, &[u8], f32) -> T,
 ) -> T {
     const MAX_RUNS: usize = 16;
@@ -143,7 +144,7 @@ pub fn with_styled_measurement<T>(
         let (mut runs, mut n) = ([MeasureRun::default(); MAX_RUNS], 0usize);
         let (paragraph, width) = fill_styled(
             r,
-            single_line,
+            field,
             |run| {
                 runs[n] = run;
                 n += 1;
@@ -157,13 +158,13 @@ pub fn with_styled_measurement<T>(
         );
         return call(&runs[..n], &paragraph, &buf[..len], width);
     }
-    let (runs, paragraph, arena, width) = styled_measurement(r, single_line);
+    let (runs, paragraph, arena, width) = styled_measurement(r, field);
     call(&runs, &paragraph, &arena, width)
 }
 
 impl PlatformStyledMeasure {
-    fn request(&self, r: &Measurement<'_>, single_line: bool) -> Metrics {
-        with_styled_measurement(r, single_line, |runs, paragraph, arena, width| {
+    fn request(&self, r: &Measurement<'_>, field: u32) -> Metrics {
+        with_styled_measurement(r, field, |runs, paragraph, arena, width| {
             #[cfg(exact_apple_canvas)]
             let width = if r.width == exact_scene::text::AxisOffer::MinContent {
                 let mut unwrapped = *paragraph;

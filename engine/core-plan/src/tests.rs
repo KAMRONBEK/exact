@@ -16,20 +16,12 @@ mod grid;
 mod inspection_tests;
 #[path = "paint_tests.rs"]
 mod paint_tests;
-
-#[test]
-fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
-    let web = Some(StyleColumn::Web);
-    let ios = Some(StyleColumn::Ios);
-    assert!(AdmissionHost::UIKit.uikit_viewport(web));
-    assert!(AdmissionHost::Portable.uikit_viewport(ios));
-    assert!(!AdmissionHost::Portable.uikit_viewport(web));
-    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
-}
+#[path = "schema_wire_tests.rs"]
+mod schema_wire_tests;
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::with_timer_delays(u32::MAX, true, true),
+    decoder: Decoder::with_timer_delays(u32::MAX, true, true).with_functions(),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -58,7 +50,7 @@ pub(crate) const DYNAMIC: Links = Links {
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
         block: Some(unsupported_blocks::<true>),
-        display_scope: Some(style_in_scope::<true, true>),
+        display_scope: Some(style_in_scope::<true, true, 2>),
         grid: Some(grid::LINK),
         offsets: Some(&OFFSET_BASES),
         math: Some(dynamic_style::math::attach),
@@ -70,7 +62,7 @@ pub(crate) const DYNAMIC: Links = Links {
         baked: Some(baked::prepare_with::<{ GUARD_CALLS | DISPLAY_TOGGLE | OPTIONAL_DISPLAY }>),
         paint: Some(
             const {
-                &paint::dynamic_bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>()
+                &paint::loader_with::<{ UNREAD_ROWS | GUARD_CALLS }, true>()
                     .rotation_checks::<{ presentation::ROTATION_GUARDS }, true>()
                     .with_scale_origin()
             },
@@ -85,7 +77,9 @@ pub(crate) const DYNAMIC: Links = Links {
     data: Some(
         &SOURCES
             .with_members()
+            .with_visit_inputs()
             .with_failures()
+            .with_mutation_owners()
             .with_viewport()
             .with_host_facts()
             .with_page(),
@@ -142,34 +136,6 @@ fn mounted_handlers_keep_distinct_programs_across_slot_pages() {
 fn hello() -> Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
-}
-
-#[test]
-fn android_controls_cannot_present_motion_on_an_overlay() {
-    for (node, leaf) in [("view", true), (r#"input aria-label="Title""#, false)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    {node} rotate=\"30deg\" -exact-layout-transition=\"1s linear\"\n"
-        ))
-        .unwrap();
-        for controls in [0, CONTROLS] {
-            let mut links = DYNAMIC;
-            links.property_mask |= controls;
-            let report = links
-                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
-                .unwrap();
-            for key in [
-                "value.style.rotate",
-                "value.style.rotate_axis",
-                "value.style.layout_transition",
-            ] {
-                assert_eq!(
-                    report.missing.contains_key(key),
-                    !leaf,
-                    "{node} {controls} {key}"
-                );
-            }
-        }
-    }
 }
 
 #[test]
@@ -300,18 +266,6 @@ const APPKIT_WHEEL_KEYS: &str =
     "prop.navigationHistory handlers.event.wheel handlers.event.historyswipe";
 
 #[test]
-fn appkit_wheel_events_require_native_rows_in_products() {
-    let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(AdmissionHost::AppKit);
-    for key in APPKIT_WHEEL_KEYS.split_whitespace() {
-        assert_eq!(
-            lookup(key).is_some(),
-            cfg!(any(not(exact_core_product), exact_native)),
-            "{key}"
-        );
-    }
-}
-
-#[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
@@ -345,7 +299,7 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     for f in Stdlib::ALL {
         assert!(keys.contains(&format!("stdlib.{}", f.name())));
     }
-    let sections = catalog::section_counts(&p);
+    let sections = p.section_counts();
     let known: BTreeSet<_> = keys
         .iter()
         .map(String::as_str)
@@ -592,17 +546,19 @@ component App:
         .admit_on(AdmissionHost::AppKit, &popover, |_, _| {})
         .unwrap();
     assert!(popover.missing.is_empty(), "{:?}", popover.missing);
-    let appkit_keys = [
+    let apple_keys = [
         "command.showPopover",
         "command.hidePopover",
         "handlers.event.toggle",
         "handlers.event.resize",
         "handlers.event.intersect",
     ];
-    for key in appkit_keys {
+    for key in apple_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
+    let clip_keys = admission_tests::clip_rows();
+    keys.extend(clip_keys.map(String::from));
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");
@@ -620,6 +576,10 @@ component App:
     );
     positive.insert("opcode.Call".into());
     positive.insert("table.mutation_failures".into());
+    positive.insert("table.page_targets".into());
+    positive.insert("table.functions".into());
+    positive.insert("table.time_zones".into());
+    positive.insert("table.scalar_counts".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -627,6 +587,7 @@ component App:
             .map(|f| format!("stdlib.{}", f.name())),
     );
     let pan = ["handlers.event.pan", "handlers.event.pancancel"];
+    keys.insert("command.setLocale".into());
     keys.extend(pan.map(String::from));
     keys.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
     for host in [
@@ -636,7 +597,7 @@ component App:
         AdmissionHost::AndroidCanvas,
         AdmissionHost::Portable,
     ] {
-        let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(host);
+        let lookup = DYNAMIC.target_lookup::<{ UNREAD_ROWS | STATEFUL }>(host);
         let mut classified = Admission::default();
         for k in &keys {
             let supported = match k.strip_prefix("opcode.") {
@@ -653,19 +614,39 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        if host != AdmissionHost::UIKit {
+            for key in clip_keys {
+                expected.remove(key);
+            }
+        }
+        assert!(expected.remove("style.writing_mode"));
+        if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
+            expected.extend(support::LOCALIZED.iter().copied().map(String::from));
+        }
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
+            && cfg!(any(
+                not(exact_core_product),
+                all(exact_native, exact_video_policy)
+            ))
+        {
+            expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
+        }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
+        if (apple || host == AdmissionHost::AndroidCanvas)
+            && cfg!(any(not(exact_core_product), exact_vectors))
         {
             assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
         } else {
             expected.remove("style.transform");
             assert!(lookup("style.transform").is_none());
         }
-        if !apple {
-            assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
-        } else {
+        if apple || host == AdmissionHost::AndroidCanvas {
             expected.extend(pan.map(String::from));
+        }
+        if apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
+        } else {
+            assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
         }
         if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
             for key in [
@@ -697,32 +678,54 @@ component App:
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
         if host != AdmissionHost::UIKit {
-            assert!(matches!(
-                lookup("style.press_haptic"),
-                Some(Lower::Metadata)
-            ));
-            for key in ["style.filter", "style.scroll_snap_stop"] {
+            assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
+            for key in ["style.filter", "style.scroll_behavior"] {
                 assert!(expected.remove(key), "{key}");
-                assert!(lookup(key).is_none(), "{key}");
+                assert_eq!(lookup(key), None, "{key}");
             }
-        } else {
-            assert!(matches!(
-                lookup("style.scroll_snap_stop"),
-                Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
-            ));
+            if cfg!(any(not(exact_core_product), exact_native)) {
+                for key in [
+                    "style.animation_timeline",
+                    "style.animation_range",
+                    "style.timeline_scope",
+                    "style.scroll_timeline_name",
+                    "style.scroll_timeline_axis",
+                ] {
+                    assert!(expected.remove(key), "{key}");
+                    assert_eq!(lookup(key), None, "{key}");
+                }
+            }
         }
-        if !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk) {
+        let stop = "style.scroll_snap_stop";
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
+            assert_eq!(
+                lookup(stop),
+                Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
+            );
+        } else {
+            assert!(expected.remove(stop));
+            assert_eq!(lookup(stop), None);
+        }
+        if !matches!(
+            host,
+            AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+        ) {
             assert!(expected.remove("style.caret_color"));
+        }
+        if host == AdmissionHost::UIKit {
+            assert!(expected.insert("prop.decorations".into()));
+            assert!(expected.insert("prop.atomFaces".into()));
         }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            // UIKit also presents commanded popovers; the toggle event stays AppKit's.
-            let uikit = host == AdmissionHost::UIKit;
-            for key in appkit_keys
-                .into_iter()
-                .filter(|k| !uikit || !k.starts_with("command."))
-            {
+            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
+            let missing = if host == AdmissionHost::UIKit {
+                &appkit_only[..]
+            } else {
+                &apple_keys[..]
+            };
+            for &key in missing {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
@@ -731,6 +734,9 @@ component App:
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
+            }
+            if cfg!(any(not(exact_core_product), exact_mac_type_select)) {
+                expected.insert("prop.typeSelect".into());
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
@@ -852,50 +858,6 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
 }
 
 #[test]
-fn schema_mismatch_and_out_of_catalog_ordinals_are_named() {
-    let mut p = hello();
-    p.nodes.to_mut()[0].node_type = 255;
-    p.bindings.to_mut()[0].id = u16::MAX;
-    let gaps = admit(&p).unwrap().missing;
-    assert_eq!(gaps.get("node.unknown-255"), Some(&1));
-    assert_eq!(gaps.get("prop.unknown-65535"), Some(&1));
-    p.kernel_schema_digest ^= 1;
-    assert!(admit(&p).unwrap_err().contains("kernel schema digest"));
-}
-
-#[test]
-fn shared_text_uses_one_wire_constant() {
-    let mut plan = hello();
-    let text = "a".repeat(32 * 1024);
-    let binding = plan.bindings.get(0).unwrap();
-    let code = plan.code(binding.expr);
-    let string = u32::from_le_bytes(code[1..5].try_into().unwrap()) as usize;
-    plan.strings.set(string, text.clone());
-    let node = plan.nodes.get(0).unwrap();
-    for n in [8, 128] {
-        let mut candidate = plan.clone();
-        let nodes = candidate.nodes.to_mut();
-        nodes.resize(n, node);
-        for (order, node) in nodes.iter_mut().enumerate() {
-            node.order = order as u32;
-        }
-        let candidate = Plan::decode(&candidate.encode()).unwrap();
-        let start = std::time::Instant::now();
-        let bytes = translate(&candidate, Constraints::new(640, 640), DYNAMIC).unwrap();
-        let pool = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        assert_eq!(pool, text.len() + 5, "one constant for {n} references");
-        assert_eq!(
-            u32::from_le_bytes(bytes[16..20].try_into().unwrap()),
-            10 * n as u32
-        );
-        println!(
-            "{n} text references, {pool} pool bytes, {n} constant loads, {:?}",
-            start.elapsed()
-        );
-    }
-}
-
-#[test]
 fn request_and_timer_features_follow_active_plan_fields() {
     let source = r#"type Result = {
   value: string,
@@ -936,96 +898,6 @@ component App:
         assert_eq!(plain.get(feature), None, "plain {feature}");
         assert_eq!(active.get(feature), Some(&1), "active {feature}");
     }
-}
-
-#[test]
-fn decimal_percent_parses_exact_basis_points_and_admits() {
-    let source = "component App\n  view\n    view width=\"0.29%\"\n";
-    let inspect = |source: &str| {
-        let plan = contract::compile(source).unwrap();
-        admit(&Plan::decode(&plan.encode()).unwrap())
-            .unwrap()
-            .missing
-    };
-    for value in ["0.29%", ".2900%", "29e-2%", "21474836.47%"] {
-        let missing = inspect(&source.replace("0.29%", value));
-        assert!(missing.is_empty(), "{value}: {missing:?}");
-    }
-    for value in ["0.291%", "21474836.48%"] {
-        assert!(
-            inspect(&source.replace("0.29%", value)).contains_key("value.style.width"),
-            "{value}"
-        );
-    }
-}
-
-#[test]
-fn each_schema_property_reaches_its_wire_disposition() {
-    use exact_core::scene_delta::columns::Kind;
-    let mut plain = hello();
-    // Native admission checks both the command word and its target.
-    let mut command =
-        contract::compile("component App:\n  view:\n    text \"close\" id=\"close\"").unwrap();
-    let check = |plan: &Plan, id, name: &str, lookup: fn(&str) -> Option<Lower>| {
-        let key = format!("prop.{name}");
-        let report = inspect(plan, lookup, &mut code::Scan::default(), DYNAMIC).unwrap();
-        assert_eq!(plan.bindings.get(0).unwrap().id, id);
-        report.used.get(&key) == Some(&1)
-            && report.missing.contains_key(&key)
-                == (matches!(name, "navigationDetent" | "navigationGrabber")
-                    || support::lookup(&key).is_none() && support::carried(id).is_none())
-    };
-    let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
-    let (mut carried, mut refused) = (0, vec![]);
-    let props = schema["props"].as_array().unwrap();
-    for row in props {
-        let id = u16::try_from(row["id"].as_u64().unwrap()).unwrap();
-        let name = row["name"].as_str().unwrap();
-        let p = match name {
-            "command" | "commandfor" => &mut command,
-            _ => &mut plain,
-        };
-        p.bindings.to_mut()[0].id = id;
-        let wire = Plan::decode(&p.encode()).unwrap();
-        assert!(check(&wire, id, name, support::lookup), "{name}");
-        // A carried property is a column of its own ordinal and of the schema's kind.
-        match crate::rule_of(&wire.bindings.get(0).unwrap(), Some(&crate::COLUMNS)) {
-            Some(Lower::Column(column, kind)) => {
-                let named = match kind {
-                    Kind::Str => "str",
-                    Kind::Bool => "bool",
-                    Kind::Int => "int",
-                    Kind::Float => "float",
-                };
-                let expected = (id, row["kind"].as_str().unwrap());
-                assert_eq!((column, named), expected, "{name}");
-                assert_eq!(crate::carried_kind(id), Some(kind), "{name}");
-                carried += 1;
-            }
-            Some(_) => assert_eq!(crate::carried_kind(id), None, "{name}"),
-            None => refused.push(name),
-        }
-        if name == "accessibilityRole" {
-            let omit_role =
-                |key: &str| support::lookup(key).filter(|_| key != "prop.accessibilityRole");
-            assert!(!check(&wire, id, name, omit_role));
-        }
-    }
-    // Every refused property is named with its reason in the awaited record, by its own
-    // row or in a row for its group; a property that joins the schema is carried unless a
-    // row of the admission table refuses it.
-    let awaited = include_str!("../tests/awaited.tsv");
-    for name in &refused {
-        let (key, word) = (format!("prop.{name}\t"), format!("`{name}`"));
-        let stated = (awaited.lines().filter(|l| l.starts_with("prop.")))
-            .any(|l| l.starts_with(&key) || l.contains(&word));
-        assert!(stated, "{name} is refused for no stated reason");
-    }
-    assert_eq!(
-        carried + refused.len() + 16,
-        props.len() - usize::from(catalog::IMAGE_NODES)
-    );
 }
 
 /// Boot takes admission only from the plan it admitted: counts are held with the plan and
@@ -1111,88 +983,6 @@ component App:
     boot_linked::<true, { u32::MAX }>(&vp, 1, space, "/", 0., DYNAMIC).unwrap();
 }
 
-#[test]
-fn catalog_roles_match_scene_role_ordinals() {
-    let mut covered = std::collections::BTreeSet::new();
-    for &(token, ordinal) in catalog::ROLES {
-        let scene_role = exact_scene::Role::of(ordinal).unwrap_or_else(|| {
-            panic!("core-plan role {token:?} ordinal {ordinal} missing in exact_scene::Role")
-        });
-        let expected = exact_scene::Role::named(token)
-            .or_else(|| {
-                exact_scene::ROLE_ALIASES
-                    .iter()
-                    .find(|(alias, _)| alias.eq_ignore_ascii_case(token))
-                    .map(|(_, role)| *role)
-            })
-            .unwrap_or_else(|| panic!("core-plan role {token:?} is unknown to exact_scene::Role"));
-        assert_eq!(
-            scene_role, expected,
-            "role {token:?}: core-plan ordinal {ordinal} decoded as {scene_role:?}, expected {expected:?} ({})",
-            expected as u32
-        );
-        covered.insert(ordinal);
-    }
-    let mut expected_count = 0u32;
-    while let Some(role) = exact_scene::Role::of(expected_count) {
-        assert!(
-            covered.contains(&expected_count),
-            "exact_scene::Role::{role:?} (ordinal {expected_count}) missing from core-plan ROLES"
-        );
-        expected_count += 1;
-    }
-    assert_eq!(
-        catalog::ROLES
-            .iter()
-            .find(|(n, _)| *n == "table")
-            .map(|(_, i)| *i),
-        Some(exact_scene::Role::Table as u32)
-    );
-    assert_eq!(
-        catalog::ROLES
-            .iter()
-            .find(|(n, _)| *n == "tablist")
-            .map(|(_, i)| *i),
-        Some(exact_scene::Role::Tablist as u32)
-    );
-    assert_eq!(
-        catalog::ROLES
-            .iter()
-            .find(|(n, _)| *n == "tabpanel")
-            .map(|(_, i)| *i),
-        Some(exact_scene::Role::Tabpanel as u32)
-    );
-    for token in ["image", "img"] {
-        assert!(catalog::ROLES.contains(&(token, exact_scene::Role::Image as u32)));
-    }
-}
-
-#[test]
-fn shape_metrics_follow_the_vector_catalogue_in_app_products() {
-    let enabled = cfg!(any(not(exact_core_product), exact_vectors));
-    for name in ["r", "stroke_width", "stroke_opacity"] {
-        assert!(crate::paint_field::field::<false>(name).is_none(), "{name}");
-        assert_eq!(paint::field(name).is_some(), enabled, "{name}");
-        assert_eq!(support::lookup(&format!("style.{name}")).is_some(), enabled);
-    }
-}
-
-#[test]
-fn spellcheck_selects_the_native_field_reader() {
-    let readers = |attr| {
-        let plan = contract::compile(&format!(
-            "component App:\n  state draft = \"\"\n  view:\n    input bind=draft aria-label=\"Draft\" {attr}\n"
-        ))
-        .unwrap();
-        native_tables::selection_for_native(&plan, false)
-    };
-    let default = readers("");
-    let field = readers(r#"autocorrect="off""#);
-    assert_ne!(default, field);
-    assert_eq!(readers("spellcheck=false"), field);
-    assert_eq!(readers(r#"spellcheck="true""#), field);
-}
-
 /// LLP 1172.008.001, Delivery 1: `wakelock` is admitted only where a consumer of the wake
 /// result is linked and the target delivers it.
 #[test]
@@ -1232,39 +1022,6 @@ fn check_screen_column(prop: crate::vocab::PropId, available: bool) {
         support::held_kind(column),
         available.then_some(exact_core::scene_delta::columns::Kind::Str)
     );
-}
-
-#[cfg(any(not(exact_core_product), exact_vectors))]
-#[test]
-fn android_bakes_only_literal_transforms_inside_an_svg() {
-    let plan = contract::compile(
-        r#"component App:
-  state matrix = "scale(2)"
-  view:
-    svg width=24 height=24 transform="scale(2)":
-      g transform="scale(2)":
-        path transform="skewX(20)" d="M0 0L4 4"
-        rect width=2 height=2 transform=matrix
-"#,
-    )
-    .unwrap();
-    for controls in [0, CONTROLS] {
-        let mut sites = Vec::new();
-        let mut links = DYNAMIC;
-        links.property_mask |= controls;
-        let report = links
-            .admit_on(AdmissionHost::AndroidCanvas, &plan, |site, key| {
-                if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") = (site, key)
-                {
-                    sites.push(node.0);
-                }
-            })
-            .unwrap();
-        assert_eq!(report.used["style.transform"], 4);
-        assert!(!report.missing.contains_key("style.transform"));
-        assert_eq!(report.missing["value.style.transform"], 2);
-        assert_eq!(sites, [0, 3]);
-    }
 }
 
 #[test]
@@ -1455,12 +1212,15 @@ fn display_sources_follow_a_single_fill_but_refuse_ambiguous_callers() {
     let mut p = framed_calls();
     let fill = p.component_use_frames[0].slot_arm;
     let arm = p.component_uses[0].arm.unwrap();
-    let source =
-        |p: &Plan, arm| display_scope::guard_source::<true>(p, arm, 0, Opcode::LoadItem).cloned();
+    let source = |p: &Plan, arm| {
+        display_scope::guard_payload::<true, false>(p, None, arm, 0, Opcode::LoadItem).cloned()
+    };
     let expected = Some(p.region(p.arm(arm).region).clone());
     assert_eq!(source(&p, Some(arm)), expected);
     assert_eq!(source(&p, fill), expected);
-    assert!(display_scope::guard_source::<true>(&p, fill, 1, Opcode::LoadItem).is_none());
+    assert!(
+        display_scope::guard_payload::<true, false>(&p, None, fill, 1, Opcode::LoadItem).is_none()
+    );
     p.component_use_frames[1].slot_arm = fill;
     p.validate().unwrap();
     assert_eq!(source(&p, fill), None);

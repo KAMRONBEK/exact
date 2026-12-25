@@ -1,0 +1,23 @@
+type BrowserState = {
+  url: string,
+  title: string,
+  icon: string,
+  loading: boolean,
+  canGoBack: boolean,
+  canGoForward: boolean,
+}
+
+module:
+  view browser-tab:
+    prop src: string
+    command back() once
+    command forward() once
+    command reload() once
+    command stop() once
+    command focus() once
+    command zoom(factor: number) once
+    command find(query: string, backwards: boolean) once
+    event onstate(page: BrowserState)
+    event onfind(found: boolean)
+    event onpopup(url: string)
+    event onfailure(reason: string)

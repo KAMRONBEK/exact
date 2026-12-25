@@ -92,17 +92,8 @@ pub fn decide(path: &Path, edits: &[&FileEdit], dry_run: bool) -> Outcome {
     if let Some(what) = not_regular(&meta) {
         return skipped(ids::FIX_IO_FAILED, format!("it is {what}"));
     }
-    // Windows: the standard library does not give the link count; no check.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() > 1 {
-            let detail = format!(
-                "it has {} hard links, and replacing it would part them",
-                meta.nlink()
-            );
-            return skipped(ids::FIX_IO_FAILED, detail);
-        }
+    if let Some(why) = replace::linked(&meta) {
+        return skipped(ids::FIX_IO_FAILED, why);
     }
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -127,4 +118,22 @@ pub fn decide(path: &Path, edits: &[&FileEdit], dry_run: bool) -> Outcome {
         Err(Failure::Stale(now)) => skipped(ids::FIX_STALE_REVISION, now),
         Err(Failure::Io(e)) => failed(&e),
     }
+}
+
+/// Replaces the source a command read as `before`, for a verb other than
+/// `fix`, under the same rules, or says why not. A symbolic link stays, and
+/// its target changes.
+pub fn write_source(path: &Path, before: &str, after: &str) -> Result<(), String> {
+    let path = std::fs::canonicalize(path).map_err(|e| io_detail(&e))?;
+    let meta = std::fs::symlink_metadata(&path).map_err(|e| io_detail(&e))?;
+    if let Some(why) = replace::linked(&meta) {
+        return Err(why);
+    }
+    let before = exact_diag::revision(before.as_bytes());
+    replace::replace(&path, &meta, &before, after.as_bytes(), replace::rename).map_err(
+        |e| match e {
+            Failure::Stale(_) => "it changed after it was read".into(),
+            Failure::Io(e) => io_detail(&e),
+        },
+    )
 }

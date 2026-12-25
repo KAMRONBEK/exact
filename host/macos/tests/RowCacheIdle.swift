@@ -20,6 +20,10 @@ struct MacInlineRuns: Hashable {
     nil
   }
 }
+struct MacInlineToolTips {
+  func textChanged(_ view: SceneTextView) {}
+  func sync(_ view: SceneTextView) {}
+}
 struct MacInlineHits {
   func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
@@ -289,6 +293,7 @@ private func imageBytes(_ img: CGImage, paddedTo width: Int? = nil, x: Int = 0) 
 
 checkDrawing()
 MainActor.assumeIsolated {
+  checkLineBaselines()
   checkTextRasters()
   runChecks()
 }

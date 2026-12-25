@@ -359,7 +359,7 @@ fn gesture_program_codec_validates_nodes_and_encodes_all_tags() {
             program_id: ProgramId(7),
             node: 12,
             property: Property::Translate,
-            value: Value::new(15.0, 80.0),
+            value: Value::four(15.0, 80.0, 10.0, -5.0),
         },
         GestureProgramEvent::Haptic(HapticCue {
             node: 12,
@@ -368,14 +368,16 @@ fn gesture_program_codec_validates_nodes_and_encodes_all_tags() {
     ];
     let mut encoded = Vec::new();
     encode_program_events(&events, &mut encoded);
-    // 10 + 6 + 3 = 19 floats
-    assert_eq!(encoded.len(), 19);
+    assert_eq!(encoded.len(), 21);
     assert_eq!(
         &encoded[0..10],
         &[1.0, 7.0, 12.0, 0.0, 2.0, 1.0, 0.0, 300.0, 0.0, 420.0]
     );
-    assert_eq!(&encoded[10..16], &[2.0, 7.0, 12.0, 0.0, 15.0, 80.0]);
-    assert_eq!(&encoded[16..19], &[3.0, 12.0, 3.0]);
+    assert_eq!(
+        &encoded[10..18],
+        &[5.0, 7.0, 12.0, 0.0, 15.0, 80.0, 10.0, -5.0]
+    );
+    assert_eq!(&encoded[18..21], &[3.0, 12.0, 3.0]);
     assert_eq!(
         status_bitmask(&events),
         STATUS_ACCEPTED | STATUS_HAS_EVENTS | STATUS_RELEASED
@@ -540,6 +542,7 @@ fn gesture_dsl_registers_and_runs_detent_sheet() {
         match encoded[i] {
             t if t == crate::codec::TAG_LIFECYCLE => i += 10,
             t if t == crate::codec::TAG_PRESENT => i += 6,
+            t if t == crate::codec::TAG_RELATIVE => i += 8,
             t if t == crate::codec::TAG_HAPTIC => i += 3,
             t if t == crate::codec::TAG_COMMIT => {
                 assert_eq!(encoded[i + 1], 11.0);

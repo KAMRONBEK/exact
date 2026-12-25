@@ -343,7 +343,7 @@ impl Server {
                 });
             for (name, line, col) in varies(text) {
                 if !before.contains(&name) {
-                    axis.push(diagnostic(path, &exact_forma::Diagnostic { id: "forma-role-axis", message: format!("`{name}` overrides a role and varies by an app axis: a role has one value, which the hosts' own surfaces read; vary a token the rows name instead (LLP 1121 D5)"), line, col }));
+                    axis.push(diagnostic(path, &exact_forma::Diagnostic { id: "forma-role-axis", message: format!("`{name}` overrides a role and varies by an app axis: a role has one value, which the hosts' own surfaces read; vary a token the rows name instead"), line, col }));
                 }
             }
         }

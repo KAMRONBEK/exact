@@ -446,9 +446,9 @@ pub fn show<C: Canvas>(
                 return Ok(());
             };
             let row = font.row;
-            let host: Host = Host::open_measured(
+            let host: Host = Host::start_measured(
                 plan,
-                "/",
+                (1, "/", |_| {}),
                 (),
                 (),
                 worker::dimensions(w, h)?,
@@ -607,7 +607,7 @@ impl<C: Canvas> Backend for Mounted<C> {
             self.host.set_viewport(worker::dimensions(w, h)?, 1.);
             return Ok(());
         }
-        if matches!(action, Action::Press(_)) {
+        if matches!(action, Action::Press(_) | Action::Click(..)) {
             self.last_activity = Instant::now();
             self.due = true;
         }

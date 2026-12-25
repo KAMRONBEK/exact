@@ -1,28 +1,51 @@
 //! The platform owns live offsets. Only a listener or a list window needs a report.
 use super::*;
+pub(super) use crate::snap::{stops, Stops};
 pub(super) mod surface;
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};
 
 // The ground can be as wide as an overflowing image. Feeding its
 // allocation back into layout prevents the next page from shrinking.
+// Also sync root scroll-to-focus with GTK's live adjustment bounds so fitting
+// pages skip the 200 ms no-op animation while growing pages and shrinking
+// windows reveal focus.
 pub(super) fn watch_size(
     port: &ScrolledWindow,
     notify: impl Fn(i32, i32) + 'static,
 ) -> Rc<dyn Fn()> {
-    let viewport = port.downgrade();
-    let report: Rc<dyn Fn()> = Rc::new(move || {
-        if let Some(port) = viewport.upgrade() {
-            let w = port.hadjustment().page_size() as i32;
-            let h = port.vadjustment().page_size() as i32;
-            if w > 0 && h > 0 {
-                notify(w, h);
+    let vp = port.child().and_downcast::<Viewport>();
+    vp.iter().for_each(|v| v.set_scroll_to_focus(false));
+    // The adjustments own these callbacks, so the callbacks hold them weakly.
+    let axes = [port.hadjustment(), port.vadjustment()];
+    let weak = [&axes[0], &axes[1]].map(|a| a.downgrade());
+    let live = move || Some([weak[0].upgrade()?, weak[1].upgrade()?]);
+    let (view, both) = (vp.map(|v| v.downgrade()), live.clone());
+    let sync = move |_: &Adjustment| {
+        let view = view.as_ref().and_then(|w| w.upgrade());
+        let Some((vp, axes)) = view.zip(both()) else {
+            return;
+        };
+        let scroll = axes.iter().any(|a| a.upper() > a.page_size());
+        if vp.is_scroll_to_focus() != scroll {
+            vp.set_scroll_to_focus(scroll);
+            if let Some(w) = scroll.then(|| vp.root()?.focus()).flatten() {
+                if w.is_ancestor(&vp) {
+                    vp.scroll_to(&w, None);
+                }
             }
         }
+    };
+    let report: Rc<dyn Fn()> = Rc::new(move || {
+        let size = live().map(|axes| axes.map(|a| a.page_size() as i32));
+        if let Some([w, h]) = size.filter(|size| size.iter().all(|&v| v > 0)) {
+            notify(w, h);
+        }
     });
-    for axis in [port.hadjustment(), port.vadjustment()] {
+    for axis in axes {
         let report = report.clone();
         axis.connect_page_size_notify(move |_| report());
+        axis.connect_changed(sync.clone());
     }
     report
 }
@@ -201,7 +224,7 @@ impl Scroll {
         let placed = rows.clone();
         document.connect_get_child_position(move |view, _| {
             let y = placed.shift.get();
-            (y != 0).then(|| gdk::Rectangle::new(0, y, view.width(), view.height()))
+            Some(gdk::Rectangle::new(0, y, view.width(), view.height()))
         });
         let live = rows.clone();
         let layer = document.downgrade();
@@ -251,7 +274,7 @@ impl Scroll {
                         history.observe(axis);
                     }
                 }
-                if (i == 1 && live.local.get()) || !snap.borrow()[i].areas.is_empty() {
+                if (i == 1 && live.local.get()) || !snap.borrow()[i].is_empty() {
                     // Discrete wheel events have no gesture-end signal. Settle after
                     // motion, including the platform's own deceleration, goes quiet.
                     let weak = axis.downgrade();
@@ -270,7 +293,11 @@ impl Scroll {
                                     rows.sync(&axis, target, &tx);
                                     return;
                                 }
-                                let value = stops.borrow()[i].destination(&axis);
+                                let value = stops.borrow()[i].destination(
+                                    axis.value(),
+                                    axis.page_size(),
+                                    axis.upper(),
+                                );
                                 if (value - axis.value()).abs() >= 0.5 {
                                     axis.set_value(value);
                                 }
@@ -785,98 +812,4 @@ pub(super) fn reveal(widget: &Widget, focus: bool) {
         }
         child = port.upcast();
     }
-}
-
-#[derive(Clone, Default)]
-pub(super) struct Stops {
-    mandatory: bool,
-    padding: [f64; 2],
-    areas: Vec<(f64, f64, u8)>,
-}
-
-impl Stops {
-    // Same range projection and tie break as the native SnapAreas reader.
-    fn destination(&self, axis: &Adjustment) -> f64 {
-        let (value, page) = (axis.value(), axis.page_size());
-        let [before, after] = self.padding;
-        let mut best = value;
-        let mut distance = f64::INFINITY;
-        for &(start, size, align) in &self.areas {
-            let start = start - before;
-            let excess = size - (page - before - after).max(0.);
-            let candidate = if excess > 0. {
-                value.clamp(start, start + excess)
-            } else {
-                match align {
-                    1 => start,
-                    2 => start + excess,
-                    3 => start + excess / 2.,
-                    _ => continue,
-                }
-            }
-            .clamp(0., (axis.upper() - page).max(0.));
-            let d = (candidate - value).abs();
-            if d < distance || (d == distance && candidate < best) {
-                best = candidate;
-                distance = d;
-            }
-        }
-        if self.mandatory || distance <= page / 3. {
-            best
-        } else {
-            value
-        }
-    }
-}
-
-pub(super) fn stops(
-    scene: &exact_scene::Snapshot,
-    companion: &exact_core_engine::TerminalCompanion,
-    node: u32,
-) -> [Stops; 2] {
-    let mut axes = [Stops::default(), Stops::default()];
-    let Some(port) = companion.nodes.get(&node).and_then(|m| m.snap) else {
-        return axes;
-    };
-    let (x, y, mandatory) = port.axes;
-    if !x && !y {
-        return axes;
-    }
-    let [top, right, bottom, left] = port.padding.map(|n| n as f64 / 64.);
-    axes[0].padding = [left, right];
-    axes[1].padding = [top, bottom];
-    let mut queue = vec![(node, 0., 0.)];
-    while let Some((id, dx, dy)) = queue.pop() {
-        let Some(owner) = scene.item(id) else {
-            continue;
-        };
-        for &child in &owner.children {
-            let Some(item) = scene.item(child) else {
-                continue;
-            };
-            let n = item.node;
-            let (left, top) = (dx + n.x, dy + n.y);
-            if let Some(snap) = companion.nodes.get(&child).and_then(|m| m.snap) {
-                let [mt, mr, mb, ml] = snap.margin.map(|n| n as f32 / 64.);
-                for (index, (on, start, len)) in [
-                    (x, left - ml, (n.width + ml + mr).max(0.)),
-                    (y, top - mt, (n.height + mt + mb).max(0.)),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if on && snap.align[index] != 0 {
-                        axes[index].mandatory = mandatory;
-                        axes[index]
-                            .areas
-                            .push((start.into(), len.into(), snap.align[index]));
-                    }
-                }
-            }
-            if n.flags & exact_scene::flag::SCROLLS == 0 {
-                queue.push((child, left, top));
-            }
-        }
-    }
-    axes
 }

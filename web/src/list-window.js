@@ -1,12 +1,13 @@
-const windowLists=new WeakMap();/*control.height-holder*/
+const windowLists=/*control.edge-map*/new WeakMap();/*control.height-holder*/
 function windowRows(node,row){
   const rows=row.children,pitch=row.windowPitch;
-  let state=windowLists.get(node);
+  /*control.restore-slots*/let state=windowLists.get(node);
   if(!state){
     const rail=/*control.cold-rail*/node.appendChild(document.createElement('div'));
     /*control.cold-style*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
+    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*}else{*//*}sections*/
     const abort=new AbortController(),signal=abort.signal;
     const port=/*control.port*/;
     const scrollTarget=/*control.scroll-target*/;
@@ -29,7 +30,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.recycle-selection*//*control.padding-selection*/
+    state={rail,node,port,pitch,/*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*control.cold-slots*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };
@@ -82,7 +83,8 @@ function windowSlotStyle(top,slot){
 }
 function windowSlot(state,i){
   const row=state.next[i];
-  return {tag:'div',key:'w:'+row.key,attrs:{role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length,
+  return {tag:'div',key:'w:'+row.key,attrs:{/*sections{*/
+    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*/,
     style:windowSlotStyle(state.offsetAt(i))},/*control.slot-item*/};
 }
 function windowBand(node,state/*control.fragment-argument*//*control.placement-argument*/){
@@ -127,9 +129,9 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   state.scrollTime=undefined;
   const maxExtra=pitch<100?Math.ceil((height*1.25)/pitch):Math.min(4,Math.ceil(height/pitch));
   const extra=fast?Math.min(maxExtra,Math.max(2,Math.ceil(absDelta*1.5/pitch))):1;
-  const first=Math.min(rows.length,Math.max(0,start-1-(state.lead<0?extra:0)));
-  const end=Math.min(rows.length,Math.max(first,last+(offsetAt(last)<bottom)+1+(state.lead>0?extra:0)));
-  state.offset=offset;
+  let first=Math.min(rows.length,Math.max(0,start-1-(state.lead<0?extra:0)));
+  let end=Math.min(rows.length,Math.max(first,last+(offsetAt(last)<bottom)+1+(state.lead>0?extra:0)));
+  /*control.empty-edges*/state.offset=offset;
   state.start=start;
   /*control.leading*//*control.read-pins*//*control.include-pins*/
   /*control.publish-extent*/
@@ -166,7 +168,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   }
   state.first=first;
   state.end=end;
-  /*control.save-pins*/
+  /*control.fetch-images*//*control.save-pins*/
   if(/*control.fragment-write*/offset!==actual)/*control.scroll-owner*/
 }
 function windowDropTree(node){/*control.disconnect-intersection*//*control.drop-node-scope*/

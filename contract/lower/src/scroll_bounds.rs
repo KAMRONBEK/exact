@@ -3,36 +3,172 @@
 //! taken as a bound and left to the bake's measured `bake-scroll-unbounded`.
 
 use crate::values::{flex_basis_bounds, flex_longhands, numeric_literal};
-use crate::{err, LowerError};
-use contract_syntax::{Attr, Expr, Span};
+use crate::{components::component_inputs, err, LowerError};
+use contract_syntax::{Attr, Component, Expr, Node, Span};
+use exact_kernel_style::style::IntrinsicSize;
 use exact_kernel_style::StyleId;
 
-/// Refuses a `scroll` that nothing bounds and whose parent stacks it, so it
-/// would grow with its content and never scroll.
-pub(crate) fn check(
+/// A native sheet is as tall as its content, up to the height of the screen. A `dialog` that holds
+/// one `scroll` and nothing else becomes a flex column, so the `scroll` shrinks to fit the sheet.
+/// A browser scrolls the dialog itself, and the web leaves these rows out.
+pub(crate) fn sheet_column(
+    tag: &str,
     attrs: &[Attr],
-    parent_stacks: bool,
-    parent_bounded_column: bool,
+    children: &[Node],
     span: Span,
-) -> Result<(), LowerError> {
-    let has = |name: &str| attrs.iter().any(|a| a.name == name);
+) -> Option<Vec<Attr>> {
+    fn scrolls(nodes: &[Node]) -> bool {
+        match nodes {
+            [Node::Element { tag, .. }] => tag == "scroll",
+            [Node::When {
+                then, otherwise, ..
+            }] => scrolls(then) && (otherwise.is_empty() || scrolls(otherwise)),
+            _ => false,
+        }
+    }
+    let laid_out = |a: &Attr| matches!(a.name.as_str(), "display" | "flex-direction");
+    if tag != "dialog" || attrs.iter().any(laid_out) || !scrolls(children) {
+        return None;
+    }
+    let mut attrs = attrs.to_vec();
+    attrs.extend(
+        [("display", "flex"), ("flex-direction", "column")].map(|(name, value)| Attr {
+            name: name.into(),
+            value: Expr::Str(value.into(), span),
+            span,
+            written: crate::IMPLIED,
+        }),
+    );
+    Some(attrs)
+}
+
+pub(crate) fn max_height_bounds(a: &Attr) -> bool {
+    a.name == "max-height"
+        && !matches!(&a.value, Expr::Str(s, _) if s == "auto" || IntrinsicSize::parse(s).is_some())
+}
+
+/// The parents of a node: one, or for a component's `children` one at each place that
+/// draws them. Bit `2 * bounded column + stacks` is set for each kind of parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Parents(u8);
+
+impl Parents {
+    /// The document's root stacks and is not bounded.
+    pub(crate) const ROOT: Self = Self(1 << 1);
+    const NONE: Self = Self(0);
+    /// A box that a computed value sizes.
+    const COMPUTED: Self = Self(1 << 2);
+
+    fn each(self) -> impl Iterator<Item = (bool, bool)> {
+        (0..4u8)
+            .filter(move |kind| self.0 >> kind & 1 == 1)
+            .map(|kind| (kind & 2 != 0, kind & 1 != 0))
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// The element itself as a parent, at each place where it is drawn.
+    pub(crate) fn inside(self, tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> Self {
+        let stacks = u8::from(stacks(tag, fixed, attrs));
+        self.each().fold(Self::NONE, |all, (bounded, _)| {
+            all.and(Self(
+                1 << (2 * u8::from(bounded_column(tag, attrs, bounded)) + stacks),
+            ))
+        })
+    }
+}
+
+impl crate::Lowerer<'_> {
+    /// The parents that the shared component `name`, called under `call`, gives its `children`.
+    pub(crate) fn fill_parents(
+        &mut self,
+        name: &str,
+        call: Parents,
+    ) -> Result<Parents, LowerError> {
+        let key = (name.to_owned(), call);
+        if let Some(&known) = self.components.fill_parents.get(&key) {
+            return Ok(known);
+        }
+        let shared = self.components.defs.values();
+        let Some(component) = shared.map(|def| def.component).find(|c| c.name == name) else {
+            return Ok(Parents::NONE);
+        };
+        let mut found = Parents::NONE;
+        let mut pending: Vec<_> = component.view.iter().map(|node| (node, call)).collect();
+        while let Some((node, parents)) = pending.pop() {
+            let inside = match node {
+                Node::Children { .. } => {
+                    found = found.and(parents);
+                    continue;
+                }
+                // Such a body is shared only to keep the frame of a call with `key=`.
+                Node::Element { attrs, .. } if sized_by_call(component, attrs) => Parents::COMPUTED,
+                Node::Element { tag, attrs, .. } => {
+                    let mut rows = self
+                        .class_rows(attrs)?
+                        .map_or_else(Vec::new, |(_, rows)| rows);
+                    rows.extend(attrs.iter().cloned());
+                    let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
+                    parents.inside(tag, fixed, &rows)
+                }
+                Node::Use { name, children, .. } if !children.is_empty() => {
+                    self.fill_parents(name, parents)?
+                }
+                _ => parents,
+            };
+            pending.extend(node.child_lists().flatten().map(|child| (child, inside)));
+        }
+        self.components.fill_parents.insert(key, found);
+        Ok(found)
+    }
+}
+
+/// Whether a row that [`Parents::inside`] reads takes its value from the call of `c`.
+pub(crate) fn sized_by_call(c: &Component, attrs: &[Attr]) -> bool {
+    const READ: &[&str] = &[
+        "class",
+        "style",
+        "display",
+        "flex",
+        "flex-direction",
+        "flex-shrink",
+        "height",
+        "max-height",
+        "min-height",
+    ];
+    let from_call = |name: &str| {
+        component_inputs(c).any(|p| p.name == name) || c.derives.iter().any(|d| d.name == name)
+    };
+    attrs.iter().any(|a| {
+        READ.contains(&a.name.as_str())
+            && (a.value.walk()).any(|e| matches!(e, Expr::Ident(name, _) if from_call(name)))
+    })
+}
+
+/// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
+/// would grow with its content and never scroll.
+pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), LowerError> {
     let clips_y = attrs
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
     if clips_y
-        || !parent_stacks
-        || has("height")
-        || has("max-height")
+        || attrs
+            .iter()
+            .any(|a| a.name == "height" || max_height_bounds(a))
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
-        || shrinking_scroll(attrs, parent_bounded_column, true)
+        || parents
+            .each()
+            .all(|(bounded, stacks)| !stacks || shrinking_scroll(attrs, bounded, true))
     {
         return Ok(());
     }
     err(
         "lower-scroll-unbounded",
-        "`scroll` has no `height`, `max-height`, or `flex`, and its parent stacks it top to bottom, so it will grow with its content and never scroll",
+        "`scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column",
         span,
     )
 }
@@ -157,7 +293,7 @@ pub(crate) fn bounded_column(tag: &str, attrs: &[Attr], inherited: bool) -> bool
         });
     column
         && (attrs.iter().any(|a| {
-            matches!(a.name.as_str(), "height" | "max-height")
-                && !matches!(&a.value, Expr::Str(s, _) if s == "auto")
+            max_height_bounds(a)
+                || a.name == "height" && !matches!(&a.value, Expr::Str(s, _) if s == "auto")
         }) || shrinking_scroll(attrs, inherited, tag == "scroll"))
 }

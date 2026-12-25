@@ -112,6 +112,8 @@ fn source_cache_reuses_sources_and_invalidates_after_set_token() {
                         end: 7,
                     },
                     tokens: vec![],
+                    header: None,
+                    presenter: None,
                     contract_revision: None,
                     instance: None,
                 })),

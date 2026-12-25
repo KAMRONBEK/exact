@@ -1,9 +1,13 @@
 // Rows hold the slot index, key and decoder. Named settings also carry imports and an optional window flag.
+// A value that holds a record is kept beside the shape in the row's last element.
 // Compare lists by content without serializing unchanged scalar drafts.
 function persistSnapshot(value) {
   return Array.isArray(value) ? JSON.stringify(value) : value;
 }
-/*settings{*/const SETTING_BYTES = 16384;
+/*record{*/function persistText(row, value) {
+  return JSON.stringify(row[5] ? [row[5], value] : value);
+}
+/*}else{*//*}record*//*settings{*/const SETTING_BYTES = 16384;
 function fitsSetting(text) {
   return text.length <= SETTING_BYTES && new TextEncoder().encode(text).length <= SETTING_BYTES;
 }/*}else{*//*}settings*/
@@ -17,7 +21,7 @@ function persistDecode(row, raw/*legacy{*/, path/*}else{*//*}legacy*/) {
       item = item[field];
     }/*}else{*//*}legacy*/
     const result = row[2](item);
-    /*legacy{*/if (path && result !== undefined && !fitsSetting(JSON.stringify(result))) return undefined;/*}else{*//*}legacy*/
+    /*legacy{*/if (path && result !== undefined && !fitsSetting(/*record{*/persistText(row, result)/*}else{*/JSON.stringify(result)/*}record*/)) return undefined;/*}else{*//*}legacy*/
     return result;
   } catch { return undefined; }
 }
@@ -52,7 +56,7 @@ function persistOpen(name) {
           value = persistDecode(row, storage.getItem(source), path);
           if (value === undefined) continue;
           // A choice made concurrently by another page always owns the primary key.
-          try { storage.setItem(key + ':import', JSON.stringify(value)); } catch {}
+          try { storage.setItem(key + ':import', /*record{*/persistText(row, value)/*}else{*/JSON.stringify(value)/*}record*/); } catch {}
           break;
         }
       }/*}else{*//*}legacy*/
@@ -105,7 +109,7 @@ function persistSave() {/*account{*/
       const limit = /*settings{*/stable ? SETTING_BYTES : /*}else{*//*}settings*/65536;
       // Even without escapes, JSON adds two quotes. UTF-8 needs at least one byte per code unit.
       if (typeof value === 'string' && value.length + 2 > limit) continue;
-      const json = Array.isArray(value) ? next : JSON.stringify(value);
+      const json = Array.isArray(value)/*record{*/ && !row[5]/*}else{*//*}record*/ ? next : /*record{*/persistText(row, value)/*}else{*/JSON.stringify(value)/*}record*/;
       if (/*settings{*/stable ? !fitsSetting(json) : /*}else{*//*}settings*/json.length > limit) continue;
       /*window{*/(row[4] ? globalThis.sessionStorage : globalThis.localStorage)/*}else{*/globalThis.localStorage/*}window*/.setItem(key, json);
       // A refused write must still be eligible on the next accepted turn.

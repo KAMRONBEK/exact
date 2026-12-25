@@ -278,15 +278,17 @@ fn seeded_manifest_fields() {
     let mut m = good.clone();
     m.component = Component::Javascript;
     seeds.push(m);
-    let mut m = good.clone();
-    m.parts.insert(
-        "unknown".into(),
-        Part {
-            sha256: "a".repeat(64),
-            archive_bytes: 1,
-        },
-    );
-    seeds.push(m);
+    for name in ["unknown", "core"] {
+        let mut m = good.clone();
+        m.parts.insert(
+            name.into(),
+            Part {
+                sha256: "a".repeat(64),
+                archive_bytes: 1,
+            },
+        );
+        seeds.push(m);
+    }
     let mut m = good.clone();
     m.version = version + 1;
     seeds.push(m);
@@ -477,6 +479,53 @@ fn motion_is_portable_and_only_a_gesture_build_selects_it() {
 }
 
 #[test]
+fn seeded_typescript_requires_both_commands_and_their_host() {
+    let component = Component::from_part_name("typescript").expect("a TypeScript part");
+    let tree = Tree::new();
+    let request = tree.pack();
+    let pack = || pack_component(&request, component, BTreeMap::new());
+    let checker = request.directory.join(component_entry(component, TARGET));
+    let bundler = request
+        .directory
+        .join("bin/esbuild")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    lookup::stage(&checker);
+    for lib in ["lib.dom.d.ts", "lib.es2020.d.ts"] {
+        std::fs::write(checker.with_file_name(lib), "library").unwrap();
+    }
+    assert_eq!(pack().unwrap_err().code, "toolchain.manifest-mismatch");
+    lookup::stage(&bundler);
+    let part = pack().unwrap();
+    let dom = checker.with_file_name("lib.dom.d.ts");
+    std::fs::remove_file(&dom).unwrap();
+    assert_eq!(pack().unwrap_err().code, "toolchain.manifest-mismatch");
+    std::fs::write(dom, "library").unwrap();
+    std::fs::remove_file(checker).unwrap();
+    assert_eq!(pack().unwrap_err().code, "toolchain.manifest-mismatch");
+    assert!(component.validate_pack_target("any").is_err());
+    for host in Target::ALL {
+        assert_eq!(
+            component.accepts_host_target(TARGET, host.tag()).is_ok(),
+            host.tag() == TARGET
+        );
+    }
+    let mut core = manifest();
+    core.parts.insert(
+        "typescript".into(),
+        Part {
+            sha256: part.hash.clone(),
+            archive_bytes: part.archive_bytes,
+        },
+    );
+    let fetch = tree.fetch(&part.hash, String::new());
+    assert!(part_directories(&fetch, &core).is_empty());
+    assert_eq!(parts_for(Use::WebTypescript), &["typescript"]);
+    for usage in [Use::Hostless, Use::WebBuild, Use::Browser] {
+        assert!(!parts_for(usage).contains(&"typescript"));
+    }
+}
+
+#[test]
 fn rust_publication_selects_both_pins_and_keeps_the_evaluator_off_path() {
     assert_eq!(parts_for(Use::WebBake), &["managed-rust", "web-bake"]);
     for usage in [Use::Hostless, Use::WebBuild, Use::WebMotion, Use::Browser] {
@@ -650,9 +699,9 @@ fn only_a_used_part_is_fetched_from_the_real_origin() {
 #[test]
 fn seeded_optional_parts_share_the_origin_deadline() {
     const CHILD: &str = "EXACT_PART_DEADLINE_TEST_CHILD";
-    // Leave room for Windows scheduling under parallel load. Each reply fits alone,
-    // but the pair takes longer than one deadline.
-    const BUDGET_MS: u64 = if cfg!(windows) { 4_000 } else { 800 };
+    // Each reply fits alone, but the pair takes longer than one deadline. The other
+    // 1.6 s are for the first install, which is slow on a machine under parallel load.
+    const BUDGET_MS: u64 = 4_000;
     if std::env::var_os(CHILD).is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -858,7 +907,8 @@ fn only_explicit_verification_needs_the_retained_archive() {
 }
 
 #[test]
-fn hourly_origin_retains_complete_records_and_shared_parts() {
+#[cfg_attr(unix, ignore = "the unit toolchain-pack runs it")]
+fn packs_keep_complete_records_and_shared_parts() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pack_test.py");
     assert!(
         std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })

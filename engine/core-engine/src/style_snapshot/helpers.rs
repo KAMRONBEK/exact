@@ -19,12 +19,12 @@ pub(super) fn static_resources(plan: &Plan) -> (Vec<Option<Value>>, Vec<bool>) {
                     .flatten()
             });
         if let Some(val) = initial {
-            values.push(Some(val));
+            values.push(Some(plan.page_default(row, val, true)));
             is_placeholder.push(false);
         } else {
             let placeholder = exact_plan_analysis::resource_placeholder(plan, row, &values, false);
             is_placeholder.push(placeholder.is_some());
-            values.push(placeholder);
+            values.push(placeholder.map(|v| plan.page_default(row, v, false)));
         }
     }
     (values, is_placeholder)
@@ -36,6 +36,11 @@ pub(super) fn viewport_record(
     viewport: Viewport,
 ) -> Option<Value> {
     let row = plan.type_(ty);
+    if plan.str(row.name) == Plan::SPLIT_READ {
+        use exact_core_plan::viewport_data::{project_splits, Sample};
+        let sample = Sample::from_points([viewport.width as f32, viewport.height as f32]);
+        return project_splits(plan, ty, &sample);
+    }
     if row.kind != TypeKind::Record {
         return None;
     }

@@ -9,6 +9,10 @@ pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
     }
 }
 
+#[path = "alternatives.rs"]
+mod alternatives;
+pub(crate) use alternatives::select_template;
+
 pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
@@ -25,9 +29,56 @@ pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
     move |body| pick(enabled, body)
 }
 
+// Only controls inherit a fieldset's disabled state. Keep explicit disabled
+// attributes on other gesture owners, and specialize only static templates.
+pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
+    if fieldset {
+        return template.into();
+    }
+    template
+        .replace(":is([disabled],:disabled):not(fieldset)", "[disabled]")
+        .replace(":not(fieldset)", "")
+        .into()
+}
+
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
+/// Keeps the elements whose key a row has. The others leave before the first row is placed, so
+/// the cursor never stands on one, and the elements after it need no move. A key maps to 0
+/// until an element claims it, so of two elements with one key the second leaves.
+/// `RowHooks::remove` completes the statement.
+pub(crate) const CLAIM_ROWS: &str = "const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else ";
+/// The test in `CLAIM_ROWS`, for a condition that leaves an element alone.
+pub(crate) const CLAIM: &str = "if(old.get(node.dataset.k)===0)";
+/// Gives a patcher another way to claim its old elements. The new one gets the statement that
+/// removes an element.
+pub(crate) fn replace_claim(
+    source: &mut String,
+    claim: impl FnOnce(&str) -> String,
+) -> Result<(), String> {
+    let old = crate::events::unique_hook(source, CLAIM_ROWS)?;
+    let length = source[old.end..]
+        .find("let cursor=")
+        .ok_or("patch cursor")?;
+    let end = old.end + length;
+    let claim = claim(&source[old.end..end]);
+    source.replace_range(old.start..end, &claim);
+    Ok(())
+}
+
+pub(crate) fn walk_end(source: &str, placement: &str, after_patch: &str) -> Result<usize, String> {
+    let place = source.rfind(placement).ok_or("patch placement")?;
+    let end = source[place..].find(&format!("}}{after_patch}}}"));
+    Ok(place + end.ok_or("patch end")? + 1)
+}
+
+/// If the element after the cursor is next, the one at the cursor is the one that moves.
 pub(crate) const ROW_PLACEMENT: &str =
-    "if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;";
+    "if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+/// A browser drops focus from a node that is moved. Leave the row that holds focus in
+/// place and move the others around it.
+pub(crate) const FOCUSED_PLACEMENT: &str =
+    "if(node===cursor||!fresh&&node.contains(focus??=document.activeElement)||node===cursor?.nextElementSibling&&!cursor.contains(focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);";
+pub(crate) const FOCUSED_CURSOR: &str = "let cursor=parent.firstElementChild,focus;";
 pub(crate) const PAYLOAD: &str = if AUDIT {
     "e.target./*control*/value"
 } else {
@@ -87,6 +138,8 @@ macro_rules! row_hooks {
 }
 
 row_hooks! {
+    /// Adds a covered page's size to its styles.
+    hold: String = String::new(),
     attrs: String = String::new(),
     artwork: &'static str = "",
     record: String = String::new(),
@@ -96,9 +149,17 @@ row_hooks! {
     retire: String = String::new(),
     retired_events: bool = false,
     root_capture: bool = false,
+    modal_keys: bool = false,
+    press_keys: bool = false,
+    focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    character: bool = false,
+    /// Delivers the document's early media events, where no log of early presses does.
+    early_media: String = String::new(),
     layout_pan: bool = false,
+    fieldset: bool = false,
+    source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
@@ -106,9 +167,11 @@ row_hooks! {
     window_reach: bool = false,
     window_measured_reach: (bool, bool) = (false, false),
     window_scroll: bool = false,
+    after_scroll: &'static str = "",
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
     row_input: bool = true,
+    file_input: bool = false,
     unbound_multi_input: bool = false,
     settle_cancelled_input: bool = false,
     text_input: bool = false,
@@ -130,7 +193,7 @@ row_hooks! {
 impl RowHooks {
     pub(crate) fn placement(&self) -> &'static str {
         if self.stable_focus {
-            "if(node===cursor||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus))cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);"
+            FOCUSED_PLACEMENT
         } else {
             ROW_PLACEMENT
         }
@@ -143,13 +206,15 @@ impl RowHooks {
 
     pub(crate) fn remove(&self) -> String {
         if self.retire.is_empty() {
-            "for(const node of old.values())node.remove();".into()
+            "node.remove();".into()
         } else {
-            format!(
-                "for(const node of old.values()){{{}node.remove();}}",
-                self.retire
-            )
+            format!("{{{}node.remove();}}", self.retire)
         }
+    }
+
+    /// Where the patcher's walk over its rows ends.
+    pub(crate) fn walk_end(&self, source: &str) -> Result<usize, String> {
+        walk_end(source, self.placement(), self.after_patch)
     }
 
     pub(crate) fn runtime(&self, input: &str, click: &str, inert: &str) -> Result<String, String> {
@@ -159,6 +224,7 @@ impl RowHooks {
                 ("press", self.press),
                 ("input", input),
                 ("mount", self.mount),
+                ("hold", &self.hold),
                 ("attrs", &self.attrs),
                 ("artwork", self.artwork),
                 ("record", &self.record),
@@ -199,6 +265,16 @@ impl RowHooks {
     }
 }
 
+/// The parts of a runtime without their indentation and the empty lines that omitted parts leave.
+/// No string of a runtime spans lines.
+pub(crate) fn compact(runtime: &str) -> String {
+    let lines = runtime.lines().map(str::trim_start);
+    lines
+        .filter(|line| !line.is_empty())
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn row_runtime() -> String {
     RowHooks::plain()
@@ -210,8 +286,11 @@ pub(crate) fn row_runtime() -> String {
         .unwrap()
 }
 
-pub(crate) fn parts(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
-    let mut text = template.to_owned();
+pub(crate) fn parts(
+    template: impl Into<String>,
+    values: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut text = template.into();
     for (name, body) in values {
         text.patch(&format!("/*control.{name}*/"), body)?;
     }

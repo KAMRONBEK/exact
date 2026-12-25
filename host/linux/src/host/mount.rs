@@ -23,6 +23,14 @@ impl Host {
     }
 }
 
+pub(super) fn inputs(size: (u32, u32), platform: Box<dyn StyledPlatform>) -> HostInputs {
+    HostInputs {
+        viewport: viewport(size),
+        platform,
+        column: StyleColumn::Neutral,
+    }
+}
+
 impl<
         C: Calls,
         H: Http,
@@ -34,8 +42,15 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    /// Inspect a plan once for all windows opened from the result.
+    pub fn admit(plan: impl IntoPlan, mut links: Links) -> Result<Admitted<DATA, SELECT>, String> {
+        exact_core_engine::link_routes::<ROUTES>(&mut links);
+        links.style_column.get_or_insert(StyleColumn::Neutral);
+        Admitted::new(plan, links.in_outlet::<DATA>())
+    }
+
     pub(crate) fn start_measured(
-        plan: impl exact_core_plan::IntoPlan,
+        plan: impl IntoPlan,
         (session, url, configure): (
             u64,
             &str,
@@ -45,40 +60,50 @@ where
         http: H,
         size: (u32, u32),
         links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
-        let plan = plan.into_plan();
-        let inputs = HostInputs {
-            viewport: viewport(size),
-            platform,
-            column: StyleColumn::Neutral,
-        };
-        #[cfg(all(target_os = "linux", feature = "desktop"))]
-        let media = media_for(&plan);
-        let mut engine = CoreEngine::product(plan, session, inputs, links.in_outlet::<DATA>())?;
+        let inputs = inputs(size, platform);
+        let mut engine = CoreEngine::with_admission(|| Self::admit(plan, links), session, inputs)?;
         configure(&mut engine);
+        Self::opened(engine, url, (calls, http), size)
+    }
+
+    /// Open the first page of an engine the caller has configured.
+    pub(super) fn opened(
+        mut engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        url: &str,
+        backends: (C, H),
+        size: (u32, u32),
+    ) -> Result<Self, String> {
+        engine.set_drawn_bars(true);
+        #[cfg(feature = "sized-buttons")]
+        engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
-        Ok(Self::mounted(
-            engine,
-            calls,
-            http,
-            size,
+        Ok(Self {
             #[cfg(all(target_os = "linux", feature = "desktop"))]
-            media,
-        ))
+            media: media_for(engine.plan()),
+            ..Self::mounted(engine, backends, size)
+        })
     }
 
     pub(crate) fn mounted(
         engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
-        calls: C,
-        http: H,
+        (calls, http): (C, H),
         size: (u32, u32),
-        #[cfg(all(target_os = "linux", feature = "desktop"))] media: Option<Box<Media>>,
     ) -> Self {
+        let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
+            #[cfg(feature = "status-item")]
+            placed: status::uses(engine.plan()).then(Default::default),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
+            #[cfg(feature = "contrast")]
+            contrast: None,
+            #[cfg(feature = "toggles")]
+            opened: None,
+            #[cfg(feature = "place")]
+            place: None,
             #[cfg(all(target_os = "linux", feature = "desktop", feature = "wall-clock"))]
             wall: None,
             #[cfg(all(target_os = "linux", feature = "activities"))]
@@ -89,6 +114,10 @@ where
             loopback: None,
             #[cfg(feature = "copy-output")]
             copy: None,
+            #[cfg(feature = "web-links")]
+            browse: None,
+            #[cfg(feature = "web-links")]
+            scheme: None,
             #[cfg(feature = "text-export")]
             export: None,
             #[cfg(feature = "desktop-audio")]
@@ -108,12 +137,18 @@ where
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]
-            media,
+            media: None,
+            #[cfg(feature = "artwork")]
+            artwork: None,
             unshown: None,
             awaiting_display: false,
             presented: None,
             focus: None,
             scroll: HashMap::new(),
+            #[cfg(feature = "pointing")]
+            across: HashMap::new(),
+            #[cfg(feature = "pointing")]
+            pointing: Default::default(),
             #[cfg(feature = "follow-end")]
             follow: Default::default(),
             typed: HashMap::new(),
@@ -128,10 +163,14 @@ where
             editor: None,
             blur: None,
             closed: false,
+            #[cfg(feature = "kept-window")]
+            asked_window: None,
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
             pictures: None,
+            #[cfg(feature = "web-reads")]
+            stills: false,
             sampling: Default::default(),
             given: HashMap::new(),
             keyboard: None,
@@ -143,8 +182,13 @@ where
             slop: TOUCH_SLOP,
             pressed: None,
             click_canceled: false,
+            clicks,
             #[cfg(feature = "slider")]
             slider: None,
+            #[cfg(feature = "places")]
+            places: false,
+            #[cfg(feature = "dialogs")]
+            dialogs: Default::default(),
             contact: None,
         }
     }

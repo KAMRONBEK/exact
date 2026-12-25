@@ -90,6 +90,37 @@ pub struct CompiledModule {
 }
 
 impl CompiledModule {
+    /// The version names the stateless mode and its confinement requirements.
+    /// A reader expecting raw IBC must reject this header (LLP 1192.001 D2).
+    pub const STATELESS_PROFILE: &[u8; 4] = b"XSC1";
+
+    /// Seal the complete artifact after appending the grant sections. Signed
+    /// delivery authenticates this envelope along with the rest of the app.
+    pub fn confined_stateless(mut self) -> Self {
+        use sha2::{Digest, Sha256};
+        let mut bytes = Vec::with_capacity(4 + self.bytes.len() + 32);
+        bytes.extend(Self::STATELESS_PROFILE);
+        bytes.extend(self.bytes);
+        bytes.extend(Sha256::digest(&bytes));
+        self.bytes = bytes;
+        self
+    }
+
+    pub fn payload(bytes: &[u8]) -> Result<&[u8], RuntimeFault> {
+        use sha2::{Digest, Sha256};
+        if !bytes.starts_with(Self::STATELESS_PROFILE) {
+            return Ok(bytes);
+        }
+        if let Some((body, digest)) = bytes.split_last_chunk::<32>() {
+            if body.len() > 4 && Sha256::digest(body)[..] == digest[..] {
+                return Ok(&body[4..]);
+            }
+        }
+        Err(RuntimeFault::InvalidBytecode {
+            detail: "Invalid stateless profile digest. Rebuild app.ibc.".into(),
+        })
+    }
+
     pub fn with_grants(mut self, grants: StatelessGrants) -> Self {
         grants.append_to(&mut self.bytes);
         self

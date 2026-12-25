@@ -1216,7 +1216,7 @@ mod seeded_tests {
             pending: SlotsId(1),
             current: SlotsId(2),
             failure: SlotsId(3),
-            sites: vec![],
+            sites: Default::default(),
             entities: vec![],
             served: None,
         };

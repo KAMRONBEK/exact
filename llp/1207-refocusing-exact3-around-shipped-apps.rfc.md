@@ -108,7 +108,7 @@ This RFC establishes nine binding decisions (**D1–D9**, amended 2026-12-04) to
 ### D8. Restore a binding "no" and shrink governance apparatus inside the 30 s / 3,600 s law
 
 - **Scope discipline in `rules/` (landed `b2bb842c1`):**
-  - Keep **`rules/DEFERRED.md`** binding for what beta does *not* do, requiring an explicit trade or waiver to add scope.
+  - Keep **`rules/DEFERRED.md`** binding for what beta does *not* do, requiring an explicit trade, waiver or user request to add scope.
   - Enforce: **a spec requires an implementer, a shipping app consumer, and a date, or it is not written.**
   - Enforce: **no second slice of any new unlinked substrate opens until slice 1 is linked by a shipping product and measured on hardware.**
 - **Cut apparatus weight:**

@@ -95,8 +95,10 @@ extension AppleShareDecoder.Request {
     for view in views {
       items.append(renderSharePicture(view))
     }
-    let sheet = UIActivityViewController(
-      activityItems: items.map { ActivityItem($0, title) }, applicationActivities: nil)
+    let sheet =
+      excerpt.sheet(items, title)
+      ?? UIActivityViewController(
+        activityItems: items.map { ActivityItem($0, title) }, applicationActivities: nil)
     if let popover = sheet.popoverPresentationController {
       anchor(popover, in: container, source: source, button: bar?.1)
     }

@@ -6,6 +6,7 @@ use crate::owners::Owners;
 use crate::pieces::{replay_bounds, REPLAY_PATHS};
 use crate::process::{capture, Interrupts};
 use crate::tree::digest;
+use crate::work::Work;
 use crate::{write_json, Finding, GateOptions, GateReport};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -417,7 +418,11 @@ fn authorize(
     };
     let merged = read_owners(tree).map_err(|reason| refusals.push(reason)).ok();
     let packages = if paths.iter().any(|p| units::file_unit(p).is_some()) {
-        [revision_packages(root, main, refusals)?, revision_packages(root, tree, refusals)?]
+        let work = Work::default();
+        [
+            revision_packages(root, main, &work, refusals)?,
+            revision_packages(root, tree, &work, refusals)?,
+        ]
     } else {
         Default::default()
     };
@@ -588,22 +593,31 @@ type PackageDirectories = BTreeMap<String, Option<String>>;
 fn revision_packages(
     root: &Path,
     revision: &str,
+    work: &Work,
     refusals: &mut Vec<String>,
 ) -> Result<PackageDirectories, String> {
     let mut packages = PackageDirectories::new();
-    let listing = git(root, &["ls-tree", "-r", "--name-only", "-z", revision])?;
-    for file in
-        listing.split_terminator('\0').filter(|p| *p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
+    let listing = work.listing(root, revision, None)?;
+    let mut manifests = Vec::new();
+    for (header, file) in listing
+        .split_terminator('\0')
+        .filter_map(|entry| entry.split_once('\t'))
+        .filter(|(_, file)| *file == "Cargo.toml" || file.ends_with("/Cargo.toml"))
     {
-        let manifest = git(root, &["show", &format!("{revision}:{file}")]).and_then(|text| {
-            toml::from_str::<toml::Value>(&text)
-                .map_err(|e| format!("Cargo metadata: {file} in {revision}: {e}"))
-        });
-        let table = match manifest {
+        match header.split(' ').collect::<Vec<_>>()[..] {
+            [_, "blob", oid] => manifests.push((oid, file)),
+            _ => refusals.push(format!("Cargo metadata: {file} in {revision}: not a file")),
+        }
+    }
+    let texts = crate::tree::blobs(root, manifests.iter().map(|(oid, _)| *oid), work, None)?;
+    for ((_, file), text) in manifests.into_iter().zip(texts) {
+        let table = String::from_utf8(text)
+            .map_err(|e| e.to_string())
+            .and_then(|text| toml::from_str::<toml::Value>(&text).map_err(|e| e.to_string()));
+        let table = match table {
             Ok(table) => table,
-            Err(reason) if reason.starts_with("interrupted:") => return Err(reason),
             Err(reason) => {
-                refusals.push(reason);
+                refusals.push(format!("Cargo metadata: {file} in {revision}: {reason}"));
                 continue;
             }
         };

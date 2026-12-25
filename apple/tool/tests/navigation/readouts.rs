@@ -1,3 +1,4 @@
+use super::applier_helpers::extract_applier_order_methods;
 use exact_apple_tool::simulator::{simctl, Simulator};
 use exact_apple_tool::{root, run_swift, sdk_tool, strings, Result};
 use std::fs;
@@ -35,14 +36,19 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
     )?;
     let r = root();
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let order = tmp.path().join("SiblingOrder.swift");
+    let applier = fs::read_to_string(r.join("apple/swift/Applier.swift")).unwrap();
+    fs::write(&order, extract_applier_order_methods(&applier)).unwrap();
     let files = [
         r.join("apple/swift/ApplierApply.swift"),
         r.join("apple/swift/Chrome.swift"),
         r.join("apple/swift/ChromeReadout.swift"),
-        r.join("apple/swift/Accessibility.swift"),
+        r.join("apple/accessibility/Accessibility.swift"),
         r.join("apple/swift/ChromeBadge.swift"),
         r.join("apple/swift/NoTestIdentifiers.swift"),
         r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),
+        order,
+        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
     ];
     let sources: Vec<String> = files[..4]
         .iter()
@@ -246,8 +252,8 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
             "pool-bar-readout",
             0,
             0,
-            "&& (chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view))",
-            "&& !poolRemovedView(id, view)",
+            "chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view)",
+            "!poolRemovedView(id, view)",
             "bar-owned readout view was pooled",
         ),
     ];

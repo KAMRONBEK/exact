@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -916,15 +917,17 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_webview
             .status,
         DeclaredSupportStatus::Supported { .. }
     ));
-    assert_eq!(
-        table
-            .lookup(PACKAGE_ID, "default", "partitioned", Target::Web)
+    for slice in ["partitioned", "browser"] {
+        let status = &table
+            .lookup(PACKAGE_ID, "default", slice, Target::Web)
             .unwrap()
-            .status,
-        DeclaredSupportStatus::DeclaredRefusal {
-            reason: WEB_PARTITIONED_REFUSAL.into()
-        }
-    );
+            .status;
+        assert!(
+            matches!(status, DeclaredSupportStatus::DeclaredRefusal { reason }
+                if reason.starts_with(WEB_PARTITIONED_REFUSAL) && reason.contains("browser panel")),
+            "{slice}: {status:?}"
+        );
+    }
     let mut grants = SessionGrants::default();
     grants.allow_capability(GRANT_ATTACH);
     grants.allow_capability(GRANT_ADMIN);

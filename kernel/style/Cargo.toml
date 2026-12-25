@@ -11,7 +11,11 @@ build = "build.rs"
 name = "exact_kernel_style"
 crate-type = ["rlib"]
 
+[features]
+decoration-styles = ["dep:serde_json"]
+
 [dependencies]
+serde_json = { version = "1", optional = true }
 cssparser = { version = "0.37.0", default-features = false }
 exact-color = { path = "../../color" }
 exact-motion = { path = "../../motion" }
@@ -30,4 +34,4 @@ serde_json = "1.0"
 field_reassign_with_default = "allow"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_no_system_spacing)'] }

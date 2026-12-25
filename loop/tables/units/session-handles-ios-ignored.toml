@@ -13,6 +13,6 @@ gate = false
 daily = true
 platform = "macos"
 
-paths = ["session", "cli", "apple", "apps/notes", "apps/hello"]
+paths = ["session", "cli", "apple", "apps/notes", "apps/hello", "apps/apple-list", "apps/apple-navigation"]
 
-reason = "Notes and hello use pooled simulators to compare handle opens with blocking answers, read every stage, refuse short waits and claims of their held device, and release each lease independently of other pool holders."
+reason = "Notes and hello use pooled simulators to compare handle opens with blocking answers, read every stage, refuse short waits and claims of their held device, and release each lease independently of other pool holders. Inspection checks mounted labels and navigation items at standard and accessibility text sizes."

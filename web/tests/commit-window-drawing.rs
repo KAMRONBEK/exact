@@ -10,8 +10,31 @@ fn publish_commit_window_drawing() {
     publish(
         output,
         include_str!("commit-windows/drawing/app.contract"),
-        r#"(func (export "draw_run") (param i32 i32 i32) (result i32) i32.const 0)"#,
+        BLANK,
     );
+}
+
+const BLANK: &str = r#"(func (export "draw_run") (param i32 i32 i32) (result i32) i32.const 0)"#;
+
+/// The home page publishes without the drawing, so its field needs no writer.
+#[test]
+fn a_static_page_keeps_the_readonly_warning_of_a_page_that_draws() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = r#"routes nav
+  home "/" render=build
+  draw "/items/:id" render=request
+component App
+  view
+    column
+      if top(nav).name == "home"
+        text "Home"
+      if top(nav).name == "draw"
+        canvas surface=paint(0) width=120 height=64
+        input value=top(nav).url aria-label="Address"
+"#;
+    let [release, _] = publish(temp.path(), source, BLANK);
+    let ids: Vec<_> = release.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["web.control-readonly"]);
 }
 
 const PIXELS: &str = r#"(func (export "draw_rgba") (param $input i32) (param i32) (param $out i32) (param $bytes i32) (result i32)
@@ -35,7 +58,7 @@ fn publish_pixel_drawer() {
     );
 }
 
-fn publish(output: &Path, source: &str, draw: &str) {
+fn publish(output: &Path, source: &str, draw: &str) -> [exact_op::Envelope; 2] {
     let app = output.join("app");
     fs::create_dir_all(&app).unwrap();
     fs::write(
@@ -63,7 +86,7 @@ fn publish(output: &Path, source: &str, draw: &str) {
     ))
     .unwrap();
     fs::write(app.join("paint.wasm"), wasm).unwrap();
-    for (mode, development) in [("release", false), ("development", true)] {
+    [("release", false), ("development", true)].map(|(mode, development)| {
         let result = exact_static_web::build(&exact_static_web::Build {
             app: app.clone(),
             out: output.join(mode),
@@ -71,5 +94,6 @@ fn publish(output: &Path, source: &str, draw: &str) {
             fragment: None,
         });
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    }
+        result
+    })
 }

@@ -38,9 +38,8 @@ fn a_local_text_run_needs_only_the_result_vector_across_a_region() {
     );
 }
 
-#[test]
-fn hidden_text_without_components_skips_even_a_populated_parent_cache() {
-    let plan = contract::compile(
+fn shared_label() -> Plan {
+    contract::compile(
         r#"component App:
   view:
     column:
@@ -51,7 +50,12 @@ component Label:
     text "Reserved" visibility="hidden"
 "#,
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn hidden_text_without_components_skips_even_a_populated_parent_cache() {
+    let plan = shared_label();
     let label = plan
         .nodes
         .iter()
@@ -265,4 +269,53 @@ fn repeated_outlet_checks_reuse_the_forwarding_path() {
         }
     });
     assert_eq!(bytes, 0, "each fill repeated the outlet walk");
+}
+
+#[test]
+fn seeded_a_component_body_needs_a_call_to_reach_the_page() {
+    let mut plan = shared_label();
+    assert_eq!(plan.component_uses.len(), 2);
+    plan.component_uses.clear();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let site = plan.nodes.iter().position(|n| n.arm.is_some()).unwrap();
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(&plan, &mut cache);
+    assert!(!mounts.can_mount_through(NodesId(site as u32), |_| true));
+}
+
+#[test]
+fn seeded_a_fill_can_only_mount_through_its_own_call() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      column:
+        Panel():
+          text "Inside" visibility="hidden"
+      Panel():
+        text "Outside"
+component Panel:
+  slot
+  view:
+    column:
+      children
+"#,
+    )
+    .unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let inside = plan
+        .nodes
+        .iter()
+        .position(|n| visibility::passive_hidden_text(&plan, &n))
+        .unwrap();
+    let fill = NodesId(inside as u32);
+    let outlet = plan.component_slots[0].parent.unwrap();
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(&plan, &mut cache);
+    let blocked = plan.node(plan.component_uses[0].parent.unwrap());
+    let outside = |n: NodesRow| n != blocked;
+    assert!(mounts.can_mount_through(outlet, outside));
+    assert!(!mounts.can_mount_through(fill, outside));
+    assert!(mounts.can_mount_through(fill, |_| true));
+    assert!(!mounts.can_mount_through(fill, |n| n.node_type != NodeType::Text as u8));
 }

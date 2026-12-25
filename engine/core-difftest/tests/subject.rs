@@ -454,7 +454,7 @@ fn prepare(family: String, scripted: Scripted, index: usize) -> Result<Pending, 
     let case = &scripted.case;
     let compiled = diff::compile(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
     let plan = Plan::decode(&compiled.encode()).unwrap();
-    let admission = exact_core_link::admit(&plan).unwrap();
+    let admission = observe::links().admit(&plan).unwrap();
     if family == "roster" {
         assert!(
             admission.used.contains_key(&roster_key(&case.name)),
@@ -784,7 +784,7 @@ fn a_direct_action_matches_lean_after_commit_and_after_refusal() {
                 Err(e) => observed.extend(["outcome refused".into(), format!("#! {e:?}")]),
             }
             observe::publish_now(&mut core, &mut mirror);
-            observe::state(&p, &core, &mirror, &mut 0, None, &mut observed).unwrap();
+            observe::state(&p, &core, &mirror, &mut (0, 0), None, &mut observed).unwrap();
         }
         observed
     };
@@ -848,7 +848,7 @@ fn switching_arms_reordering_and_repeating_keys_match_lean_turns() {
             core.action(ActionsId(i as u32), &[]).unwrap();
             observed.extend(["== action".into(), "outcome ok".into()]);
             observe::publish_now(&mut core, &mut mirror);
-            observe::state(&p, &core, &mirror, &mut 0, None, &mut observed).unwrap();
+            observe::state(&p, &core, &mirror, &mut (0, 0), None, &mut observed).unwrap();
             let next = i + 1;
             writeln!(module,"  let (c{next}, o) := runAction p0 {{}} c{i} \"{action}\" [] []\n  for l in Observe.lines p0 \"action\" c{next} o 0 do IO.println l").unwrap();
         }
@@ -1006,7 +1006,7 @@ fn native_field_handlers_and_missing_handlers_match_lean_dispatch() {
                 Err(e) => subject.extend(["outcome refused".into(), format!("#! {e:?}")]),
             }
             observe::publish_now(&mut core, &mut mirror);
-            observe::state(&p, &core, &mirror, &mut 0, None, &mut subject).unwrap();
+            observe::state(&p, &core, &mirror, &mut (0, 0), None, &mut subject).unwrap();
         }
         build_oracle();
         let expected =

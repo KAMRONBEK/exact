@@ -31,7 +31,7 @@ impl GestureArena {
                 phase: PointerPhase::Cancel,
                 ..sample
             };
-            out.extend(self.step_existing(cancel)?);
+            out.extend(self.step_existing(cancel, &|_| None)?);
         }
 
         if self.contacts.len() >= MAX_CONTACTS {
@@ -104,6 +104,9 @@ impl GestureArena {
                 GestureSpec::Tap {
                     max_tap_distance, ..
                 } => {
+                    if rec.state == RecState::PendingRecognition {
+                        continue;
+                    }
                     if rec.bound.is_empty() {
                         let too_far = match &rec.spec_state {
                             SpecState::Tap {
@@ -314,6 +317,14 @@ impl GestureArena {
 
     /// Processes a `Move`, `Up`, `Cancel`, or `LostCapture` sample (`D1`).
     pub fn step(&mut self, sample: PointerSample) -> Result<Vec<GestureEvent>, GestureError> {
+        self.step_at(sample, &|_| Some([sample.x, sample.y]))
+    }
+
+    pub(in crate::gesture) fn step_at(
+        &mut self,
+        sample: PointerSample,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
+    ) -> Result<Vec<GestureEvent>, GestureError> {
         if sample.phase == PointerPhase::Down {
             return Err(GestureError::InvalidSample(
                 "use step_down(sample, hit_chain) for PointerPhase::Down",
@@ -325,10 +336,14 @@ impl GestureArena {
             self.last_time_s = sample.time_s;
             return Ok(Vec::new());
         }
-        self.step_existing(sample)
+        self.step_existing(sample, local)
     }
 
-    fn step_existing(&mut self, sample: PointerSample) -> Result<Vec<GestureEvent>, GestureError> {
+    fn step_existing(
+        &mut self,
+        sample: PointerSample,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
+    ) -> Result<Vec<GestureEvent>, GestureError> {
         let mut out = Vec::new();
         if self.next_deadline().is_some_and(|dl| sample.time_s >= dl) {
             out.extend(self.advance(sample.time_s)?);
@@ -351,16 +366,11 @@ impl GestureArena {
                     contact.candidates = candidates;
                 }
             }
-            PointerPhase::Up => {
-                if moved {
+            PointerPhase::Up | PointerPhase::Cancel | PointerPhase::LostCapture => {
+                if sample.phase == PointerPhase::Up && moved {
                     self.handle_move(key, sample, &candidates, &mut out);
                 }
-                self.handle_end(key, sample, &candidates, false, &mut out);
-                self.contacts.remove(&sample.pointer_id);
-                self.prune_retired_contact(key, &candidates);
-            }
-            PointerPhase::Cancel | PointerPhase::LostCapture => {
-                self.handle_end(key, sample, &candidates, true, &mut out);
+                self.handle_end(key, sample, &candidates, local, &mut out);
                 self.contacts.remove(&sample.pointer_id);
                 self.prune_retired_contact(key, &candidates);
             }
@@ -589,7 +599,7 @@ impl GestureArena {
         key: ContactKey,
         sample: PointerSample,
         candidates: &[GestureId],
-        cancelled: bool,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
         out: &mut Vec<GestureEvent>,
     ) {
         let mut newly_failed = Vec::new();
@@ -602,7 +612,7 @@ impl GestureArena {
             if rec.state.is_terminal() || rec.retired.contains(&key) || !rec.bound.contains(&key) {
                 continue;
             }
-            if cancelled {
+            if sample.phase != PointerPhase::Up {
                 self.cancel_or_fail_recognizer(id, sample.time_s, out);
                 newly_failed.push(id);
                 continue;
@@ -638,12 +648,16 @@ impl GestureArena {
                                 *last_up_pos = Some([sample.x, sample.y]);
                                 *last_up_time_s = Some(sample.time_s);
                                 if *taps_completed >= required_taps {
-                                    *pending_payload = Some(GesturePayload::Tap {
-                                        x: sample.x,
-                                        y: sample.y,
-                                        taps: *taps_completed,
-                                    });
-                                    (true, true)
+                                    // Slop stays in contact space. A waiter must keep the local
+                                    // point even if the box moves before its rival fails.
+                                    *pending_payload = local(rec.node)
+                                        .filter(|p| p.iter().all(|v| (*v as f32).is_finite()))
+                                        .map(|[x, y]| GesturePayload::Tap {
+                                            x,
+                                            y,
+                                            taps: *taps_completed,
+                                        });
+                                    (pending_payload.is_some(), true)
                                 } else {
                                     (true, false)
                                 }

@@ -1,19 +1,22 @@
 function controlRead(n){return {value:n.value}}
 function controlRepair(n){
-  if(/*control.replay*//*control.guard*/!n.composing/*control.hold*/&&n.value!==n.model){n._heard=undefined;/*control.repaint*//*control.write*/}
+  if(/*control.replay*//*control.guard*/!n.composing/*control.typing*//*control.hold*/&&n.value!==n.model){n._heard=undefined;/*control.repaint*//*control.write*/}
 }
-function controlPublish(n,value){/*control.work*/n.model=value;controlRepair(n);}
+function controlPublish(n,value){/*control.work*/n.model=value;/*control.outside*/controlRepair(n);}
 function controlRun(n,e,run,p){
   /*control.gone*/
   /*control.plain*/
   /*control.blocked*/
   /*control.resume*/
   /*control.heard*/
+  /*control.reading*/
   try{return run(p?{target:p,/*control.detail*/stopPropagation:()=>e?.stopPropagation?.()}:e)}
-  finally{/*control.live*/controlRepair(n);}
+  finally{/*control.live*/controlRepair(n);/*control.read*/}
 }
 function controlEditor(n){
+  /*control.keys*/
   /*control.ime*/
+  /*control.paste*/
   n.oninput=e=>{
     /*control.observed*/
     if(n.composing&&!e.isComposing)return finish(e);
@@ -24,7 +27,7 @@ function controlEditor(n){
   function finish(e){
     if(!n.composing/*control.retired*/)return;
     /*control.end*/const value=n.value;if(n._input&&n._heard!==value)controlRun(n,e,n._input,{value});
-    n.composing=false;controlRepair(n);n._heard=n.value;
+    /*control.settled*/n.composing=false;controlRepair(n);n._heard=n.value;
   }
   n.addEventListener('compositionend',finish);
   n.addEventListener('focusout',e=>{if(!document.hidden)finish(e);});

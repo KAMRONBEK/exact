@@ -6,7 +6,9 @@ use super::{
     checks::{self, check_view, infer_owned_state_initializers},
     err, infer, record_source, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
 };
+mod captures;
 mod derives;
+use captures::{reads_state, revisit_initializers, share_captures, state_scope, untyped_capture};
 
 use crate::calls::{Handlers, CAPTURE};
 pub(super) use contract_syntax::first_free;
@@ -18,6 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub(crate) struct Expansion<'a> {
     pub(crate) owners: Option<&'a [Owner]>,
+    file: Option<&'a contract_syntax::File>,
     expanded: Option<&'a Expanded>,
     pub(crate) component_params: Vec<Option<&'a [Ty]>>,
 }
@@ -54,6 +57,7 @@ impl<'a> Expansion<'a> {
         };
         Self {
             owners: Some(&expanded.owners),
+            file: Some(file),
             expanded: Some(expanded),
             component_params,
         }
@@ -263,6 +267,7 @@ pub(crate) fn check_component_expanded(
         }
         ct.props.push(ty);
     }
+    crate::uses::check_binding_pair(c, &ct, sink);
     for p in &c.injects {
         let ty = match &p.ty {
             Some(t) => sink.keep(shapes.resolve(t)),
@@ -308,6 +313,17 @@ pub(crate) fn check_component_expanded(
                 // derives and resources it may read are
                 // (`infer_owned_state_initializers`).
                 Ty::Unknown
+            } else if let Some(span) = expansion
+                .file
+                .and_then(|file| crate::calls::split_read(file, shapes, &s.expr))
+            {
+                sink.push(TypeError::new(
+                    "type-initializer-scope",
+                    "Root state initializers run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                    span,
+                ));
+                // Keep readers typed so the refusal does not cascade into a guard.
+                state_type(s, &scope, shapes).unwrap_or(Ty::Unknown)
             } else if let Some(e) = initializer_scope(c, i, &scope, shapes) {
                 sink.push(e);
                 Ty::Unknown
@@ -326,8 +342,9 @@ pub(crate) fn check_component_expanded(
         let mut params = Vec::with_capacity(a.params.len());
         for p in &a.params {
             params.push(match &p.ty {
-                Some(t) => sink.keep(shapes.resolve_value_with(t, || {
-                    format!("parameter `{}` of action `{}`", p.name, a.name)
+                Some(t) => sink.keep(shapes.resolve_value_with(t, || match a.is_authored() {
+                    true => format!("parameter `{}` of action `{}`", p.name, a.name),
+                    false => format!("parameter {} of `{}`", params.len() + 1, shown(&a.name)),
                 })),
                 None => (inferred.get(ai))
                     .and_then(|action| action.get(params.len()))
@@ -620,7 +637,7 @@ pub(crate) fn check_component_expanded(
     // section is checked with its uses (`check_root`), after expansion,
     // to preserve action invocation diagnostics (LLP 1006 §3).
     if owners.is_none() {
-        for b in &c.provides {
+        for b in c.provider_bindings() {
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
@@ -694,7 +711,7 @@ fn hides_fn(c: &Component, p: &Param, ty: &Ty, kind: &str, shapes: &Shapes) -> O
 /// a node `for` or `match` still count.
 fn expression_call(c: &Component, name: &str) -> Option<Span> {
     fn in_expr(e: &Expr, name: &str) -> Option<Span> {
-        first_free(e, &|n| n == name, &mut |_| false).map(|(_, span)| span)
+        first_free(e, &|n, _| n == name, &mut |_| false).map(|(_, span)| span)
     }
     fn in_nodes(nodes: &[Node], name: &str) -> Option<Span> {
         Node::walk(nodes).find_map(|n| match n {
@@ -717,7 +734,7 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
     c.derives
         .iter()
         .chain(&c.states)
-        .chain(&c.provides)
+        .chain(c.provider_bindings())
         .find_map(|b| in_expr(&b.expr, name))
         .or_else(|| in_nodes(&c.view, name))
 }
@@ -954,6 +971,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionend"
                     | "keydown"
                     | "key"
                     | "keycapture"
@@ -973,7 +991,12 @@ fn refine_element_handlers(
                     "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
                     _ => vec![],
                 };
-                if let Some(record) = crate::event_record(event) {
+                if matches!(event, "press" | "delete")
+                    && args.is_empty()
+                    && Ty::list_action(&ct.actions[ai])
+                {
+                    payload.push(ct.actions[ai][0].clone());
+                } else if let Some(record) = crate::event_record(event) {
                     let n = args.len() + payload.len() + 1;
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {
@@ -981,6 +1004,13 @@ fn refine_element_handlers(
                             Ty::Record(r) => r == record,
                             _ => false,
                         };
+                    if fits && event == "dblclick" && shapes.declared.contains(record) {
+                        return err(
+                            "type-handler-payload",
+                            "`dblclick` supplies the built-in `TapEvent`. Please rename the app's `TapEvent` type to read the position, or omit the event parameter.",
+                            a.span,
+                        );
+                    }
                     if fits {
                         payload.push(Ty::Record(record.into()));
                     }
@@ -1021,29 +1051,14 @@ fn refine_element_handlers(
                             if !counted {
                                 continue;
                             }
-                            let param = &c.actions[ai].params[last].name;
-                            let keep = match (&ty, &declared) {
-                                (Ty::String, Ty::Number) => format!(
-                                    ", and read the number with `match parseNumber({param})`"
-                                ),
-                                (Ty::String, Ty::Bool) if payload_control == Some("radio") => {
-                                    format!(
-                                        " (it is the radio's `value`): a radio's `change` runs only when it becomes checked, so it needs no `if {param}`"
-                                    )
-                                }
-                                (Ty::Bool, _) => format!(
-                                    ": whether the control is now on, so `if {param}` keeps a guard on a deselection"
-                                ),
-                                _ => String::new(),
-                            };
-                            return err(
-                                "type-handler-payload",
-                                format!(
-                                    "declare `{param}: {ty}` in `{}`{keep}: `{}=` passes its captured arguments, then its payload, a `{ty}`, which lands on `{param}`, declared `{declared}`",
-                                    c.actions[ai].name, a.name
-                                ),
-                                a.span,
+                            let message = crate::payload::payload_type_message(
+                                &a.name,
+                                payload_control,
+                                &c.actions[ai],
+                                last,
+                                (&ty, &declared),
                             );
+                            return err("type-handler-payload", message, a.span);
                         };
                         ct.actions[ai][last] = if bounded { declared } else { unified };
                     }
@@ -1151,143 +1166,17 @@ fn refine_let(
     refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)
 }
 
-/// Siblings that read the same capture share its type (LLP 1089 D7).
-fn share_captures(c: &Component, ct: &mut ComponentTypes) {
-    let mut typed: BTreeMap<&str, Ty> = BTreeMap::new();
-    for (a, params) in c.actions.iter().zip(&ct.actions) {
-        for (p, t) in a.params.iter().zip(params) {
-            if p.name.starts_with(CAPTURE) && t.is_complete() {
-                typed.entry(&p.name).or_insert_with(|| t.clone());
-            }
-        }
-    }
-    if typed.is_empty() {
-        return;
-    }
-    for (a, params) in c.actions.iter().zip(&mut ct.actions) {
-        for (p, t) in a.params.iter().zip(params) {
-            if let Some(u) = typed.get(p.name.as_str()).and_then(|known| t.unify(known)) {
-                *t = u;
-            }
-        }
-    }
-}
-
-/// The refusal of a hidden capture nothing typed: no action of its use is
-/// bound or called. It names the prop's binding (`tell=note`) and the
-/// action that calls the prop, never the capture, which no author wrote.
-fn untyped_capture(c: &Component, capture: &str, declared: Span) -> TypeError {
-    let found = (c.actions.iter()).find_map(|a| Some((a, handed_on(&a.body, capture)?)));
-    let message = match found {
-        Some((a, (callee, _))) => {
-            let (caller, callee) = (shown(&a.name), shown(callee));
-            format!("cannot infer the type of what `{callee}` carries from this binding into `{caller}`, which calls it: bind `{caller}` to a handler or call it from one")
-        }
-        None => "cannot infer the type of what this action prop was curried with: bind the action that calls it to a handler or call it from one".into(),
-    };
-    let span = found.map_or(declared, |(_, (_, binding))| binding);
-    TypeError::new("type-cannot-infer", message, span)
-}
-
-/// The call in `body` that hands `capture` on, as its callee and the
-/// binding of the prop it calls through.
-fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
-    body.iter().find_map(|s| match s {
-        Stmt::Call {
-            action,
-            args,
-            binding,
-            body,
-            ..
-        } => binding
-            .filter(|_| (args.iter()).any(|x| matches!(x, Expr::Ident(n, _) if n == capture)))
-            .map(|at| (action.as_str(), at))
-            .or_else(|| handed_on(body, capture)),
-        Stmt::If {
-            then, otherwise, ..
-        } => handed_on(then, capture).or_else(|| handed_on(otherwise, capture)),
-        Stmt::Match { some, none, .. } => {
-            handed_on(&some.1, capture).or_else(|| handed_on(none, capture))
-        }
-        Stmt::MatchArms { arms, .. } => arms.iter().find_map(|arm| handed_on(&arm.body, capture)),
-        Stmt::Let { .. }
-        | Stmt::Assign { .. }
-        | Stmt::Command { .. }
-        | Stmt::Send { .. }
-        | Stmt::Refresh { .. }
-        | Stmt::More { .. }
-        | Stmt::Retry { .. } => None,
-    })
-}
-
-/// The first name in `e` the component declares: state a placeholder's
-/// arguments may not read (LLP 1048.003 D6).
-fn reads_state(e: &Expr, scope: &Scope) -> Option<(String, Span)> {
-    first_free(e, &|_| false, &mut |name| scope.lookup(name).is_some())
-}
-
-fn state_scope(c: &Component, ct: &ComponentTypes) -> Scope {
-    let mut scope = Scope::default();
-    let mut names: Vec<(String, Ref, Ty)> = c
-        .props
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()))
-        .collect();
-    for (j, p) in c.injects.iter().enumerate() {
-        let i = c.props.len() + j;
-        names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
-    }
-    scope.push(names);
-    scope
-}
-
-/// An empty list or option can get its type from a write. Replay later
-/// initializers in dependency order so copies and calls see the new type.
-fn revisit_initializers(
-    c: &Component,
-    ct: &mut ComponentTypes,
-    types: &Types,
-    owners: Option<&[Owner]>,
-    sink: &mut Sink,
-) {
-    let mut scope = state_scope(c, ct);
-    for (i, state) in c.states.iter().enumerate() {
-        let root = owners
-            .and_then(|owners| owners.get(i))
-            .is_none_or(|owner| *owner == Owner::Root);
-        if i > 0 && root && ct.slots[i] != Ty::Unknown {
-            match state_type(state, &scope, &types.shapes) {
-                Ok(ty) => {
-                    if let Some(unified) =
-                        super::fits(&ct.slots[i], &ty, &state.expr, &scope, &types.shapes)
-                    {
-                        ct.slots[i] = unified;
-                    } else {
-                        sink.push(TypeError::new(
-                            "type-state-initializer",
-                            format!(
-                                "the initializer of `{}` has type {ty}, but its writes require {}",
-                                state.name, ct.slots[i]
-                            ),
-                            state.expr.span(),
-                        ));
-                    }
-                }
-                Err(error) => sink.push(error),
-            }
-        }
-        scope.push_name((state.name.clone(), Ref::Slot(i as u32), ct.slots[i].clone()));
-    }
-}
-
 /// A state's initializer's type. A declared type (`state n: number = …`,
 /// LLP 1116.015 D2) is checked here, where a refusal can name the state.
 pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
     let Expr::Typed(value, declared, _) = &s.expr else {
-        // An initializer proves its own length, without constraining future writes.
         return infer(&s.expr, scope, shapes).map(without_inferred_maxima);
     };
+    // A substituted input bounds the initial value alone. Later writes
+    // are constrained by a list maximum declared on the state itself.
+    if let Some(input) = shapes.defaulted_inputs.get(&declared.span()) {
+        return Ok(without_inferred_maxima(input.clone()));
+    }
     let declared = shapes.resolve_value_with(declared, || format!("state `{}`", s.name))?;
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {
@@ -1330,11 +1219,12 @@ pub(crate) fn initializer_scope(
     // record's constructor and a file `fn` come before the component's
     // names, and of those only an action is callable; any other name a
     // call makes is the roster's (`state length = length("abc")`).
-    let calls = |name: &str| {
+    let calls = |name: &str, span: Span| {
         !contract_syntax::scope::STATUS_CALLS.contains(&name)
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)
+            && !shapes.unbound_calls.contains(&span)
             && scope.lookup(name).is_none()
     };
     let (name, span) = first_free(&c.states[i].expr, &calls, &mut |name| {
@@ -1362,7 +1252,40 @@ pub(crate) fn initializer_scope(
     } else {
         format!("The initializers for `{state}` and `{shown}` depend on each other, directly or through other states. Start one from a value and write it in an action")
     };
+    let message = if shapes.route_components.contains(&c.name)
+        && visit_request_reads(c, &c.states[i].name)
+    {
+        format!("{message}. For a visit request, initialize `{state}` from a route parameter or move the source to the root.")
+    } else {
+        message
+    };
     Some(TypeError::new("type-initializer-scope", message, span))
+}
+
+fn visit_request_reads(c: &Component, state: &str) -> bool {
+    use contract_syntax::inline::{device_fact, routes::collect_expr_idents};
+    use std::collections::BTreeSet;
+    let mut pending: BTreeSet<_> = c
+        .resources
+        .iter()
+        .filter(|r| !device_fact(r))
+        .flat_map(|r| r.request_reads())
+        .collect();
+    let mut bindings: BTreeMap<_, _> = c
+        .derives
+        .iter()
+        .chain(&c.states)
+        .map(|b| (b.name.as_str(), &b.expr))
+        .collect();
+    while let Some(name) = pending.pop_first() {
+        if name == state {
+            return true;
+        }
+        if let Some(expr) = bindings.remove(name.as_str()) {
+            collect_expr_idents(expr, &mut BTreeSet::new(), &mut pending);
+        }
+    }
+    false
 }
 
 /// The longest member chain in `e` rooted at `name`, as written (`board.cols`).

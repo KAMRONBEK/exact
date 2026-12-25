@@ -37,6 +37,7 @@ internal class ExactDialogHost(
     fun hasDesiredOpenDialog(): Boolean = false
     fun hasOpenDialog(): Boolean = false
     fun topFields(): ExactFieldHost? = null
+    fun topWindow(): android.view.Window? = null
     fun topCanvas(): ExactCanvasView? = null
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
     @Suppress("UNUSED_PARAMETER") fun sync(darkMode: Boolean, commands: ByteBuffer?) {}
@@ -44,7 +45,7 @@ internal class ExactDialogHost(
     fun layoutFrame() {}
     fun sheetCanvasFor(@Suppress("UNUSED_PARAMETER") node: SceneNode): ExactCanvasView? = null
     fun invalidateCanvases() {}
-    fun onThemeChanged(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}
+    @Suppress("UNUSED_PARAMETER") fun onThemeChanged(darkMode: Boolean, syncingDialogs: Boolean) {}
     fun onPausePredictiveBack() {}
     fun onResumePredictiveBack() {}
     fun cancelPredictiveBackImmediate() {}

@@ -4,6 +4,7 @@ use super::{literal, Document};
 use crate::control_emission::pick;
 use crate::events::Template;
 use crate::routes::codec::{emit_codec, CodecSpec, RouteSpec};
+use crate::routes::{first_root, stack_parent, tab_contexts};
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::Opcode;
@@ -233,35 +234,20 @@ pub(super) fn attach_stack(
     Ok(())
 }
 
-fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
+/// The pages below a page that opens on its own, nearest first.
+pub(crate) fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
     let row = &plan.routes[index];
-    let mut next = if row.notfound {
-        plan.routes
-            .iter()
-            .position(|r| !r.notfound && r.parent.is_none())
+    let parent = stack_parent(plan);
+    let first = if row.notfound {
+        first_root(plan)
     } else {
-        row.parent.map(|id| id.0 as usize)
+        parent(row).map(|id| id as usize)
     };
-    let mut chain = Vec::new();
-    while let Some(i) = next {
-        chain.push(i);
-        next = plan.routes[i].parent.map(|id| id.0 as usize);
-    }
-    chain
+    std::iter::successors(first, |&i| parent(&plan.routes[i]).map(|id| id as usize)).collect()
 }
 
 fn captured(plan: &Plan, index: usize) -> bool {
-    plan.str(plan.routes[index].pattern)
-        .split('/')
-        .any(|p| p.starts_with(':'))
-}
-
-fn tab_contexts(plan: &Plan) -> bool {
-    plan.routes
-        .iter()
-        .filter(|r| !r.notfound && r.tab)
-        .nth(1)
-        .is_some()
+    crate::routes::codec::parameterized(plan.str(plan.routes[index].pattern))
 }
 
 pub(super) fn capture(plan: &Plan) -> Result<String, String> {
@@ -271,10 +257,11 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     let mut script = format!("const scopeKey={};", resource::quote(&key));
     let tabs = expanded(plan);
     if tabs {
+        let parent = stack_parent(plan);
         let roots: Vec<_> = plan
             .routes
             .iter()
-            .filter(|r| !r.notfound && r.parent.is_none())
+            .filter(|r| !r.notfound && parent(r).is_none())
             .map(|r| {
                 (
                     plan.str(r.name),
@@ -378,7 +365,18 @@ impl Prelude {
         codec
             + OPEN_URL
             + &entry
-            + "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,''];let nav;"
+            + &format!(
+                "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,{}];let nav;",
+                fragment(plan)
+            )
+    }
+}
+
+/// The fragment in the projection of the open page, if the app reads it.
+pub(crate) fn fragment(plan: &Plan) -> &'static str {
+    match plan.facts.route_options.stack_hash {
+        true => "location.hash.slice(1)",
+        false => "''",
     }
 }
 
@@ -446,7 +444,7 @@ pub(super) fn dynamic(
                     .clone()
             };
             prelude.push_str(OPEN_URL);
-            prelude.push_str("const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];let nav;");
+            prelude.push_str(&format!("const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),{}];let nav;", fragment(plan)));
             prelude
         }
     } else {
@@ -474,6 +472,8 @@ pub(super) fn dynamic(
     local.shared_region_url = shared_route.is_some() && reads_url;
     let mut page = projection::Page::default();
     page.cold = document.cold;
+    page.stamp_keys = document.stamp_keys;
+    page.window_baked = document.window_baked;
     page.deferred_href = document.deferred_href;
     crate::routes::script(&cold_plan, &mut page, &mut local)?;
     crate::control::activate(&cold_plan, &mut page)?;
@@ -496,6 +496,8 @@ pub(super) fn dynamic(
             format!("Object.defineProperty(regionState.slots,{target},{{get:()=>s{i}}});")
         })
         .collect::<String>();
+    let texts = crate::texts::loads(&cold_plan) && !cold_plan.texts.is_empty();
+    bridge.push_if(texts, "regionState.texts=$texts;");
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
         bridge.push_str(&crate::admission::clock::handoff(timers));
@@ -506,6 +508,10 @@ pub(super) fn dynamic(
     if let Some(hooks) = &page.control_hooks {
         retire.push_str(hooks.retire());
     }
+    // Keep each edge queue's armed state. Its next frame must see the new list.
+    bridge.push_if(local.list_windows.reach, "regionState.windows=windowLists;");
+    // The continuation adopts each list, so only its own runtime may answer a scroll.
+    retire.push_if(local.list_windows.enabled(), "windowDropTree(r);");
     if crate::control::admission::outside(&cold_plan)
         || handlers(&cold_plan).contains(&exact_plan::EventKind::Submit)
     {

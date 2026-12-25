@@ -101,7 +101,8 @@ readings or assign the suite hourly. The record is the tier. A slow suite
 can have a blocking subset declared in its own row.
 
 The paths of every unit naming a package are that package's declared inputs:
-they select all of its units. A package with a build script must declare them
+they select all of its hourly units, while a blocking unit is selected by its own
+paths and the package's files. A package with a build script must declare them
 (its outside inputs, or `"."`). A Rust file whose `#[path]`, `include!`,
 `include_str!` or `include_bytes!` reaches outside its package must have the
 target declared the same way, including includes written across lines. Both are revision-check findings
@@ -616,11 +617,12 @@ traversal and the existing work of discovering inputs and looking up receipts.
 
 On a dedicated Windows 11 desktop, start the Linux dispatcher from the
 Windows Subsystem for Linux in a checkout accessible to Windows Cargo.
-The two Windows desktop units run `cargo.exe` with the native MSVC toolchain.
+The Windows desktop units run `cargo.exe` with the native MSVC toolchain.
 Set `EXACT_WINDOWS_DESKTOP=1` only for an unlocked test session with Japanese
 input, English spelling and color emoji. The tests send system input and
-use the clipboard. Set `EXACT_WINDOWS_GPU=1` for the hardware graphics checks.
-Both units reserve `windows-desktop` and run tests serially. Missing capabilities
+use the clipboard. Set `EXACT_WINDOWS_GPU=1` for hardware graphics checks,
+including still capture of a test window.
+These units reserve `windows-desktop` and run tests serially. Missing capabilities
 appear as unmet requirements. The editing cost checks run without a desktop.
 
 ### Seeded defects

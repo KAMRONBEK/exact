@@ -199,7 +199,12 @@ impl $($generic)* Producer for Solids<$mode> {
             (hooks.register)(&mut ibl, r, &mut self.light, &initial);
             self.ibl = Some((ibl, hooks));
         }
-        exact_game_render_core::shader_baked_or!(r, self.text());
+        #[cfg(not(exact_baked_shaders))]
+        let text = self.text();
+        if let Some(surface) = self.surface.take() {
+            surface.register(r);
+        }
+        exact_game_render_core::shader_baked_or!(r, text);
         if self.fault(SolidsFault::RewriteEachSync) {
             r.poses();
         }

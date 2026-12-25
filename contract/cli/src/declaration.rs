@@ -484,7 +484,7 @@ fn member_decl(
         .and_then(|v| v.strip_prefix('@'));
     if pinned.is_none_or(|v| v.is_empty() || v.starts_with(['^', '~', '>', '<', '*'])) {
         return Err(format!(
-            "a member of `{owner}` needs `\"uses\": \"{owner_package}@<version>\"`, pinned exactly (LLP 1133.009 D3)"
+            "a member of `{owner}` needs `\"uses\": \"{owner_package}@<version>\"`, pinned exactly"
         ));
     }
     let shape = |key: &str| -> Result<String, String> {
@@ -1353,7 +1353,7 @@ pub(crate) fn agent_words(words: &Value) -> Result<String, String> {
 }
 
 /// A declaration's type (LLP 1133.002 D13): `number`, `string`, `bool`,
-/// `option<T>`, `T[]`, `enum<a|b>`, a shape's name, `strings-key`, a key of
+/// `option<T>`, `T[]`, `Id<T>`, `enum<a|b>`, a shape's name, `strings-key`, a key of
 /// the app's strings table, `handle<kind>`, the id of a native object the
 /// session holds (LLP 1133.009 D10 item 10), `surface`, a canvas's surface
 /// name (LLP 1133.013 D12 item 3), `color`, a CSS colour (LLP 1133.022 D10
@@ -1367,6 +1367,16 @@ fn type_expr(ty: &str, span: Span) -> Result<TypeExpr, String> {
     }
     if let Some(inner) = ty.strip_prefix("option<").and_then(|t| t.strip_suffix('>')) {
         return Ok(TypeExpr::Option(Box::new(type_expr(inner, span)?), span));
+    }
+    if let Some(entity) = contract_types::native_view::id_entity(ty) {
+        if exact_module_schema::is_ident(entity) {
+            return Ok(TypeExpr::Id(
+                entity.into(),
+                contract_syntax::IdCarrier::String,
+                span,
+            ));
+        }
+        return Err(format!("invalid Id entity `{entity}`"));
     }
     if let Some(members) = ty.strip_prefix("enum<").and_then(|t| t.strip_suffix('>')) {
         let members: Vec<String> = members.split('|').map(|m| m.trim().to_owned()).collect();

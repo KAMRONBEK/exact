@@ -81,10 +81,12 @@ impl Graph {
         owner: Option<&str>,
     ) -> usize {
         let index = self.definitions.len();
-        // Locals use the lexical stack; IDs use the multi-target index below.
-        // testId/provide are declarations only. All stay in navigation output,
-        // without unused entries in the named-declaration lookup index.
-        if !matches!(kind, "local" | "parameter" | "id" | "testId" | "provide") {
+        // Locals use the lexical stack and IDs use the multi-target index.
+        // Test IDs and provider bindings appear only as declarations.
+        if !matches!(
+            kind,
+            "local" | "parameter" | "id" | "testId" | "provide" | "slot"
+        ) {
             let names = (self.index.entry(kind).or_default())
                 .entry(component.unwrap_or("").into())
                 .or_default()
@@ -437,6 +439,9 @@ pub(crate) fn symbols_in(
         owner: None,
     };
     r.declarations();
+    for (span, owner) in &sources.member_owners {
+        r.refer("component", owner, *span, None, None);
+    }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
             Kind::Component => &["component"],
@@ -564,9 +569,12 @@ impl<'a> Resolver<'a> {
             }
             let cn = Some(c.name.as_str());
             for (kind, params) in [("prop", &c.props), ("inject", &c.injects)] {
-                for p in params {
+                for p in params.iter().filter(|p| p.is_authored()) {
                     self.graph.define(kind, &p.name, p.span, cn, None);
                 }
+            }
+            if let Some(&span) = self.file.vnext().and_then(|v| v.sized.get(&c.name)) {
+                self.graph.define("prop", "style", span, cn, None);
             }
             for (kind, bindings) in [("state", &c.states), ("derive", &c.derives)] {
                 for b in bindings {
@@ -603,6 +611,9 @@ impl<'a> Resolver<'a> {
                 .chain(c.mutations.iter().map(|m| m.name.as_str()))
                 .collect();
             for (ai, action) in c.actions.iter().enumerate() {
+                if !action.is_authored() {
+                    continue;
+                }
                 let at =
                     self.graph
                         .define("action", &action.name, names.name(action.span), cn, None);
@@ -629,6 +640,14 @@ impl<'a> Resolver<'a> {
             if let Some(first) = self.file.components.first() {
                 let span = names.name(routes.span);
                 (self.graph).define("state", &routes.slot, span, Some(&first.name), None);
+            }
+            for (name, (span, calls)) in &routes.fragments {
+                let to = self
+                    .graph
+                    .define("fragment", name, names.name(*span), None, None);
+                for call in calls {
+                    self.graph.refer(*call, to);
+                }
             }
             for route in &routes.rows {
                 self.graph
@@ -674,6 +693,24 @@ impl<'a> Resolver<'a> {
     ) {
         if let Some(to) = self.graph.find(kind, name, component, owner) {
             self.graph.refer(span, to);
+        }
+    }
+    fn route_path(&mut self, name: &str, span: Span) {
+        let (Some(step), Some(c), Some(routes)) =
+            (name.strip_prefix("./"), self.component, &self.file.routes)
+        else {
+            return self.refer("route", name, span, None, None);
+        };
+        for child in &routes.rows {
+            let Some(parent) = child.parent else { continue };
+            if routes.rows[parent].component.as_ref() == Some(&c.name)
+                && child
+                    .name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, key)| key == step)
+            {
+                self.refer("route", &child.name, span, None, None);
+            }
         }
     }
     fn name(&mut self, name: &str, span: Span) {
@@ -729,6 +766,25 @@ impl<'a> Resolver<'a> {
         self.graph.definitions[to].ty = self.typescript(&ty, None);
         self.locals.push((name.into(), to));
         self.scope.push(vec![(name.into(), Ref::Local(0), ty)]);
+    }
+    /// Only `some(x)` defines a local. The match for `??` shares its subject's
+    /// span, which can itself own a `some(x)` binding.
+    fn option_local(&mut self, name: &str, at: Span, subject: &Expr, body: impl FnOnce(&mut Self)) {
+        self.expr(subject);
+        let ty = match self.infer(subject) {
+            Ty::Option(t) => *t,
+            _ => Ty::Unknown,
+        };
+        let binding = self.file.names.names.get(&at);
+        if let Some(&span) = binding.filter(|_| !name.starts_with(Expr::OPT_BINDER)) {
+            self.local("local", name, span, ty);
+            body(self);
+            self.pop_local();
+        } else {
+            self.scope.push(vec![(name.into(), Ref::Local(0), ty)]);
+            body(self);
+            self.scope.pop();
+        }
     }
     fn pop_local(&mut self) {
         self.locals.pop();
@@ -915,6 +971,9 @@ impl<'a> Resolver<'a> {
                 }
             }
             for (ai, a) in c.actions.iter().enumerate() {
+                if !a.is_authored() {
+                    continue;
+                }
                 self.owner = Some(a.name.clone());
                 for (pi, p) in a.params.iter().enumerate() {
                     if let Some(ty) = &p.ty {
@@ -954,9 +1013,9 @@ impl<'a> Resolver<'a> {
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
-            for b in &c.provides {
+            for (kind, b) in crate::vnext::providers(c) {
                 self.graph
-                    .define("provide", &b.name, b.span, Some(c.name.as_str()), None);
+                    .define(kind, &b.name, b.span, Some(c.name.as_str()), None);
                 self.expr(&b.expr);
             }
             self.nodes(&c.view);
@@ -1044,14 +1103,7 @@ impl<'a> Resolver<'a> {
                     none,
                     span,
                 } => {
-                    self.expr(subject);
-                    let ty = match self.infer(subject) {
-                        Ty::Option(t) => *t,
-                        _ => Ty::Unknown,
-                    };
-                    self.local("local", &some.0, self.file.names.name(*span), ty);
-                    self.stmts(&some.1);
-                    self.pop_local();
+                    self.option_local(&some.0, *span, subject, |r| r.stmts(&some.1));
                     self.stmts(none);
                 }
                 Stmt::MatchArms { subject, arms, .. } => {
@@ -1108,8 +1160,14 @@ impl<'a> Resolver<'a> {
                     span,
                 } => {
                     self.refer("component", name, *span, None, None);
+                    let mut sized = None;
                     for a in args {
-                        self.refer("prop", &a.name, a.span, Some(name), None);
+                        // A call's style is several numbers written at one place.
+                        if !a.name.starts_with('@') {
+                            self.refer("prop", &a.name, a.span, Some(name), None);
+                        } else if sized.replace(a.span) != Some(a.span) {
+                            self.refer("prop", "style", a.span, Some(name), None);
+                        }
                         self.expr(&a.value);
                     }
                     self.nodes(children);
@@ -1124,6 +1182,10 @@ impl<'a> Resolver<'a> {
                     self.expr(cond);
                     self.nodes(then);
                     self.nodes(otherwise);
+                }
+                Node::Each { key, body, .. } if node.is_keyed_use() => {
+                    self.expr(key);
+                    self.nodes(body);
                 }
                 Node::Each {
                     var,
@@ -1157,14 +1219,7 @@ impl<'a> Resolver<'a> {
                     span,
                     ..
                 } => {
-                    self.expr(subject);
-                    let ty = match self.infer(subject) {
-                        Ty::Option(t) => *t,
-                        _ => Ty::Unknown,
-                    };
-                    self.local("local", &some.0, self.file.names.name(*span), ty);
-                    self.nodes(&some.1);
-                    self.pop_local();
+                    self.option_local(&some.0, *span, subject, |r| r.nodes(&some.1));
                     self.nodes(none);
                 }
                 Node::MatchArms { subject, arms, .. } => {
@@ -1251,7 +1306,12 @@ impl<'a> Resolver<'a> {
                     return;
                 }
                 self.expr(base);
-                if let Ty::Record(shape) = self.infer(base) {
+                let held = match self.infer(base) {
+                    // `?.` after a field that is an option reads what it holds.
+                    Ty::Option(held) if base.in_optional_chain() => *held,
+                    held => held,
+                };
+                if let Ty::Record(shape) = held {
                     self.refer("field", field, *span, None, Some(&shape));
                 }
             }
@@ -1271,7 +1331,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             Expr::Call(name, args, span) => {
-                if contract_types::records::is_record_call(name, &self.types.shapes) {
+                if contract_types::records::constructs(name, args, &self.types.shapes) {
                     // `Shape(field=…)` (LLP 1035.005.000 D3): the shape and
                     // each field it names.
                     if self.callee("shape", name, *span) {
@@ -1285,7 +1345,7 @@ impl<'a> Resolver<'a> {
                     self.callee("fn", name, *span);
                 } else if name == "path" {
                     if let Some(Expr::Str(route, span)) = args.first() {
-                        self.refer("route", route, *span, None, None);
+                        self.route_path(route, *span);
                     }
                 } else if matches!(self.infer(expr), Ty::Action(_)) {
                     self.name(name, *span);
@@ -1317,14 +1377,7 @@ impl<'a> Resolver<'a> {
                 none,
                 span,
             } => {
-                self.expr(subject);
-                let ty = match self.infer(subject) {
-                    Ty::Option(t) => *t,
-                    _ => Ty::Unknown,
-                };
-                self.local("local", var, self.file.names.name(*span), ty);
-                self.expr(some);
-                self.pop_local();
+                self.option_local(var, *span, subject, |r| r.expr(some));
                 self.expr(none);
             }
             // Only expansion writes a `let`, and an arrow outside

@@ -35,13 +35,23 @@ pub fn test(request: &Request) -> Outcome {
     result
 }
 
-pub fn verify(request: &Request) -> Outcome {
+pub fn verify(given: &Request) -> Outcome {
+    let request = &match exact_session::cli::in_folder(given) {
+        Ok(request) => request,
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
     if let Some(out) = super::check::configured(request, "app.contract", false) {
         if out.result["ok"] != true {
             return Outcome::refused(out.findings);
         }
     }
-    with_replays(exact_session::cli::verify(request))
+    let mut outcome = with_replays(exact_session::cli::verify(request));
+    if let Some(folder) = &given.target {
+        for next in &mut outcome.next {
+            next.why += &format!(", from `{folder}`");
+        }
+    }
+    outcome
 }
 
 pub fn wait(request: &Request) -> Outcome {

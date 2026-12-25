@@ -13,6 +13,7 @@ Let the host choose card spacing by omitting `cardInset` or writing
 In a routed iOS app, declare `"hatches": {"arranged-panes": ["ios"]}` in
 `app.json`. Put two direct `scroll` children in a `column hatch="arranged-panes"`.
 Give each scroll view `flex=1 min-height=0 min-width=0` for the fallback layout.
+Build with Xcode 27.1 or later; an older iOS SDK lacks the system split.
 When `exactViewport().arrangementAvailable` is true (iOS 27.1 or later),
 UIKit chooses the split direction and the navigation bar’s safe-area adjustment.
 You can also write both defaults explicitly. List `pane-layout` and

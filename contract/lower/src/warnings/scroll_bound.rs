@@ -9,17 +9,17 @@
 //! Only what is certain is named. The scroller is a `scroll`, or a box with `overflow`
 //! or `overflow-y` of `auto` or `scroll`, that grows (`flex` or `flex-grow` above zero)
 //! and shrinks (`flex-shrink` above zero: one that cannot is content-tall whatever its
-//! wrapper's minimum) from a basis that is not a length, with no `height` or
-//! `max-height`. Its wrappers are the unbroken run of flex columns above it that pass
-//! their content's height up: neither a scroll container, and none writes `height`,
-//! `max-height`, `aspect-ratio`, `overflow`, `position` or `navigationKey` (a host
+//! wrapper's minimum) from a basis that is not a length, with no height or maximum
+//! that limits growth. Its wrappers are the unbroken run of flex columns that pass
+//! their content's height up. An intrinsic maximum still lets them grow. They have
+//! no fixed height or cap, `aspect-ratio`, `overflow`, `position` or `navigationKey` (a host
 //! sizes a route). A wrapper with a zero minimum and a definite flex basis
 //! contributes that basis when its parent sizes to content. A percentage basis
 //! still measures content in an indefinite column (CSS Flexbox §9.2).
 //! A wrapper that cannot shrink keeps its content height and ends the run. So does
 //! one whose `min-height` is computed: whether its content's height passes through it
 //! is unknown, and a wrapper above it would be named for a fix it may block. A wrapper
-//! is named when its parent is a flex column and it writes no `min-height`, and only
+//! is named when its parent is a flex column and its minimum is content-based, and only
 //! when the box above the run is proven to bound its height: a length `height` or
 //! `max-height` (the viewport's units included), a percentage of a definite height, a
 //! `top` and a `bottom` that are both lengths in a definite containing block, or a flex
@@ -33,6 +33,7 @@ use super::width::{last, rows};
 use super::BOXES;
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
+use exact_kernel_style::style::IntrinsicSize;
 use std::collections::BTreeSet;
 
 /// One wrapper of the run: where it is, its tag, and whether it is named.
@@ -119,7 +120,7 @@ fn walk<'a>(
                 }
                 let flex = flex_of(&all);
                 let min = min_height(&all);
-                let min_auto = min == Some(true);
+                let content_min = min == Some(true);
                 let column = scrolls == Some(false) && flex_column(tag, &all);
                 let zero_min = min == Some(false) || scrolls == Some(true);
                 // A route of a navigation root: iOS lays it out in its
@@ -144,7 +145,7 @@ fn walk<'a>(
                 let (wrappers, run_bounded) =
                     if column && passes_content(&all) && !caps && shrinks && min.is_some() {
                         let mut run = parent.wrappers.clone();
-                        let named = parent.column && min_auto;
+                        let named = parent.column && content_min;
                         run.push((*span, tag.as_str(), named));
                         // A run's first wrapper is bounded only as a flex item:
                         // in a block it is as tall as its content.
@@ -356,12 +357,16 @@ fn flex_column(tag: &str, rows: &[&Attr]) -> bool {
     flex && column
 }
 
+fn caps_height(value: &Expr) -> bool {
+    !matches!(value, Expr::Str(v, _) if v.trim().eq_ignore_ascii_case("none") || IntrinsicSize::parse(v).is_some())
+}
+
 /// Whether a wrapper's content height is certainly its own min-content
 /// height: a box in flow that writes nothing that bounds it.
 fn passes_content(rows: &[&Attr]) -> bool {
     let bounds = rows.iter().any(|a| match a.name.as_str() {
         "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
-        "max-height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "none"),
+        "max-height" => caps_height(&a.value),
         "aspect-ratio" | "navigationKey" | "popover" | "overflow" | "overflow-x"
         | "overflow-y" => true,
         "position" => {
@@ -372,16 +377,15 @@ fn passes_content(rows: &[&Attr]) -> bool {
     !bounds
 }
 
-/// Whether a flex item's minimum height is its content's: `Some(true)` when
-/// it writes no `min-height`, or `auto`; `Some(false)` when it writes another
-/// literal; `None` when the value is computed.
+/// Automatic and intrinsic minima follow the wrapper's content.
+/// A computed minimum leaves that dependency unknown.
 fn min_height(rows: &[&Attr]) -> Option<bool> {
     match last(rows, "min-height") {
         None => Some(true),
         Some(Attr {
             value: Expr::Str(v, _),
             ..
-        }) => Some(v.trim() == "auto"),
+        }) => Some(v.trim().eq_ignore_ascii_case("auto") || IntrinsicSize::parse(v).is_some()),
         Some(Attr {
             value: Expr::Number(..),
             ..
@@ -396,8 +400,9 @@ fn min_height(rows: &[&Attr]) -> Option<bool> {
 /// whatever its wrapper's minimum), and has nothing else bounding its height.
 fn grows_unbounded(rows: &[&Attr]) -> bool {
     let bounded = rows.iter().any(|a| match a.name.as_str() {
+        "min-height" => matches!(&a.value, Expr::Str(v, _) if IntrinsicSize::parse(v).is_some()),
         "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
-        "max-height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "none"),
+        "max-height" => caps_height(&a.value),
         "position" => {
             !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
         }

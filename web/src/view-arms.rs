@@ -33,7 +33,9 @@ pub(super) fn initializers(
     {
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
-            initializers.push(if sources::delayed(plan, slot) {
+            initializers.push(if let Some(index) = plan.conditional_mutations().get(&id) {
+                format!("routeLocal({i},k).mutation={index}")
+            } else if sources::delayed(plan, slot) {
                 let value = crate::list_maximum::admit(
                     plan,
                     slot.ty,
@@ -82,6 +84,8 @@ pub(super) fn emit(
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
     let joined = scope.uses_route_frames(plan);
+    // Shared route modules and whole documents must agree on every sibling ID.
+    let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
     let frame = |value: &str, row_index: &str| {
@@ -96,6 +100,9 @@ pub(super) fn emit(
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
+        if compact && expr == "[]" {
+            return expr.clone();
+        }
         let names = environment(plan, arm);
         let mut params = vec!["k".to_owned()];
         params.extend(names);
@@ -165,10 +172,39 @@ pub(super) fn emit(
                 let indices = index.map_or_else(String::new, |i| format!(",indices=[{i},...b]"));
                 format!("const items=[{item},...a]{indices};")
             });
-            let key = census.view_functions.declare(
-                &format!("{pattern},[k{layout}]"),
-                &format!("{frames}return {key_expr}"),
-            );
+            // Match the lowered expression so a guard or a projection on an
+            // outer frame can never be dropped with the unused parameters.
+            let simple = key_expr.strip_prefix(item).filter(|path| {
+                path.is_empty()
+                    || path
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .is_some_and(|field| field.parse::<u32>().is_ok())
+            });
+            // A single list outside a component has no other key function to share.
+            let share = compact
+                && !joined
+                && (scope.component_def.is_some()
+                    || *plan.facts.multiple_lists.get_or_init(|| {
+                        plan.regions
+                            .iter()
+                            .filter(|r| r.kind == RegionKind::Each)
+                            .nth(1)
+                            .is_some()
+                    }));
+            let key = if share && index == Some(key_expr.as_str()) {
+                census.view_functions.declare("v", "return v[1]")
+            } else if let Some(path) = simple.filter(|_| share) {
+                let value = choose(index.is_some(), "v[0]", "v");
+                census
+                    .view_functions
+                    .declare("v", &format!("return {value}{path}"))
+            } else {
+                census.view_functions.declare(
+                    &format!("{pattern},[k{layout}]"),
+                    &format!("{frames}return {key_expr}"),
+                )
+            };
             let compared = plan.facts.compared_rows.borrow();
             let instance = if scope.qualified_keys {
                 if compared.contains_key(&id) {
@@ -177,6 +213,17 @@ pub(super) fn emit(
                     format!(
                         r#"typeof {item}==='number'?'[[{id},"'+key+'"]]':JSON.stringify([[{id},key]])"#
                     )
+                } else if compact && scope.component_def.is_some() {
+                    format!("parentKey.slice(0,-1)+',[{id},'+JSON.stringify(key)+']]'")
+                } else if compact
+                    && (plan.facts.release_single_session || !plan.component_uses.is_empty())
+                    && plan.keyed_fills().is_empty()
+                    && !plan
+                        .lexical_arms(plan.regions[id].arm)
+                        .into_iter()
+                        .any(|(_, region)| plan.region(region).kind == RegionKind::Each)
+                {
+                    format!("'[[{id},'+JSON.stringify(key)+']]'")
                 } else if plan.facts.tx_split || plan.facts.release_single_session {
                     format!(
                         "(parentKey?parentKey.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
@@ -233,6 +280,32 @@ pub(super) fn emit(
         _ => return Err("resource region beyond keyed each and option match".into()),
     };
     Ok(format!("...{got}"))
+}
+
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
+    // A document that reads the address uses full paths. Its shared rows need
+    // the same keys in every template the session can load.
+    if plan.facts.variable_address
+        || plan.facts.tx_split && crate::url_inputs::needed(plan)
+        || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
+        || session_selection && !plan.component_uses.is_empty()
+        || crate::control::submit::repeated(plan)
+    {
+        return true;
+    }
+    let joined = crate::routes::joined(plan);
+    if joined && !crate::expr::indexed(plan) {
+        instances
+    } else {
+        crate::bindings::scoped(plan)
+            || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
+            || plan
+                .slots
+                .iter()
+                .any(|s| s.owner.is_some() && (joined || super::sources::delayed(plan, s)))
+            // Each copy of repeated children finds the state around them by its key.
+            || plan.keyed_fill_arms().any(|arm| plan.slots.iter().any(|s| s.owner == Some(arm)))
+    }
 }
 
 pub(super) fn regions(
@@ -395,44 +468,41 @@ pub(super) fn regions(
                         "...({subject}?((items)=>{a})([undefined,...items]):((items)=>{b})([undefined,...items]))"
                     ),
                     (RegionKind::When, [a, b]) => format!("...({subject}?{a}:{b})"),
-                    (RegionKind::Each, [a]) if indexed && scope.qualified_keys => {
-                        format!(
-                            "...each({subject},([v,x])=>((items,indices)=>{})([v,...items],[x,...indices]),([v,x],key)=>((items,indices,parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})([v,...items],[x,...indices],k))",
-                            key()?
-                        )
-                    }
-                    (RegionKind::Each, [a]) if indexed => format!(
-                        "...each({subject},([v,x])=>((items,indices)=>{})([v,...items],[x,...indices]),([v,x],key)=>((items,indices)=>{{const k='r{id}:'+key;return {a}}})([v,...items],[x,...indices]))",
-                        key()?
-                    ),
-                    (RegionKind::Each, [a]) if joined && scope.qualified_keys => format!(
-                        "...each({subject},v=>((items)=>{})([v,...items]),(v,key)=>((items,parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})([v,...items],k))",
-                        key()?
-                    ),
-                    (RegionKind::Each, [a]) if joined => format!(
-                        "...each({subject},v=>((items)=>{})([v,...items]),(v,key)=>((items)=>{{const k='r{id}:'+key;return {a}}})([v,...items]))",
-                        key()?
-                    ),
-                    (RegionKind::Each, [a]) if scope.qualified_keys => {
-                        format!(
-                            "...each({subject},{}=>{},({row},key)=>((parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})(k))",
-                            if index.is_some() {
-                                format!("({row})")
-                            } else {
-                                row.clone()
-                            },
-                            key()?
-                        )
-                    }
-                    (RegionKind::Each, [a]) => format!(
-                        "...each({subject},{}=>{},({row},key)=>{{const k='r{id}:'+key;return {a}}})",
-                        if index.is_some() {
+                    (RegionKind::Each, [a]) => {
+                        let (names, values) = if indexed {
+                            ("items,indices", "[v,...items],[x,...indices]")
+                        } else if joined {
+                            ("items", "[v,...items]")
+                        } else {
+                            ("", "")
+                        };
+                        let (open, close) = if joined {
+                            (format!("(({names})=>"), format!(")({values})"))
+                        } else {
+                            (String::new(), String::new())
+                        };
+                        let param = if index.is_some() {
                             format!("({row})")
                         } else {
                             row.clone()
-                        },
-                        key()?
-                    ),
+                        };
+                        let key = format!("{param}=>{open}{}{close}", key()?);
+                        if scope.qualified_keys {
+                            let comma = choose(joined, ",", "");
+                            format!(
+                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})({values}{comma}k))"
+                            )
+                        } else if plan.facts.each_prefix.get() {
+                            let prefix = if crate::viewport_list::nested_each(plan, id) {
+                                "k+':'".into()
+                            } else {
+                                format!("'r{id}:'")
+                            };
+                            format!("...each({prefix},{subject},{key},({row},k)=>{open}{a}{close})")
+                        } else {
+                            format!("...each({subject},{key},({row},key)=>{open}{{const k='r{id}:'+key;return {a}}}{close})")
+                        }
+                    }
                     (RegionKind::Match, [a, b]) if indexed => format!(
                         "...(({v})=>((items,indices)=>{v}===null?{b}:{a})([{v},...items],[undefined,...indices]))({subject})"
                     ),

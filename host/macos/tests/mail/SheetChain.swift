@@ -38,6 +38,14 @@ extension ExactMacAppDelegate {
       factor = value
       until(action) { host.pageZoom.factor == value }
     }
+    var sheetReading: [CGFloat] {
+      [
+        child.safeAreaInsets.top, pane.safeAreaInsets.top, host.windowInsets.top,
+        options.screen.map { options.frame.maxY - $0.frame.maxY } ?? -1,
+        options.frame.maxY - window.convertToScreen(host.convert(host.bounds, to: nil)).maxY,
+        pane.convert(pane.bounds, to: nil).height,
+      ]
+    }
     func checkScroll() {
       var last = ""
       until("nested list at \(factor) with child insets \(child.safeAreaInsets)") {
@@ -66,7 +74,8 @@ extension ExactMacAppDelegate {
       }
     }
     var picks = ""
-    func pick(_ index: Int) {
+    var reading = ""
+    func pick(_ index: Int, then change: () -> Void = {}) {
       guard let row = find("pick-\(index)").flatMap({ host.views[$0] }),
         row.window === options
       else { fatalError("missing option \(index)") }
@@ -81,14 +90,20 @@ extension ExactMacAppDelegate {
           windowNumber: options.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
           pressure: 1)!
       }
+      let displayed =
+        sheetReading
+        .map { String(Int($0.rounded())) }.joined(separator: ",")
       hit.mouseDown(with: mouse(.leftMouseDown))
       hit.mouseUp(with: mouse(.leftMouseUp))
+      // Submit the next layout before waiting for the worker to publish the click.
+      change()
       picks += "/\(index)"
-      until("expected picks \(picks)") {
-        find("picks").flatMap { host.snapshot?.text($0) } == picks
+      reading = "\(picks):\(displayed)"
+      until("expected picks \(reading)") {
+        find("picks").flatMap { host.snapshot?.text($0) } == reading
       }
     }
-    func checkChain() {
+    func checkChain(then change: () -> Void = {}) {
       var last = ""
       until(
         "nested sheet at \(factor) with presenter \(pane.safeAreaInsets.top), document \(host.windowInsets.top)"
@@ -100,14 +115,12 @@ extension ExactMacAppDelegate {
         else { return false }
         let top = max(
           0, child.convert(child.bounds, to: nil).maxY - options.contentLayoutRect.maxY)
-        let expected = [
-          child.safeAreaInsets.top, pane.safeAreaInsets.top, host.windowInsets.top,
-          child.safeAreaInsets.top, top, options.screen?.safeAreaInsets.top ?? -1,
-          options.frame.maxY
-            - paneWindow.convertToScreen(pane.convert(pane.bounds, to: nil)).maxY,
-          options.frame.maxY - window.convertToScreen(host.convert(host.bounds, to: nil)).maxY,
-        ]
-        .map { String(Int($0.rounded())) }.joined(separator: ",")
+        let expected =
+          (sheetReading + [
+            child.safeAreaInsets.top, top, options.screen?.safeAreaInsets.top ?? -1,
+            options.frame.maxY
+              - paneWindow.convertToScreen(pane.convert(pane.bounds, to: nil)).maxY,
+          ]).map { String(Int($0.rounded())) }.joined(separator: ",")
         let actual = find("nested-chain").flatMap { host.snapshot?.text($0) } ?? "missing"
         let documentTop = host.windowInsets.top / factor
         if actual == expected && abs(CGFloat(local.height) - localTop) < 0.02
@@ -125,17 +138,39 @@ extension ExactMacAppDelegate {
         return false
       }
       checkScroll()
-      pick(5)
+      if !reading.isEmpty {
+        let saved = find("picks").flatMap { host.snapshot?.text($0) }
+        if saved != reading {
+          fputs("expected saved click \(reading), got \(saved ?? "missing")\n", stderr)
+          exit(2)
+        }
+      }
+      pick(5, then: change)
     }
     checkChain()
     zoom("larger", 1.25)
-    checkChain()
+    let start = window.frame.origin
+    checkChain { window.setFrameOrigin(NSPoint(x: start.x, y: start.y - 29)) }
+    precondition(window.frame.origin != start)
+    checkChain { window.setFrameOrigin(start) }
+    until("restore document") { window.frame.origin == start }
+
+    // Moving the document and resizing the immediate presenter are independent.
+    let size = pane.bounds.size
+    checkChain {
+      paneWindow.setContentSize(NSSize(width: size.width, height: size.height - 53))
+    }
+    until("shrink presenter") { pane.bounds.height < size.height }
+    checkChain { paneWindow.setContentSize(size) }
+    until("restore presenter") { pane.bounds.size == size }
     let local = child.additionalSafeAreaInsets
-    localTop = 43
     var changed = local
-    changed.top = localTop
-    child.additionalSafeAreaInsets = changed
-    options.layoutIfNeeded()
+    checkChain {
+      localTop = 43
+      changed.top = localTop
+      child.additionalSafeAreaInsets = changed
+      options.layoutIfNeeded()
+    }
     checkChain()
     // Change the three other edges without moving the top of the list.
     changed.left = 8
@@ -143,27 +178,26 @@ extension ExactMacAppDelegate {
     changed.right = 3
     child.additionalSafeAreaInsets = changed
     options.layoutIfNeeded()
-    checkChain()
     let original = pane.additionalSafeAreaInsets
-    var extra = original
-    extra.top += 19
-    pane.additionalSafeAreaInsets = extra
-    paneWindow.layoutIfNeeded()
+    checkChain {
+      pane.additionalSafeAreaInsets.top += 19
+      paneWindow.layoutIfNeeded()
+    }
     precondition(pane.safeAreaInsets.top == 42)
-    checkChain()
     let windowTop = host.windowInsets.top
     let document = host.additionalSafeAreaInsets
-    extra = document
-    extra.top += 53
-    host.additionalSafeAreaInsets = extra
-    window.layoutIfNeeded()
+    checkChain {
+      host.additionalSafeAreaInsets.top += 53
+      window.layoutIfNeeded()
+    }
     precondition(host.windowInsets.top == windowTop + 53)
     checkChain()
     zoom("smaller", 0.5)
-    checkChain()
-    localTop = 31
-    child.additionalSafeAreaInsets = local
-    options.layoutIfNeeded()
+    checkChain {
+      localTop = 31
+      child.additionalSafeAreaInsets = local
+      options.layoutIfNeeded()
+    }
     checkChain()
     pane.additionalSafeAreaInsets = original
     host.additionalSafeAreaInsets = document
@@ -179,5 +213,75 @@ extension ExactMacAppDelegate {
           NSPoint(x: row.bounds.midX, y: row.bounds.midY))
     }
     pick(45)
+    let clip = port.contentView
+    // A freshly attached clip starts at -13. Align both origins before moving
+    // horizontally so AppKit reveals the same overlay on each view.
+    do {
+      let reference = NSScrollView(frame: port.convert(port.bounds, to: child))
+      reference.hasVerticalScroller = true
+      reference.hasHorizontalScroller = true
+      reference.autohidesScrollers = true
+      reference.scrollerStyle = .overlay
+      reference.documentView = FlippedDocumentView(frame: port.flippedDoc.frame)
+      child.addSubview(reference, positioned: .below, relativeTo: nil)
+      defer { reference.removeFromSuperview() }
+      options.layoutIfNeeded()
+      let start = clip.bounds.origin
+      reference.contentView.scroll(to: start)
+      let row = host.views[find("pick-55")!]!
+      func center() -> NSPoint {
+        row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+      }
+      func waitForRow() {
+        until("scrollbars release row 55") {
+          let point = center()
+          return reference.hitTest(child.convert(point, from: nil)) === reference.documentView
+            && host.contentHit(at: point) === row
+        }
+      }
+      waitForRow()
+      let target = NSPoint(x: start.x + 5, y: start.y)
+      clip.scroll(to: target)
+      reference.contentView.scroll(to: target)
+      let point = center()
+      let bar = port.horizontalScroller!
+      precondition(bar.bounds.contains(bar.convert(point, from: nil)))
+      precondition(
+        reference.hitTest(child.convert(point, from: nil)) === reference.horizontalScroller)
+      precondition(host.contentHit(at: point) === bar, "row intercepted a visible scrollbar")
+      waitForRow()
+      pick(55)
+      clip.scroll(to: start)
+    }
+    let full = child.bounds.size
+    let height = clip.bounds.height
+    let bottom = clip.contentInsets.bottom
+    precondition(bottom == 5)
+    let end = port.flippedDoc.bounds.height + bottom - height
+    func resize(_ delta: CGFloat, extra: CGFloat = 0) {
+      child.additionalSafeAreaInsets.bottom = local.bottom + extra
+      options.setContentSize(NSSize(width: full.width, height: full.height + delta))
+      until("resize nested list") {
+        options.layoutIfNeeded()
+        return clip.bounds.height == height + delta && clip.contentInsets.bottom == bottom + extra
+      }
+    }
+    for distance in [CGFloat(0), 2, 12] {
+      let y = end - distance
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+      port.reflectScrolledClipView(clip)
+      for extra in [CGFloat(0), 16] {
+        resize(-80, extra: extra)
+        precondition(clip.bounds.minY == y)
+        resize(0)
+        precondition(clip.bounds.minY == y, "nested list moved from \(y) to \(clip.bounds.minY)")
+      }
+    }
+    // A real clamp remains in effect when the sheet gets smaller again.
+    resize(80)
+    precondition(clip.bounds.minY == end - 80)
+    resize(0)
+    precondition(clip.bounds.minY == end - 80)
+    pick(77)
   }
 }

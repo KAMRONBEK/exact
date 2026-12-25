@@ -3,9 +3,20 @@
 use exact_schema::metrics;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+#[path = "../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod product;
+
 fn main() {
+    let (inline_sides, _) = product::style_readers();
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    // The rows of a bound iOS list make room for their selection marks at the inline start.
+    let selection = os == "ios" && enabled("LIST_SELECTION");
+    if selection && !inline_sides {
+        println!("cargo:rustc-cfg=exact_inline_sides");
+    }
     let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
     if development || !matches!(os.as_str(), "android" | "ios") {
         println!("cargo:rustc-cfg=exact_layout_diagnostics");
@@ -47,7 +58,7 @@ fn main() {
         exact_schema::MetricValue::Text("unset") => 0,
         _ => panic!("heading weight must be numeric or unset"),
     });
-    let ios = metrics::column_index(Ios);
+    let [ios, mac] = [Ios, Mac].map(metrics::column_index);
     let (w, h) = metrics::BUTTON_DEFAULT_SIZE;
     let button = [(w * 64.) as i32, (h * 64.) as i32];
     let to_u = |v: f32| (v * 64. + 0.5) as i32;
@@ -79,6 +90,8 @@ fn main() {
         out,
         "{weights:?};
 const IOS_COLUMN: usize = {ios};
+#[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
+const MAC_COLUMN: usize = {mac};
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
 pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};
 pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};

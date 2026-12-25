@@ -15,6 +15,18 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         };
     }
     Ok(match name {
+        "audio" => vec![
+            ("module.contract".into(), include_str!("install/audio/module.contract").into()),
+            ("ios/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
+            ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
+        ],
+        "midi" => vec![
+            ("module.contract".into(), include_str!("install/midi/module.contract").into()),
+            ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
+            ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
+        ],
         "storage" => {
             let mut files = apple!("storage");
             files.push((
@@ -28,9 +40,41 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             files
         }
         "contacts" => apple!("contacts"),
+        "maps" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/maps/module.contract").into(),
+            ),
+            (
+                "package.json".into(),
+                include_str!("install/maps/package.json").into(),
+            ),
+            (
+                "web/index.mjs".into(),
+                include_str!("install/maps/index.mjs").into(),
+            ),
+        ],
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "speech" => apple!("speech"),
+        "speech-synthesis" => {
+            let mut files = apple!("speech-synthesis");
+            files.extend([
+                (
+                    "android/Speech.kt".into(),
+                    include_str!("install/speech-synthesis/Speech.kt").into(),
+                ),
+                (
+                    "android/AndroidManifest.xml".into(),
+                    include_str!("install/speech-synthesis/AndroidManifest.xml").into(),
+                ),
+                (
+                    "web/index.mjs".into(),
+                    include_str!("install/speech-synthesis/index.mjs").into(),
+                ),
+            ]);
+            files
+        }
         "camera" => {
             let mut files = apple!("camera");
             files.push((
@@ -39,7 +83,12 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ));
             files
         }
-        _ => return Err("Choose camera, contacts, reminders, scanner, speech or storage.".into()),
+        _ => {
+            return Err(
+                "Choose audio, camera, contacts, maps, midi, reminders, scanner, speech, speech-synthesis or storage."
+                    .into(),
+            )
+        }
     })
 }
 

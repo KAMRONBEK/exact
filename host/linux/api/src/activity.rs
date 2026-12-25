@@ -55,6 +55,7 @@ pub fn report(app: &App) -> serde_json::Value {
 }
 
 pub struct Local {
+    pub dev: bool,
     pub images: super::Images,
     pub name: String,
     pub plan: Plan,
@@ -699,6 +700,7 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         _ => return Err("missing activity placement".into()),
     };
     Ok(Local {
+        dev: app.dev,
         images: app.images,
         #[cfg(feature = "page-activities")]
         page,

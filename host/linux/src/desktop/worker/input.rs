@@ -99,7 +99,11 @@ impl Action {
     pub(super) fn activates(&self) -> bool {
         matches!(
             self,
-            Action::Press(_) | Action::Menu(..) | Action::Back(_) | Action::Jump(_)
+            Action::Press(_)
+                | Action::Click(..)
+                | Action::Menu(..)
+                | Action::Back(_)
+                | Action::Jump(_)
         )
     }
 }
@@ -126,6 +130,8 @@ pub(in crate::desktop) enum Action {
     Active(bool),
     #[cfg(feature = "commands")]
     Open(u64, String),
+    #[cfg(feature = "notifications")]
+    Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
     Image(String, u64, Option<api::Raster>),
@@ -141,10 +147,15 @@ pub(in crate::desktop) enum Action {
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    Click(Target, exact_engine_api::MouseRelease),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),
-    Menu(Target, Box<layers::Command>),
+    Menu(
+        Target,
+        Box<layers::Command>,
+        Option<exact_engine_api::MouseRelease>,
+    ),
     Dismiss(u64, u64, usize),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),

@@ -1,6 +1,21 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
+/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
+pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64, offset: [f64; 2]) -> Value {
+    Value::record(vec![
+        Value::Bool(flags & 1 != 0),
+        Value::Bool(flags & 2 != 0),
+        Value::Bool(flags & 4 != 0),
+        Value::Bool(flags & 8 != 0),
+        Value::Number(x),
+        Value::Number(y),
+        Value::Number(detail),
+        Value::Number(offset[0]),
+        Value::Number(offset[1]),
+    ])
+}
+
 /// Follow each binding out to its caller and evaluate its curried arguments there.
 /// The resolved action runs in the final caller's context (LLP 1243.002 D2).
 pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
@@ -56,9 +71,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        if const { SELECT & crate::WINDOWS != 0 } {
+            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
+                let (action, args) = selection.press(mouse());
+                return Ok((action, args, Context::default()));
+            }
+        }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
+            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2])));
         }
         Ok((action, args, context))
     }
@@ -68,9 +90,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         target: SlotId,
         now: Option<f64>,
-        record: &dyn Fn() -> Value,
+        record: &dyn Fn(&Self) -> Value,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.dispatch_input(target, EventKind::Press, None, now, Some(record))
+        self.dispatch_input(target, EventKind::Press, None, now, Some(record), false)
     }
 
     /// Only the resolved action can tell us whether to build a keyboard record.
@@ -125,8 +147,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let before = s.commands().len();
             let changed = s.invoke(action, &args, context, |_, _| Ok(()))?;
             #[cfg(exact_host_appkit)]
-            if kind == EventKind::Wheel {
-                // AppKit applied the veto at hit testing. Only this turn's veto is spent.
+            if kind == EventKind::Wheel
+                || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
+            {
+                // AppKit already applied the veto. Only this turn's veto is spent.
                 s.state
                     .as_mut()
                     .unwrap()
@@ -144,42 +168,48 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State| {
             let snapshot = BTreeMap::new();
             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.context = context.clone();
-            scope.evaluate(plan, id, params)?;
+            scope.evaluate(plan, input)?;
             scope.intents()
         };
         self.settle(&context, writes, before_settlement)
     }
 }
 
-impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
-    pub(super) fn evaluate(
-        &mut self,
-        plan: &'a Plan,
-        id: ActionsId,
-        params: &'a [Value],
-    ) -> Result<(), ActionError> {
-        let state = self.state;
-        let row = plan
-            .actions
-            .get(id.0 as usize)
-            .ok_or(ActionError::UnknownAction(id))?;
-        if params.len() != row.params.len as usize {
+/// Refuse an invalid input before reserving a turn. Calls made within a turn use the same check.
+pub(super) struct Call<'a>(ActionsId, &'a [Value]);
+
+impl<'a> Call<'a> {
+    pub(super) fn new(plan: &Plan, id: ActionsId, args: &'a [Value]) -> Result<Self, ActionError> {
+        let Some(row) = plan.actions.get(id.0 as usize) else {
+            return Err(ActionError::UnknownAction(id));
+        };
+        if args.len() != row.params.len as usize {
             return Err(ActionError::Arity {
                 action: plan.str(row.name).into(),
                 expected: row.params.len as usize,
-                actual: params.len(),
+                actual: args.len(),
             });
         }
-        for (id, value) in row.params.iter().zip(params) {
+        for (id, value) in row.params.iter().zip(args) {
             let param = plan.param(id);
             let name = plan.str(param.name);
             check_value(plan, param.ty, value, name.starts_with('@'))
                 .map_err(|e| ActionError::argument(e, plan.str(row.name), name))?;
         }
+        Ok(Self(id, args))
+    }
+}
+
+impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
+    pub(super) fn evaluate(&mut self, plan: &'a Plan, input: Call<'a>) -> Result<(), ActionError> {
+        let Call(id, params) = input;
+        let state = self.state;
+        let row = plan.action(id);
         let body = state
             .bodies
             .resolve(plan, row.body)
@@ -236,7 +266,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
         Ok(())
     }
 
-    fn intents(self) -> Result<ActionIntents, ActionError> {
+    pub(super) fn intents(self) -> Result<ActionIntents, ActionError> {
         if DATA {
             for send in &self.turn.sends {
                 send.check_arguments().map_err(ActionError::Trap)?;
@@ -247,7 +277,8 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
 }
 
 #[cfg(exact_host_appkit)]
-pub enum HistoryStep {
+pub enum HistoryStep<'a> {
+    Modal(&'a mut bool),
     Navigate(Value),
     Guard(SlotId),
     Route(Value),
@@ -261,7 +292,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         root: SlotId,
         record: Value,
-        step: HistoryStep,
+        step: HistoryStep<'_>,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
@@ -270,12 +301,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if args.len() < s.plan.action(report).params.len as usize {
                 args.push(record);
             }
+            let report = Call::new(&s.plan, report, &args)?;
             let next = match step {
                 HistoryStep::Navigate(ref url) => {
                     Some(s.invocation(root, EventKind::Navigate, Some(url.clone()))?)
                 }
                 HistoryStep::Guard(id) => Some(s.press_invocation(id, || None)?),
-                HistoryStep::Route(_) => None,
+                HistoryStep::Route(_) | HistoryStep::Modal(_) => None,
             };
             let owner = next.as_ref().map_or(&context, |n| &n.2);
             s.settle(
@@ -284,7 +316,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let changes = BTreeMap::new();
                     let mut scope = Image::<DATA, SELECT>::new(state, &changes);
                     scope.context = context.clone();
-                    scope.evaluate(plan, report, &args)?;
+                    scope.evaluate(plan, report)?;
                     if !scope.turn.writes.iter().any(|(slot, _)| *slot == router) {
                         if let Some((action, params, frame)) = &next {
                             let staged = scope
@@ -294,12 +326,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .map(|(slot, value)| (slot.0 as usize, value.clone()))
                                 .collect();
                             scope.changes = &staged;
+                            scope.shared = Default::default();
                             scope.context = frame.clone();
-                            scope.evaluate(plan, *action, params)?;
+                            scope.evaluate(plan, Call::new(plan, *action, params)?)?;
                             return scope.intents();
                         }
-                        if let HistoryStep::Route(value) = step {
-                            scope.turn.writes.push((router, value));
+                        match step {
+                            HistoryStep::Route(value) => scope.turn.writes.push((router, value)),
+                            HistoryStep::Modal(open) => *open = true,
+                            _ => {}
                         }
                     }
                     scope.intents()

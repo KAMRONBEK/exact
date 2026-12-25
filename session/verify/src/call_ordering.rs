@@ -71,7 +71,7 @@ impl Checks {
                 }
                 let actual = matching(&released.calls, ticket, call)?;
                 let capability = actual.capability.clone();
-                let reply = world.answer(call)?;
+                let reply = world.arrival(call, E::info(&call.capability))?;
                 let mut turn = engine.turns(0).len() as u64;
                 let mut fork = Arrival {
                     engine: &mut engine,
@@ -103,7 +103,7 @@ impl Checks {
                 if let Some(older) = earlier {
                     let older_call = matching(&fork.released.calls, older, &calls.all[&older])?;
                     let capability = older_call.capability.clone();
-                    let reply = fork.world.answer(older_call)?;
+                    let reply = fork.world.arrival(older_call, E::info(&capability))?;
                     let superseded = fork.released.calls.cancelled.contains(&older);
                     self.pairs += 1;
                     self.superseded += u64::from(superseded);
@@ -256,7 +256,7 @@ where
     if !new.calls.held.contains(&ticket) {
         return Err("the restore did not leave the newer call live".into());
     }
-    let reply = world.answer(captured)?;
+    let reply = world.arrival(captured, E::info(&captured.capability))?;
     let before = newer.turns(0).len() as u64;
     let capability = &captured.capability;
     #[cfg(test)]

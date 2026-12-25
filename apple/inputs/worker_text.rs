@@ -34,40 +34,36 @@ impl Drop for ContextStyledMeasure {
 
 impl StyledPlatform for ContextStyledMeasure {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-        self.request(r, false)
+        self.request(r, 0)
     }
 
     #[cfg(exact_native)]
     fn measure_single_line_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-        self.request(r, true)
+        self.request(r, 1)
     }
 }
 
 impl ContextStyledMeasure {
-    fn request(&self, r: &exact_scene::text::Measurement<'_>, single_line: bool) -> Metrics {
-        exact_apple_session::with_styled_measurement(
-            r,
-            single_line,
-            |runs, paragraph, arena, width| {
-                let mut result = Metrics {
-                    width: f32::NAN,
-                    height: f32::NAN,
-                    baseline: f32::NAN,
-                };
-                unsafe {
-                    (self.measure)(
-                        self.ctx,
-                        runs.as_ptr(),
-                        runs.len(),
-                        paragraph,
-                        arena.as_ptr(),
-                        arena.len(),
-                        width,
-                        &mut result,
-                    )
-                };
-                result
-            },
-        )
+    fn request(&self, r: &exact_scene::text::Measurement<'_>, field: u32) -> Metrics {
+        exact_apple_session::with_styled_measurement(r, field, |runs, paragraph, arena, width| {
+            let mut result = Metrics {
+                width: f32::NAN,
+                height: f32::NAN,
+                baseline: f32::NAN,
+            };
+            unsafe {
+                (self.measure)(
+                    self.ctx,
+                    runs.as_ptr(),
+                    runs.len(),
+                    paragraph,
+                    arena.as_ptr(),
+                    arena.len(),
+                    width,
+                    &mut result,
+                )
+            };
+            result
+        })
     }
 }

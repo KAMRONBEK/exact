@@ -6,6 +6,18 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[path = "process/android_updates.rs"]
+mod android_updates;
+#[cfg(unix)]
+#[path = "process/app_folder.rs"]
+mod app_folder;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "process/linux.rs"]
+mod linux;
+#[path = "process/stdin.rs"]
+mod stdin;
+#[path = "process/windows.rs"]
+mod windows;
 
 use std::process::Command;
 
@@ -117,31 +129,6 @@ fn exit_status_agrees_with_the_verdict_for_every_verb() {
             "exact {args:?}"
         );
         assert_eq!(envelope["exit_code"], code);
-    }
-}
-
-#[test]
-fn explain_names_the_reference_for_compiler_and_web_ids() {
-    for (id, reference) in [
-        (
-            "type-unknown-name",
-            Some("contract/reference/DIAGNOSTICS.md"),
-        ),
-        ("web.static-required", Some("web/REFERENCE.md#refusals")),
-        ("cli.unknown-verbb", None),
-    ] {
-        let (status, stdout, _) = exact(&["explain", id, "--json"]);
-        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        let finding = &envelope["findings"][0];
-        assert_eq!(
-            (status, finding["id"].as_str()),
-            (2, Some("explain.unknown-id"))
-        );
-        let expected = finding["expected"].as_str().unwrap();
-        match reference {
-            Some(reference) => assert!(expected.contains(reference), "{id}: {expected}"),
-            None => assert_eq!(expected, "an id from the diagnostic table"),
-        }
     }
 }
 
@@ -632,7 +619,7 @@ test "Fail one query":
         "title: string, summary: string",
         "summary: string, title: string",
     );
-    refuse(&swapped, "field order");
+    refuse(&swapped, "Rust inputs changed");
     fs::write(app.join("rust/src/lib.rs"), "").unwrap();
     refuse(source, "Rust inputs changed");
 }
@@ -917,24 +904,7 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
 
-    std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
-    let plan = prepared();
-    let [warning] = plan["findings"].as_array().unwrap().as_slice() else {
-        panic!("expected one warning: {plan}");
-    };
-    assert_eq!(warning["id"], "check.warning");
-    assert_eq!(warning["actual"], "delivery.json");
-    let message = warning["message"].as_str().unwrap();
-    assert!(message.contains("signed updates") && message.contains("app.md"));
-
-    let (status, refused) = run(&["build", "android", "--strict"]);
-    assert_eq!(status, 1, "{refused}");
-    assert_eq!(refused["findings"], plan["findings"]);
-    assert_eq!(refused["artifacts"], serde_json::json!([]));
-    assert!(!scratch.path().join(".exact").exists());
-    assert!(!scratch.path().join("jdk/invoked").exists());
-    #[cfg(unix)]
-    assert_eq!(direct_build_warnings(scratch.path()), [message]);
+    android_updates::left_out(scratch.path(), &command, &prepared);
 }
 
 #[cfg(unix)]
@@ -1010,6 +980,22 @@ fn android_builder_prerequisites(
         std::fs::rename(path.with_extension("off"), path).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(unix)]
+    for (file, fix) in [
+        ("kotlin/bin/kotlinc", "put kotlinc on PATH"),
+        (
+            "kotlin/lib/kotlin-stdlib.jar",
+            "set KOTLINC and KOTLIN_STDLIB",
+        ),
+        ("bin/python3", "install python3"),
+    ] {
+        let path = root.join(file);
+        std::fs::rename(&path, path.with_extension("off")).unwrap();
+        let missing = remedy();
+        assert!(missing.contains(fix), "{missing}");
+        assert_android_blocked(run, &missing);
+        std::fs::rename(path.with_extension("off"), path).unwrap();
     }
 }
 

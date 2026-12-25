@@ -129,6 +129,7 @@ internal class NativeViewProjection(
 
 internal const val SCROLL_MASK_X: Int = 1
 internal const val SCROLL_MASK_Y: Int = 2
+internal const val HANDOFF_PAN = 4
 
 internal fun pointInClipQuad(x: Float, y: Float, quad: FloatArray): Boolean {
     val n = quad.size / 2
@@ -370,8 +371,8 @@ internal fun punchNativeViewDescendantsGeometry(
         canvas.clipRect(
             container.clipX * density,
             container.clipY * density,
-            (container.clipX + container.clipW) * density,
-            (container.clipY + container.clipH) * density,
+            (container.clipX + container.shownClipW) * density,
+            (container.clipY + container.shownClipH) * density,
         )
     }
     for (cid in container.children) {
@@ -475,11 +476,11 @@ internal fun shouldHandoffToAncestorScroll(
     childDisallowedIntercept: Boolean,
 ): Boolean {
     if (axes == 0 || childDisallowedIntercept) return false
-    val adx = abs(dxPx)
-    val ady = abs(dyPx)
-    val vert = (axes and SCROLL_MASK_Y) != 0 && ady > touchSlopPx && ady >= adx
-    val horiz = (axes and SCROLL_MASK_X) != 0 && adx > touchSlopPx && adx >= ady
-    return vert || horiz
+    return if (horizontalDrag(dxPx, dyPx)) {
+        axes and SCROLL_MASK_X != 0 && abs(dxPx) > touchSlopPx
+    } else {
+        axes and SCROLL_MASK_Y != 0 && abs(dyPx) > touchSlopPx
+    }
 }
 
 /** Return whether [id] is a live `KIND_NATIVE_VIEW` inside [rootOverride]'s subtree. */
@@ -715,7 +716,7 @@ internal fun projectNativeViewGeometryCore(
             addClipRect(0f, 0f, p.shownWidth, pH)
             m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
         } else if (p.clipEnabled) {
-            addClipRect(p.clipX, p.clipY, p.clipX + p.clipW, p.clipY + p.clipH)
+            addClipRect(p.clipX, p.clipY, p.clipX + p.shownClipW, p.clipY + p.shownClipH)
         }
     }
 

@@ -1,5 +1,6 @@
 //! Long work retained by the session, independently of its starting connection.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Each invocation supplies its own walk bounds and fixtures to the resident session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -9,6 +10,10 @@ pub struct VerifyRequest {
     pub merge: Option<String>,
     #[serde(default)]
     pub offline_images: bool,
+    /// The app's declared settings in the caller's environment, which can differ from the
+    /// session's own.
+    #[serde(default)]
+    pub settings: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

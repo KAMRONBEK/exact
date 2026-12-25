@@ -14,10 +14,10 @@ use core::cell::{Cell, RefCell};
 use core::ops::Deref;
 use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
-    active_split_layout, compute_column_rects, encode_uri_component, open,
+    active_split_layout, back, compute_column_rects, encode_uri_component, go, open,
     project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, Router, SplitSpec, StackPresentation,
-    Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
+    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, ProjectedVisit, Router, SplitSpec,
+    StackPresentation, Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
 
@@ -227,6 +227,7 @@ pub struct RouteTables {
 
 pub struct Routes {
     tables: Arc<RouteTables>,
+    chosen: Option<Box<[SplitSpec]>>,
     refused: Option<String>,
     rooted: bool,
     location_valid: Cell<bool>,
@@ -291,6 +292,7 @@ impl Routes {
     pub fn sharing(tables: Arc<RouteTables>) -> Self {
         Self {
             tables,
+            chosen: None,
             refused: None,
             rooted: false,
             location_valid: Cell::new(false),
@@ -372,6 +374,8 @@ impl Routes {
                 route: s.route.0 as usize,
                 width: s.width,
                 min_width: s.min_width,
+                min_pane: s.min_pane,
+                max_pane: s.max_pane,
             })
             .collect();
         let mut window_policies = alloc::vec![loc::WindowPolicy::Current; p.routes.len()];
@@ -424,9 +428,16 @@ impl Routes {
         &self.presentations
     }
 
-    /// Static adaptive split definitions declared on parent routes (`LLP 1212.000` D2).
+    /// Declared routes keep their preferred width across visits in this session.
     pub fn splits(&self) -> &[SplitSpec] {
-        &self.splits
+        self.chosen.as_deref().unwrap_or(&self.tables.splits)
+    }
+
+    pub fn choose_width(&mut self, index: usize, width: u32) {
+        let panes = self
+            .chosen
+            .get_or_insert_with(|| self.tables.splits.as_slice().into());
+        panes[index].width = width;
     }
 
     /// Per-route inbound window targeting policies aligned with `table.routes` (`LLP 1212.000` D3).
@@ -538,6 +549,33 @@ impl Routes {
         })
     }
 
+    /// Keep the HTTP status when resolving a declared redirect for a document load.
+    pub fn web_request(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
+        self.with_declared(None, true, |(r, p, q, t, rd, _)| {
+            let url = loc::web_entry_query(raw, |name| q.contains(&name))?;
+            let canonical = loc::canonical_resolved(r, p, q, t, rd, false, Some(&url))?;
+            if !rd.is_empty() {
+                let redirect = self.rewrite_redirect(raw)?;
+                // A target outside its pages= set falls back to the original URL with notfound.
+                if redirect.1.is_some() && self.table.matches_pattern_index(&redirect.0).is_some() {
+                    // Location also forwards the external parameters filtered out above.
+                    loc::split_query(raw)?;
+                    return Ok(redirect);
+                }
+            }
+            Ok((canonical, None))
+        })
+    }
+
+    fn rewrite_redirect(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
+        self.with_redirects(|rules| {
+            loc::RedirectTable::rewrite(rules, raw, |name| {
+                let i = self.table.index_named(name).ok_or_else(loc::undeclared)?;
+                Ok(self.table.routes[i].pattern.as_str())
+            })
+        })
+    }
+
     fn fast_chain<'a>(&self, raw: &'a str) -> Option<(Cow<'a, str>, [usize; 16], usize)> {
         if raw.contains("_context") || raw.contains("_outlet.") {
             return None;
@@ -556,14 +594,7 @@ impl Routes {
             Some(idx) => (Cow::Borrowed(raw), idx),
             None if no_rd => return None,
             None => {
-                let (out, _) = self
-                    .with_redirects(|rules| {
-                        loc::RedirectTable::rewrite(rules, raw, |name| {
-                            let i = self.table.index_named(name).ok_or_else(loc::undeclared)?;
-                            Ok(self.table.routes[i].pattern.as_str())
-                        })
-                    })
-                    .ok()?;
+                let (out, _) = self.rewrite_redirect(raw).ok()?;
                 let idx = match_url(&out)?;
                 (Cow::Owned(out), idx)
             }
@@ -607,6 +638,12 @@ impl Routes {
         }
         self.eval_url(raw, |(r, p, q, t, rd, _), url| {
             loc::canonical_resolved(r, p, q, t, rd, true, Some(url))
+        })
+    }
+
+    pub fn window_target(&self, raw: &str) -> Result<(loc::WindowPolicy, Option<String>), String> {
+        self.eval_url(raw, |(r, p, q, t, rd, policies), url| {
+            loc::canonical_window_target(r, p, q, t, rd, policies, None, None, url)
         })
     }
 
@@ -1023,7 +1060,8 @@ fn tab_fields(value: &Value) -> Option<(&str, &[Value])> {
     };
     Some((name.as_str()?, stack))
 }
-fn visit_id(value: &Value) -> Option<u64> {
+/// The stable visit key of a routed entry.
+pub fn visit_id(value: &Value) -> Option<u64> {
     fields(value)?.first().and_then(integer)
 }
 fn fields(value: &Value) -> Option<&[Value]> {

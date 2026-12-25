@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn dense_tables_grow_page_zero_and_reserve_later_pages() {
+    let mut pages = Pages::dense();
+    pages.insert_fresh(0u32, 1u32);
+    assert!(pages.page(0).slots.capacity() < PAGES_PER_CHUNK);
+    pages.insert_fresh(PAGES_PER_CHUNK as u32, 2);
+    assert!(pages.page(1).slots.capacity() >= PAGES_PER_CHUNK);
+}
+
+#[test]
 fn sparse_branches_route_every_bit_after_relocation() {
     assert!(core::mem::size_of::<DirNode>() <= 32);
     let mut tree = SparseIndex::default();
@@ -291,6 +300,27 @@ fn demoted_dense_chunks_release_directory_storage_when_drained() {
     assert!(pages.is_empty());
     assert_eq!(pages.index.dense.len(), 0);
     assert!(pages.index.sparse.is_none());
+}
+
+#[test]
+fn the_list_of_pages_shrinks_with_the_pages() {
+    const TOTAL: usize = 4096;
+    for last_first in [false, true] {
+        let mut pages: Pages<usize> = Pages::default();
+        for page in 0..TOTAL {
+            assert_eq!(pages.insert(page_key(page), page), None);
+        }
+        for i in 1..TOTAL {
+            let page = if last_first { TOTAL - i } else { i };
+            assert_eq!(pages.remove(&page_key(page)), Some(page));
+            let (held, room) = (pages.pages.len(), pages.pages.capacity());
+            assert!(
+                room <= 8 || held * 4 > room,
+                "{held} pages, room for {room}"
+            );
+        }
+        assert_eq!(pages.get(&page_key(0)), Some(&0));
+    }
 }
 
 #[test]

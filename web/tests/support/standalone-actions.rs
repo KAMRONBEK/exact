@@ -14,7 +14,14 @@ use core_engine::{TestEvent as Event, TestRunner as Runner};
 #[path = "standalone-apps.rs"]
 mod generated_apps;
 
-struct Case<'a> {
+#[path = "standalone-calls.rs"]
+mod calls;
+
+#[path = "standalone-cases.rs"]
+mod cases;
+use cases::*;
+
+pub(super) struct Case<'a> {
     name: &'a str,
     source: &'a str,
     control: &'a str,
@@ -24,7 +31,7 @@ struct Case<'a> {
     reads: &'a [&'a str],
 }
 
-fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
+pub(super) fn press<'a>(name: &'a str, source: &'a str, reads: &'a [&'a str]) -> Case<'a> {
     Case {
         name,
         source,
@@ -63,7 +70,7 @@ fn view(runner: &Runner<()>, id: &str) -> u32 {
     runner.kernel().node_by_key(key).unwrap().id
 }
 
-fn read_case(scratch: &Path, case: Case<'_>) -> Value {
+pub(super) fn read_case(scratch: &Path, case: Case<'_>) -> Value {
     read_case_with(scratch, case, |plan| plan)
 }
 
@@ -410,17 +417,17 @@ fn refusal(error: &str) -> Value {
     json!({"reason": error})
 }
 
-fn compare_in_browser(case: Case<'_>) {
+pub(super) fn compare_in_browser(case: Case<'_>) {
     let scratch = tempfile::tempdir().unwrap();
     let record = read_case(scratch.path(), case);
     compare_records(scratch.path(), &[record]);
 }
 
-fn compare_records(scratch: &Path, records: &[Value]) {
+pub(super) fn compare_records(scratch: &Path, records: &[Value]) {
     drive_browser(scratch, &json!(records));
 }
 
-fn browser_command(scratch: &Path, records: &Value) -> Command {
+pub(super) fn browser_command(scratch: &Path, records: &Value) -> Command {
     let input = scratch.join("cases.json");
     fs::write(&input, serde_json::to_vec(records).unwrap()).unwrap();
     let browser = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/standalone-actions.mjs");
@@ -432,334 +439,6 @@ fn browser_command(scratch: &Path, records: &Value) -> Command {
 fn drive_browser(scratch: &Path, records: &Value) {
     let status = browser_command(scratch, records).status().unwrap();
     assert!(status.success(), "standalone action comparison failed");
-}
-
-const STRING_WRITES: &str = r#"component App
-  state a = ""
-  state b = ""
-  action run
-    a = "x"
-    b = ""
-  view
-    main
-      button press=run testId="run"
-        text "Run"
-      text b testId="b"
-"#;
-
-fn snapshot_read() -> Case<'static> {
-    let authored = STRING_WRITES.replace(r#"    b = """#, "    b = a");
-    let error = contract::compile(&authored).unwrap_err();
-    assert_eq!(error.id, "analyze-read-after-assign");
-    Case {
-        plan: Some(|b| {
-            let mut body = Asm::new();
-            body.str(b.str("x"))
-                .store_slot(SlotsId(0))
-                .load_slot(SlotsId(0))
-                .store_slot(SlotsId(1));
-            body
-        }),
-        ..press("snapshot_read", STRING_WRITES, &["b"])
-    }
-}
-
-fn identity_write() -> Case<'static> {
-    press(
-        "identity_write",
-        r#"component App
-  state a = 1
-  state b = 0
-  action run
-    a = a
-    b = a
-  view
-    main
-      button press=run testId="run"
-        text "Run"
-      text a.toString() testId="a"
-      text b.toString() testId="b"
-"#,
-        &["a", "b"],
-    )
-}
-
-fn negative_argument() -> Case<'static> {
-    Case {
-        name: "negative_argument",
-        source: r#"component App
-  state n = 0
-  action adjust(step: number)
-    n = n >= 0 ? n - step : 0
-  view
-    main
-      input submit=adjust("x".indexOf("!")) aria-label="Adjust" testId="run"
-      text n.toString() testId="out"
-"#,
-        control: "run",
-        event: Some(Event::Submit),
-        plan: None,
-        browser_event: json!({"kind":"submit"}),
-        reads: &["out"],
-    }
-}
-
-const NUMERIC_WRITE: &str = r#"component App
-  state output = 0
-  action run
-    output = 3
-  view
-    main
-      button press=run testId="run"
-        text "Run"
-      text output.toString() testId="out"
-"#;
-
-fn branch_operand() -> Case<'static> {
-    Case {
-        plan: Some(|_| {
-            let mut body = Asm::new();
-            let no = body.label();
-            let end = body.label();
-            body.number(2.0)
-                .bool(false)
-                .jump_if_false(no)
-                .simple(Opcode::Neg)
-                .number(0.0)
-                .jump(end)
-                .place(no)
-                .number(0.0)
-                .place(end)
-                .simple(Opcode::Add)
-                .store_slot(SlotsId(0));
-            body
-        }),
-        ..press("branch_operand", NUMERIC_WRITE, &["out"])
-    }
-}
-
-fn branch_local() -> Case<'static> {
-    Case {
-        plan: Some(|b| {
-            let mut body = Asm::new();
-            let no = body.label();
-            let end = body.label();
-            let empty = b.str("");
-            body.bool(true)
-                .jump_if_false(no)
-                .str(b.str("yes"))
-                .bind_local()
-                .str(empty)
-                .jump(end)
-                .place(no)
-                .str(b.str("no"))
-                .bind_local()
-                .str(empty)
-                .place(end)
-                .load_local(0)
-                .simple(Opcode::Concat)
-                .drop_local()
-                .store_slot(SlotsId(0));
-            body
-        }),
-        ..press("branch_local", STRING_BRANCH, &["out"])
-    }
-}
-
-fn option_argument() -> Case<'static> {
-    press(
-        "option_argument",
-        r#"component App
-  state n = 0
-  state flag = false
-  action run(p: option<number>)
-    flag = p != p
-  view
-    main
-      button press=run(some(n / n)) testId="run"
-        text "Run"
-      text flag.toString() testId="out"
-"#,
-        &["out"],
-    )
-}
-
-fn unused_local() -> Case<'static> {
-    let huge = "a".repeat((1 << 25) + 1);
-    Case {
-        name: "unused_local",
-        source: r#"component App
-  state done = false
-  action edit(value: string)
-    let size = (value + value).length
-    done = true
-  view
-    main
-      input input=edit aria-label="Edit" testId="run"
-      text done.toString() testId="out"
-"#,
-        control: "run",
-        event: Some(Event::Input(huge.into())),
-        plan: None,
-        browser_event: json!({"kind":"longEdit","length":(1 << 25) + 1}),
-        reads: &["out"],
-    }
-}
-
-fn refused_edit() -> Case<'static> {
-    Case {
-        name: "refused_edit",
-        source: r#"component App
-  state word = ""
-  state n = 1
-  action edit(value: string)
-    word = value
-    n = 1 / value.indexOf("a")
-  view
-    main
-      input value=word input=edit aria-label="Word" testId="draft"
-      text word testId="out"
-      text n.toString() testId="n"
-"#,
-        control: "draft",
-        event: Some(Event::Input("a".into())),
-        plan: None,
-        browser_event: json!({"kind":"edit","value":"a"}),
-        reads: &["draft", "out", "n"],
-    }
-}
-
-fn option_derive() -> Case<'static> {
-    Case {
-        name: "option_derive",
-        source: r#"component App
-  state n = 1
-  derive ratio = some(1 / n)
-  action submit
-    n = n == 1 ? 0 : 1
-  view
-    main
-      input submit=submit aria-label="Submit" testId="run"
-      text (ratio == some(1)).toString() testId="out"
-      text n.toString() testId="n"
-"#,
-        control: "run",
-        event: Some(Event::Submit),
-        plan: None,
-        browser_event: json!({"kind":"submit"}),
-        reads: &["out", "n"],
-    }
-}
-
-fn derive_guard() -> Case<'static> {
-    press(
-        "derive_guard",
-        r#"component App
-  state n = 0
-  state word = "x"
-  derive product = n * word.length
-  action run
-    n = 1
-  view
-    main
-      button press=run testId="run"
-        text "Run"
-      text n.toString() testId="out"
-"#,
-        &["out"],
-    )
-}
-
-fn hidden_handler() -> Case<'static> {
-    Case {
-        name: "hidden_handler",
-        source: r#"component App:
-  state flag = false
-  action flip:
-    flag = !flag
-  view:
-    main:
-      input submit=flip aria-label="Toggle" testId="run"
-      if false:
-        button press=flip testId="hidden":
-          text "Toggle"
-      text flag.toString() testId="out"
-"#,
-        control: "run",
-        event: Some(Event::Submit),
-        plan: None,
-        browser_event: json!({"kind":"submit"}),
-        reads: &["hidden", "out"],
-    }
-}
-
-fn single_submit() -> Case<'static> {
-    Case {
-        name: "single_submit",
-        source: r#"component App
-  state name = ""
-  action send
-    name = "ok"
-  view
-    main
-      input submit=send aria-label="Name" testId="run"
-      text name testId="out"
-"#,
-        control: "run",
-        event: Some(Event::Submit),
-        plan: None,
-        browser_event: json!({"kind":"submit"}),
-        reads: &["out"],
-    }
-}
-
-fn composition_cancel() -> Case<'static> {
-    Case {
-        name: "composition_cancel",
-        source: r#"component App:
-  state draft = ""
-  state count = 0
-  state sent = false
-  action edit(value: string):
-    draft = value
-    count = count + 1
-  action submit:
-    sent = !sent
-  view:
-    main:
-      input value=draft input=edit aria-label="Draft" testId="draft"
-      input submit=submit aria-label="Submit" testId="run"
-      text count.toString() testId="count"
-      text sent.toString() testId="sent"
-"#,
-        control: "draft",
-        event: None,
-        plan: None,
-        browser_event: json!({"kind":"cancel","heard":["候",""]}),
-        reads: &["draft", "count", "sent"],
-    }
-}
-
-fn scoped_submit() -> Case<'static> {
-    Case {
-        name: "scoped_submit",
-        source: r#"fn twice(x: string) -> string = x + x
-component App:
-  state s = " a "
-  action submit:
-    let t = twice(s.trim())
-    s = t
-  view:
-    main:
-      input submit=submit aria-label="Submit" testId="run"
-      text s testId="out"
-"#,
-        control: "run",
-        event: Some(Event::Submit),
-        plan: None,
-        browser_event: json!({"kind":"submit"}),
-        reads: &["out"],
-    }
 }
 
 #[test]
@@ -1077,6 +756,7 @@ fn standalone_action_live_number_counter() {
         r#""decimal""#,
         r#""compact""#,
         r#""percent""#,
+        r#""percent", 1"#,
         r#""currency", "USD""#,
         r#""decimal", 2"#,
     ] {
@@ -1084,7 +764,7 @@ fn standalone_action_live_number_counter() {
             label(&format!("{n} / (1000 - count)"), style, json!(""));
         }
     }
-    assert_eq!(ids.len(), 1 + 240 + 1 + 15);
+    assert_eq!(ids.len(), 1 + 244 + 1 + 18);
     let reads = ids.iter().map(String::as_str).collect::<Vec<_>>();
     let scratch = tempfile::tempdir().unwrap();
     let records = [("standalone", ""), ("routed", BUILD_ROUTE)].map(|(name, route)| {
@@ -1120,9 +800,20 @@ fn standalone_action_updates_text_test_labels() {
 }
 
 #[test]
+#[ignore = "Chrome compares labels that start from constant expressions with the runner."]
+fn standalone_action_updates_state_from_a_constant_expression() {
+    compare_routes(crate::lowering::tests::CONSTANT_BUTTON, &["math", "text"]);
+}
+
+#[test]
 #[ignore = "Chrome compares both timestamp labels before and after a press in both publications."]
 fn standalone_action_updates_timestamp_bindings_with_and_without_a_route() {
-    compare_routes(crate::expr_tests::days::TIMESTAMP_BUTTON, &["time", "date"]);
+    compare_routes(
+        crate::expr_tests::days::TIMESTAMP_BUTTON,
+        &[
+            "time", "date", "weekday", "short", "month", "brief", "narrow",
+        ],
+    );
 }
 
 #[test]
@@ -1132,16 +823,6 @@ fn standalone_action_updates_the_day_label() {
         "day_label",
         crate::regressions_tests::DAY_BUTTON,
         &["label"],
-    ));
-}
-
-#[test]
-#[ignore = "Chrome compares floor, ceil, round, max and min labels with the runner across a press."]
-fn standalone_action_updates_number_math_labels() {
-    compare_in_browser(press(
-        "number_math",
-        crate::lowering::tests::MATH_BUTTON,
-        &["price", "rounded", "bounds"],
     ));
 }
 
@@ -1328,8 +1009,8 @@ fn standalone_action_keeps_the_existing_numeric_argument_script() {
             "const n3=r.querySelector('[data-x=\"3\"]');",
             "n1.onclick=e=>{e.stopPropagation();const v0=(s0+1);",
             "if(!isFinite(v0))return;s0=v0;",
-            "n3.firstChild.data=String(s0);};const log=r._log||[];",
-            "r._log=r.onclick=null;for(const [t,e] of log)if(t===n1&&e instanceof Event&&e.isTrusted)n1.onclick(e);})();"
+            "n3.firstChild.data=String(s0);};r.onclick=null;",
+            "for(const [t,e] of r._log||[])if(t===n1&&e instanceof Event&&e.isTrusted)n1.onclick(e);r._log=null;})();"
         )
     );
 }

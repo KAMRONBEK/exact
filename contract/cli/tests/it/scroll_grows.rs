@@ -66,6 +66,9 @@ fn a_wrapper_that_grows_with_its_scroller_is_named_and_one_that_scrolls_is_not()
         ("view id=\"s\" overflow-y=\"auto\" flex=1", vec![]),
         // A wrapper between them is at least as tall as its content.
         ("column flex=1\n  scroll id=\"s\" flex=1", vec![1]),
+        ("column flex=1 min-height=\"min-content\"\n  scroll id=\"s\" flex=1", vec![1]),
+        ("column flex=1 max-height=\"fit-content\"\n  scroll id=\"s\" flex=1", vec![1]),
+        ("column flex=1\n  scroll id=\"s\" flex=1 max-height=\"max-content\"", vec![1]),
         ("column\n  scroll id=\"s\" flex=1", vec![1]),
         (
             "view display=\"flex\" flex-direction=\"column\" flex=1\n  view id=\"s\" overflow=\"auto\" flex=1",
@@ -116,6 +119,8 @@ fn what_the_walk_cannot_be_sure_of_is_not_named() {
     for body in [
         // The scroller's own height bounds it, whatever its wrapper does.
         "column flex=1\n  scroll id=\"s\" height=200",
+        // A wrapper change cannot shrink the scroller below its own minimum.
+        "column flex=1\n  scroll id=\"s\" flex=1 min-height=\"min-content\"",
         // Out of flow, or computed.
         "column flex=1 position=\"absolute\" top=0 bottom=0\n  scroll id=\"s\" flex=1",
         "column flex=1 min-height=(true ? 0 : 10)\n  scroll id=\"s\" flex=1",

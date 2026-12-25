@@ -7,10 +7,11 @@ pub(crate) fn check_arrows<C: crate::Sources>(plan: &exact_plan::Plan) -> Result
     if C::ROOT_HORIZONTAL && (C::ROOT_ARROWS || C::ROOT_GRID.is_some()) {
         return Err("Choose one root arrow policy".into());
     }
-    if C::BUTTON_KEYS && (!C::ROOT_ARROWS || C::ROOT_GRID.is_some()) {
-        return Err("BUTTON_KEYS requires ROOT_ARROWS without a grid".into());
+    let root_arrows = C::ROOT_HORIZONTAL || C::ROOT_ARROWS;
+    if C::BUTTON_KEYS && (!root_arrows || C::ROOT_GRID.is_some()) {
+        return Err("BUTTON_KEYS requires ROOT_ARROWS or ROOT_HORIZONTAL without a grid".into());
     }
-    if C::ROOT_HORIZONTAL || C::ROOT_ARROWS || C::ROOT_GRID.is_some() {
+    if root_arrows || C::ROOT_GRID.is_some() {
         let key = exact_plan::EventKind::Key;
         let mut listeners = exact_core_plan::native_tables::listeners(plan, key);
         let root = listeners.next().filter(|(_, node)| {

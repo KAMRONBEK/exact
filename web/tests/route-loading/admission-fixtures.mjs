@@ -1,7 +1,7 @@
 export const literalSource = (options = {}) => {
-  const {query = false, visit = false, status = false, collision = false, shared = false,
+  const {query = false, visit = false, status = false, shared = false,
     one = false, scroller = false, parameter = false, quiet = false, draft = false, nested = false} = options;
-  const path = collision || (parameter ? '/b/:id' : '/b');
+  const path = parameter ? '/b/:id' : '/b';
   return `routes nav
   home "/" render=build
 ${one ? '' : `${nested ? "    " : "  "}item "${path}" render=${parameter ? "request" : "build"}\n`}component App
@@ -16,7 +16,7 @@ ${draft ? `  state draft = ""
 ` : ''}  view
     ${scroller ? 'scroll height=160 overflow="auto"' : 'column'} navigationKey=top(nav).id.toString() navigate=follow
       if top(nav).name == "home"
-${status ? '        head title="Retry" description="Try later" status=503\n' : ''}${query ? '        text searchParam(top(nav), "q") testId="query"\n' : ''}${visit ? '        text top(nav).id.toString() testId="visit"\n' : ''}${visit && query ? '        link href="/?q=next" testId="next"\n          text "Next"\n' : ''}${draft ? '        input value=draft input=edit autocomplete="off" aria-label="Draft" testId="draft"\n        text draft height=24 min-height=24 testId="draft-text"\n' : ''}${quiet ? '' : '        button press=increment testId="increment"\n          text count.toString() testId="count"\n'}${one || collision ? '' : `        link href=path("item"${parameter ? ', "one"' : ''}) testId="open"
+${status ? '        head title="Retry" description="Try later" status=503\n' : ''}${query ? '        text searchParam(top(nav), "q") testId="query"\n' : ''}${visit ? '        text top(nav).id.toString() testId="visit"\n' : ''}${visit && query ? '        link href="/?q=next" testId="next"\n          text "Next"\n' : ''}${draft ? '        input value=draft input=edit autocomplete="off" aria-label="Draft" testId="draft"\n        text draft height=24 min-height=24 testId="draft-text"\n' : ''}${quiet ? '' : '        button press=increment testId="increment"\n          text count.toString() testId="count"\n'}${one ? '' : `        link href=path("item"${parameter ? ', "one"' : ''}) testId="open"
           text "Open item"
 `}${one ? '' : `      if top(nav).name == "item"
         head title="Item" description="An item"

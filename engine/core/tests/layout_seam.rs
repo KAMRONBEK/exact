@@ -154,7 +154,7 @@ fn independent_detail_change_visits_no_covered_rows() {
     let mut s = CoreSession::new(4);
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
     let (_, rows) = seeds::list(&mut s, 10_000);
-    let detail = s
+    let (root, detail) = s
         .turn(|t| {
             let root = t.layout_node(
                 "",
@@ -163,22 +163,23 @@ fn independent_detail_change_visits_no_covered_rows() {
                 Constraints::new(1024, 2048),
                 StyleSite::default(),
             )?;
-            t.layout_node(
+            let detail = t.layout_node(
                 "a",
                 Some(root),
                 LayoutKind::Text,
                 Constraints::default(),
                 StyleSite::default(),
-            )
+            )?;
+            Ok((root, detail))
         })
         .unwrap();
     let before = observed(&s, rows[9999]);
+    let single_line = observed(&s, detail).rect.height;
     s.turn(|t| t.set_text(detail, "now wraps")).unwrap();
     #[cfg(debug_assertions)]
     {
-        // The text and its root, whose height follows it, and the root's viewport,
-        // which places a root whose size changed: three boxes, one of them laid out
-        // from the top, and a visit from each container to its one child.
+        // Only the text and viewport are revalidated. The viewport lays out
+        // the detail root at the new height of its only child.
         let counts = s.layout_counters();
         assert_eq!(
             (
@@ -186,9 +187,12 @@ fn independent_detail_change_visits_no_covered_rows() {
                 counts.containers_laid_out,
                 counts.child_visits
             ),
-            (3, 1, 2)
+            (2, 1, 2)
         );
     }
+    let wrapped = observed(&s, detail).rect.height;
+    assert!(wrapped > single_line);
+    assert_eq!(observed(&s, root).rect.height, wrapped);
     assert_eq!(observed(&s, rows[9999]), before);
 }
 

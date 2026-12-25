@@ -36,6 +36,14 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
     await expect(session.scheduleLocal({ ...note, requestPermission: true })).rejects.toThrow("PermissionDenied");
     expect(prompts).toBe(1);
     permission.state = "default";
+    const lease = new AbortController();
+    ctor.requestPermission = async () => {
+      lease.abort();
+      return permission.state = "granted";
+    };
+    await expect(session.scheduleLocal({ ...note, requestPermission: true }, lease.signal)).rejects.toThrow("abort");
+    expect(shown).toHaveLength(1);
+    permission.state = "default";
     ctor.requestPermission = async () => {
       session.destroy();
       return permission.state = "granted";

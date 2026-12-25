@@ -3,12 +3,13 @@ use super::{
     StyleType,
 };
 use crate::plan::Plan;
-use crate::resource::{comma, guarded, quote};
+use crate::resource::{comma, quote, slots};
+use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
-    MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
+    MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
 };
-use exact_plan::{Opcode, Stdlib, Value};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
 
 /// `form` with `{0}`, `{1}` and `{2}` replaced by the arguments, in one pass.
 pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
@@ -119,7 +120,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 
 pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
     match op {
-        Opcode::Neg | Opcode::Not => Some(1),
+        Opcode::Neg | Opcode::Not | Opcode::CountScalars => Some(1),
         Opcode::Eq | Opcode::Ne => Some(2),
         _ => js_binary_operator(op).map(|_| 2),
     }
@@ -228,14 +229,27 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
         return None;
     }
     exact_core_eval::calls::handler(f)?;
+    fold_values(plan, args, |asm| {
+        asm.call(f);
+    })
+}
+
+pub(crate) fn fold_values(
+    plan: &Plan,
+    args: &[Value],
+    emit: impl FnOnce(&mut exact_plan::asm::Asm),
+) -> Option<Value> {
     let mut asm = exact_plan::asm::Asm::new();
-    for i in 0..f.arity() {
+    for i in 0..args.len() {
         asm.load_param(i as u16);
     }
-    asm.call(f);
+    emit(&mut asm);
     let bytes = asm.finish();
     let steps = exact_core_eval::lower(&bytes).ok()?;
-    let mut scope = super::calls::CallScope { params: args };
+    let mut scope = crate::bindings::ConstantScope {
+        params: args,
+        ..Default::default()
+    };
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
@@ -268,20 +282,15 @@ pub(crate) fn event_arguments(
     let mut checks = String::new();
     for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let param = plan.param(param);
-        let name = plan.str(param.name);
         let mut value = census.expression(plan, code, &scope, site);
         let local = format!("p{index}");
-        if !name.starts_with('@')
-            && crate::active::numeric(plan, param.ty)
-            && guarded(plan, Some(code))
-        {
-            plan.facts.expr_finite.set(true);
-            let name = quote(name);
+        let place = finite_writes::Site::Argument(code);
+        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+            let name = quote(plan.str(plan.param(param).name));
             if authored == 1 {
-                value = format!("finite({value},{name})");
+                value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("finite({local},{name});"));
+                checks.push_str(&format!("{check}({local},{name});"));
             }
         }
         parameters.push(local);
@@ -301,6 +310,86 @@ pub(crate) fn event_arguments(
         parameters.join(","),
         values.join(",")
     )
+}
+
+pub(super) fn load_slot(
+    plan: &Plan,
+    scope: &Scope,
+    id: u32,
+    format_numbers: bool,
+) -> Checked<Entry> {
+    let slot = plan.slots.get(id as usize).ok_or("unreached state")?;
+    let kind = plan.type_(slot.ty).kind;
+    let fold = scope.string_choices || format_numbers && kind == TypeKind::Number;
+    if fold && crate::bindings::fixed_slot(plan, id) {
+        if let Some(value) = super::constant(plan, slot.init, &Scope::default()).and_then(known) {
+            return Ok(value);
+        }
+    }
+    let option = kind == TypeKind::Option;
+    let bool_val = kind == TypeKind::Bool;
+    let scalar_text = bool_val || kind == TypeKind::Number;
+    let mut value = scope.slot(
+        plan,
+        id,
+        slots(plan)
+            .binary_search(&id)
+            .map_err(|_| "unreached state")?,
+    );
+    if scope.gesture
+        && crate::control::gesture_values::slots(plan)
+            .values()
+            .any(|slot| *slot == id)
+    {
+        value = format!("(e._fields?.get({id})??{value})");
+    }
+    Ok(Entry {
+        option,
+        scalar_text,
+        bool_val,
+        slot: (option || scope.swatch.is_some() || scope.validate_only).then_some(id),
+        ..entry(value, false)
+    })
+}
+
+pub(super) fn selection_slot(
+    plan: &Plan,
+    code: Code,
+    ops: &[Instruction],
+    item: usize,
+    callback_end: Option<usize>,
+) -> Option<u32> {
+    let end = ops[0].args[0] as usize;
+    if ops[0].op != Opcode::Filter || callback_end == Some(end) {
+        return None;
+    }
+    let mut body = exact_plan::bytes::Reader::new(plan.code(code));
+    body.bytes(ops.get(1)?.pc).ok()?;
+    let (slot, local) = exact_plan::bytecode::membership_count(body, end)?;
+    (usize::from(local) == item && plan.type_(plan.slot(slot).ty).kind == TypeKind::List)
+        .then_some(slot.0)
+}
+
+pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<bool>) -> Entry {
+    let body = if let Some(page) = budget {
+        let measure = crate::control_emission::when(page);
+        let size = measure(",size");
+        let add = measure("size=pageSize(x,size);");
+        format!(
+            "const s=new Set;let i=0,n=0{size};\
+            for(const x of a){{$step(1);while(!s.has(x)&&i<b.length){{$step(1);s.add(b[i++])}}\
+            if(s.has(x)){{{add}n++}}}}return n"
+        )
+    } else {
+        "const s=new Set(b);return a.reduce((n,x)=>n+s.has(x),0)".into()
+    };
+    Entry {
+        style_type: Some(StyleType::Number),
+        ..entry(
+            format!("(a=>{{if(!a.length)return 0;const b={selected};{body}}})({visible})"),
+            true,
+        )
+    }
 }
 
 pub(super) fn joins_strings(instruction: &Instruction) -> bool {
@@ -324,31 +413,22 @@ pub(super) fn inline_derive(
 ) -> Checked<Entry> {
     let d = &plan.derives[id as usize];
     let option = plan.type_(d.ty).kind == exact_plan::TypeKind::Option;
-    if let Some(cache) = &scope.proof_derives {
-        return super::analysis::proof_read(plan, scope, cache, id, option);
+    if let Some(kind) = scope.proof_kind {
+        return super::analysis::proof_read(plan, scope, kind, id, option);
     }
     let owner = scope.owner(plan, d.owner)?;
     let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)?;
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
-    if !super::capture_thunk(plan, d) && crate::active::numeric(plan, d.ty) && guarded(plan, None) {
-        *traps = true;
-        plan.facts.expr_finite.set(true);
-        value.js = format!("finite({},{})", value.js, quote(plan.str(d.name)));
-    }
-    if plan.facts.development {
-        value.js = format!(
-            "($work.derives[{id}]=($work.derives[{id}]||0)+1,{})",
-            value.js
-        );
-    }
+    *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
     value.option = option;
     Ok(value)
 }
 
 pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> bool {
-    matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
+    matches!(instruction.op, Opcode::CallFn | Opcode::Div | Opcode::Rem)
+        || can_refuse(plan, instruction)
 }
 
 pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
@@ -362,14 +442,6 @@ pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
     }
 }
 
-pub(super) fn has_current(plan: &Plan, id: exact_plan::ResourcesId) -> bool {
-    let row = plan.resource(id);
-    crate::resource::sources::platform(plan, row)
-        || plan.facts.app_module.has_owned_sources()
-            && row.each.is_empty()
-            && crate::app_data::esm::resource(plan, row)
-}
-
 pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
     if op == Opcode::CurrentResource
         && crate::resource::sources::platform(plan, plan.resource(exact_plan::ResourcesId(id)))
@@ -379,6 +451,9 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
         ));
     }
     let field = match op {
+        Opcode::CurrentResource if plan.pagination(exact_plan::ResourcesId(id)).is_none() => {
+            return Some(format!("$current({id})"));
+        }
         Opcode::CurrentResource => "current",
         Opcode::HasMoreResource => "hasMore",
         Opcode::CappedResource => "capped",
@@ -395,13 +470,22 @@ pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<Strin
     let scope = super::Scope {
         page,
         turns: page,
+        visit: (!plan.visit_inputs.is_empty()).then_some("p0"),
         ..Default::default()
     };
     super::lower(plan, code, &scope)
 }
 
-// Each evaluation gets one counter, shared by calls and their nested callbacks.
-pub(super) fn page_budget(ops: &[Instruction], out: &mut String) {
+/// Whether an action with this call can lengthen a stored list, so that each turn starts from
+/// a longer one.
+pub(super) fn joins_lists(i: &Instruction) -> bool {
+    i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
+}
+
+// Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
+// a resource has a limit on the size of a value.
+pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
+    let mut out = String::new();
     let callbacks = ops
         .iter()
         .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
@@ -415,7 +499,7 @@ pub(super) fn page_budget(ops: &[Instruction], out: &mut String) {
             "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
         );
     }
-    if callbacks {
+    if callbacks && each {
         out.push_str(concat!(
             "const $each=(items,filter,fn)=>{let size;const kept=[];",
             "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
@@ -423,9 +507,15 @@ pub(super) fn page_budget(ops: &[Instruction], out: &mut String) {
             "size=pageSize(item,size);kept.push(item)}return kept};"
         ));
     }
+    if page {
+        return out;
+    }
+    out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
+        .replace("let size;", "")
+        .replace("size=pageSize(item,size);", "")
 }
 
-fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
+fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
     let body = match f {
         Range => {
@@ -456,14 +546,14 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
             "if(typeof a==='string')return a.indexOf(b);",
             "for(let i=0;i<a.length;i++){$step(1);if(a[i]===b)return i}return -1"
         ),
-        _ => return Err(format!("unhandled stepped page function {f:?}")),
+        _ => return Err(format!("unhandled stepped list function {f:?}")),
     };
     let args = comma(args.iter().map(|v| v.js.as_str()));
     let mut value = entry(
         format!("((a,b,c)=>{{{body}}})({args})"),
         matches!(f, Sum | Includes | IndexOf),
     );
-    if matches!(f, Concat | Flat | Split) {
+    if page && matches!(f, Concat | Flat | Split) {
         value.js = format!("pageValue({})", value.js);
     }
     Ok(value)
@@ -471,6 +561,9 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
 
 /// The compiler supplies an empty string for the default locale.
 pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
+    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
+        return Ok(());
+    }
     if f.localized() && text(f.arity() - 1) != Some("") {
         return Err(format!("Live {} needs the default en-US locale", f.name()));
     }
@@ -478,20 +571,21 @@ pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str
 }
 
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
+/// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
     id: u32,
     traps: &mut bool,
     ordered: bool,
-    page: bool,
+    budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
     let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
-    if page && stdlib_list_stepped(f) {
+    if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
-        return page_list_call(plan, f, &args);
+        return counted_list_call(plan, f, &args, page);
     }
     let folded = match analysed {
         Some(value) => value.value.clone(),
@@ -532,7 +626,7 @@ pub(super) fn call(
     let text = |i: usize| args[i].value.as_ref()?.as_str();
     check_format(f, text)?;
     use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
-    let (disposition, helper) = call_form(f, text);
+    let (disposition, helper) = call_form(f, |i| args[i].value.clone());
     let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),
@@ -566,18 +660,47 @@ pub(super) fn call(
                 helper.require(plan);
             }
             let option = optional_result(f);
+            let scalar_text = f == Stdlib::ToString && args[0].scalar_text;
+            let bool_text = f == Stdlib::ToString && args[0].bool_val;
             Ok(Entry {
                 option,
+                text_bound: scalar_text.then_some(32),
+                number_text: scalar_text && !bool_text,
+                bool_text,
                 ..entry(print(form, &args), !option && !list)
             })
         }
         Disposition::Elsewhere(_) if f == Stdlib::QuerySelectorAll => {
             Helper::SelectIds.require(plan);
-            Ok(entry(print("$selectIds(r,{0})", &args), false))
+            let mut ids = print("$selectIds(r,{0})", &args);
+            if let Some(authored) = crate::projection::props::idref::field::authored(plan) {
+                ids = format!("{ids}.map(id=>id{authored})");
+            }
+            Ok(entry(ids, false))
+        }
+        Disposition::Elsewhere(_) if f == Stdlib::Params => {
+            let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
+            let index = text(1).and_then(|name| names.iter().position(|n| n == name));
+            let index = index.ok_or("params() needs the literal name of a path parameter")?;
+            let list = format!("{}.stack.flatMap(e=>e[4][{index}]||[])", args[0].js);
+            Ok(entry(list, false))
         }
         Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
-            let mut args = args.into_iter().map(|a| a.js).collect();
-            Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+            if f == Stdlib::EncodeRouteSegment && (args[0].number_text || args[0].bool_text) {
+                let mut e = args.into_iter().next().unwrap();
+                if e.number_text {
+                    e.js = format!("{}.replace('+','%2B')", e.js);
+                    // Only `+` in scientific notation (`1e+21`) escapes to `%2B` (+2 bytes).
+                    e.text_bound = e.text_bound.map(|b| b + 2);
+                }
+                e.number_text = false;
+                e.bool_text = false;
+                e.scalar = true;
+                Ok(e)
+            } else {
+                let mut args = args.into_iter().map(|a| a.js).collect();
+                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+            }
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
@@ -586,7 +709,12 @@ pub(super) fn call(
     // The escape helper checks expansion before allocating its output on every path.
     if ordered && f == Stdlib::EscapeHtml {
         *traps = true;
-    } else if ordered && super::calls::check(f) == super::calls::CallCheck::StringExtent {
+    } else if ordered
+        && super::calls::check(f) == super::calls::CallCheck::StringExtent
+        && value
+            .text_bound
+            .is_none_or(|b| b > exact_plan::strings::MAX_STRING)
+    {
         Helper::CheckedText.require(plan);
         *traps = true;
         value.js = format!(

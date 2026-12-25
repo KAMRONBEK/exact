@@ -235,8 +235,10 @@ def drive_controls(app, case):
         send("mouseup", 1)
         get("Releases: 1, resets: 0")
         until(app, "retained scale and position", lambda: bounds("Postcard") == held)
+        send("mousemove", held[0] + 72, held[1] + 108)
         send("click", "--repeat", 2, "--delay", 65, 1)
         get("Releases: 1, resets: 1")
+        get("Tap: 48, 72")
         until(app, "double tap reset", lambda: bounds("Postcard") == original)
     elif case in ("gestures", "virtual-drop"):
         get("Exact Gestures")

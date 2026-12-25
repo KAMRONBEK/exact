@@ -82,12 +82,8 @@ export function findHygieneProblems(markdown: string, source: string): HygienePr
     }
     if (inGovernsSection) continue;
 
-    const compilerReport =
-      !isProse &&
-      ((source === '@main/contract/reference/DIAGNOSTICS.md' && /^(?:\d+:\d+ )?\[[\w-]+\] /.test(line)) ||
-        (source === '@main/diag/REFERENCE.md' && /^ {4}\[[\w-]+\] /.test(line)));
     const wrappedCitation = /\bLLP\s*$/i.test(line) && /^\s*\d+\b/.test(lines[i + 1] ?? '');
-    if (!compilerReport && (LLP_CITATION.test(line) || wrappedCitation || LLP_PATH.test(line) || LLP_URL.test(line))) {
+    if (LLP_CITATION.test(line) || wrappedCitation || LLP_PATH.test(line) || LLP_URL.test(line)) {
       problems.push({ kind: 'llp-citation', line: lineNumber, snippet });
     }
     if (INTERNAL_TRACKER_LINK.test(line)) {

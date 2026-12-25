@@ -4,10 +4,12 @@ use crate::control_emission::optional;
 use crate::events::Template;
 
 const RUNTIME: &str = include_str!("sources-pages.js");
+pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
 pub(crate) fn page_helpers(app: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
-    let runtime = crate::routes::select_template(RUNTIME, "page-app", app);
+    let runtime =
+        crate::routes::select_template(RUNTIME, "page-app", app).replace("/*page.scalar*/", SCALAR);
     let measure = crate::expr::Helper::measure_value();
     let equality = crate::bindings::EQUALITY;
     format!(
@@ -52,8 +54,18 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     let checks = projection_checks(plan, page.resource);
     let query = request_expr(plan, page.query_key_expr)?;
     let next = request_expr(plan, page.next_expr)?;
-    let app = crate::app_data::esm::resource(plan, row);
-    let (request, origin, selected) = if app {
+    let (request, origin, selected) = if crate::modules::resource(plan, row) {
+        if plan.module_named(name).is_some_and(|m| m.live) {
+            return Err(format!(
+                "{name} is a stream. Use a one-shot read for pages."
+            ));
+        }
+        (
+            crate::modules::local::request(plan, row, false)?,
+            "module",
+            "v".into(),
+        )
+    } else if crate::app_data::esm::resource(plan, row) {
         let args = crate::app_data::esm::arguments(plan, row)?;
         let generation = pick(crate::admission::auth::declared(plan), "gen:accountGen,");
         (

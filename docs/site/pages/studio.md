@@ -2,6 +2,8 @@
 
 Exact Studio keeps a board of scenarios. Each scenario describes one state of your app with a URL to open, the inputs that lead to the state, answers for its network requests and the values to read back. You can open a few scenarios side by side, change a design token on all of them at once, and refresh the others in the background. Use `exact studio show` to read the whole board as JSON after an edit or refresh.
 
+Studio does not read the `preview` blocks in a Contract file. To check one component with fixed props, see [Preview a component](testing.md#preview-a-component).
+
 The commands need an app session, which runs on macOS and Linux. On Windows, every `exact studio` command refuses.
 
 ## Write a scenarios file
@@ -128,7 +130,9 @@ exact studio tick --wait 3000
 
 The session refreshes nothing by itself: only `tick` starts a refresh. A scenario whose refresh failed at the current design is not tried again until the design changes.
 
-Make design changes with `exact studio edit` while a board is open. The board does not see other changes to `app.forma`, such as an edit in your editor, and keeps showing the old value as current.
+You can also save `app.forma` or `app.contract` in your editor while a board is open. Every `exact studio` command reads both files again, so `exact studio show` then marks the older previews `current: false`, and `tick` refreshes the scenarios that are not live. If the app does not launch with the saved files, the last good preview stays on the board and `refused` says why. Correct the file and run `tick` again.
+
+A live copy keeps the files it was launched with, and `tick` leaves it alone. Run `deselect` and then `select` to launch it again. Only `exact studio edit` changes a token in a copy that is running. If you save `app.forma` in your editor after an `exact studio edit`, the next `edit` refuses. Run `exact close` and declare the board again to continue.
 
 ## Save and close the board
 

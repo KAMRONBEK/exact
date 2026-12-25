@@ -1,4 +1,4 @@
-use crate::code::{any_instruction, Scan};
+use crate::code::{action_command, any_instruction, native_action_entries, Scan};
 use crate::sites::BindingKey;
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, Stdlib, StrId};
@@ -17,8 +17,25 @@ pub fn uses_range_frame(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
+pub fn paste_html_required(plan: &Plan) -> bool {
+    plan.types.iter().any(|t| {
+        plan.str(t.name) == "ClipboardEvent"
+            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == "html")
+    })
+}
+
+/// Whether an action writes `html=` for `share`, the only call with a fifth argument.
+pub fn share_html_required(plan: &Plan) -> bool {
+    any_command(plan, |name, n| name == "share" && n == 5)
+}
+
 pub fn open_url_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "openURL" && n == 1)
+}
+
+pub fn share_required(plan: &Plan) -> bool {
+    plan.strings.iter().any(|name| name == "share") && any_command(plan, |name, _| name == "share")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.
@@ -66,6 +83,11 @@ pub fn root_font_command_required(plan: &Plan) -> bool {
 
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
+    modal_back_required(plan) || direct_dialog_commands_required(plan)
+}
+
+/// The carrier is also needed by imperative commands and buttons that acquire a target on press.
+pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
     #[cfg(exact_invokers)]
     if !plan.regions.is_empty()
         && crate::native_tables::listeners(plan, EventKind::Press).any(|(_, node)| {
@@ -83,9 +105,42 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
         })
 }
 
-/// Select the native feedback carrier only for executable `haptic(kind)` calls.
+/// Back can invoke a dialog without a host button press.
+pub fn modal_back_required(plan: &Plan) -> bool {
+    if !cfg!(exact_invokers) || !back_guards_required(plan) {
+        return false;
+    }
+    let possible = |b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool| {
+        if let Some(word) = b.direct_text(plan) {
+            return test(word);
+        }
+        let mut found = false;
+        !crate::closed_string_words(plan, b, |s| found |= test(s)) || found
+    };
+    let matches_back = |id: &str| {
+        !id.is_empty()
+            && plan
+                .bindings
+                .iter()
+                .any(|b| b.is_prop(PropId::NavigationBack) && possible(&b, &|name| name == id))
+    };
+    plan.nodes.iter().any(|node| {
+        let bindings = || crate::sites::node_bindings(plan, &node);
+        bindings().any(|b| b.is_prop(PropId::Commandfor))
+            && !crate::sites::press_handler(plan, &node)
+            && bindings().any(|b| {
+                b.is_prop(PropId::Command)
+                    && possible(&b, &|s| s.eq_ignore_ascii_case("show-modal"))
+            })
+            && bindings().any(|b| b.is_prop(PropId::Id) && possible(&b, &matches_back))
+    })
+}
+
+/// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.
 pub fn haptic_commands_required(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "haptic")
+    plan.strings.iter().any(|name| name == "haptic")
+        && native_action_entries(plan)
+            .any(|action| action_command(plan, action, |name, _| name == "haptic"))
 }
 
 /// Whether `plan` declares a virtualized list seek (`scrollIntoView` with 7 arguments).
@@ -148,6 +203,8 @@ pub fn never_wakes(plan: &Plan) -> bool {
             .all(|name| fetched(name) || activity(name))
     });
     plan.timers.is_empty()
+        && !plan.has_live_sources()
+        && !plan.has_timeouts()
         && plan.mutation_failures.is_empty()
         && plan
             .mutations

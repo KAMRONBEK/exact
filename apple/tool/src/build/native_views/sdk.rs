@@ -1,6 +1,7 @@
 //! Resolve one static SwiftPM graph and one set of resources per Apple app.
 use super::local::Build;
 use crate::strings;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,9 +50,105 @@ fn unique(map: &mut BTreeMap<String, PathBuf>, path: &Path, kind: &str) -> Resul
     Ok(())
 }
 
+// SwiftPM reports the root directory in packageKind. All other evaluated
+// fields, including deployment requirements, participate in the comparison.
+fn library_manifest(mut manifest: serde_json::Value, name: &str) -> Option<String> {
+    let empty = serde_json::Value::Array(Vec::new());
+    if manifest["dependencies"] != empty
+        || !manifest["cLanguageStandard"].is_null()
+        || !manifest["cxxLanguageStandard"].is_null()
+    {
+        return None;
+    }
+    let [product] = manifest["products"].as_array()?.as_slice() else {
+        return None;
+    };
+    if product["name"] != name
+        || product.get("settings").is_some_and(|s| s != &empty)
+        || !matches!(
+            product["type"]["library"][0].as_str()?,
+            "automatic" | "static"
+        )
+    {
+        return None;
+    }
+    for target in manifest["targets"].as_array()? {
+        if !matches!(target["type"].as_str()?, "regular" | "test")
+            || target["resources"] != empty
+            || target["settings"] != empty
+            || target["exclude"] != empty
+            || !target["publicHeadersPath"].is_null()
+            || !target["path"].is_null()
+            || !target["sources"].is_null()
+        {
+            return None;
+        }
+    }
+    manifest.as_object_mut()?.remove("packageKind");
+    Some(exact_apple_stamp::host_manifest::sha256_hex(
+        &serde_json::to_vec(&manifest).ok()?,
+    ))
+}
+
 impl Graph {
     pub(super) fn has_packages(&self) -> bool {
         !self.packages.is_empty()
+    }
+
+    /// Only a self-contained library can move with the provider. Leave the
+    /// original graph intact when SwiftPM needs inputs outside the snapshot.
+    pub(super) fn stage_library(
+        &mut self,
+        mut stage: impl FnMut(&Path, bool) -> crate::Result<PathBuf>,
+    ) -> Option<String> {
+        if self.packages.len() != 1 {
+            return None;
+        }
+        let package = self.packages.values_mut().next()?;
+        let scratch = tempfile::tempdir().ok()?;
+        let inspect = |dir: &Path| {
+            let output = crate::run_in(
+                dir,
+                "xcrun",
+                &strings(&[
+                    "swift",
+                    "package",
+                    "--scratch-path",
+                    scratch.path().to_str()?,
+                    "dump-package",
+                ]),
+            )
+            .ok()?;
+            library_manifest(
+                serde_json::from_str(&output).ok()?,
+                dir.file_name()?.to_str()?,
+            )
+        };
+        let digest = inspect(package)?;
+        let manifest = package.join("Package.swift");
+        let copy = stage(&manifest, false).ok()?;
+        let root = copy.parent()?;
+        let mut pending = vec![package.clone()];
+        while let Some(dir) = pending.pop() {
+            for path in entries(&dir).ok()? {
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path != manifest {
+                    if dir != *package && path.extension()? != "swift" {
+                        return None;
+                    }
+                    stage(&path, dir != *package).ok()?;
+                }
+            }
+        }
+
+        // A manifest can compute its inputs from its location. Check that
+        // SwiftPM evaluates the same package before and after staging.
+        if digest != inspect(root)? {
+            return None;
+        }
+        *package = root.to_owned();
+        Some(digest)
     }
 
     pub(super) fn select(&mut self, provider: &Path) -> Result<(), String> {
@@ -144,18 +241,18 @@ impl Graph {
             dependencies.push(format!(".package(path: {path:?})"));
             products.push(format!(".product(name: {name:?}, package: {name:?})"));
         }
-        let os = ctx
+        let (arch, os) = ctx
             .triple
-            .split("-apple-")
-            .nth(1)
+            .split_once("-apple-")
             .ok_or("invalid Apple triple")?;
-        let (platform, version) = if let Some(ios) = os.strip_prefix("ios") {
-            ("iOS", ios.strip_suffix("-simulator").unwrap_or(ios))
+        let (platform, version, destination) = if let Some(mac) = os.strip_prefix("macos") {
+            ("macOS", mac, "macos")
         } else {
-            (
-                "macOS",
-                os.strip_prefix("macos").ok_or("unsupported Apple target")?,
-            )
+            let ios = os.strip_prefix("ios").ok_or("unsupported Apple target")?;
+            match ios.strip_suffix("-simulator") {
+                Some(version) => ("iOS", version, "ios-simulator"),
+                None => ("iOS", ios, "ios"),
+            }
         };
         let manifest = format!(
             r#"// swift-tools-version: 6.0
@@ -195,24 +292,346 @@ let package = Package(
             "--disable-automatic-resolution",
             "--product",
             "ExactAppSDK",
+            // A version here overrides every dependency's deployment target.
+            // Only the anchor package needs the app minimum.
             "--triple",
-            ctx.triple,
+            &format!("{arch}-apple-{destination}"),
             "--sdk",
             ctx.sdk,
         ]);
-        run("xcrun",&args).map_err(|e|format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e:?}",ctx.triple))?;
+        let swift_build = run("xcrun", &strings(&["swift", "build", "--help"]))
+            .map_err(|e| format!("{e:?}"))?
+            .contains("swiftbuild");
+        if swift_build {
+            args.extend(strings(&["--build-system", "swiftbuild"]));
+        }
+        run("xcrun", &args).map_err(|e| {
+            format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e:?}", ctx.triple)
+        })?;
         args.push("--show-bin-path".into());
         let bin = PathBuf::from(run("xcrun", &args).map_err(|e| format!("{e:?}"))?);
         let archive = bin.join("libExactAppSDK.a");
         reject_if!(!archive.is_file() => "missing SwiftPM archive {}", archive.display());
         links.push(archive.display().to_string());
         // The static archive does not carry SwiftPM’s linker settings for C++ targets.
-        links.push("-lc++".into());
+        links.extend(strings(&["-l", "c++"]));
         self.resources(&bin)?;
         let mut search = vec!["-I".into(), bin.display().to_string()];
         if bin.join("Modules").is_dir() {
             search.extend(["-I".into(), bin.join("Modules").display().to_string()]);
         }
+        // Older SwiftPM engines still build Swift products but emit no import graph.
+        return_if!(!swift_build => Ok(search));
+        let pif = root.join(".build/manifest.pif");
+        let manifest = fs::read(&pif).map_err(|e| {
+            format!(
+                "Swift Build must provide {}. Select an Xcode with Swift Build support. {e}",
+                pif.display()
+            )
+        })?;
+        imports(&manifest, ctx.sdk_name, &bin, &mut search, links).map_err(|e| {
+            format!(
+                "read SwiftPM imports for {} from {}: {e}",
+                ctx.triple,
+                pif.display()
+            )
+        })?;
         Ok(search)
     }
+}
+
+// Swift Build writes one Project Interchange Format graph for all destinations.
+// Follow only the dependencies of the anchor. A build tool's dependencies
+// (including macro implementations) belong to the build Mac.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum PifObject {
+    Target {
+        contents: Target,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Target {
+    guid: String,
+    product_type_identifier: Option<String>,
+    dependencies: Vec<Dependency>,
+    build_configurations: Vec<Configuration>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dependency {
+    guid: String,
+    platform_filters: Vec<Filter>,
+}
+
+#[derive(Deserialize)]
+struct Filter {
+    platform: String,
+    environment: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Configuration {
+    name: String,
+    imparted_build_properties: Properties,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Properties {
+    build_settings: BTreeMap<String, serde_json::Value>,
+}
+
+fn imports(
+    manifest: &[u8],
+    sdk: &str,
+    bin: &Path,
+    search: &mut Vec<String>,
+    links: &mut Vec<String>,
+) -> Result<(), String> {
+    let (platform, environment, destination) = match sdk {
+        "macosx" => ("macos", None, "macos"),
+        "iphoneos" => ("ios", None, "ios"),
+        "iphonesimulator" => ("ios", Some("simulator"), "ios-simulator"),
+        sdk => return Err(format!("unsupported SwiftPM destination {sdk}")),
+    };
+    let suffix = bin
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("Release"))
+        .ok_or("expected SwiftPM Release products")?;
+    let generated = bin
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing SwiftPM output directory")?
+        .join(format!("Intermediates.noindex/GeneratedModuleMaps{suffix}"));
+    let mut targets = BTreeMap::new();
+    for object in serde_json::from_slice::<Vec<PifObject>>(manifest).map_err(|e| e.to_string())? {
+        if let PifObject::Target { contents } = object {
+            targets.insert(contents.guid.clone(), contents);
+        }
+    }
+    let mut pending = vec!["PACKAGE-TARGET:ExactAppSDK"];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let target = targets
+            .get(id)
+            .ok_or_else(|| format!("missing SwiftPM target {id}"))?;
+        if target.product_type_identifier.as_deref()
+            == Some("com.apple.product-type.tool.host-build")
+        {
+            continue;
+        }
+        for dep in target.dependencies.iter().rev() {
+            if dep.platform_filters.is_empty()
+                || dep.platform_filters.iter().any(|filter| {
+                    filter.platform == platform && filter.environment.as_deref() == environment
+                })
+            {
+                pending.push(&dep.guid);
+            }
+        }
+        let release = target
+            .build_configurations
+            .iter()
+            .find(|c| c.name == "Release")
+            .ok_or_else(|| format!("missing SwiftPM Release settings for {id}"))?;
+        for (key, value) in &release.imparted_build_properties.build_settings {
+            let mut name = key.as_str();
+            if let Some((base, filter)) = key.split_once("[__platform_filter=") {
+                let mut destinations = filter.trim_end_matches(']').split(';');
+                if !destinations.any(|f| f == destination) {
+                    continue;
+                }
+                name = base;
+            }
+            if matches!(
+                name,
+                "HEADER_SEARCH_PATHS" | "OTHER_SWIFT_FLAGS" | "OTHER_LDFLAGS"
+            ) {
+                let flags =
+                    Vec::<&str>::deserialize(value).map_err(|e| format!("{id} {key}: {e}"))?;
+                apply_setting(name, flags, &generated, platform == "macos", search, links)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn append_once(args: &mut Vec<String>, group: &[&str]) {
+    if !args.windows(group.len()).any(|w| w == group) {
+        args.extend(strings(group));
+    }
+}
+
+fn apply_setting(
+    name: &str,
+    flags: Vec<&str>,
+    generated: &Path,
+    mac: bool,
+    search: &mut Vec<String>,
+    links: &mut Vec<String>,
+) -> Result<(), String> {
+    let library = |flag: &str| {
+        flag.strip_prefix("-l").is_some_and(|name| {
+            !name.is_empty()
+                && !name.starts_with('-')
+                && !flag.starts_with("-load-")
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+.-".contains(&b))
+        })
+    };
+    let mut flags = flags.into_iter();
+    while let Some(flag) = flags.next() {
+        match name {
+            "HEADER_SEARCH_PATHS" if Path::new(flag).is_absolute() => {
+                append_once(search, &["-Xcc", &format!("-I{flag}")]);
+            }
+            "OTHER_SWIFT_FLAGS" if flag == "-Xcc" => {
+                if let Some(map) = flags
+                    .next()
+                    .and_then(|s| s.strip_prefix("-fmodule-map-file="))
+                {
+                    let map =
+                        map.replace("$(GENERATED_MODULEMAP_DIR)", &generated.to_string_lossy());
+                    reject_if!(!Path::new(&map).is_file() => "missing SwiftPM module map {map}");
+                    append_once(search, &["-Xcc", &format!("-fmodule-map-file={map}")]);
+                }
+            }
+            // pkg-config searches the build Mac. Its local directories
+            // cannot supply headers or libraries for an iOS destination.
+            "OTHER_SWIFT_FLAGS" if mac && flag.starts_with("-I/") => {
+                append_once(search, &["-Xcc", flag]);
+            }
+            "OTHER_LDFLAGS" if mac && flag.starts_with("-L/") => append_once(links, &[flag]),
+            "OTHER_LDFLAGS" if matches!(flag, "-framework" | "-weak_framework") => {
+                let framework = flags.next().ok_or("missing SwiftPM framework name")?;
+                if flag == "-weak_framework" {
+                    append_once(links, &["-Xlinker", flag, "-Xlinker", framework]);
+                } else {
+                    append_once(links, &[flag, framework]);
+                }
+            }
+            "OTHER_LDFLAGS" if library(flag) => {
+                // A joined library name can also spell a Swift driver option.
+                append_once(links, &["-l", &flag[2..]]);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_simulator_library_needs_no_external_build_or_embedding_steps() {
+    use serde_json::json;
+    let manifest = json!({
+        "dependencies": [],
+        "products": [{"name":"MeterKit", "type":{"library":["automatic"]}}],
+        "targets": [{"type":"regular","resources":[],"settings":[],"exclude":[]}]
+    });
+    assert!(library_manifest(manifest.clone(), "MeterKit").is_some());
+    for (key, value) in [
+        ("cLanguageStandard", "c11"),
+        ("cxxLanguageStandard", "c++17"),
+    ] {
+        let mut changed = manifest.clone();
+        changed[key] = json!(value);
+        assert!(library_manifest(changed, "MeterKit").is_none(), "{key}");
+    }
+    assert!(library_manifest(manifest.clone(), "Other").is_none());
+    let mut configured = manifest.clone();
+    configured["products"][0]["settings"] = json!([{"tool":"swift"}]);
+    assert!(library_manifest(configured, "MeterKit").is_none());
+    let mut dynamic = manifest.clone();
+    dynamic["products"][0]["type"]["library"][0] = json!("dynamic");
+    assert!(library_manifest(dynamic, "MeterKit").is_none());
+    for (name, value) in [
+        ("type", json!("binary")),
+        ("type", json!("plugin")),
+        ("resources", json!([{"path":"Media"}])),
+        (
+            "settings",
+            json!([{"tool":"swift","kind":{"unsafeFlags":[]}}]),
+        ),
+        ("publicHeadersPath", json!("include")),
+        ("exclude", json!(["README.md"])),
+        ("path", json!("../Other")),
+        ("sources", json!([".hidden.swift"])),
+        ("settings", json!(null)),
+    ] {
+        let mut changed = manifest.clone();
+        changed["targets"][0][name] = value;
+        assert!(library_manifest(changed, "MeterKit").is_none(), "{name}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
+    let pif = br#"[
+      {"type":"target","contents":{
+        "guid":"PACKAGE-TARGET:ExactAppSDK",
+        "dependencies":[{"guid":"macro","platformFilters":[]}],
+        "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{
+          "HEADER_SEARCH_PATHS":["$(inherited)", "/package/C API", "/package/C API"],
+          "OTHER_SWIFT_FLAGS":["-I/host/include","-I/host/include","-Xcc","-DPRIVATE","-load-plugin-executable","tool"],
+          "OTHER_LDFLAGS":["-L/host/lib", "-L/host/lib", "-lsqlite3", "-l-", "-l",
+                           "-Xlinker", "-all_load", "-load-plugin-executable"],
+          "OTHER_LDFLAGS[__platform_filter=ios;ios-simulator]":[
+            "-lfoo-bar", "-lfoo-bar", "-framework", "UIKit", "-framework", "UIKit"
+          ],
+          "OTHER_LDFLAGS[__platform_filter=macos]":["-weak_framework","AppKit"]
+        }}}]
+      }},
+      {"type":"target","contents":{
+        "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
+        "dependencies":[{"guid":"host-only","platformFilters":[]}],"buildConfigurations":[]
+      }}
+    ]"#;
+    let bin = Path::new("out/Products/Release-iphoneos");
+    let (mut search, mut links) = (vec![], vec![]);
+    imports(pif, "iphoneos", bin, &mut search, &mut links).unwrap();
+    assert_eq!(search, ["-Xcc", "-I/package/C API"]);
+    assert_eq!(
+        links,
+        ["-l", "sqlite3", "-l", "foo-bar", "-framework", "UIKit"]
+    );
+
+    let (mut search, mut links) = (vec![], vec![]);
+    imports(
+        pif,
+        "macosx",
+        Path::new("out/Products/Release"),
+        &mut search,
+        &mut links,
+    )
+    .unwrap();
+    assert_eq!(
+        search,
+        ["-Xcc", "-I/package/C API", "-Xcc", "-I/host/include"]
+    );
+    assert_eq!(
+        links,
+        [
+            "-L/host/lib",
+            "-l",
+            "sqlite3",
+            "-Xlinker",
+            "-weak_framework",
+            "-Xlinker",
+            "AppKit"
+        ]
+    );
 }

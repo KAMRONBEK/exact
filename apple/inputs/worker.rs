@@ -37,6 +37,7 @@ const WORKER_QUEUE_CAPACITY: usize = 64;
 struct WorkerCapability {
     ticket: Ticket,
     info: CapabilityInfo,
+    limit: u32,
     #[cfg(exact_mac_calls)]
     app_call: Option<<CoreEngine as Engine>::Capability>,
     #[cfg(exact_mac_modules)]
@@ -372,12 +373,17 @@ impl WorkerCore {
                                     ..
                                 }
                         );
+                    #[cfg(any(
+                        exact_mac_selection,
+                        exact_mac_replacements,
+                        exact_composition,
+                        exact_select_control
+                    ))]
+                    {
+                        self.requests.input_through = Some(_sequence);
+                    }
                 }
                 drop(meta);
-                #[cfg(any(exact_mac_selection, exact_mac_replacements))]
-                {
-                    self.requests.input_through = Some(_sequence);
-                }
                 #[cfg(exact_mac_reader)]
                 return_if!(!self.reader_event_current(&input) => Verdict::Dropped);
                 return self
@@ -551,11 +557,13 @@ impl Engine for WorkerCore {
         for work in pending {
             let info = work.capability.info();
             let ticket = info.ticket;
+            let limit = exact_apple_session::request_limit(&self.loaded, &work.capability);
             self.live_exchanges.insert(ticket, work.capability);
             out.push(Work {
                 capability: WorkerCapability {
                     ticket,
                     info,
+                    limit,
                     #[cfg(exact_mac_calls)]
                     app_call: None,
                     #[cfg(exact_mac_modules)]
@@ -803,6 +811,10 @@ impl WorkerSession {
     }
 
     fn drain_mailbox(&mut self) -> Option<Revision> {
+        self.drain_with_opens(|_, _| {})
+    }
+
+    fn drain_with_opens(&mut self, mut opened: impl FnMut(Sequence, bool)) -> Option<Revision> {
         let_or_return!(Some(ref worker) = self.worker => None);
         #[cfg(all(exact_host_appkit, exact_native))]
         {
@@ -835,8 +847,11 @@ impl WorkerSession {
                         self.error = format!("worker turn {v:?}");
                     }
                 },
-                Notification::Opened { result: Err(r), .. } => {
-                    self.error = format!("open refused: {r:?}");
+                Notification::Opened { sequence, result } => {
+                    opened(sequence, result.is_ok());
+                    if let Err(r) = result {
+                        self.error = format!("open refused: {r:?}");
+                    }
                 }
                 Notification::Stopped { panicked: true, .. } => {
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
@@ -1226,17 +1241,6 @@ pub unsafe extern "C" fn exact_worker_run_shown(_raw: *mut c_void, ran: *mut boo
     true
 }
 
-#[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
-fn geometry_observation(input: &Event) -> bool {
-    matches!(
-        input,
-        Event::Native {
-            kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
-            ..
-        }
-    )
-}
-
 impl WorkerSession {
     fn shown(&self) -> Option<ShownIdentity> {
         let m = self.meta.0.lock().unwrap();
@@ -1268,15 +1272,27 @@ impl WorkerSession {
         #[cfg(any(exact_host_appkit, test))]
         let editing = match input {
             Event::Text { .. } => true,
-            #[cfg(all(exact_native, exact_mac_replacements))]
-            Event::Native {
-                kind: exact_scene::NativeEvent::RangeReplacement,
-                ..
-            } => true,
+            #[cfg(exact_native)]
+            Event::Native { kind, request, .. } => match kind {
+                exact_scene::NativeEvent::ControlChange => {
+                    cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
+                }
+                exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
+                exact_scene::NativeEvent::RangeReplacement => cfg!(exact_mac_replacements),
+                _ => false,
+            },
             _ => false,
         };
-        #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
-        let geometry = geometry_observation(&input);
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        let geometry = matches!(
+            input,
+            Event::Native {
+                kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
+                ..
+            }
+        );
+        #[cfg(exact_mac_reader)]
+        let reader = mac::reader_target(&input);
         let event = Event::Shown {
             revision: target.revision,
             generation: target.generation,
@@ -1285,7 +1301,7 @@ impl WorkerSession {
         // Keep each shown identity and its edit sequence paired with the queued input.
         let mut meta = self.meta.0.lock().unwrap();
         let post = || {
-            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            #[cfg(all(exact_native, exact_geometry_observers))]
             if geometry {
                 return worker.post_before_revision(event).map(|seq| (seq, false));
             }
@@ -1317,8 +1333,11 @@ impl WorkerSession {
                 true
             }
             // The observer keeps the unposted reading and reports it on a later pass.
-            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            #[cfg(all(exact_native, exact_geometry_observers))]
             Err(Verdict::QueueFull | Verdict::Dropped) if geometry => false,
+            // Only a live reader retains these events for retry.
+            #[cfg(exact_mac_reader)]
+            Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => false,
             Err(v) => {
                 self.error = format!("worker input {v:?}");
                 false
@@ -1374,6 +1393,14 @@ worker_ffi! {
             meta.appkit.probe_backs += 1;
         }
         posted
+    }
+
+    #[cfg(any(exact_native, target_os = "ios"))]
+    unsafe fn exact_worker_traverse(
+        &mut s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+    ) -> bool {
+        let event = Event::Traverse { shown, outlet, source, destination };
+        s.worker.as_ref().is_some_and(|w| w.post_reserving_slot(event).is_ok())
     }
 
     unsafe fn exact_worker_dismiss_modal(&mut s, modal_root_visit: u64, _count: u32) -> bool {
@@ -1449,6 +1476,12 @@ pub use haptics::exact_worker_take_haptics;
 mod mac;
 #[cfg(any(exact_host_appkit, test))]
 pub use mac::*;
+
+#[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
+#[path = "worker_native.rs"]
+mod native;
+#[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers)))]
+pub use native::exact_worker_native;
 
 #[path = "worker_carrier.rs"]
 mod carrier_ffi;

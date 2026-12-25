@@ -111,7 +111,7 @@ pub(super) fn owners(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         out.push(LowerError {
             id: "lower-transform-drag-owners",
             message: format!(
-                "`transformDragFor`: {why}; only the first valid target owns the transform drag, and ownership is never stolen while it has a valid binding (LLP 1071). Other targets' handles stay inactive. Mount handles only for the active target"
+                "`transformDragFor`: {why}; only the first valid target owns the transform drag, and ownership is never stolen while it has a valid binding. Other targets' handles stay inactive. Mount handles only for the active target"
             ),
             span: binding.span,
         });

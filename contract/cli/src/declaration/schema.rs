@@ -1,6 +1,7 @@
 //! Compiler input exported from a module schema.
 
 use contract_syntax::{File, Span};
+use exact_module_schema::local::{webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
 pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> Result<(), String> {
@@ -15,6 +16,9 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             module.extension = package.to_owned();
         }
         module.request = format!("schema:{slice}:{digest}");
+        if package == webview::PACKAGE_ID && slice == webview::BROWSER {
+            module.extension.clone_from(&module.request);
+        }
         file.modules.push(module);
         Ok(())
     };
@@ -22,16 +26,26 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         let name = op["name"].as_str().ok_or("operation missing `name`")?;
         let slice = op["slice"].as_str().ok_or("operation missing `slice`")?;
         let options = &op["options"];
+        let kind = if local && op["readOnly"] == true {
+            "source"
+        } else {
+            "send"
+        };
         let entry = json!({
-            "send": name, "options": options, "answers": op["answers"],
+            (kind): name, "options": options, "answers": op["answers"],
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
         add(&entry, slice)?;
     }
-    if local {
+    let browser = package == webview::PACKAGE_ID;
+    if local || browser {
         for (view, value) in super::object(&json["views"]) {
             let slice = value["slice"].as_str().ok_or("view missing `slice`")?;
-            let tag = exact_module_schema::local::view_tag(package, view);
+            if !crate::preflight::admits_source(package, "views", view) {
+                continue;
+            }
+            let provider = if browser { BROWSER_PROVIDER } else { package };
+            let tag = exact_module_schema::local::view_tag(provider, view);
             for command in value["commands"].as_array().into_iter().flatten() {
                 let cmd: exact_module_schema::ViewCommandDecl =
                     serde_json::from_value(command.clone()).map_err(|e| e.to_string())?;
@@ -58,24 +72,30 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
                 add(&entry, slice)?;
             }
         }
-        for (group, field) in [("streams", "item"), ("publishedValues", "type")] {
-            for (name, export) in super::object(&json[group]) {
-                let wire =
-                    serde_json::from_value(export[field].clone()).map_err(|e| e.to_string())?;
-                let ty = exact_module_schema::export::type_string(&wire, &Default::default())?;
-                let slice = export["slice"].as_str().ok_or("source missing `slice`")?;
-                let mut descriptor = json!({"schemaWire": {}, "schemaShapes":json["shapes"]});
-                if group == "streams" {
-                    descriptor["stream"] = export["contract"].clone();
-                } else {
-                    descriptor["publishedValue"] = true.into();
-                }
-                let entry = json!({
-                    "source": name, "answers": ty, "live": group == "streams",
-                    "substitute": descriptor,
-                });
-                add(&entry, slice)?;
+    }
+    for (group, field) in [("streams", "item"), ("publishedValues", "type")] {
+        for (name, export) in super::object(&json[group]) {
+            if !crate::preflight::admits_source(package, group, name) {
+                continue;
             }
+            let wire = serde_json::from_value(export[field].clone()).map_err(|e| e.to_string())?;
+            let ty = exact_module_schema::export::type_string(&wire, &Default::default())?;
+            let slice = export["slice"].as_str().ok_or("source missing `slice`")?;
+            let options = export.get("options").cloned().unwrap_or_else(|| json!({}));
+            let mut descriptor = json!({"schemaWire": options, "schemaShapes":json["shapes"]});
+            if group == "streams" {
+                descriptor["stream"] = export["contract"].clone();
+                if !local {
+                    descriptor["streamItem"] = export[field].clone();
+                }
+            } else {
+                descriptor["publishedValue"] = true.into();
+            }
+            let entry = json!({
+                "source": name, "answers": ty, "live": group == "streams",
+                "options": options, "substitute": descriptor,
+            });
+            add(&entry, slice)?;
         }
     }
     Ok(())

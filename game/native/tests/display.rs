@@ -517,3 +517,85 @@ fn seeded_a_held_run_that_draws_before_its_surface_comes_is_refused() {
         "a surface being replaced",
     );
 }
+
+#[test]
+fn held_gpu_timings_follow_submissions_across_draws_and_captures() {
+    use exact_game_native::held::{self, Measurement::*};
+    use exact_gpu_device::{Reply, ReplyBody, SubmissionId};
+
+    let script = scratch("timings.script");
+    std::fs::write(&script, "0 draw 0.5\n".repeat(128)).unwrap();
+    let sample = |generation, id, pass, nanos| Reply {
+        generation,
+        submission: SubmissionId(id),
+        body: ReplyBody::PassTime { pass, nanos },
+    };
+    let run = |timed, replies| {
+        let (gpu, board, _notes, _surfaces) = panel((), None);
+        board.lock().unwrap().pass_times = replies;
+        let mut command = common::held(2);
+        command.size = Some([1.0, 1.0]);
+        command.input = Some(script.clone());
+        command.report = Some(script.with_extension("json"));
+        command.gpu_timings = timed;
+        #[cfg(debug_assertions)]
+        {
+            command.capture_at = vec![1, 2];
+        }
+        let (_send, events) = mpsc::channel();
+        let (_, drawn) = held::run_on(
+            &drift(DriftArgs::default()),
+            &command,
+            Some((Box::new(gpu), &events)),
+            &mut std::time::Instant::now(),
+        )
+        .unwrap();
+        let captures = if cfg!(debug_assertions) { 2 } else { 1 };
+        assert_eq!(board.lock().unwrap().readbacks, captures);
+        assert_eq!(drawn.frames.len(), 129);
+        #[cfg(debug_assertions)]
+        if timed {
+            let first =
+                std::fs::read_to_string(command.report.unwrap().with_added_extension("1")).unwrap();
+            assert_eq!(first.matches("\"gpu_timings\"").count(), 129);
+            assert!(first.contains("\"submission\":129,"));
+        }
+        drawn
+    };
+    let plain = run(false, None);
+    assert!(!held::json(&plain).contains("gpu_timings"));
+    let unsupported = run(true, None);
+    assert!(held::json(&unsupported).contains(r#""nanos":null,"status":"unsupported""#));
+    let drawn = run(
+        true,
+        Some(vec![
+            sample(1, 128, 0, Some(0)),
+            sample(2, 1, 0, Some(999)),
+            sample(1, 1, 1, Some(999)),
+            sample(1, 2, 0, None),
+            sample(1, 1, 0, Some(42)),
+            sample(1, 129, 0, Some(17)),
+        ]),
+    );
+    assert_eq!(drawn.frames, plain.frames);
+    assert_eq!(drawn.hash, plain.hash);
+    assert_eq!(drawn.picture, plain.picture);
+    let json = held::json(&drawn);
+    assert!(json.contains(r#""pass":0,"name":"color","nanos":42"#));
+    assert!(json.contains(r#""nanos":null,"status":"unavailable""#));
+    assert!(json.contains(r#""nanos":null,"status":"missing""#));
+    #[cfg(debug_assertions)]
+    std::fs::remove_file(script.with_extension("json.1")).unwrap();
+    std::fs::remove_file(&script).unwrap();
+    std::fs::remove_dir(script.parent().unwrap()).unwrap();
+    let times = drawn.gpu_timings.unwrap();
+    assert_eq!(times[0].passes[0].1, Nanos(42));
+    assert_eq!(times[1].passes[0].1, Unavailable);
+    assert_eq!(times[2].passes[0].1, Missing);
+    assert_eq!(times[127].passes[0].1, Nanos(0));
+    #[cfg(debug_assertions)]
+    {
+        assert_eq!(times[128].submission, 130);
+        assert_eq!(times[128].passes[0].1, Missing);
+    }
+}

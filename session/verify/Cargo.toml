@@ -42,4 +42,6 @@ exact-data-actor-api = { path = "../../data/actor-api" }
 exact-data-seam = { path = "../../data/seam" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-static-web = { path = "../../web" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+tempfile = "3"
 caltrain-data = { path = "../../apps/caltrain/data" }

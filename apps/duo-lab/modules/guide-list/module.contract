@@ -1,0 +1,10 @@
+module:
+  view guide-list:
+    prop reference: string
+    event picked(value: string)
+    prop page: string
+  view guide-segments:
+    prop summary: boolean
+    event picked(value: boolean)
+  view guide-search:
+    prop prompt: string

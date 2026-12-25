@@ -46,8 +46,10 @@ fn window_flags_are_independent_and_opt_in() {
     };
     for window in [
         json!({}),
-        json!({"keepRunning":false, "compactToolbar":false}),
+        json!({"keepRunning":false, "compactToolbar":false, "hiddenTitle":false}),
         json!({"keepRunning":true}),
+        json!({"hiddenTitle":true}),
+        json!({"background":{"light":"#ff0011","dark":"#02040a"}}),
         json!({"compactToolbar":true}),
         json!({"keepRunning":true, "compactToolbar":true}),
     ] {
@@ -55,15 +57,53 @@ fn window_flags_are_independent_and_opt_in() {
         let keep = window["keepRunning"] == true;
         assert_eq!(config.window.keep_running, keep);
         let xml = render_info_plist(&config).unwrap();
-        for key in ["keepRunning", "compactToolbar"] {
+        for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
             let tag = format!("<key>{key}</key>");
             assert_eq!(xml.contains(&tag), window[key] == true);
         }
+        assert_eq!(
+            xml.contains("<key>background</key>"),
+            config.window.background.is_some()
+        );
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(links.contains("applicationShouldHandleReopen"), keep);
+        for (flag, enabled) in [
+            ("macosHasHiddenTitle", window["hiddenTitle"] == true),
+            (
+                "macosHasWindowBackground",
+                window.get("background").is_some(),
+            ),
+        ] {
+            assert!(
+                links.contains(&format!("let {flag}: Bool = {enabled}")),
+                "{flag} for {window}"
+            );
+        }
         assert!(!links.contains("unifiedCompact"));
     }
-    for key in ["keepRunning", "compactToolbar"] {
+    let shared = exact_macos::select::dynamic_dev_selection(exact_macos::DEFAULT_MIN_OS);
+    assert!(shared.hidden_title && shared.window_background);
+    let colors = |dark: &str| parse(&json!({"background": {"light":"#ffffff", "dark":dark}}));
+    let xml = render_info_plist(&colors("#00000A").unwrap()).unwrap();
+    assert!(xml.contains("<array><integer>16777215</integer><integer>10</integer></array>"));
+    for invalid in [json!(null), json!("#fff")] {
+        assert!(parse(&json!({"background":invalid}))
+            .unwrap_err()
+            .contains("window.background must be an object"));
+    }
+    assert!(parse(&json!({"background":{"dark":"#000000"}}))
+        .unwrap_err()
+        .contains("window.background.light"));
+    let extra = json!({"light":"#ffffff", "dark":"#000000", "typo":"#111111"});
+    assert!(parse(&json!({"background":extra}))
+        .unwrap_err()
+        .contains("window.background.typo"));
+    for invalid in ["blue", "#000", "#+12345", "#ff0011ff"] {
+        assert!(colors(invalid)
+            .unwrap_err()
+            .contains("window.background.dark"));
+    }
+    for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
         for bad in [json!(null), json!(1), json!("true")] {
             assert!(parse(&json!({(key):bad}))
                 .unwrap_err()
@@ -225,6 +265,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let start = plain.find("struct MacHeaderFace").unwrap();
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
+    let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -237,9 +278,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .join("\n");
     let host = include_str!("../swift/SessionView.swift");
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
-        ..host.find("  func deliverMacNodeFocus(").unwrap()];
+        ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
-    let zoom = include_str!("../swift/PageZoom.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];
     let links = include_str!("../src/links_optional.rs");
     let alias = "typealias MacKeyListeners = MacProjectionIndex<UInt32>";
@@ -269,20 +309,36 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         },
     ])
     .unwrap();
+    let sharp = |offset_y, spread| {
+        encode_base64_wire(&[ShadowLayer {
+            offset_x: 0.,
+            offset_y,
+            blur: 0.,
+            spread,
+            light_rgba: 0xff00_0080,
+            dark_rgba: 0xff00_0080,
+            ..inset
+        }])
+        .unwrap()
+    };
+    let (line, ring) = (sharp(2., 0.), sharp(0., 2.));
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
     std::fs::write(
         &source,
         [
-            &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
+            include_str!("../swift/PageZoom.swift"),
             include_str!("../swift/IdentifiedView.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
+            &swipe[..swipe.find("\n}").unwrap() + 2],
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
+            include_str!("../swift/WheelDelta.swift"),
+            include_str!("../swift/LineWheel.swift"),
             include_str!("../../../apple/list-placement/AppliedPlacement.swift"),
             include_str!("../swift/StripReader.swift"),
             include_str!("../swift/DeferredDisplays.swift"),
@@ -291,6 +347,9 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../swift/Applier.swift"),
+            include_str!("../swift/Hover.swift"),
+            include_str!("../swift/Placement.swift"),
+            include_str!("../swift/ViewRecycling.swift"),
             appearance,
             key_sync,
             "extension SessionView {",
@@ -302,6 +361,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/BoxShadow.swift"),
             exact_scene::SHADOW_SWIFT,
             &format!("let shadowWire = {wire:?}, layeredWire = {layered:?}"),
+            &format!("let lineWire = {line:?}, ringWire = {ring:?}"),
             &format!(
                 "let macDisplayNoneMask: UInt32 = {}\n\
                  let macSelectedMask: UInt32 = {}\n\
@@ -312,6 +372,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             ),
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
+            include_str!("PaintFixture.swift"),
             include_str!("HotPathParity.swift"),
         ]
         .join("\n"),
@@ -373,10 +434,10 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
     for (old, new) in [
         (" id=\"caf\u{e9}\"", ""),
         ("id=\"cafe\u{301}\"", "id=\"reads\""),
-        ("thead:", "thead:\n              tr:\n                th id=\"extra\":\n                  text \"Second\""),
-        ("                  td:\n                    text w.last\n", ""),
-        ("text \"Meaning\"", "button press=sort(\"reads\"):\n                    text \"A\"\n                  button press=sort(\"last\"):\n                    text \"B\""),
-        ("text w.meaning", "button press=select(w.id, w.meaning):\n                      text w.meaning"),
+        ("thead:", "thead:\n                  tr:\n                    th id=\"extra\":\n                      text \"Second\""),
+        ("                      td:\n                        text w.last\n", ""),
+        ("text \"Meaning\"", "button press=sort(\"reads\"):\n                        text \"A\"\n                      button press=sort(\"last\"):\n                        text \"B\""),
+        ("text w.meaning", "button press=select(w.id, w.meaning):\n                          text w.meaning"),
         ("button press=select(w.id, w.meaning)", "column"),
     ] {
         let bad = source.replacen(old, new, 1);
@@ -385,24 +446,190 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
         let error = config.validate_workspace(&mutated).unwrap_err();
         assert!(error.contains("workspace.rows"), "{error}");
     }
+    let without_reading =
+        contract::compile(&source.replace(" -exact-type-select=w.reading", "")).unwrap();
     for root in [Some("vocabulary"), Some("words"), None] {
         if let Some(id) = root {
             config.workspace.as_mut().unwrap().rows = id.into();
         } else {
             config.workspace = None;
         }
-        config.validate_workspace(&plan).unwrap();
+        let plan = if root == Some("vocabulary") {
+            &plan
+        } else {
+            assert!(config
+                .validate_workspace(&plan)
+                .unwrap_err()
+                .contains("-exact-type-select"));
+            &without_reading
+        };
+        config.validate_workspace(plan).unwrap();
         for release in [true, false] {
-            let (selected, args) = preview_recipe_args(&plan, &config, release).unwrap();
+            let (selected, args) = preview_recipe_args(plan, &config, release).unwrap();
             let (_, swift) = emit_links(&selected);
             let explicit = root == Some("vocabulary");
             assert_eq!(selected.workspace, root.is_some());
             assert_eq!(args.iter().any(|s| s.contains("exact_mac_table")), explicit);
             assert_eq!(swift.contains("macAscending"), explicit);
+            assert_eq!(selected.workspace_activation, explicit);
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_mac_type_select")),
+                explicit
+            );
             assert_eq!(
                 swift.contains("[\"caf\u{e9}\",\"cafe\u{301}\",\"reads\",\"last\"]"),
                 explicit
             );
         }
     }
+}
+
+#[test]
+fn workspace_row_features_require_a_button_without_href() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words");
+    let words = include_str!("words/app.contract");
+    for (tag, omit, feature) in [
+        (
+            "link href=\"/\"",
+            " -exact-type-select=w.reading",
+            "dblclick",
+        ),
+        (
+            "button href=w.id",
+            " dblclick=edit(w.id)",
+            "-exact-type-select",
+        ),
+    ] {
+        let source = words
+            .replace("button press=select", &format!("{tag} press=select"))
+            .replace(omit, "");
+        let plan = contract::compile(&source).unwrap();
+        let errors = exact_macos::admit_plan(&plan, &dir, false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(feature)
+                && e.guidance
+                    .as_deref()
+                    .is_some_and(|fix| fix.contains("without `href`"))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn seeded_workspace_activation_requires_the_selection_button() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words");
+    let source = include_str!("words/app.contract").replace(" -exact-type-select=w.reading", "");
+    let plan = contract::compile(&source).unwrap();
+    exact_macos::admit_plan(&plan, &dir, false).unwrap();
+    let bare = tempfile::tempdir().unwrap();
+    let header =
+        contract::compile(&source.replace("button press=sort", "button dblclick=lock press=sort"))
+            .unwrap();
+    exact_macos::admit_plan(&header, bare.path(), false).unwrap();
+    let errors = exact_macos::admit_plan(&header, &dir, false).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("dblclick")
+            && e.guidance
+                .as_deref()
+                .is_some_and(|fix| fix.contains("Open"))
+            && !e.sites.is_empty()),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn seeded_workspace_type_selection_belongs_to_the_appkit_row() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words");
+    let words = include_str!("words/app.contract").replace(" dblclick=edit(w.id)", "");
+    let plan = contract::compile(&words).unwrap();
+    exact_macos::admit_plan(&plan, &dir, false).unwrap();
+    let misplaced = words.replace(
+        "button press=sort",
+        r#"button -exact-type-select="bad" press=sort"#,
+    );
+    let header = contract::compile(&misplaced).unwrap();
+    let errors = exact_macos::admit_plan(&header, &dir, false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("-exact-type-select")
+                && e.guidance.is_some()
+                && !e.sites.is_empty()),
+        "{errors:?}"
+    );
+
+    let source = "component App:\n  view:\n    button \"Word\" -exact-type-select=\"kyou\"\n";
+    let simple = contract::compile(source).unwrap();
+    for error in [
+        exact_core_link::admit_ios(&simple, false).err().unwrap(),
+        exact_core_link::emit_android(&simple).unwrap_err(),
+    ] {
+        assert!(error.contains("Remove `-exact-type-select`"), "{error}");
+    }
+    let retired = source.replace("-exact-type-select", "swipeIndicator");
+    let error = contract::compile(&retired).err().unwrap().to_string();
+    assert!(error.contains("Remove `swipeIndicator`"), "{error}");
+}
+
+#[test]
+fn only_bounded_routes_link_a_divider() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    for (bounds, draggable) in [("", false), (" minPane=390 maxPane=610", true)] {
+        let source = |body: &str| {
+            format!(
+                r#"routes nav:
+  library "/" split Library width=440{bounds} empty=Empty:
+    article "/article" Article
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    {body}
+component Empty:
+  view:
+    text "Choose an article"
+component Article:
+  view:
+    text "Reading"
+"#
+            )
+        };
+        let config = MacosAppConfig::defaults_for("Library");
+        let plain = source(r#"text "Article""#);
+        let unhandled = select_for_plan(&contract::compile(&plain).unwrap(), &config, true);
+        assert!(unhandled.captured.is_none());
+        assert_eq!(unhandled.no_std, !draggable);
+
+        let linked = source("link href=\"/article\":\n      text \"Article\"");
+        let plan = contract::compile(&linked).unwrap();
+        for emit in [exact_core_link::emit_appkit, exact_core_link::emit_uikit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert!(
+                links.contains("flex: true"),
+                "empty detail needs the flex solver"
+            );
+        }
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(header.contains("set_split_width"), draggable);
+        assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "exercises a divider in an offscreen AppKit window"]
+fn route_divider_tracks_mouse_keyboard_and_accessibility() {
+    let dir = tempfile::tempdir().unwrap();
+    run_swift(
+        dir.path(),
+        &[
+            "swift/WorkspaceRules.swift",
+            "swift/Dividers.swift",
+            "swift/RouteDivider.swift",
+            "tests/RouteDividerTests.swift",
+        ],
+    );
 }

@@ -1,10 +1,10 @@
-check = "cargo test -p exact-static-web --test events --test source_state -- every_generated_event event_payloads editor_and_key seeded_missing seeded_route_landing events_public_scroll plain_toggle wheel_observer seeded_events_same_trace development_surface_representatives reach_fixture_and_helper_cost seeded_reach declared_http_failure_reason"
-measured_ms = 1854
-budget_ms = 3800
-readings_ms = [1854, 1592, 1319, 1479, 1384]
+check = "cargo test -p exact-static-web --lib --test events -- every_generated_event event_payloads editor_and_key seeded_missing seeded_route_landing events_public_scroll plain_toggle wheel_observer seeded_events_same_trace development_surface_representatives reach_fixture_and_helper_cost seeded_reach declared_http_failure_reason"
+measured_ms = 1918
+budget_ms = 3900
+readings_ms = [1697, 1670, 1698, 1713, 1918]
 
 gate = true
 
 paths = ["web", "tools/browser", "apps/web-fixture/events", "apps/web-fixture/reach", "apps/hello", "apps/web-fixture/counter", "plan", "kernel", "contract", "engine", "js/value/src/declared.rs", "data/seam/src/fetches.rs"]
 
-reason = "Event dispositions, payloads, attachment hooks, trace mutations, reach-end seeds and HTTP refusal parity block. The gate also checks event and reach-end byte limits and the development pages for Hello and Counter. The full suite checks all browser fixtures, publication hashes and development pages hourly."
+reason = "Event dispositions, payloads, attachment hooks, trace mutations, reach-end seeds and HTTP refusal parity block. The gate also checks event and reach-end byte limits and the development pages for Hello and Counter. The full suite checks all browser fixtures, published files and development pages hourly."

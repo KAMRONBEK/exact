@@ -247,54 +247,6 @@ pub(super) fn next_plane(
     Ok(None)
 }
 
-/// Per-substep cache of sweeps already certified clear (`Ok(None)`) until either
-/// body's flight state changes.
-pub(super) struct SweepCache {
-    ver: [u16; 64],
-    clear: [u32; 128],
-}
-impl SweepCache {
-    #[inline(always)]
-    pub(super) fn new() -> Self {
-        Self {
-            ver: [1; 64],
-            clear: [0; 128],
-        }
-    }
-    #[inline(always)]
-    pub(super) fn tag(&self, si: usize, ids: [usize; 2], flight: &[Flight]) -> u32 {
-        if si < 128
-            && (ids[0] | ids[1]) < 64
-            && flight[ids[0]].carrier.is_none()
-            && flight[ids[1]].carrier.is_none()
-        {
-            (u32::from(self.ver[ids[0]]) << 16) | u32::from(self.ver[ids[1]])
-        } else {
-            0
-        }
-    }
-    #[inline(always)]
-    pub(super) fn is_clear(&self, si: usize, tag: u32) -> bool {
-        tag != 0 && self.clear[si] == tag
-    }
-    #[inline(always)]
-    pub(super) fn mark_clear(&mut self, si: usize, tag: u32) {
-        if tag != 0 {
-            self.clear[si] = tag;
-        }
-    }
-    #[inline(always)]
-    pub(super) fn touch(&mut self, i: usize) {
-        if i < 64 {
-            self.ver[i] = self.ver[i].wrapping_add(1).max(1);
-        }
-    }
-    #[inline(always)]
-    pub(super) fn invalidate_all(&mut self) {
-        self.clear.fill(0);
-    }
-}
-
 /// The time the sweep certifies for two bodies from the start of a substep
 /// of length `remain`, and whether it ends at an impact: none where the whole
 /// substep is clear.
@@ -326,11 +278,14 @@ pub(crate) fn certify(
         (&bodies, &flight),
         &sweep,
         (d, &()),
-        (0., remain, f32::INFINITY, PhysicsConfig::default(), false),
+        (0., remain, PhysicsConfig::default(), false),
         Limits::default().max_ccd_advances,
         &mut scratch,
         Default::default(),
         (&mut 0, false, &mut [0; 5]),
     )?;
-    Ok(found.map(|f| (f.0, matches!(f.1, Event::Impact(_)))))
+    Ok(match found {
+        super::Found::Meets(t, hit, _) => Some((t, matches!(hit, Event::Impact(_)))),
+        super::Found::Proved(_) => None,
+    })
 }

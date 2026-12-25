@@ -255,6 +255,16 @@ fn publish(
                         outcome.result["static_route_reasons"] =
                             json!(prepared.static_route_reasons);
                     }
+                    if let Some(loading) = &prepared.route_loading {
+                        let carried: Vec<&str> = loading.carried().collect();
+                        if !carried.is_empty() {
+                            outcome.text.push_str(&format!(
+                                "\nOther pages carry the views of: {}. See route_loading in --json",
+                                carried.join(", ")
+                            ));
+                        }
+                        outcome.result["route_loading"] = json!(loading);
+                    }
                     list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
                     if let Some(regions) = prepared.regions {
                         outcome.result["regions"] = regions;

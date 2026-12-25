@@ -17,6 +17,34 @@ impl crate::RouteSheetOptionsRow {
 }
 
 impl Plan {
+    /// A compiler-owned viewport record. Its sole field names a zero-based split row.
+    pub const SPLIT_READ: &str = "@splitCollapsed";
+
+    /// Whether the app reads the collapse decision of any declared split.
+    pub fn reads_split(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|r| self.str(self.type_(r.ty).name) == Self::SPLIT_READ)
+    }
+
+    /// A split query cannot grant a presenter access to other viewport fields.
+    pub fn split_source(&self, source: crate::StrId) -> bool {
+        if self.str(source) != "exactViewport" {
+            return false;
+        }
+        let mut found = false;
+        for r in self.resources.iter().filter(|r| r.source == source) {
+            if self.str(self.type_(r.ty).name) != Self::SPLIT_READ {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
+    /// Guidance for targets without a split reader.
+    pub const SPLIT_REMEDY: &str = "This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.";
+
     /// The authored order is stable even when the host sorts the stops by height.
     pub fn sheet_stops(&self, route: &crate::RoutesRow) -> impl Iterator<Item = &str> {
         self.str(route.detents)
@@ -29,6 +57,15 @@ impl Plan {
         let mut stops = self.sheet_stops(route);
         let declared = stops.position(|s| s == word)?;
         (!stops.any(|s| s == word)).then_some(declared)
+    }
+
+    /// Presentations and their optional widths in route order.
+    pub fn sheet_sizes(&self) -> impl Iterator<Item = (crate::RoutesId, bool, Option<f64>)> + '_ {
+        let mut widths = self.route_form_widths.iter().peekable();
+        self.route_sheet_sizes.iter().map(move |size| {
+            let width = widths.next_if(|w| w.route == size.route).map(|w| w.width);
+            (size.route, size.form, width)
+        })
     }
 
     pub(super) fn validate_sheet_routes(&self) -> Result<(), PlanError> {
@@ -63,6 +100,17 @@ impl Plan {
                     table: "route_sheet_sizes",
                     row: i as u32,
                     field: "route",
+                });
+            }
+        }
+        let mut forms = self.route_sheet_sizes.iter().filter(|s| s.form).peekable();
+        for (i, row) in self.route_form_widths.iter().enumerate() {
+            while forms.next_if(|s| s.route.0 < row.route.0).is_some() {}
+            if row.width <= 0. || forms.next_if(|s| s.route == row.route).is_none() {
+                return Err(PlanError::BadReference {
+                    table: "route_form_widths",
+                    row: i as u32,
+                    field: "width",
                 });
             }
         }

@@ -5,7 +5,8 @@
 //! foldable hinge updates, or modal sheet container size updates—strictly *before*
 //! `layout.flush()`—so split columns, modal sheet routes, and active `empty=` placeholders
 //! lay out at exact container bounds with zero second layout turn. Returns immediately in
-//! O(1) with no splits, presentation requests, modal bounds or mounted owners.
+//! O(1) with no splits, presentation requests, modal bounds or mounted owners, unless a
+//! page covers another: the page below leaves the flow of its outlet here too.
 use super::State;
 
 use alloc::collections::BTreeMap;
@@ -13,8 +14,8 @@ use alloc::vec::Vec;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
-    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, StackPresentation,
-    ViewportGeometry,
+    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, ProjectedVisit,
+    Router, StackPresentation, ViewportGeometry, WidthClass,
 };
 use exact_plan::{Plan, Value};
 
@@ -27,21 +28,25 @@ struct PaneBounds {
     height: Option<i32>,
 }
 
+fn detents(plan: &Plan, route_one_based: u32) -> impl Iterator<Item = &str> {
+    let route = route_one_based.checked_sub(1);
+    let route = route.and_then(|at| plan.routes.get(at as usize));
+    route.into_iter().flat_map(|route| plan.sheet_stops(route))
+}
+
 fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
-    let Some(idx) = route_one_based.checked_sub(1) else {
-        return false;
-    };
-    let Some(route) = plan.routes.get(idx as usize) else {
-        return false;
-    };
-    plan.str(route.detents)
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .any(|w| w == "fit-content")
+    detents(plan, route_one_based).any(|stop| stop == "fit-content")
+}
+
+/// Android draws a modal route without heights in the main window, over the pages below.
+fn opens_sheet(plan: &Plan, route: u32) -> bool {
+    !cfg!(exact_android_canvas) || detents(plan, route).next().is_some()
 }
 
 #[derive(Clone, Default)]
 pub(super) struct SavedPane {
     props: [Option<StyleOperand>; 8],
+    covered: bool,
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
     owner: Option<OwnerBlock>,
@@ -172,6 +177,14 @@ impl SavedPane {
         Ok(())
     }
 
+    /// A covered page leaves the flow, unless its style or its container places it already.
+    fn stand(&self, turn: &mut Turn<'_>, slot: SlotId) -> Result<(), CoreFault> {
+        let own = turn.inline_style_value(slot, StylePropId::POSITION);
+        let out = [2, 4].map(|at| Some(StyleOperand::Value(StyleValue::Keyword(at))));
+        let placed = self.policy.dialog || self.allocation().is_some() || out.contains(&own);
+        turn.set_aside(slot, self.covered && !placed)
+    }
+
     fn overwritten(&self, turn: &Turn<'_>, slot: SlotId) -> bool {
         PANE_PROPS
             .into_iter()
@@ -188,9 +201,31 @@ pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
     pub(super) requests: Option<BTreeMap<u64, StackPresentation>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
+    /// Whether the router holds more than one visit, so that a page can cover another.
+    deep: bool,
+    /// The width for which that was judged: a page can be a sheet in a narrow window only.
+    width: WidthClass,
+    /// The pages that then stand in the flow. When one unmounts, the page below it is on top.
+    tops: Vec<SlotId>,
 }
 
 impl PaneStyleState {
+    /// Whether this turn mounts, unmounts or presents anew a page that covers another.
+    fn stack_changed(&self, turn: &Turn<'_>, geom: Option<ViewportGeometry>) -> bool {
+        self.deep
+            && (turn.pane_mounted()
+                || geom.is_some_and(|geom| geom.width_class() != self.width)
+                || self.tops.iter().any(|&page| !turn.is_live(page)))
+    }
+
+    /// Whether no page has bounds from a column, a sheet or a requested presentation.
+    fn plain(&self, plan: &Plan) -> bool {
+        plan.route_splits.is_empty()
+            && self.modal_bounds.is_empty()
+            && self.requests.is_none()
+            && self.saved.values().all(|pane| pane.bounds.is_none())
+    }
+
     // A route write can replace authored styles without changing the viewport.
     pub(super) fn any_saved_pane_overwritten(&self, turn: &Turn<'_>) -> bool {
         self.saved.iter().any(|(&slot, entry)| {
@@ -213,14 +248,9 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
-        match self
-            .core
+        self.core
             .computed_style(slot)
-            .and_then(|style| style.extension(StylePropId::SAFE_AREA))
-        {
-            Some(StyleValue::Keyword(bits)) => bits as u8,
-            _ => 0,
-        }
+            .map_or(0, |s| s.safe_area_policy().0 as u8)
     }
 
     /// A detached result controller may withdraw only an allocation it held.
@@ -334,13 +364,14 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             pane.intrinsic_height = intrinsic_height;
             self.core.turn(|turn| {
                 pane.apply(turn, slot, previous)?;
+                pane.stand(turn, slot)?;
                 turn.set_owner(slot, pane.owner, pane.container())
             })?;
         } else if !policy_changed {
             return Ok(false);
         }
         let saved = &mut self.state.as_mut().unwrap().split_saved_styles.saved;
-        if pane.container().is_none() {
+        if pane.container().is_none() && !pane.covered {
             saved.remove(&slot);
         } else {
             saved.insert(slot, pane);
@@ -381,7 +412,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             if let Some(pane) = saved.get(&id).filter(|p| p.owner.is_some()) {
                 return pane.chain.as_ref();
             }
-            let Some(parent) = self.core.layout_output(id)?.parent else {
+            let Some(parent) = self.core.geometry_box(id)?.1 else {
                 return document;
             };
             id = parent;
@@ -390,8 +421,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
 
     /// Depth of the nearest reported band's overlap with a box, in layout units.
     pub fn local_safe_area(&self, slot: SlotId) -> Option<[i32; 4]> {
-        self.observe_port(slot, None)
-            .map(|(overlap, _, _, _)| overlap)
+        self.owner_frame(slot, None)?.safe
     }
 
     /// Scroll clearance honors the port's own ignored edges. Keep physical
@@ -401,44 +431,10 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         slot: SlotId,
         document: Option<OwnerBlock>,
     ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
-        let mut terms = self.observe_port(slot, document)?;
-        retain_edges(&mut terms.0, !self.ignored_edges(slot));
-        Some(terms)
-    }
-
-    fn observe_port(
-        &self,
-        slot: SlotId,
-        document: Option<OwnerBlock>,
-    ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
-        let OwnerFrame {
-            owner,
-            rect: [x, y, width, height],
-            consumed,
-        } = self.owner_frame(slot, document)?;
-        let owner = owner?;
-        if consumed {
-            return Some(([0; 4], [0; 4], i64::MAX, None));
-        }
-        let overlap = owner.overlap(x, y, width, height);
-        let gaps = [
-            y,
-            i64::from(owner.size.width) - x - width,
-            i64::from(owner.size.height) - y - height,
-            x,
-        ];
-        let mut reach = [0; 4];
-        for (i, gap) in gaps.into_iter().enumerate() {
-            if !owner.cover && gap == i64::from(owner.band[i]) {
-                reach[i] = owner.band[i];
-            }
-        }
-        Some((
-            overlap,
-            reach,
-            (gaps[2] - i64::from(reach[2])).max(0),
-            owner.keyboard,
-        ))
+        let frame = self.owner_frame(slot, document)?;
+        let owner = frame.owner?;
+        let ignored = self.ignored_edges(slot);
+        Some(owner.port_terms(frame.rect, frame.safe?, ignored, frame.consumed))
     }
 
     pub(super) fn owner_frame(
@@ -448,27 +444,40 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     ) -> Option<OwnerFrame> {
         let saved = &self.state.as_ref()?.split_saved_styles.saved;
         let mut id = slot;
-        let mut layout = self.core.layout_output(id)?;
-        let (width, height) = (i64::from(layout.rect.width), i64::from(layout.rect.height));
+        let (mut bounds, mut parent) = self.core.geometry_box(id)?;
+        let (width, height) = (i64::from(bounds.width), i64::from(bounds.height));
         let (mut x, mut y) = (0i64, 0i64);
         let mut consumed = false;
+        let mut path = exact_core::layout_seam::driver::PaddingPath::default();
         loop {
-            x += i64::from(layout.rect.x);
-            y += i64::from(layout.rect.y);
+            x += i64::from(bounds.x);
+            y += i64::from(bounds.y);
             let reported = saved.get(&id).and_then(|pane| pane.owner);
-            if reported.is_some() || layout.parent.is_none() {
+            if reported.is_some() || parent.is_none() {
+                let owner = reported.or(document);
+                let rect = [x, y, width, height];
                 return Some(OwnerFrame {
-                    owner: reported.or(document),
-                    rect: [x, y, width, height],
+                    safe: path.observed(owner, consumed, rect),
+                    owner,
+                    rect,
                     consumed,
                 });
             }
-            id = layout.parent?;
-            layout = self.core.layout_output(id)?;
+            id = parent?;
+            (bounds, parent) = self.core.geometry_box(id)?;
             consumed |= self
                 .core
                 .layout_extended(id)
                 .is_some_and(|e| e.scroll().is_some());
+            if !consumed {
+                if let Some(edges) = self
+                    .core
+                    .computed_style(id)
+                    .and_then(|s| s.safe_area_reservation())
+                {
+                    path.push([x, y], bounds.width, bounds.height, edges);
+                }
+            }
         }
     }
 }
@@ -477,14 +486,7 @@ pub(super) struct OwnerFrame {
     pub(super) owner: Option<OwnerBlock>,
     pub(super) rect: [i64; 4],
     pub(super) consumed: bool,
-}
-
-fn retain_edges(depths: &mut [i32; 4], mask: u8) {
-    for (edge, depth) in depths.iter_mut().enumerate() {
-        if mask & (1 << edge) == 0 {
-            *depth = 0;
-        }
-    }
+    pub(super) safe: Option<[i32; 4]>,
 }
 
 // A nested split uses the nearest outlet, which need not be the primary one.
@@ -496,6 +498,49 @@ fn enclosing_outlet(turn: &Turn<'_>, mut id: SlotId, outlets: &[SlotId]) -> Opti
         id = parent;
     }
     None
+}
+
+/// Whether each page is below another. On top is the last mounted page of the selected stack in
+/// each outlet and, on a host with sheets, the last page of each, whose presenter stays in
+/// place below it.
+fn covered_pages(
+    plan: &Plan,
+    router: &Router,
+    projected: &[ProjectedVisit],
+    pages: &[(SlotId, u64, SlotId)],
+    sheets: bool,
+) -> Vec<bool> {
+    let others = router.tabs.iter().take_while(|tab| tab.name != router.tab);
+    let start: usize = others.map(|tab| tab.stack.len()).sum();
+    let selected = router.tabs.iter().find(|tab| tab.name == router.tab);
+    let end = start + selected.map_or(0, |tab| tab.stack.len());
+    let mut sheet = None;
+    let place = |(at, page): (usize, &ProjectedVisit)| {
+        sheet = match page.presentation {
+            StackPresentation::Sheet if sheets && opens_sheet(plan, page.route) => page.modal_group,
+            // AppKit shows it in the window of the page below, which can be a sheet.
+            StackPresentation::FullScreen if cfg!(exact_host_appkit) => sheet,
+            StackPresentation::Push if page.modal_group.is_some() => sheet,
+            _ => None,
+        };
+        (page.visit_id, (at, sheet))
+    };
+    let places: BTreeMap<_, _> = projected.iter().enumerate().map(place).collect();
+    let mut tops = BTreeMap::new();
+    for (_, visit, outlet) in pages {
+        if let Some(&(at, sheet)) = places.get(visit).filter(|p| (start..end).contains(&p.0)) {
+            let top = tops.entry((outlet, sheet)).or_insert(at);
+            *top = at.max(*top);
+        }
+    }
+    let covered = |(_, visit, outlet): &(SlotId, u64, SlotId)| {
+        places.get(visit).is_some_and(|(at, sheet)| {
+            let top = |sheet| tops.get(&(outlet, sheet));
+            // A page in the main window also covers the sheets that opened before it.
+            top(*sheet) != Some(at) || top(None).is_some_and(|main| main > at)
+        })
+    };
+    pages.iter().map(covered).collect()
 }
 
 const PANE_PROPS: [StylePropId; 8] = [
@@ -538,8 +583,9 @@ fn set_pane_bounds(
     slot: SlotId,
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
+    covered: bool,
 ) -> Result<(), CoreFault> {
-    if bounds.is_none() && compact_width.is_none() && !saved.contains_key(&slot) {
+    if bounds.is_none() && compact_width.is_none() && !covered && !saved.contains_key(&slot) {
         return Ok(());
     }
     let pane = saved.entry(slot).or_default();
@@ -550,11 +596,13 @@ fn set_pane_bounds(
     }
     pane.bounds = bounds;
     pane.compact_width = compact_width;
+    pane.covered = covered;
     if pane.container() != previous_size {
         turn.set_owner(slot, None, pane.container())?;
     }
     pane.apply(turn, slot, previous)?;
-    if pane.container().is_none() {
+    pane.stand(turn, slot)?;
+    if pane.container().is_none() && !pane.covered {
         saved.remove(&slot);
     }
     Ok(())
@@ -576,7 +624,7 @@ fn set_placeholder_bounds(
         StylePropId::DISPLAY,
         Some(StyleOperand::Value(StyleValue::Display(display))),
     )?;
-    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None)
+    set_pane_bounds(turn, saved, slot, placeholder_layout(bounds), None, false)
 }
 
 pub(super) fn stage_columns(
@@ -589,11 +637,11 @@ pub(super) fn stage_columns(
 ) -> Result<(), CoreFault> {
     let staged_router = plan.router.and_then(|slot| changes.get(&(slot.0 as usize)));
     let needs_pane_styles = !plan.route_splits.is_empty()
+        || staged_router.is_some()
+        || state.split_saved_styles.stack_changed(turn, state.split_geometry)
         || (state.split_saved_styles.requests.is_some()
             && turn.pane_requests_changed(crate::vocab::PropId::NavigationPresentation as u16))
-        || ((staged_router.is_some()
-            || has_demands
-            || state.split_saved_styles.any_saved_pane_overwritten(turn))
+        || ((has_demands || state.split_saved_styles.any_saved_pane_overwritten(turn))
             && (!state.split_saved_styles.modal_bounds.is_empty()
                 || !state.split_saved_styles.saved.is_empty()));
     if needs_pane_styles {
@@ -613,7 +661,8 @@ pub(super) fn route_columns(
     geom: ViewportGeometry,
 ) -> Result<(), CoreFault> {
     let has_splits = !plan.route_splits.is_empty();
-    let has_modal_bounds = !state.split_saved_styles.modal_bounds.is_empty();
+    let plain = state.split_saved_styles.plain(plan);
+    let changed = state.split_saved_styles.stack_changed(turn, Some(geom));
     let saved = &mut state.split_saved_styles.saved;
     saved.retain(|&slot, _| turn.layout_parent(slot).is_some());
     for (&slot, pane) in saved.iter_mut() {
@@ -628,14 +677,10 @@ pub(super) fn route_columns(
             pane.apply(turn, slot, previous)?;
         }
     }
-    let requests = &mut state.split_saved_styles.requests;
-    if !has_splits
-        && !has_modal_bounds
-        && requests.is_none()
-        && saved.values().all(|p| p.bounds.is_none())
-    {
+    if plain && router_override.is_none() && !changed {
         return Ok(());
     }
+    let requests = &mut state.split_saved_styles.requests;
     let Some((table, _)) = &state.routes else {
         return Ok(());
     };
@@ -649,6 +694,13 @@ pub(super) fn route_columns(
     let Some(router) = routes.router(router_value) else {
         return Ok(());
     };
+    let depth = router.tabs.iter().map(|tab| tab.stack.len()).sum::<usize>();
+    state.split_saved_styles.deep = depth > 1;
+    state.split_saved_styles.width = geom.width_class();
+    state.split_saved_styles.tops.clear();
+    if plain && depth < 2 && saved.values().all(|pane| !pane.covered) {
+        return Ok(());
+    }
     // Read the staged key and presentation together. Layout and publication
     // must agree on which visit owns each set of modal bounds.
     use crate::vocab::PropId;
@@ -713,6 +765,18 @@ pub(super) fn route_columns(
         return Ok(());
     }
 
+    let covered = covered_pages(plan, &router, &projected, &outlet_keyed, !DESKTOP);
+    for (&(page, ..), &covered) in outlet_keyed.iter().zip(&covered) {
+        if !covered {
+            state.split_saved_styles.tops.push(page);
+        } else {
+            // Before a split reads its outlet below, which settles this turn's layout: the page
+            // keeps the box it had until then.
+            let mut pane = saved.get(&page).cloned().unwrap_or_default();
+            pane.covered = covered;
+            pane.stand(turn, page)?;
+        }
+    }
     let mut visit_bounds: Vec<(u64, Option<PaneBounds>)> = Vec::new();
     for item in &projected {
         if let Some(group) = item.modal_group {
@@ -801,7 +865,7 @@ pub(super) fn route_columns(
 
     let saved = &mut state.split_saved_styles.saved;
     visit_bounds.sort_unstable_by_key(|&(visit, _)| visit);
-    for &(slot, visit, outlet) in &outlet_keyed {
+    for (&(slot, visit, outlet), covered) in outlet_keyed.iter().zip(covered) {
         let entry = visit_bounds.binary_search_by_key(&visit, |&(v, _)| v).ok();
         let width = compact
             .filter(|(id, _)| *id == outlet && entry.is_none())
@@ -812,6 +876,7 @@ pub(super) fn route_columns(
             slot,
             entry.and_then(|i| visit_bounds[i].1),
             width,
+            covered,
         )?;
     }
     for &(slot, _) in &outlet_placeholders {

@@ -230,7 +230,7 @@ test('history keeps independent offsets for repeated scrollers at one site', asy
 }, 30000);
 
 test('navigation pinball retires old screens and restores the URL and stack', async () => {
-  await suite.run('routes', async ({call, evaluate, click, frame}) => {
+  await suite.run('routes', async ({call, evaluate, click, frame, wait}) => {
     const rounds = full ? 1000 : 20;
     const memory = [];
     let burstStart;
@@ -264,8 +264,10 @@ test('navigation pinball retires old screens and restores the URL and stack', as
         if (await evaluate("node('route').getAnimations().some(a => a.playState === 'running')")) interrupted++;
       }
       await click('close');
-      expect(await evaluate("[text('route'), location.pathname, text('depth'), !!node('detail')]"))
-        .toEqual(['/', '/', '1', false]);
+      expect(await evaluate("[text('route'), text('depth'), !!node('detail')]"))
+        .toEqual(['/', '1', false]);
+      // The view closes in the click turn. The browser commits the history traversal later.
+      await wait("location.pathname==='/'");
       if (i === rounds / 2 || i === rounds) {
         await frame();
         await call('HeapProfiler.collectGarbage');
@@ -1072,14 +1074,14 @@ test('infinite canvas pans and pinches a 4096-object board and hits the displaye
           return {scans, clones, touched: touched.size};
         };
         const last = tiles.length - 1;
-        return [read(last, true), read(0), read(last), read(last)];
+        return [read(last, true), read(0), read(last - 1), read(last), read(last)];
       })()`);
       const bounded = ({scans, touched}) => scans === 0 && touched <= 2;
       expect(bounded(selection[0])).toBe(false);
       expect(selection[0].clones).toBeGreaterThan(0);
-      expect(selection.slice(1).map(read => read.clones)).toEqual([0, 0, 0]);
+      expect(selection.slice(1).map(read => read.clones)).toEqual([0, 0, 0, 0]);
       expect(selection.slice(1).every(bounded)).toBe(true);
-      expect(selection[3].touched).toBe(0);
+      expect(selection.at(-1).touched).toBe(0);
       return selection.slice(1);
     };
     const large = await measure(4096);

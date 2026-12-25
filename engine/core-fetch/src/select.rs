@@ -374,6 +374,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
         depth: usize,
         held: Option<&Value>,
     ) -> Result<Got, CoreFault> {
+        let shape = shape.without_default();
         self.json.space();
         let next = self.json.peek().ok_or(Bad)?;
         if let (Shape::Option(inner), false) = (shape, next == b'n') {
@@ -581,6 +582,10 @@ impl<'b, P: Numbers> Reader<'b, P> {
                         match (f, shape) {
                             (Some(Ok(v)), _) => identical(v, k),
                             (None, Shape::Option(_)) => identical(&Value::NONE, k),
+                            (None, _) if shape.has_default() => self
+                                .numbers
+                                .omitted(shape)
+                                .is_ok_and(|v| deep_identical(&v, k)),
                             _ => false,
                         }
                     })
@@ -593,6 +598,9 @@ impl<'b, P: Numbers> Reader<'b, P> {
                     for (found, (_, shape)) in found.iter_mut().zip(fields) {
                         match (found.take(), shape) {
                             (Some(Ok(v)), _) => values.push(v),
+                            (None, _) if shape.has_default() => {
+                                values.push(self.numbers.omitted(shape)?);
+                            }
                             (None, Shape::Option(_)) => values.push(Value::NONE),
                             (value, shape) => {
                                 if P::FLAT_FAILURE {
@@ -801,17 +809,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
 pub(crate) fn identical(a: &Value, b: &Value) -> bool {
     #[cfg(test)]
     crate::listed::tests::compared();
-    match (a, b) {
-        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
-            exact_plan::Items::ptr_eq(a, b)
-        }
-        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
-        (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::Unit, Value::Unit) => true,
-        (Value::Option(None), Value::Option(None)) => true,
-        (Value::Option(Some(a)), Value::Option(Some(b))) => std::rc::Rc::ptr_eq(a, b),
-        _ => Value::same_str(a, b),
-    }
+    exact_core_data::same(a, b)
 }
 
 /// Sign-preserving structural equality used to resync a shifted list element to a held
@@ -832,7 +830,7 @@ fn deep_identical(a: &Value, b: &Value) -> bool {
 pub(super) use exact_js_value::declared::array_index;
 
 fn scalar_kind(shape: &Shape) -> &'static str {
-    let scalar = match shape {
+    let scalar = match shape.without_default() {
         Shape::Option(inner) => inner,
         shape => shape,
     };

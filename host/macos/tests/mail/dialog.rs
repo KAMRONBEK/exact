@@ -27,7 +27,7 @@ fn route_heights() {
 }
 
 #[test]
-#[ignore = "edits a bound name in a native AppKit alert"]
+#[ignore = "edits a name and confirms an archive preference in native AppKit alerts"]
 fn rename_alert() {
     for worker in [false, true] {
         exercise_list_fixture(
@@ -48,6 +48,19 @@ fn rename_retirement() {
             "RenameRetirement",
             include_str!("rename.contract"),
             include_str!("RenameRetirement.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens two AppKit windows and records the element each suggests to VoiceOver"]
+fn default_focus() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "DefaultFocus",
+            include_str!("default-focus.contract"),
+            include_str!("DefaultFocusWindow.swift"),
         );
     }
 }

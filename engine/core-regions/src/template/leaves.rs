@@ -123,12 +123,11 @@ impl Forest {
     }
 }
 
-/// One text expression with only literal numeric style siblings. The caller
-/// checks the mounted fields before reusing them for the whole group.
+/// A text expression whose sibling fields depend only on the item and its index.
 pub struct RetainedLabel {
     region: u32,
     pub declaration: u32,
-    pub fields: Vec<(Field, Option<Value>)>,
+    pub fields: Vec<Field>,
     text: (BindingsId, ExecBody),
     scratch: exact_core_eval::Scratch,
 }
@@ -140,36 +139,31 @@ impl Forest {
         if spec.kind != RegionKind::Each || !self.arm_slots(spec.arms.start).is_empty() {
             return None;
         }
-        let mut text = None;
-        let node = self
-            .evaluate_node(p, id, String::new(), |field, body| match field.field {
-                Field::Text if text.is_none() => {
-                    text = Some((
-                        field.binding,
-                        body.ok_or(Trap::Malformed { pc: 0 })?.clone(),
-                    ));
-                    Ok(None)
-                }
-                Field::Style(..) if body.is_none() => {
-                    let code = p.code_at(p.binding(field.binding).expr);
-                    if let Some((Opcode::Number, bits)) = store::literal(&code) {
-                        let n = f64::from_bits(bits);
-                        if n.is_finite() {
-                            return Ok(Some(Value::Number(n)));
-                        }
-                    }
-                    Err(Trap::Malformed { pc: 0 })
-                }
-                _ => Err(Trap::Malformed { pc: 0 }),
-            })
-            .ok()?;
-        if node.kind != LayoutKind::Text || node.fields.is_empty() {
+        let entry = self.ensure_node(p, id).ok()?;
+        if entry.kind != LayoutKind::Text {
             return None;
+        }
+        let mut text = None;
+        let mut fields = Vec::new();
+        for fe in self.nodes.borrow().fields(entry) {
+            if fe.field == Field::Text {
+                if text.is_some() {
+                    return None;
+                }
+                text = Some((fe.binding, self.bodies.borrow().entry(fe.body)?.clone()));
+            } else {
+                if !delivered::own(&p.code_at(p.binding(fe.binding).expr)) {
+                    return None;
+                }
+                if !fe.field.unsets_on_refusal() {
+                    fields.push(fe.field);
+                }
+            }
         }
         Some(RetainedLabel {
             region,
             declaration: id,
-            fields: node.fields,
+            fields,
             text: text?,
             scratch: Default::default(),
         })
@@ -177,7 +171,6 @@ impl Forest {
 }
 
 impl RetainedLabel {
-    #[allow(clippy::too_many_arguments)]
     pub fn refresh(
         &mut self,
         p: &Plan,
@@ -185,26 +178,15 @@ impl RetainedLabel {
         scope: &mut dyn Scope,
         item: &Value,
         index: usize,
-        path: &str,
-        identity: &str,
-    ) -> Result<(String, Option<Value>, usize), Trap> {
-        let mut key = address(path, identity);
-        let mut budget = Budget(key.len());
-        key.push_str("/0");
-        budget.charge_pc(key.len(), 0)?;
+    ) -> Result<Option<Value>, Trap> {
         let mut frame = crate::Item {
             context: context.clone(),
             ..crate::Item::row(scope, Some(self.region), item, index)
         };
         let (id, body) = &self.text;
         let result = body.run_with(&mut self.scratch, p, &mut frame);
-        let pc = body.return_pc();
-        let site = |e: Trap| e.at(ReadSite::Binding(*id));
-        let text = gated::binding_value(result, true, pc).map_err(site)?;
-        if let Some(value) = &text {
-            budget.charge_pc(value.text_len(), pc).map_err(site)?;
-        }
-        Ok((key, text, budget.0))
+        gated::binding_value(result, true, body.return_pc())
+            .map_err(|e| e.at(ReadSite::Binding(*id)))
     }
 }
 
@@ -283,28 +265,34 @@ impl Styles<'_> {
     }
 
     /// A complete projection has one prepared expression per binding, in order.
+    /// On early exit, report how many bindings ran on the unfinished row.
     pub fn refresh_numbers<'a>(
         &self,
         p: &Plan,
         scope: &mut dyn Scope,
         items: impl Iterator<Item = &'a Value>,
         numbers: &[(BindingsId, exact_core_eval::RowNumber)],
-        values: &mut Vec<f64>,
-    ) -> Result<bool, Trap> {
+        mut visit: impl FnMut(usize, &[f64]) -> bool,
+    ) -> Result<Option<usize>, Trap> {
         let mut frame = super::super::Item::row(scope, Some(self.region), &Value::Unit, 0);
+        let mut values = Vec::with_capacity(numbers.len());
         for (index, item) in items.enumerate() {
+            values.clear();
             frame.index = Some(index);
             frame.value = Some(item);
             for (bid, number) in numbers {
                 let value =
                     number(p, &mut frame, item).map_err(|e| e.at(ReadSite::Binding(*bid)))?;
                 let Value::Number(n) = value else {
-                    return Ok(false);
+                    return Ok(Some(values.len() + 1));
                 };
                 values.push(f64::from_bits(exact_core_eval::held_bits(n)));
             }
+            if !visit(index, &values) {
+                return Ok(Some(values.len()));
+            }
         }
-        Ok(true)
+        Ok(None)
     }
 
     /// Numeric changes preserve the receipt for the row's rendered bytes.

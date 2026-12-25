@@ -41,8 +41,32 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
         3 => {
             let mut out = String::with_capacity(text.len());
             let mut at_word = true;
-            for ch in text.chars() {
-                if ch.is_alphanumeric() {
+            let (mut chars, mut prev) = (text.chars().peekable(), '\0');
+            while let Some(ch) = chars.next() {
+                // A word goes on through `_` and its kin (UAX #29 WB13a, WB13b), and
+                // across an apostrophe or middle dot between two letters (WB6, WB7).
+                // Browsers also end a word at Han, kana and Hangul.
+                let cjk = matches!(prev, '\u{3040}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}');
+                let extend = matches!(ch, '_' | '\u{202f}' | '\u{203f}' | '\u{2040}' | '\u{2054}')
+                    || matches!(
+                        ch,
+                        '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}'
+                    );
+                let mid = matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{2024}' | '\u{fe52}')
+                    || matches!(
+                        ch,
+                        '\u{ff07}' | '\u{b7}' | '\u{387}' | '\u{55f}' | '\u{5f4}'
+                    )
+                    || matches!(ch, '\u{2027}' | '\u{fe13}' | '\u{55a}' | '\u{5f3}');
+                let joins = extend
+                    || mid
+                        && prev.is_alphabetic()
+                        && !cjk
+                        && chars.peek().is_some_and(|c| c.is_alphabetic());
+                prev = ch;
+                if joins {
+                    out.push(ch);
+                } else if ch.is_alphanumeric() {
                     if at_word {
                         for up in ch.to_uppercase() {
                             out.push(up);
@@ -78,7 +102,7 @@ pub struct TypographyRows {
     pub hyphens: u8,
     /// `0` = `auto`, `1` = `balance` (CSS Text 4 `text-wrap-style`).
     pub text_wrap_style: u8,
-    /// Two trim bits followed by the edge ordinal fit the spare byte in this row.
+    /// Two trim bits, three edge bits and the vertical writing bit.
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
@@ -90,7 +114,11 @@ impl TypographyRows {
     }
 
     pub fn text_box_edge(&self) -> u8 {
-        self.text_box >> 2
+        (self.text_box >> 2) & 7
+    }
+
+    pub fn writing_mode(&self) -> u8 {
+        self.text_box >> 5
     }
 }
 
@@ -156,6 +184,7 @@ impl ComputedStyle {
                 (P::OVERFLOW_WRAP, Some(V::Keyword(n))) => rows.overflow_wrap = n as u8,
                 (P::HYPHENS, Some(V::Keyword(n))) => rows.hyphens = n as u8 + 1,
                 (P::TEXT_WRAP_STYLE, Some(V::Keyword(n))) => rows.text_wrap_style = n as u8,
+                (P::WRITING_MODE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 5,
                 (P::TEXT_BOX_TRIM, Some(V::Keyword(n))) => rows.text_box |= n as u8,
                 (P::TEXT_BOX_EDGE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 2,
                 (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
@@ -195,6 +224,7 @@ impl ComputedStyle {
             P::OVERFLOW_WRAP,
             P::HYPHENS,
             P::TEXT_WRAP_STYLE,
+            P::WRITING_MODE,
             P::TEXT_TRANSFORM,
             P::TEXT_BOX_EDGE,
         ]
@@ -209,6 +239,7 @@ impl ComputedStyle {
                 && P::OVERFLOW_WRAP.0 >= P::LETTER_SPACING.0
                 && P::HYPHENS.0 >= P::LETTER_SPACING.0
                 && P::TEXT_WRAP_STYLE.0 >= P::LETTER_SPACING.0
+                && P::WRITING_MODE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_TRANSFORM.0 >= P::LETTER_SPACING.0
                 && P::TEXT_BOX_EDGE.0 >= P::LETTER_SPACING.0
         );
@@ -230,6 +261,7 @@ impl ComputedStyle {
                     | P::OVERFLOW_WRAP
                     | P::HYPHENS
                     | P::TEXT_WRAP_STYLE
+                    | P::WRITING_MODE
                     | P::TEXT_TRANSFORM
                     | P::TEXT_BOX_EDGE,
                     Some(v),

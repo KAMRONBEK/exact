@@ -10,13 +10,17 @@ final class AppRouteRoots {
   private var coveredFocus: [UInt32: ReturnFocus] = [:]
   private var returning: ReturnFocus?
 
+  func restores(_ node: ExactSceneNode) -> Bool {
+    returning?.target.id == node.node && returning?.target.generation == node.generation
+  }
+
   @MainActor func restoreFocus(_ host: SessionView) {
     guard let focus = returning, !host.retired, !host.routeSheets.transitioning,
       !waitingForDialog(host)
     else {
       return
     }
-    returning = nil
+    defer { returning = nil }
     guard let snapshot = host.snapshot, visible.contains(focus.page.id),
       snapshot.node(focus.page.id)?.generation == focus.page.generation,
       snapshot.node(focus.target.id)?.generation == focus.target.generation,

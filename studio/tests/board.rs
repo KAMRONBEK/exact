@@ -1112,3 +1112,172 @@ fn stale_refresh_does_not_overwrite_live_or_newer_preview() {
         assert!(shown.cards[0].live && shown.cards[0].refused.is_none());
     }
 }
+
+#[test]
+fn read_rescans_external_forma_saves_and_tick_recovers_after_failure() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let scratch = Scratch::new("external-save");
+    let app = scratch.0.join("app");
+    exact_session::copy_app(&notes(), &app).unwrap();
+    let r1 = exact_session_host::revision(&app).unwrap();
+    let failing = Arc::new(AtomicBool::new(false));
+    let fail = failing.clone();
+    let hosts = Hosts::default().carrier(
+        "mock",
+        Arc::new(move |app, _| {
+            if fail.load(Ordering::SeqCst) {
+                return Err("invalid design".into());
+            }
+            let design = exact_session_host::revision(app)?;
+            Ok(Box::new(MockHost {
+                about: About {
+                    host: "mock".into(),
+                    design,
+                    platform: None,
+                    refuses: vec![],
+                },
+                text: "refreshed".into(),
+            }))
+        }),
+    );
+    let bounds = Bounds {
+        live: 2,
+        refreshes: 1,
+    };
+    let mut board = Board::new(&app, &scratch.0.join("b"), Arc::new(hosts), bounds).unwrap();
+    let mut scenario = mock_scenario("s");
+    scenario.cached = Some(Made {
+        preview: Preview {
+            url: "/".into(),
+            seen: vec![Seen::Texts {
+                test_id: "title".into(),
+                texts: vec!["last good".into()],
+            }],
+        },
+        design: r1.clone(),
+    });
+    board.call(Op::Declare(vec![scenario])).unwrap();
+    let shown = board_of(board.call(Op::Read));
+    assert!(shown.cards[0].current);
+
+    let forma = |value: &str| format!("forma notes\n\ntheme\n  note.ink = {value}  scheme=fixed\n");
+    std::fs::write(app.join("app.forma"), forma("#b91c1c")).unwrap();
+    let r2 = exact_session_host::revision(&app).unwrap();
+    assert_ne!(r1, r2);
+
+    let shown = board_of(board.call(Op::Read));
+    assert_eq!(shown.design, r2);
+    assert!(!shown.cards[0].current, "{:?}", shown.cards[0]);
+    assert_eq!(shown.cards[0].preview.as_ref().unwrap().design, r1);
+
+    failing.store(true, Ordering::SeqCst);
+    let _ = board.call(Op::Tick { wait_ms: 5_000 }).unwrap();
+    let shown = board_of(board.call(Op::Read));
+    assert!(!shown.cards[0].current);
+    assert_eq!(shown.cards[0].preview.as_ref().unwrap().design, r1);
+    assert_eq!(first_texts(&shown.cards[0]), ["last good"]);
+    assert!(
+        shown.cards[0]
+            .refused
+            .as_deref()
+            .is_some_and(|why| why.contains("invalid design")),
+        "{:?}",
+        shown.cards[0]
+    );
+
+    failing.store(false, Ordering::SeqCst);
+    std::fs::write(app.join("app.forma"), forma("#0f766e")).unwrap();
+    let r3 = exact_session_host::revision(&app).unwrap();
+    assert_ne!(r3, r2);
+    let shown = board_of(board.call(Op::Read));
+    assert_eq!(shown.design, r3);
+    assert!(shown.cards[0].refused.is_none(), "{:?}", shown.cards[0]);
+    let _ = board.call(Op::Tick { wait_ms: 5_000 }).unwrap();
+    let shown = board_of(board.call(Op::Read));
+    assert!(shown.cards[0].current, "{:?}", shown.cards[0]);
+    assert_eq!(first_texts(&shown.cards[0]), ["refreshed"]);
+    assert_eq!(shown.cards[0].preview.as_ref().unwrap().design, r3);
+}
+
+/// A board on a copy of Notes. Its mock host launches once `gate` is free.
+fn gated_board(name: &str, gate: Arc<Mutex<()>>) -> (Scratch, PathBuf, Board) {
+    let scratch = Scratch::new(name);
+    let app = scratch.0.join("app");
+    exact_session::copy_app(&notes(), &app).unwrap();
+    let hosts = Hosts::default().carrier(
+        "mock",
+        Arc::new(move |app, _| {
+            // A test that failed with the gate held poisons it.
+            drop(gate.lock());
+            Ok(Box::new(MockHost {
+                about: About {
+                    host: "mock".into(),
+                    design: exact_session_host::revision(app)?,
+                    platform: None,
+                    refuses: vec![],
+                },
+                text: "made".into(),
+            }))
+        }),
+    );
+    let bounds = Bounds {
+        live: 2,
+        refreshes: 2,
+    };
+    let board = Board::new(&app, &scratch.0.join("b"), Arc::new(hosts), bounds).unwrap();
+    (scratch, app, board)
+}
+
+const SAVED: &str = "forma notes\n\ntheme\n  note.ink = #b91c1c  scheme=fixed\n";
+
+fn started(board: &mut Board, wait_ms: u64) -> Vec<String> {
+    match board.call(Op::Tick { wait_ms }) {
+        Ok(Said::Ticked { started, .. }) => started,
+        other => panic!("a tick answers what it started, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_copy_selected_after_an_external_save_is_current_beside_an_older_live_copy() {
+    let (_scratch, app, mut board) = gated_board("select-after-save", Arc::default());
+    let scenarios = vec![mock_scenario("before"), mock_scenario("after")];
+    board.call(Op::Declare(scenarios)).unwrap();
+    board.call(Op::Select("before".into())).unwrap();
+    std::fs::write(app.join("app.forma"), SAVED).unwrap();
+
+    let current = |shown: &Shown| -> Vec<_> { shown.cards.iter().map(|c| c.current).collect() };
+    let shown = board_of(board.call(Op::Select("after".into())));
+    assert_eq!(current(&shown), [false, true]);
+    // The live copy still runs the design it was launched with.
+    assert!(started(&mut board, 0).is_empty());
+    board.call(Op::Deselect("before".into())).unwrap();
+    let shown = board_of(board.call(Op::Select("before".into())));
+    assert_eq!(current(&shown), [true, true]);
+
+    // An editor can take the file away for a moment while it saves.
+    std::fs::rename(app.join("app.contract"), app.join("moved")).unwrap();
+    assert_eq!(board_of(board.call(Op::Read)), shown);
+}
+
+#[test]
+fn a_save_during_a_refresh_starts_another_while_a_place_is_free() {
+    let gate = Arc::<Mutex<()>>::default();
+    let (_scratch, app, mut board) = gated_board("save-during-refresh", gate.clone());
+    // Dropping the board joins its refreshes, so the gate opens first, also on a failure.
+    let held = gate.lock().unwrap();
+    board
+        .call(Op::Declare(vec![mock_scenario("card")]))
+        .unwrap();
+    assert_eq!(started(&mut board, 0), ["card"]);
+    assert!(started(&mut board, 0).is_empty());
+    std::fs::write(app.join("app.forma"), SAVED).unwrap();
+    assert_eq!(started(&mut board, 0), ["card"]);
+    drop(held);
+    let mut shown = board_of(board.call(Op::Read));
+    while shown.cards[0].refreshing {
+        started(&mut board, 1000);
+        shown = board_of(board.call(Op::Read));
+    }
+    assert!(shown.cards[0].current);
+}

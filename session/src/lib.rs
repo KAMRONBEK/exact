@@ -61,10 +61,14 @@ mod startup;
 mod state;
 pub mod test_driver;
 mod test_faults;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod test_http;
 mod test_value;
+mod waiting;
 
 pub use carried::{
-    built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Starts,
+    built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Issued,
+    ModuleWorker, Starts,
 };
 use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
 pub use directories::{default_dir, id, socket};
@@ -73,9 +77,11 @@ pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
 pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
-/// The verifier receives only the app directory and request so the walk cannot
-/// move the session's checkpoint (LLP 1172.025 A8).
-pub type Verifier = Arc<dyn Fn(&Path, api::VerifyRequest) -> api::OpenVerdict + Send + Sync>;
+use waiting::{admission_answer, missed, next_live_reading, Waiting};
+/// The verifier reads the app from disk and cannot move the session's checkpoint.
+/// A replacement or close sets the flag to stop it at the next step (LLP 1172.025 A8).
+pub type Verifier =
+    Arc<dyn Fn(&Path, api::VerifyRequest, Arc<AtomicBool>) -> api::OpenVerdict + Send + Sync>;
 
 /// A carrier bound to one app; `Hosts::carrier` uses the shared host launch type.
 pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>, String> + Send>;
@@ -83,7 +89,7 @@ pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>,
 pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
-use exact_core_engine::{Compiled, CoreEngine};
+use exact_core_engine::{Compiled, CoreEngine, TestStream};
 use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict, ViewportSample};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
@@ -173,6 +179,7 @@ pub trait Carries: Engine {
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict>;
+    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict;
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String>;
     /// Commit an authored size, fold and safe area in one layout transaction.
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict;
@@ -242,6 +249,10 @@ pub trait Carries: Engine {
 }
 
 impl Carries for CoreEngine {
+    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict {
+        CoreEngine::test_stream(self, cap, event)
+    }
+
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
         CoreEngine::test_clock(self, step)
     }
@@ -594,7 +605,7 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
-        ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
         if let Some(faults) = faults {
             if let Some(command) = self.state.engine.read_engine().unpresented_command() {
                 faults
@@ -905,19 +916,6 @@ fn close_connection(seq: u64, mut out: UnixStream, stream: UnixStream, calls: &m
     }
 }
 
-/// A wait not yet satisfied: woken by each turn, or each record to a host, and refused
-/// when its bound passes.
-struct Waiting {
-    seq: u64,
-    /// The host it reads; `None` for the engine.
-    host: Option<String>,
-    /// Checked once since it arrived.
-    asked: bool,
-    until: api::Until,
-    by: Instant,
-    tell: mpsc::Sender<Reply>,
-}
-
 /// How long a reply waits for the carrier to answer the calls its request released.
 const HOLD: Duration = Duration::from_secs(30);
 
@@ -940,8 +938,12 @@ fn is_web(name: &str) -> bool {
     name.split('#').next() == Some("web")
 }
 
+fn is_ios(name: &str) -> bool {
+    name.split('#').next() == Some("ios")
+}
+
 fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) {
+    if is_web(host) || is_ios(host) {
         hosts.checkpoint(host)
     } else {
         engine_checkpoint(local)
@@ -967,7 +969,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
         result,
     };
     loop {
-        let soonest = (waiting.iter().map(|w| w.by))
+        let soonest = (waiting.iter().map(|w| w.next))
             .chain(held.iter().map(|h| h.by))
             .chain(handles.deadline())
             .min();
@@ -1028,11 +1030,20 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let host = handles::Handles::target(&op).expect("blocked host");
                 let _ = tell.send(reply(checkpoint(host), seq, err));
             }
-            Ok(Msg::Call(seq, Ok(Op::StartOpen { host, url }), tell)) => {
+            Ok(Msg::Call(
+                seq,
+                Ok(op @ (Op::StartOpen { .. } | Op::StartLiveOpen { .. })),
+                tell,
+            )) => {
+                let (host, url, live) = match op {
+                    Op::StartOpen { host, url } => (host, url, false),
+                    Op::StartLiveOpen { host, url } => (host, url, true),
+                    _ => unreachable!(),
+                };
                 let checkpoint = checkpoint(&host);
                 let owner = hosts.owner();
                 let result = handles
-                    .start(&mut hosts, host, url, owner)
+                    .start(&mut hosts, host, url, live, owner)
                     .map(api::Answer::Handle);
                 let _ = tell.send(reply(checkpoint, seq, result));
             }
@@ -1049,7 +1060,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                     state.wake(wake);
                 }
             }
-            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key),
+            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key, &mut waiting),
             Ok(Msg::CheckHostJournal(name, index, sample, tell)) => {
                 let _ = tell.send(hosts.check_host_journal(&name, index, &sample));
             }
@@ -1070,19 +1081,30 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 let bound = Duration::from_millis(within_ms);
                 let by =
                     (within_ms <= api::LONGEST_WAIT_MS).then(|| Instant::now().checked_add(bound));
+                let mut next = Instant::now();
                 let admitted = match host.as_deref() {
                     Some(name) => hosts.admit_wait(name, &mut until),
-                    None => local.as_mut().expect("engine wait").admit_wait(&until),
+                    None => {
+                        let engine = local.as_mut().expect("engine wait");
+                        engine.admit_wait(&until).map(|()| None)
+                    }
                 };
                 let checkpoint = || {
                     host.as_deref()
                         .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h))
                 };
-                match (admitted, by.flatten()) {
-                    (Err(why), _) => {
-                        let _ = tell.send(reply(checkpoint(), seq, Err(why)));
+                let once = within_ms == 0;
+                let by = by.flatten();
+                let first = match (admitted, by) {
+                    (Err(why), _) => Some(Err(why)),
+                    (Ok(Some(first)), Some(by)) => admission_answer(first, once, by, &mut next),
+                    _ => None,
+                };
+                match (first, by) {
+                    (Some(answer), _) => {
+                        let _ = tell.send(reply(checkpoint(), seq, answer));
                     }
-                    (Ok(()), Some(by)) => {
+                    (None, Some(by)) => {
                         if let Some(faults) = &begun.test_faults {
                             local
                                 .as_mut()
@@ -1092,9 +1114,10 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         waiting.push(Waiting {
                             seq,
                             host,
-                            asked: false,
+                            next,
                             until,
                             by,
+                            once,
                             tell,
                         });
                     }
@@ -1134,7 +1157,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
                         subject
                             .strip_suffix("/publication")
-                            .filter(|h| is_web(h))
+                            .filter(|h| is_web(h) || is_ios(h))
                             .map(str::to_owned),
                     ),
                     Ok(Op::Selection {
@@ -1211,31 +1234,41 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                 if let Some(host) = w.host.as_deref() {
                     if let Some(busy) = handles.blocked_host(host) {
                         if w.by > now {
+                            w.next = w.by;
                             return true;
                         }
                         let _ = w.tell.send(reply(hosts.checkpoint(host), w.seq, Err(busy)));
                         return false;
                     }
                 }
-                if w.asked && !moved && w.by > now {
+                // A deferred reply can finish the last call without committing a turn.
+                let data_ready = quiet && matches!(w.until, api::Until::TestData);
+                if !moved && !data_ready && w.next > now {
                     return true;
                 }
-                w.asked = true;
+                let began = Instant::now();
                 let held = match &w.host {
                     None => match local.as_mut().expect("engine wait").holds(&w.until) {
                         Ok(seen) => hosts::Hold::Met(seen),
                         Err(last) => hosts::Hold::Pending(last),
                     },
-                    Some(host) => hosts.holds(host, &w.until),
+                    Some(host) => hosts.holds(host, &w.until, (!w.once).then_some(w.by)),
                 };
+                // On live time a reading that ends after the bound is the last one.
+                let live = w.host.as_deref().is_some_and(|host| hosts.live(host));
+                let now = if live { Instant::now() } else { now };
                 let answer = match held {
                     hosts::Hold::Met(seen) => Ok(api::Answer::Held(seen)),
                     hosts::Hold::Refused(refused) => Err(refused),
-                    hosts::Hold::Pending(last) if w.by <= now => {
-                        let message = format!("not within the bound; last seen: {last}");
-                        Err(Refused::new(Code::Missed, message))
+                    hosts::Hold::Pending(last) if w.by <= now => Err(missed(&last)),
+                    hosts::Hold::Pending(_) => {
+                        w.next = if live {
+                            next_live_reading(began, now, w.by)
+                        } else {
+                            w.by
+                        };
+                        return true;
                     }
-                    hosts::Hold::Pending(_) => return true,
                 };
                 let checkpoint = (w.host.as_deref())
                     .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h));
@@ -1303,54 +1336,6 @@ fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Ho
     let carrier = carried::Hostless::new(starts, CarrierStarts::default());
     carried::arm_session(&carrier, tell);
     carrier
-}
-
-/// Hand the calls the engine released to the carrier, and deliver what fails at once, until
-/// nothing more is released.
-fn ask<E: Carries + Resolved + Provenance>(
-    state: &mut state::State<E>,
-    carried: &mut Option<carried::Hostless>,
-    key: &mut u64,
-    faults: Option<&test_faults::Faults>,
-) {
-    use test_faults::Release;
-    loop {
-        let fetched = faults.is_some_and(|f| state.serve_fetches(f));
-        let asked = state.take_asked();
-        if asked.is_empty() && !fetched {
-            return;
-        }
-        let replies: Vec<_> = asked
-            .into_iter()
-            .flat_map(|asked| {
-                let capability = (asked.epoch, asked.ticket);
-                if let Some(reply) = asked.saved {
-                    return vec![(capability, reply)];
-                }
-                if let Some(faults) = faults {
-                    if !state.test_live(asked.ticket) {
-                        return vec![];
-                    }
-                    let mut table = faults.lock();
-                    if table.deliver(Release::Call(&asked.source), |reply| {
-                        state.test_delivery(asked.ticket, reply)
-                    }) {
-                        return vec![];
-                    }
-                    table.carrier_asks += usize::from(carried.is_some());
-                }
-                let Some(carrier) = carried.as_mut() else {
-                    let why = "no app carrier is configured; start the session with the app's data carrier";
-                    return vec![(capability, carried::failed(&asked.source, why))];
-                };
-                *key += 1;
-                carrier.ask(*key, capability, asked.source, asked.args)
-            })
-            .collect();
-        for ((epoch, ticket), reply) in replies {
-            state.called(epoch, ticket, reply);
-        }
-    }
 }
 
 /// Ask a session to close, by its directory: what its end left unsaved of the edits the app
@@ -1459,9 +1444,7 @@ pub fn core_engine(app: &Path) -> Result<CoreEngine, String> {
 }
 
 /// [`core_engine`] for an app whose plan has an app source: the engine that issues its calls.
-pub fn calling(app: &Path) -> Result<CoreEngine, String> {
-    CoreEngine::from_app(&app.join("app.contract"), identity(app))
-}
+pub use core_engine as calling;
 
 fn identity(app: &Path) -> u64 {
     (digest(0, app.as_os_str().as_encoded_bytes()) >> 1) | 1

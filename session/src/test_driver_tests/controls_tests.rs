@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "typed_control_tests.rs"]
+mod typed_control_tests;
+
 #[test]
 fn hostless_test_drives_select_range_dialog_modal_route_svg_role_and_app_ts() {
     let dir = Dir::fresh().unwrap();
@@ -235,7 +238,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
         |client, result| {
             assert!(result.failures.is_empty(), "{result:?}");
             assert_eq!(
-                result.assertions,
+                messages(result.assertions),
                 [
                     r#"expected name "photo" to be "View", got "Open photo""#,
                     r#"no node has test ID "Open photo""#,
@@ -330,7 +333,7 @@ fn authored_field_taps_follow_focus_without_typing_or_repeating() {
         |_, observed| {
             assert!(observed.failures.is_empty(), "{observed:?}");
             assert_eq!(
-                observed.assertions,
+                messages(observed.assertions),
                 [
                     "expected \"search\" to be focused",
                     "expected \"title\" to be focused",
@@ -630,6 +633,14 @@ test "unavailable":
     else {
         panic!("missing search field")
     };
+    assert_eq!(
+        live.post(Event::Key {
+            node,
+            key: "j".into()
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(live.run(), Verdict::AppRefused);
     assert_eq!(live.post(Event::Enter { node }), Verdict::Queued);
     assert_eq!(live.run(), Verdict::AppRefused);
 
@@ -1107,7 +1118,10 @@ test "wrong width":
                 assert!(result.failures.is_empty(), "{result:?}");
                 if test.name == "wrong width" {
                     assert_eq!(result.assertions.len(), 1, "{result:?}");
-                    assert!(result.assertions[0].contains("measured 844"), "{result:?}");
+                    assert!(
+                        result.assertions[0].1.contains("measured 844"),
+                        "{result:?}"
+                    );
                 } else {
                     assert!(result.assertions.is_empty(), "{result:?}");
                 }

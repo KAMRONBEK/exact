@@ -1,8 +1,7 @@
-//! Pure cryptographic primitives shared by `exact-data` and `exact-js-ibex`
-//! (LLP 1069.005 D1, D2b, D5) without pulling `exact-runner`, `exact-fs`, or `exact-kernel`.
+//! Pure cryptographic primitives for the Ibex host.
 #![forbid(unsafe_code)]
 
-/// The agent's repeatable random stream (LLP 1069.005 D2b): the ChaCha20
+/// The agent's repeatable random stream (LLP 1069.005) uses the ChaCha20
 /// keystream (RFC 8439 §2.3, 20 rounds) under a key that is the launch seed
 /// as eight little-endian bytes followed by 24 zero bytes, with the
 /// executor's label (`typescript`, `rust`) as the nonce, zero-padded to 12
@@ -89,9 +88,11 @@ impl AgentStream {
     }
 }
 
-/// A SHA-2 size for [`digest`] (LLP 1069.005 D1's three).
+/// A [Web Crypto](https://www.w3.org/TR/webcrypto/#sha) hash for [`digest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sha {
+    /// SHA-1 produces 20 bytes for uses such as the HMAC-SHA-1 variant of TOTP (RFC 6238).
+    Sha1,
     /// SHA-256: 32 bytes.
     Sha256,
     /// SHA-384: 48 bytes.
@@ -100,11 +101,12 @@ pub enum Sha {
     Sha512,
 }
 
-/// The digest of `data`: pure, so no read and allowed anywhere, as
-/// `crypto.subtle.digest` is on every executor (LLP 1069.005 D1, D5).
+/// Hash `data` without drawing entropy. Ibex requires the `crypto.random`
+/// grant for `crypto.subtle.digest` (LLP 1209.001 D2).
 pub fn digest(sha: Sha, data: &[u8]) -> Vec<u8> {
     use sha2::Digest;
     match sha {
+        Sha::Sha1 => sha1::Sha1::digest(data).to_vec(),
         Sha::Sha256 => sha2::Sha256::digest(data).to_vec(),
         Sha::Sha384 => sha2::Sha384::digest(data).to_vec(),
         Sha::Sha512 => sha2::Sha512::digest(data).to_vec(),
@@ -176,21 +178,19 @@ mod tests {
     }
 
     #[test]
-    fn digests_are_the_sha2_vectors() {
-        assert_eq!(
-            hex(&digest(Sha::Sha256, b"abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(
-            hex(&digest(Sha::Sha384, b"abc")),
-            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
-             8086072ba1e7cc2358baeca134c825a7"
-        );
-        assert_eq!(
-            hex(&digest(Sha::Sha512, b"")),
+    fn digests_are_the_fips_180_vectors() {
+        const SHA1_ABC: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+        const SHA256_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        const SHA384_ABC: &str = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
+             8086072ba1e7cc2358baeca134c825a7";
+        const SHA512_EMPTY: &str =
             "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
-             47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
-        );
+             47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
+
+        assert_eq!(hex(&digest(Sha::Sha1, b"abc")), SHA1_ABC);
+        assert_eq!(hex(&digest(Sha::Sha256, b"abc")), SHA256_ABC);
+        assert_eq!(hex(&digest(Sha::Sha384, b"abc")), SHA384_ABC);
+        assert_eq!(hex(&digest(Sha::Sha512, b"")), SHA512_EMPTY);
     }
 
     #[test]

@@ -459,12 +459,13 @@ fn resident_publications_select_optional_paint_helpers() {
             has_shadow,
             "{name}: shadow CSS mapping"
         );
-        let helper = include_str!("../src/host-edit-ranges.js");
-        assert_eq!(
-            html.matches(helper).count(),
-            1,
-            "{name}: resident edit helper"
-        );
+        // Publication strips comments and specializes the bodies for mounted callers.
+        for signature in include_str!("../src/host-edit-ranges.js")
+            .lines()
+            .filter(|line| line.starts_with("function "))
+        {
+            assert_eq!(html.matches(signature).count(), 1, "{name}: {signature}");
+        }
         let release = app.path().join(format!("{name}-release"));
         let result = exact_static_web::build(&Build {
             app: app.path().into(),

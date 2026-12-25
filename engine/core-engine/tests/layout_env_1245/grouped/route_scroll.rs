@@ -615,3 +615,40 @@ component App:
         }
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn controller_bottom_policy_survives_a_stationary_route_and_keeps_minimum_margins() {
+    use exact_scene::ControllerMargins;
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  state take = false
+  action change
+    take = !take
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` height=240 testId="page" -exact-respects-system-minimum-layout-margins="false" -exact-safe-area-ignore=(take ? "container bottom" : "keyboard bottom")
+          button "Change" press=change testId="change" -exact-safe-area-ignore="container bottom"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = node_id(&mut engine, "page");
+    let node = node_id(&mut engine, "change");
+    let frame = node_frame(&mut engine, &scene, "page");
+    for expected in [0, 1, 0] {
+        let policy = scene.row::<ControllerMargins>(page).unwrap().0;
+        assert_eq!((policy.minimum, policy.ignores_bottom), (2, expected));
+        assert!(scene.row::<ControllerMargins>(node).is_none());
+        assert_eq!(node_frame(&mut engine, &scene, "page"), frame);
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+}

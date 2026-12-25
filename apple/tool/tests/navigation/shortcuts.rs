@@ -20,7 +20,7 @@ fn focused_field_receives_header_and_body_shortcuts() -> Result<()> {
     let tablet = Tablet(simctl(&[
         "create",
         "exact3-shortcuts",
-        "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-4th-generation-8GB",
+        "iPad Pro 11-inch (M5)",
     ])?);
     simctl(&["bootstatus", &tablet.0, "-b"])?;
     observer::install(&tablet.0, &product.bundle)?;
@@ -30,8 +30,19 @@ fn focused_field_receives_header_and_body_shortcuts() -> Result<()> {
         include_str!("shortcuts/Observe.swift"),
         "Test Case",
     )?;
-    assert!(log
-        .lines()
-        .any(|line| line.contains("testFocusedShortcuts") && line.contains("passed")));
+    for name in [
+        "testFocusedShortcuts",
+        "testFullscreenKeys",
+        "testSharedShortcut",
+        "testPlacedCommands",
+        "testGradeByKey",
+        "testGradeByMenu",
+    ] {
+        assert!(
+            log.lines()
+                .any(|line| line.contains(name) && line.contains("passed")),
+            "{name}"
+        );
+    }
     Ok(())
 }

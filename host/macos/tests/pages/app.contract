@@ -1,0 +1,50 @@
+routes nav:
+  home "/" Home
+  far "/far" Far
+  cover "/cover" fullscreen Cover
+
+component App:
+  provide:
+    go = go
+    leave = leave
+    cover = cover
+  action go:
+    nav = push(nav, "/far")
+  action cover:
+    nav = push(nav, "/cover")
+  action leave:
+    nav = back(nav)
+  view:
+    column gap=12:
+      text "Above"
+      outlet
+      text "Below" testId="below"
+
+component Home:
+  inject:
+    go: action
+    cover: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      button "Cover" press=cover testId="open"
+      column testId="rows" height=200 overflow-y="scroll":
+        for row in range(60) key=row:
+          text `Home ${row}`
+      view height=2000
+
+component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+
+component Cover:
+  inject:
+    leave: action
+  view:
+    column testId="cover":
+      button "Close" press=leave testId="close"
+      text "Cover"

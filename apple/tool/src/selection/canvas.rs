@@ -51,9 +51,10 @@ pub(crate) fn resident_canvas(
 pub(crate) fn drawing_worker(app: &Path, target: Option<&Path>) -> Result<PathBuf> {
     crate::raise_open_file_limit();
     let hourly = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET");
+    let sdk = contract::root::checkout();
     match target.or_else(|| hourly.as_deref().map(Path::new)) {
-        Some(target) => Ok(exact_engine_carrier::built_drawing_in(app, target)?),
-        None => Ok(exact_engine_carrier::built_drawing(app)?),
+        Some(target) => Ok(exact_engine_carrier::built_drawing_in(app, &sdk, target)?),
+        None => Ok(exact_engine_carrier::built_drawing(app, &sdk)?),
     }
 }
 

@@ -1,0 +1,5 @@
+check = "RUSTFLAGS='--cfg exact_rust_sources --cfg exact_android_open_url' cargo test -p exact-android --test ibex_carrier"
+gate = false
+package = "exact-android"
+paths = ["android/hybrid"]
+reason = "Run the Android worker and compile the linked Rust JNI launchers without the wall clock."

@@ -29,11 +29,15 @@ beforeAll(async () => {
   recorded.$runtime=data.runtime;recorded.$refused=data.refused;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
     const path = new URL(request.url).pathname;
+    if (['/filters', '/live_filter', '/live_offset', '/descriptions', '/spans'].includes(path)) {
+      return new Response(data[path.slice(1)], {headers: {'Content-Type': 'text/html'}});
+    }
     if(path==='/rows')return Response.json([{id:1},{id:2}]);
     if(path==='/image.svg')return new Response(readFileSync(resolve(root,'apps/web-fixture/nodes/image.svg')), {headers:{'Content-Type':'image/svg+xml'}});
     return new Response(path==='/static' ? data.static_page : path==='/list' ? data.list_page.replaceAll('https://nodes.example',`http://127.0.0.1:${server.port}`) : '<!doctype html><body>', {headers:{'Content-Type':'text/html'}});
   } });
-  browser = await cdpBrowser();
+  // A graphics processor rounds the same blur differently from one frame to the next.
+  browser = await cdpBrowser({ args: ['--disable-gpu-rasterization'] });
   ({ sessionId: session } = await browser.page('about:blank'));
   await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
   await send('Accessibility.enable');
@@ -51,7 +55,9 @@ async function mount(cases, seed = '') {
         const host=document.createElement('div');host.style.cssText='position:relative;width:320px;height:180px;';
         document.body.append(host);const shadow=host.attachShadow({mode:'open'});
         if(mode==='live'){const k='';patch(shadow,eval(c.live));}else shadow.innerHTML=c[mode];
-        const e=c.attribute==='scope'?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild;
+        const cell = ['scope', 'colspan', 'rowspan'].includes(c.attribute);
+        const element = () => cell ? shadow.querySelector('th') : shadow.firstElementChild.firstElementChild;
+        const e = element();
         if(mode!=='reference'){
           if(seed==='namespace'&&e.localName==='path'){const wrong=document.createElement('path');for(const a of e.attributes)wrong.setAttribute(a.name,a.value);e.replaceWith(wrong);}
           if(seed==='reference'&&c.attribute==='aria-controls')e.setAttribute('aria-controls','absent');
@@ -59,7 +65,7 @@ async function mount(cases, seed = '') {
           if(seed==='scope'&&c.attribute==='scope')e.setAttribute('scope',e.scope==='row'?'col':'row');
           if(seed==='element'&&c.attribute==='placeholder'){e.removeAttribute('placeholder');shadow.firstElementChild.setAttribute('placeholder','sample');}
         }
-        samples.push(c.attribute==='scope'?shadow.querySelector('th'):shadow.firstElementChild.firstElementChild);
+        samples.push(element());
       }
       window.samples.push(samples);
     }
@@ -73,7 +79,7 @@ function readings(cases) {
     const box = e.getBoundingClientRect(), host = e.getRootNode().host.getBoundingClientRect();
     const attributes = Object.fromEntries([...e.attributes].filter(a => !['data-k','data-exact-layout'].includes(a.name)).sort((a,b)=>a.name.localeCompare(b.name)).map(a => [a.name,a.value]));
     const property = c.attribute?.startsWith('aria-') ? 'aria' + c.attribute.slice(5).split('-').map(s=>s[0].toUpperCase()+s.slice(1)).join('')
-      : ({'tabindex':'tabIndex','maxlength':'maxLength','inputmode':'inputMode','enterkeyhint':'enterKeyHint','viewBox':'viewBox'}[c.attribute] ?? c.attribute);
+      : ({'tabindex':'tabIndex','colspan':'colSpan','rowspan':'rowSpan','maxlength':'maxLength','inputmode':'inputMode','enterkeyhint':'enterKeyHint','viewBox':'viewBox'}[c.attribute] ?? c.attribute);
     let value = property && e[property];
     if(value?.baseVal !== undefined)value=typeof value.baseVal==='object' ? value.baseVal.valueAsString ?? value.baseVal.toString() : value.baseVal;
     if(typeof value==='object'&&value!==null)value=String(value);
@@ -153,3 +159,119 @@ test('static vectors, browser-loaded image and live list elements match the plat
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="progress"]');return [e.localName,e.value,e.max]})()`)).toEqual(['progress',25,100]);
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="scroll"]');return [getComputedStyle(e).overflow,e.scrollWidth>e.clientWidth,e.scrollHeight>e.clientHeight]})()`)).toEqual(['auto',true,true]);
 },120000);
+
+test('a button alone updates both cell spans', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/spans`);
+  const read = () => evaluate("[document.querySelector('th').colSpan, document.querySelector('td').rowSpan]");
+  expect(await read()).toEqual([2, 0]);
+  for (const spans of [[1, 1], [2, 0]]) {
+    await evaluate("document.querySelector('button').click()");
+    expect(await read()).toEqual(spans);
+  }
+});
+
+test('description lists and spanning cells keep the runner’s boxes', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/descriptions`);
+  const read = () => evaluate(`(() => {
+    const root = document.querySelector('[data-testid=page]');
+    const page = root.getBoundingClientRect();
+    return Object.fromEntries([...root.querySelectorAll('[data-testid]')].map(e => {
+      const box = e.getBoundingClientRect();
+      return [e.dataset.testid, [box.x - page.x, box.y - page.y, box.width, box.height]];
+    }));
+  })()`);
+  for (const [presses, expected] of data.description_frames.entries()) {
+    if (presses) await evaluate("document.querySelector('button').click()");
+    const boxes = await read(), {rows: [, top], groups: [, start]} = boxes;
+    const days = presses ? ['Mon', 'Tue', 'Wed'] : ['Mon', 'Tue'];
+    Object.assign(expected, {
+      rows: [0, top, 400, 32 * days.length],
+      groups: [0, start, 400, 16 * days.length],
+    });
+    days.forEach((day, i) => Object.assign(expected, {
+      [`term-${day}`]: [0, top + 32 * i, 400, 16],
+      [`description-${day}`]: [40, top + 32 * i + 16, 360, 16],
+      [`group-${day}`]: [0, start + 16 * i, 400, 16],
+      [`grouped-${day}`]: [90, start + 16 * i, 50, 16],
+    }));
+    expect(start - top, 'the lists’ margins collapse').toBe(32 * days.length + 16);
+    expect(boxes, `after ${presses} presses`).toEqual(expected);
+  }
+  const resize = width => send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await resize(500);
+    expect((await read())['rtl-description'][2]).toBe(392);
+  } finally {
+    await resize(1200);
+  }
+  expect((await read())['rtl-description'][2]).toBe(360);
+  await evaluate("samples=[['list','term','description'].map(id=>document.querySelector('[data-testid='+id+']'))];true");
+  const roles = [];
+  for (const mode of [0, 1, 2]) roles.push((await ax(0, mode))[0].role);
+  expect(roles).toEqual(['DescriptionList', 'term', 'definition']);
+});
+
+test('a changing offset alone updates the filter', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/live_offset`);
+  const offset = () => evaluate("document.querySelector('feOffset').dy.baseVal");
+  expect(await offset()).toBe(3);
+  await evaluate("document.querySelector('button').click()");
+  expect(await offset()).toBe(4);
+});
+
+test('filter and primitive regions keep their units on activation and updates', async () => {
+  const attributes = () => evaluate(`[
+    document.querySelector('filter').getAttribute('height'),
+    document.querySelector('feOffset').getAttribute('width'),
+    document.querySelector('feOffset').dy.baseVal
+  ]`);
+  expect(data.live_filter).toMatch(/<filter [^>]*height="60"/);
+  await navigate(`http://127.0.0.1:${server.port}/live_filter`);
+  expect(await attributes()).toEqual(['60', '60%', 3]);
+  await evaluate("document.querySelector('button').click()");
+  expect(await attributes()).toEqual(['80', '80%', 4]);
+});
+
+const raised = `<svg width="160" height="80" viewBox="0 0 160 80" style="background:#808080">
+  <defs>
+    <filter id="raised" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="80" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dy="3"/>
+      <feGaussianBlur stdDeviation="1.2"/>
+      <feComposite in="SourceAlpha" operator="out"/>
+      <feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.8 0" result="light"/>
+      <feOffset in="SourceAlpha" dy="-3.6"/>
+      <feGaussianBlur stdDeviation="2.4"/>
+      <feComposite in="SourceAlpha" operator="out"/>
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.15 0" result="dark"/>
+      <feMerge>
+        <feMergeNode in="SourceGraphic"/>
+        <feMergeNode in="dark"/>
+        <feMergeNode in="light"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <path d="M20 40H140" fill="none" stroke="#406090" stroke-width="12" stroke-linecap="round" filter="url(#raised)"/>
+</svg>`;
+
+test('the raised stroke and both inner layers match plain SVG', async () => {
+  async function layers(path) {
+    await navigate(`http://127.0.0.1:${server.port}/${path}`);
+    if (!path) await evaluate(`document.body.innerHTML=${JSON.stringify(raised)}`);
+    const clip = await evaluate(`(() => {
+      const {x,y,width,height}=document.querySelector('svg').getBoundingClientRect();
+      return {x,y,width,height,scale:1};
+    })()`);
+    const capture = async () => (await send('Page.captureScreenshot', {clip})).data;
+    const merged = await capture();
+    await evaluate("window.light=document.querySelector('feMergeNode[in=light]'); light.remove()");
+    const dark = await capture();
+    await evaluate("document.querySelector('feMergeNode[in=dark]').replaceWith(light)");
+    const highlight = await capture();
+    expect(new Set([merged, dark, highlight]).size).toBe(3);
+    return [merged, dark, highlight];
+  }
+  for (const deviceScaleFactor of [1, 2]) {
+    await send('Emulation.setDeviceMetricsOverride', {width: 1200, height: 800, deviceScaleFactor, mobile: false});
+    expect(await layers('filters')).toEqual(await layers(''));
+  }
+});

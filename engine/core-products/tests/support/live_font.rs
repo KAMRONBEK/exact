@@ -60,7 +60,9 @@ fn grid_min_tracks_the_root_font_under_a_fixed_font_parent() {
         let mut scene = Snapshot::default();
         drain_scene(&mut engine, &mut scene);
         let card = find(&mut engine, "card");
+        let row = find(&mut engine, "row");
         assert_eq!(scene.item(card).unwrap().node.width, 85.);
+        assert_eq!(scene.item(row).unwrap().node.height, 85.);
         for (font, width) in [(22., 100.), (16., 80.)] {
             assert_eq!(
                 engine.resize(Viewport { font, ..VIEWPORT }),
@@ -68,6 +70,7 @@ fn grid_min_tracks_the_root_font_under_a_fixed_font_parent() {
             );
             drain_scene(&mut engine, &mut scene);
             assert_eq!(scene.item(card).unwrap().node.width, width);
+            assert_eq!(scene.item(row).unwrap().node.height, width);
         }
     }
     check(CoreEngine::new(&plan, 7, measured()).unwrap());

@@ -129,10 +129,69 @@ fn notebook_admits_its_origin_envelope_for_apple_selection() {
     assert!(selected.check_view(false, true).is_err());
     selected.check_view(true, true).unwrap();
     assert_eq!(decoded.declaration().name, "notes");
+    assert!(!selected.archive.code.shared_derives);
     assert_eq!(
         decoded.plan().app_id,
         contract::Manifest::read(&app).unwrap().id
     );
+}
+
+fn health_app(name: &str, source: &str, mut manifest: serde_json::Value) -> App {
+    let app = App::new(name, source);
+    if manifest["app"].is_null() {
+        manifest["app"] = serde_json::json!({"id":"org.exact.health","name":"Health"});
+    }
+    manifest["host"] = serde_json::json!({"ios":{"minimumOS":"18.0"}});
+    manifest["frame_health"] = serde_json::json!({"mode":"core"});
+    fs::write(app.0.join("app.json"), manifest.to_string()).unwrap();
+    app
+}
+
+#[test]
+fn frame_health_refuses_shared_and_reference_hosts_before_compiling() {
+    let app = health_app(
+        "shared-health",
+        "component App:\n  view:\n    text \"Hello\"\n",
+        serde_json::json!({}),
+    );
+    for (action, reference) in [
+        (BuildAction::Link, true),
+        (BuildAction::LinkOwn(core_product::Own::DynamicCore), false),
+        (BuildAction::ModuleHost(&app.0), false),
+    ] {
+        let err = Options {
+            reference,
+            ..OPTIONS
+        }
+        .link_standalone("shared-health", &app.source(), action)
+        .unwrap_err();
+        assert!(err.to_string().contains("frame_health"), "{err}");
+    }
+}
+
+#[test]
+fn frame_health_requires_the_app_window_delegate() {
+    let fixture = root().join("contract/tests/fixtures/account");
+    let account = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let manifest = serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    for app in [
+        health_app("local-health", ORIGIN, serde_json::json!({})),
+        health_app("account-health", &account, manifest),
+    ] {
+        let result = origin::compile_for_build(
+            None,
+            &app.source(),
+            origin::Target::Standalone(&app.0, false),
+            true,
+            |errors| contract::format_compile_errors(&errors).into(),
+        );
+        let err = result.err().expect("collection admitted frame_health");
+        let message = err.to_string();
+        assert!(
+            message.contains("frame_health") && message.contains("off"),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -143,6 +202,55 @@ fn another_origin_declaration_names_the_account_partition() {
 }
 
 #[test]
+fn origin_qualification_refuses_dialogs_and_back_guards_at_the_collection() {
+    let child = |node: &str| ORIGIN.replace("    column:", &format!("    column:\n      {node}"));
+    let command = child(r#"button "Show" press=show"#).replace(
+        "  view:",
+        "  action show:\n    showModal(\"review\")\n  view:",
+    );
+    let guard = ORIGIN
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
+        )
+        .replace("    column:", "    column navigationBack=\"back\":");
+    let mut admitted = Vec::new();
+    for (name, text) in [
+        ("dialog", child(r#"dialog id="review" aria-label="Review""#)),
+        (
+            "alert",
+            child(r#"view role="alertdialog" aria-label="Confirm""#),
+        ),
+        ("command", command),
+        ("guard", guard),
+    ] {
+        let app = App::new(name, &text);
+        let source = app.source();
+        refuse_publication(&source, &source, (5, 1), ACCOUNT_REQUIRED);
+        match origin::compile_for_build(
+            None,
+            &source,
+            origin::Target::Standalone(&app.0, false),
+            true,
+            |errors| contract::format_compile_errors(&errors).into(),
+        ) {
+            Ok(_) => admitted.push(name),
+            Err(error) => refuse(
+                error,
+                &source,
+                (5, 1),
+                "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+                 Remove them from the qualification app.",
+            ),
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "origin qualification admitted {admitted:?}"
+    );
+}
+
+#[test]
 fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Result<()> {
     let app = App::new(
         "write-geometry",
@@ -150,6 +258,7 @@ fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Resul
     );
     let source = app.source();
     let ((plan, _), selected) = origin::compile_for_build(
+        None,
         &source,
         origin::Target::Standalone(&app.0, false),
         true,
@@ -182,6 +291,7 @@ fn the_origin_registry_selects_a_clock_used_only_by_a_write_argument() -> Result
     ] {
         let app = App::new(name, source);
         let (_, selected) = origin::compile_for_build(
+            None,
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             true,
@@ -476,6 +586,40 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 }
 
 #[test]
+fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Result<()> {
+    for (text, expected) in [
+        (ORIGIN.to_owned(), "flat"),
+        (
+            ORIGIN.replace("      list virtualized", "      let ids = range(5)\n      text `${ids.length}`\n      text `${ids.length}!`\n      list virtualized"),
+            "flat+shared",
+        ),
+        (
+            ORIGIN.replace("text n.title", "text Array.from(n.title).length.toString()"),
+            "flat+scalars",
+        ),
+        (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
+        (
+            ORIGIN.replace("title: string,", r#"title: string = "New","#),
+            "flat+defaults",
+        ),
+    ] {
+        let app = App::new("field-default", &text);
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
+        let mut cargo = std::process::Command::new("cargo");
+        super::origin_product::select_code(&mut cargo, selected);
+        assert!(cargo
+            .get_envs()
+            .any(|(key, value)| key == "EXACT_ORIGIN_CODE"
+                && value == Some(std::ffi::OsStr::new(expected))));
+    }
+    Ok(())
+}
+
+#[test]
 fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
     use crate::selection::OriginCollection;
     let orders = [
@@ -490,8 +634,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let (_app, compiled) = ordered(name, order);
         let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
         let apple = selected.collection;
-        assert!(!selected.paged_code);
-        assert!(selected.with_updates(true).paged_code);
+        assert!(!selected.code.paged);
+        assert!(!selected.code.rereads);
+        let updated = selected.with_updates(true);
+        assert!(updated.code.paged);
+        assert!(updated.code.rereads);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()
@@ -501,7 +648,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
                 .unwrap();
         let large = crate::selection::OriginArchive::for_envelope(&envelope)?;
         assert_eq!(large.collection, apple);
-        assert!(large.with_updates(false).paged_code);
+        assert!(large.with_updates(false).code.paged);
         let emitted = exact_core_link::emit_collection(&compiled.plan);
         let expected = match apple {
             OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",
@@ -846,6 +993,65 @@ fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
 }
 
 #[test]
+fn search_controls_link_only_with_their_header() {
+    let search = r#"routes nav:
+  home "/"
+component App:
+  state scope = "all"
+  action choose(value: string):
+    scope = value
+  view:
+    main:
+      header:
+        input id="q" type="search" aria-label="Find"
+        select value=scope change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search":
+          option "All" value="all"
+"#;
+    let plain = search.replace(" toolbarPlacement=\"search\"", "");
+    let button = search.split("        select").next().unwrap().to_owned()
+        + "        button \"All\" aria-pressed=true aria-controls=\"q\" toolbarPlacement=\"search\" press=choose(\"all\")\n";
+    for (source, placed, select) in [
+        (search, true, true),
+        (&plain, false, true),
+        (&button, true, false),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = super::swift_hooks::SwiftHooks {
+            owner: super::swift_hooks::owner_policy(&plan),
+            select_control: select,
+            field: true,
+            window_host: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SearchControls.swift")),
+            placed
+        );
+        assert_eq!(links.contains("func syncSearchControls("), !placed);
+        for file in [
+            "SearchOptions.swift",
+            "SearchSegments.swift",
+            "HeaderScopes.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(file)),
+                placed && select,
+                "{file}"
+            );
+        }
+        assert_eq!(links.contains("func deliverSelectValue("), select);
+        assert_eq!(
+            links.contains("SearchSegments)?.removeOptions()"),
+            placed && select
+        );
+    }
+}
+
+#[test]
 fn search_and_arrangement_share_one_pane_controller_when_needed() {
     for search in [false, true] {
         for arranged in [false, true] {
@@ -857,8 +1063,14 @@ fn search_and_arrangement_share_one_pane_controller_when_needed() {
             };
             hooks.owner.search_detail = true;
             hooks.owner.arrangement = arranged;
+            hooks.owner.route_bar = true;
             let mut links = String::new();
             hooks.emit(&mut links);
+            assert_eq!(
+                links.contains("class SecondaryPaneView:"),
+                arranged,
+                "search={search}, arranged={arranged}"
+            );
             assert_eq!(
                 links.matches("class ContentPane:").count(),
                 usize::from(search || arranged),
@@ -886,4 +1098,97 @@ component Panel(shown: bool)
     );
     let error = build_preparing(OPTIONS, &app.source(), no_catalogue).unwrap_err();
     assert!(error.to_string().contains("checkbox"), "{error}");
+}
+
+#[test]
+fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Result<()> {
+    let app = App::new(
+        "languages",
+        &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
+    );
+    let strings = app.0.join("strings");
+    fs::create_dir(&strings)?;
+    for (tag, text) in [("en", "Notes"), ("ja", "メモ")] {
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            format!(r#"{{"title":"{text}"}}"#),
+        )?;
+    }
+    let spaced = |source: &str| source.replace("    column:", "    column gap=\"-exact-system\":");
+    let cards = ORIGIN
+        .replace("  view:", "  state selected: string[]? = none\n  view:")
+        .replace("list virtualized", "list bind=selected virtualized");
+    for (app, selects) in [
+        (App::new("plain-origin", ORIGIN), &[][..]),
+        (app, &["-localized"]),
+        (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
+        (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("spaced-cards", &spaced(&cards)),
+            &["-list-selection", "-spacing"],
+        ),
+    ] {
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let ((plan, _), mut selected) = origin::Origin::select(
+            &app.source(),
+            origin::Target::Standalone(&app.0, false),
+            compiled,
+            origin::collection_declaration_range,
+        )?;
+        let bound = selects.contains(&"-list-selection");
+        selected.account_images = bound;
+        let archive = selected.archive;
+        let target = catalogue::target(true);
+        let typography = crate::selection::typography(&plan);
+        let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
+        let hooks = swift_hooks::SwiftHooks {
+            images: bound,
+            ..Default::default()
+        };
+        let account = delivery::AccountArchive {
+            catalogue: &catalogue,
+            archive,
+            origin: &selected,
+            press_detail: false,
+            context_events: true,
+            popover_side: false,
+            button_hints: false,
+            live_options: false,
+        };
+        let (_, origin) = origin_product::command(
+            &app.0,
+            target,
+            (&catalogue, "shown"),
+            (false, archive, &hooks),
+        )?;
+        let (_, account) =
+            delivery::archive_command(target, "account-origin", Some(account), false)?;
+        assert!(account.iter().any(|s| s.contains("exact_context_events")));
+        for args in [origin, account] {
+            let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
+            // The name of the checkout can hold a suffix too.
+            let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
+            for suffix in ["-localized", "-spacing", "-list-selection"] {
+                assert_eq!(dir.contains(suffix), selects.contains(&suffix), "{dir}");
+            }
+            let spacing = selects.contains(&"-spacing");
+            for (flag, set) in [
+                ("exact_localized", selects.contains(&"-localized")),
+                ("exact_no_system_spacing", !spacing),
+                ("exact_typography", spacing || bound),
+                ("exact_list_selection", bound),
+                ("exact_native", bound),
+                ("exact_vectors", bound),
+                ("exact_canvas_images", bound),
+                ("exact_scene_admission", bound),
+            ] {
+                assert_eq!(
+                    args.iter().any(|s| s.contains(flag)),
+                    set,
+                    "{selects:?} {flag}"
+                );
+            }
+        }
+    }
+    Ok(())
 }

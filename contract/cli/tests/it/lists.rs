@@ -339,8 +339,7 @@ fn callback_runs_are_bounded_per_evaluation_and_the_trap_is_named() {
 }
 
 /// `sum` is `xs.reduce((a, x) => a + x, 0)`: left to right from +0, a list step an item on
-/// the evaluation's budget. `sin` and `cos` are `Math`'s (its ring of LEDs), through the
-/// pinned `libm`.
+/// the evaluation's budget. Division exposes the sign of the square root of zero.
 #[test]
 fn sum_totals_a_list_on_the_budget_and_sin_and_cos_are_maths() {
     let src = r#"type Lane = {
@@ -357,6 +356,9 @@ component A:
       text sum([0.1, 0.2, 0.3]).toString() testId="order"
       text sum([-0]).toString() testId="zero"
       text sum(xs).toString() testId="big"
+      text `${sqrt(25)} ${sqrt(-1)} ${1 / sqrt(-0)} ${sqrt(1 / 0)}` testId="roots"
+      text `${cbrt(-8)} ${1 / cbrt(-0)} ${atan2(0, -0)} ${1 / atan2(-0, 1)}` testId="polar"
+      text `${exp(1)} ${log(1)} ${log(0)} ${pow(-2, 3)} ${pow(-2, 0.5)}` testId="powers"
       text `${sin(0)} ${cos(0)} ${round(sin(3.141592653589793 / 2) * 1000)} ${round(cos(3.141592653589793) * 1000)} ${sin(1)} ${cos(1)}` testId="trig"
 "#;
     struct Xs(usize);
@@ -393,7 +395,9 @@ component A:
     assert_eq!(text("order"), "0.6000000000000001");
     assert_eq!(text("zero"), "0");
     assert_eq!(text("big"), "65536");
-    // `Math.sin(1)` and `Math.cos(1)` as JavaScriptCore and V8 print them.
+    assert_eq!(text("polar"), "-2 -Infinity 3.141592653589793 -Infinity");
+    assert_eq!(text("powers"), "2.7182818284590455 0 -Infinity -8 NaN");
+    assert_eq!(text("roots"), "5 NaN -Infinity Infinity");
     assert_eq!(
         text("trig"),
         "0 1 1000 -1000 0.8414709848078965 0.5403023058681398"
@@ -1416,5 +1420,59 @@ fn index_of_and_split_take_list_steps() {
             matches!(trap, Trap::IterationLimit { .. }),
             "{expr}: {trap:?}"
         );
+    }
+}
+
+#[test]
+fn selection_count_tracks_both_lists_across_pages() {
+    let mut r = boot(&corpus("selection-count.contract"));
+    let count = |r: &Runner<Coins>| shown(r, "count");
+    assert_eq!(count(&r), "0 visible of 0 selected");
+    r.act("selectAll", vec![]).unwrap();
+    assert_eq!(count(&r), "256 visible of 256 selected");
+    r.act("page", vec![Value::Number(256.)]).unwrap();
+    assert_eq!(count(&r), "0 visible of 256 selected");
+    r.act("page", vec![Value::Number(128.)]).unwrap();
+    assert_eq!(count(&r), "128 visible of 256 selected");
+}
+
+#[test]
+fn selection_count_bounds_only_the_direct_item_lookup() {
+    use contract_lower::{termination_bounds, Bound, Site};
+
+    let src = corpus("selection-count.contract");
+    for (expression, steps) in [
+        ("visible.filter(id => selected.includes(id)).length", 512),
+        (
+            "visible.filter((id, i) => selected.includes(i)).length",
+            65_792,
+        ),
+        (
+            "visible.filter(id => selected.includes(id + 1)).length",
+            65_792,
+        ),
+        (
+            "visible.filter(id => selected.includes(id)).slice(0, 1).length",
+            65_793,
+        ),
+        (
+            "visible.map(x => visible.filter(id => selected.includes(id))).length",
+            256 * 65_793,
+        ),
+        (
+            "visible.slice(0, 32).filter(id => selected.includes(id)).length",
+            320,
+        ),
+    ] {
+        let program = src.replace(
+            "visible.filter(id => selected.includes(id)).length",
+            expression,
+        );
+        let plan = contract::compile(&program).unwrap();
+        let bound = termination_bounds(&plan)
+            .into_iter()
+            .find(|e| matches!(e.site, Site::Derive(_)))
+            .unwrap();
+        assert_eq!(bound.steps, Bound::AtMost(steps), "{expression}");
     }
 }

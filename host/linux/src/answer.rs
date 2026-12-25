@@ -49,6 +49,8 @@ impl Mailbox {
 /// session has moved to another route by the time the response arrives.
 pub struct HttpAnswer {
     capability: Option<Capability>,
+    /// The milliseconds the request's source allows it, if it declares a `timeout`.
+    pub limit: Option<u32>,
     mailbox: std::sync::Weak<Mailbox>,
 }
 
@@ -64,9 +66,10 @@ impl HttpAnswer {
         }
     }
 
-    pub(crate) fn to(capability: Capability, mailbox: &Arc<Mailbox>) -> Self {
+    pub(crate) fn to(capability: Capability, limit: Option<u32>, mailbox: &Arc<Mailbox>) -> Self {
         Self {
             capability: Some(capability),
+            limit,
             mailbox: Arc::downgrade(mailbox),
         }
     }
@@ -101,7 +104,7 @@ impl Drop for HttpAnswer {
 /// thread. One dropped without an answer fails its call, so that no call waits for ever.
 pub struct Answer {
     call: u64,
-    #[cfg(any(test, feature = "providers"))]
+    #[cfg(any(test, feature = "services"))]
     pub(crate) activated: bool,
     mailbox: Arc<Mailbox>,
     given: bool,
@@ -113,7 +116,7 @@ impl Answer {
         self.call
     }
 
-    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+    #[cfg(any(test, feature = "services"))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
@@ -121,7 +124,7 @@ impl Answer {
     pub(crate) fn to(call: u64, mailbox: Arc<Mailbox>) -> Self {
         Self {
             call,
-            #[cfg(any(test, feature = "providers"))]
+            #[cfg(any(test, feature = "services"))]
             activated: false,
             mailbox,
             given: false,

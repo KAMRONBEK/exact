@@ -1,0 +1,38 @@
+component Edit:
+  state saving = true
+  state choice = ""
+  action toggle:
+    saving = !saving
+  action choose(value: string):
+    choice = value
+  view:
+    column:
+      fieldset disabled=saving:
+        legend:
+          button "Toggle" press=toggle testId="toggle"
+          column role="menu" aria-label="Actions":
+            Field(label="First", choose=choose):
+              link "Help" href="https://example.com/" testId="help"
+            Field(label="Second", choose=choose):
+              text "Second field"
+        Field(label="Locked", choose=choose):
+          row role="tablist" aria-label="Sources":
+            link "One" href="https://example.com/" role="tab" testId="one"
+            button "Editor" role="tab"
+            link "Two" href="https://example.com/" role="tab" testId="two"
+          select input=choose aria-label="Default":
+            option "Alpha" value="a"
+      text choice testId="choice"
+
+component Field:
+  props:
+    label: string
+    choose: action(string)
+  slot
+  view:
+    column:
+      button label testId=label appearance="none":
+        :disabled:
+          opacity=0.4
+      input change=choose aria-label=label
+      children

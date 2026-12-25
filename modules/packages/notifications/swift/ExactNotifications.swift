@@ -534,6 +534,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       guard try await target.requestAuthorization(options: [.alert, .sound]) else {
         throw ModuleCallError.custom(code: "PermissionDenied", message: "Notifications are off.")
       }
+      try Task.checkCancellation()
     }
     try await scheduleLocal(
       ExactLocalReminder(id: args.id, title: args.title, body: args.body ?? ""),

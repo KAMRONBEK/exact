@@ -1,6 +1,10 @@
 import UIKit
 
+@inline(__always) private func syncTextAreaDismissal(_: some UITextView, reset: Bool) {}
+
 @inline(__always) private func layoutTextMaterial<T: UIView>(_: T) {}
+
+@MainActor private func creditTextPadding(_: some UIView, _: UITextView, _: inout UIEdgeInsets) {}
 
 /// Multiline input shares controlled values and composition with UITextField (LLP 1245.000 S2).
 @MainActor
@@ -75,16 +79,29 @@ class SceneTextArea: UITextView, TextInputView {
   func textInputResetRecycled() {
     editingActive = false
     sceneTraits = []
+    syncTextAreaDismissal(self, reset: true)
     isEditable = true
     isUserInteractionEnabled = true
     contentOffset = .zero
     textInputSetPlaceholder("", colour: nil)
   }
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    syncTextPadding()
+  }
+
+  private func syncTextPadding() {
+    guard let host = textInputHost else { return }
+    var insets = host.fieldContentInsets(UInt32(clamping: tag))
+    creditTextPadding(host, self, &insets)
+    if textContainerInset != insets { textContainerInset = insets }
+  }
+
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
-    let insets = textInputHost?.fieldContentInsets(UInt32(clamping: tag)) ?? .zero
-    if textContainerInset != insets { textContainerInset = insets }
+    syncTextPadding()
+    syncTextAreaDismissal(self, reset: false)
     adjustsFontForContentSizeCategory = adjustsFont
     if self.font != font { self.font = font }
     if textColor != color { textColor = color }
@@ -125,13 +142,15 @@ class SceneTextArea: UITextView, TextInputView {
   func textInputRetireDelegate() { delegate = nil }
 }
 
+@inline(__always) private func textAreaEdited<T>(_: T) {}
+
 extension SessionView: UITextViewDelegate {
   func installTextArea(_ area: SceneTextArea) { area.delegate = self }
   func textView(
-    _ textView: UITextView, shouldChangeTextIn _: NSRange, replacementText _: String
+    _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
   ) -> Bool {
     guard let area = textView as? SceneTextArea else { return false }
-    return textInputPermitsEdit(area, continuingComposition: true)
+    return textInputPermitsEdit(area, replacing: (range, text))
   }
   func textViewDidBeginEditing(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
@@ -141,6 +160,7 @@ extension SessionView: UITextViewDelegate {
   func textViewDidChange(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea else { return }
     area.syncPlaceholderVisibility()
+    textAreaEdited(area)
     revealInputCaret(area)
     if listensToFieldEdits() { textInputDidEdit(area) }
   }

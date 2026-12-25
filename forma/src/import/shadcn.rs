@@ -796,7 +796,7 @@ fn offers(
         if varies(&token) {
             out.push(Offer {
                 role: role.into(),
-                note: Some(format!("not offered: `{token}` varies by an app axis, and a role has one value, which the hosts' own surfaces read (LLP 1121 D5; the build refuses it, `forma-role-axis`)")),
+                note: Some(format!("not offered: `{token}` varies by an app axis, and a role has one value, which the hosts' own surfaces read (the build refuses it, `forma-role-axis`)")),
                 token,
                 ops: Vec::new(),
             });
@@ -937,7 +937,7 @@ fn offers(
             role: t.name.value.clone(),
             token: named.unwrap_or(&t.value.value).to_string(),
             ops: Vec::new(),
-            note: Some(format!("the design's `{}` {what}: a role has one value (LLP 1121 D5), so the build refuses it (`forma-role-axis`) until it names one colour", t.name.value)),
+            note: Some(format!("the design's `{}` {what}: a role has one value, so the build refuses it (`forma-role-axis`) until it names one colour", t.name.value)),
         });
     }
     let split = super::split_roles(design, &roles, tokens, &out);

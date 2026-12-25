@@ -22,8 +22,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 const MAX_DERIVE_DEPTH: usize = 100;
 const MAX_DERIVE_NODES: usize = 4_096;
 
-/// The derives reachable from `c`'s view, states, or actions, each with
-/// its resolved expression. Dependencies also remain available to lowering
+/// Resolve derives reachable from reads outside the derive declarations.
+/// Dependencies also remain available to lowering
 /// as shared bodies when nothing outside another derive reads them.
 pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxError> {
     let mut indices = HashMap::with_capacity(c.derives.len());
@@ -102,6 +102,52 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
         out.push((derive, placed));
     }
     Ok(out)
+}
+
+pub(super) fn expr_mentions_free(expr: &Expr, names: &BTreeSet<&str>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    match expr {
+        Expr::Ident(n, _) => names.contains(n.as_str()),
+        _ => expr.scoped_operands().any(|(child, binds)| {
+            if binds.iter().any(|b| names.contains(b)) {
+                let remaining: BTreeSet<&str> = names
+                    .iter()
+                    .copied()
+                    .filter(|n| !binds.contains(n))
+                    .collect();
+                expr_mentions_free(child, &remaining)
+            } else {
+                expr_mentions_free(child, names)
+            }
+        }),
+    }
+}
+
+/// A callback can reload even a scalar prop for every item. Ignore reads
+/// that placement already bound outside the callback in this derive.
+pub(super) fn callback_loads(e: &Expr, prop: &str) -> bool {
+    fn loads(e: &Expr, prop: &str, repeated: bool) -> bool {
+        if let Expr::Ident(n, _) = e {
+            return repeated && n == prop;
+        }
+        let repeated = repeated || matches!(e, Expr::Arrow { .. });
+        e.scoped_operands()
+            .any(|(child, binds)| !binds.contains(prop) && loads(child, prop, repeated))
+    }
+    loads(e, prop, false)
+}
+
+/// Only scalar arithmetic is known here to spend no list steps.
+pub(super) fn may_spend_list_steps(e: &Expr) -> bool {
+    e.walk().any(|e| match e {
+        Expr::Call(f, ..) => !matches!(
+            f.as_str(),
+            "floor" | "ceil" | "round" | "min" | "max" | "sin" | "cos"
+        ),
+        _ => false,
+    })
 }
 
 /// Bind repeated prop reads within one evaluation of `component`'s view,
@@ -885,11 +931,16 @@ fn read_outside_derives<'c>(
     }
     let mut out = BTreeSet::new();
     nodes(&c.view, &mut out);
-    for b in c.states.iter().chain(&c.provides) {
+    for b in c.states.iter().chain(c.provider_bindings()) {
         expr_reads(&b.expr, &mut out);
     }
     for a in &c.actions {
         stmt_reads(&a.body, &mut out);
+    }
+    for task in &c.tasks {
+        for expr in task.gate.iter().chain(&task.key).chain([&task.timer.0]) {
+            expr_reads(expr, &mut out);
+        }
     }
     for r in &c.resources {
         for name in r.request_reads() {

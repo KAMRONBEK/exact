@@ -5,6 +5,7 @@ platform = "linux"
 package = "exact-layout-flex"
 paths = [
     "layout/api/tests/support/allocations.rs",
+    "layout/api/tests/support/fast_path.rs",
     "layout/flex/tests/fixtures/browser_flex_wrap_reverse.tsv",
     "layout/flex/tests/fixtures/browser_flex_auto_margins.tsv",
 ]

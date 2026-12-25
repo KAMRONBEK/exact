@@ -9,17 +9,9 @@ use std::{
 };
 
 /// Build and return the `exact_apple_world` staticlib archive for `target` (`aarch64-apple-darwin`
-/// on macOS), reusing `world_audit` and world manifest resolution identically to iOS (`P11`).
-pub fn build_target_world_archive(
-    app_dir: &Path,
-    target: &str,
-    out: &Path,
-) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
-    build_target_world_archive_with_options(app_dir, target, out, false, false)
-}
-
-/// Like [`build_target_world_archive`], with optional macOS release DWARF line tables
-/// (`LLP 1258.002` D3) and dev-only `--cfg exact_world_snapshot` readback (`LLP 1258.000` D3).
+/// on macOS) with optional macOS release DWARF line tables (`LLP 1258.002` D3) and dev-only
+/// `--cfg exact_world_snapshot` readback (`LLP 1258.000` D3), reusing `world_audit` and world
+/// manifest resolution identically to iOS (`P11`).
 pub fn build_target_world_archive_with_options(
     app_dir: &Path,
     target: &str,

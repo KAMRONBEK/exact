@@ -68,7 +68,7 @@ What to know:
   If a saved value changes an enabled task's key, the task restarts in
   each window that takes the value. To limit a task to the Mac's first
   window, use `task sync when page.name == "main"`.
-- **One store.** Store writes reach readers in the other windows. On a Mac,
+- **One store.** Store writes reach readers in the other windows. On macOS and Linux,
   saving a root `persist` state wakes the other windows. Each reads the latest
   saved value before its next action. If two windows append to the draft in
   turn, both edits survive. Concurrent replacements keep the last save.

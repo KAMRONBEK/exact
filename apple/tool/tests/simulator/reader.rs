@@ -80,6 +80,11 @@ pub fn compare(raw: *mut c_void, expected: &Snapshot, domain: &BTreeSet<u32>) ->
                 expected.inert(id),
                 format!("inert {id}")
             );
+            same!(
+                apple::exact_snapshot_navigation_covered(raw, id),
+                expected.navigation_covered(id),
+                format!("navigation covered {id}")
+            );
             let text = apple::exact_snapshot_text(raw, id, &mut count);
             same!(
                 std::slice::from_raw_parts(text, count),

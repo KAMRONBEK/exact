@@ -69,6 +69,9 @@ def valInst : machine.Val Value where
   num_eq := fun x y => ok (x == y)
   str_eq := fun a b => ok (strEq a b)
   str_cmp := fun op a b => ok (strCmp op a b)
+  count_scalars := fun v => match v with
+    | .str s => ok (.num (Contract.F64.ofNat s.length))
+    | _ => fail .panic
   concat := fun a b => ok (concatOf a b)
 
 end VmExtract

@@ -6,6 +6,28 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 #[path = "src/paint_field.rs"]
 mod paint_field;
+#[path = "../../plan/build/product.rs"]
+mod product;
+
+fn properties() -> impl Iterator<Item = PropId> {
+    let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    PropId::ALL
+        .into_iter()
+        .filter(move |&id| interest || id != PropId::Interestfor)
+}
+
+// Shared development engines accept catalogs. Fixed products and mobile
+// session archives select the reader with the app's locale slot.
+fn localized() -> bool {
+    env::var_os("CARGO_CFG_EXACT_LOCALIZED").is_some()
+        || (env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+            && env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_none()
+            && !matches!(
+                env::var("CARGO_CFG_TARGET_OS").as_deref(),
+                Ok("ios" | "android")
+            ))
+}
 
 macro_rules! admission {
     (
@@ -15,17 +37,28 @@ macro_rules! admission {
         scene_readers { $(($scene_bit:literal, [$($scene_reader:ident),*]),)* }
         native_tables { $($shown:ident,)* }
         scene_nodes { $($node:ident => $kind:ident,)* }
+        inline_sides { $($side:ident => $edge:ident,)* }
         constructs { $(($key:literal, $lower:expr),)* }
         unread { $($unread:ident,)* }
         plain_text_none { $($none:ident $(=> uikit($uikit_node:ident))?,)* }
+        property_guards { $(($property:ident, $read:ident),)* }
         guards { $(($guarded:ident, $call:ident),)* }
         lists { $(($list:literal, $list_rule:expr),)* }
         mutation_work { $($mutation:literal,)* }
         native { $($native:literal,)* }
+        localized { $($locale:literal,)* }
         appkit_selection { $($selection:literal,)* }
         field_events { $($field:literal,)* }
     ) => {
-        fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
+        fn styles() -> Vec<StyleId> {
+            let (inline, grid_rows) = product::style_readers();
+            StyleId::ALL.into_iter()
+                .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
+                .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
+                .collect()
+        }
+
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -36,7 +69,7 @@ macro_rules! admission {
             // kind for it: its ordinal and kind, in ordinal order.
             let mut carried = std::collections::BTreeMap::new();
             let no_std = env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_some();
-            for prop in PropId::ALL {
+            for prop in properties() {
                 if prop == PropId::ImageSource && !image_nodes {continue;}
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
@@ -60,16 +93,18 @@ macro_rules! admission {
                 };
                 emit(&format!("prop.{}", prop.name()), rule);
             }
-            let vectors = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-                || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
+            let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
                 paint_field::field::<false>
             };
-            for id in StyleId::ALL {
+            for &id in styles {
                 let name = id.name();
                 let text = match id {
+                    $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
                     StyleId::FontStyle => Some("FONT_STYLE"),
                     StyleId::FontVariantNumeric => Some("FONT_VARIANT_NUMERIC"),
@@ -78,15 +113,21 @@ macro_rules! admission {
                 };
                 if let Some(prop) = text {
                     emit(&format!("style.{name}"), &format!("Style(P::{prop})"));
-                } else if field(name).is_some() {
+                } else if field(name).is_some_and(|f| host_tool || native || !f.is_timeline()) {
                     emit(&format!("style.{name}"), &format!("Paint({})", id as u16));
                 }
             }
             let geometry = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
-            $(if (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+            let localized = localized();
+            let grid_rows = styles.contains(&StyleId::GridTemplateRows);
+            $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (dates || $key != "table.date_styles")
+                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+                && (grid_rows || $key != "style.grid_template_rows")
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform") {
+                && (vectors || $key != "style.transform")
+                && (clips || !matches!($key, "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask")) {
                 emit($key, stringify!($lower));
             })*
             if native { $(emit($native, "Metadata");)* }
@@ -95,24 +136,35 @@ macro_rules! admission {
             }
             if field_events { $(emit($field, "Metadata");)* }
             out.push_str("];\n");
-            binding_index(&mut out, &keys, "prop", &PropId::ALL.map(|v| (v as u16, v.name())));
-            binding_index(&mut out, &keys, "style", &StyleId::ALL.map(|v| (v as u16, v.name())));
+            let props: Vec<_> = properties().map(|v| (v as u16, v.name())).collect();
+            binding_index(&mut out, &keys, "prop", &props);
+            let rows: Vec<_> = styles.iter().map(|&v| (v as u16, v.name())).collect();
+            binding_index(&mut out, &keys, "style", &rows);
             binding_index(&mut out, &keys, "node", &NodeType::ALL.map(|v| (v as u16, v.name())));
             writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
                 HIDDEN_TEXT_STYLE as u16, HIDDEN_TEXT_STYLE.name()).unwrap();
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
+            let field_length = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                || env::var_os("CARGO_CFG_EXACT_FIELD_LENGTH").is_some();
+            let readers = |out: &mut String| {
+                $($(if field_length || PropId::$reader != PropId::Maxlength {
+                    writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();
+                })*)*
+            };
             if native {
-                $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*
+                readers(&mut out);
             }
             if metadata {
                 $($(writeln!(out, "{} => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             }
             out.push_str("_ => 0, } }\n");
             out.push_str("pub(crate) fn native_reader_for(prop: u16, metadata: bool) -> u8 { match prop {\n");
-            $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*
+            readers(&mut out);
             $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             out.push_str("_ => 0, } }\n");
+            writeln!(out, "pub const WEB_POSITION: &str = {WEB_POSITION:?};").unwrap();
             writeln!(out, "pub const DELIVERY_CHECK: &str = {DELIVERY_CHECK:?};\npub const DELIVERY_CHECK_KEY: &str = \"command.{DELIVERY_CHECK}\";").unwrap();
+            writeln!(out, "pub(crate) const LIST_SELECTION: &str = {LIST_SELECTION:?};").unwrap();
             writeln!(out, "pub const PAGE_ZOOM_COMMAND: &str = {PAGE_ZOOM_COMMAND:?};").unwrap();
             writeln!(out, "pub(crate) const ROOT_FONT_COMMAND: &str = {ROOT_FONT_COMMAND:?};\npub(crate) const ROOT_FONT_KEY: &str = \"command.{ROOT_FONT_COMMAND}\";").unwrap();
             writeln!(out, "pub(crate) const APPKIT_WHEEL_EVENTS: &[&str] = &{APPKIT_WHEEL_EVENTS:?};").unwrap();
@@ -127,11 +179,15 @@ macro_rules! admission {
                 writeln!(out, "({id}, {kind}),").unwrap();
             }
             out.push_str("];\n");
+            writeln!(out, "pub(crate) const LOCALIZED: &[&str] = &{:?};", &[$($locale),*]).unwrap();
             writeln!(out, "pub(crate) const APPKIT_SELECTION: &[&str] = &{:?};", &[$($selection),*]).unwrap();
             unread(&mut out, &[$(StyleId::$unread),*], &[$(StyleId::$none),*]);
             out.push_str("pub(crate) fn uikit_none(node: u8, style: u16) -> bool { match style {\n");
             $($(writeln!(out, "{} => node == {},", StyleId::$none as u16, NodeType::$uikit_node as u8).unwrap();)?)*
             out.push_str("_ => false, } }\n");
+            out.push_str("pub(crate) const PROPERTY_GUARDS: &[(u16, u64)] = &[\n");
+            $(writeln!(out, "({}, exact_plan::Stdlib::{} as u64),", PropId::$property as u16, stringify!($read)).unwrap();)*
+            out.push_str("];\n");
             out.push_str("pub(crate) const GUARD_CALLS: &[(u16, exact_plan::Stdlib)] = &[\n");
             $(writeln!(out, "({}, exact_plan::Stdlib::{}),", StyleId::$guarded as u16, stringify!($call)).unwrap();)*
             out.push_str("];\n");
@@ -146,16 +202,37 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     let missing = keys.len();
     let len = rows.iter().map(|r| usize::from(r.0) + 1).max().unwrap_or(0);
     let mut index = vec![missing; len];
+    let mut unlinked = String::new();
     for &(id, name) in rows {
         let key = format!("{kind}.{name}");
-        index[id as usize] = keys.iter().position(|k| k == &key).unwrap_or(missing);
+        if let Some(rule) = keys.iter().position(|k| k == &key) {
+            index[id as usize] = rule;
+        } else if kind == "style" {
+            index[id as usize] = missing + unlinked.len();
+            unlinked.push_str(name);
+            unlinked.push('\0');
+        }
+    }
+    if kind == "style" {
+        writeln!(out, "const UNLINKED_STYLES: &str = {unlinked:?};").unwrap();
     }
     let table = kind.to_uppercase();
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
+    println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
+    println!("cargo:rustc-check-cfg=cfg(exact_localized)");
+    if localized() {
+        println!("cargo:rustc-cfg=exact_localized");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
+    println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
     {
@@ -186,12 +263,21 @@ fn main() {
     writeln!(out, "pub const HEADING_LEVEL: [u32; 2] = {bounds};").unwrap();
     println!("cargo:rustc-check-cfg=cfg(exact_delivery_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_composition)");
+    println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
+    println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
+    println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
@@ -202,9 +288,18 @@ fn main() {
     let vectors = env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
+    let styles = styles();
+    let selected = product::selected("../../plan");
     fs::write(
         output.join("admission.rs"),
-        admission(image_nodes, native, field_events, metadata),
+        admission(
+            &styles,
+            image_nodes,
+            native,
+            field_events,
+            metadata,
+            selected.dates,
+        ),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -258,35 +353,45 @@ fn main() {
         PropId::AccessibilityValueMax as u16,
     )
     .unwrap();
-    names(&mut out, "PROPS", PropId::ALL.map(|v| (v as u16, v.name())));
+    names(
+        &mut out,
+        "PROPS",
+        properties().map(|v| (v as u16, v.name())),
+    );
+    // Tests compare the product's admission keys with every schema row.
+    out.push_str("#[cfg(test)]\n");
     names(
         &mut out,
         "STYLES",
-        StyleId::ALL.map(|v| (v as u16, v.name())),
+        styles.into_iter().map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
+    if !selected.zones {
+        tables.retain(|t| t["name"] != "time_zones");
+    }
+    if !selected.dates {
+        tables.retain(|t| t["name"] != "date_styles");
+    }
+    if !selected.functions {
+        tables.retain(|t| t["function_extension"] != true);
+    }
+    if !selected.field_defaults {
+        tables.retain(|t| t["default_extension"] != true);
+    }
+    if !selected.live {
+        tables.retain(|t| t["live_extension"] != true);
+    }
+    if !selected.timeouts {
+        tables.retain(|t| t["timeout_extension"] != true);
+    }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
     }
-    writeln!(
-        out,
-        "pub fn section_counts(p: &Plan) -> [(&'static str, usize); {}] {{ [",
-        tables.len() + 3
-    )
-    .unwrap();
-    let mut page_tables = Vec::new();
-    for row in tables.iter() {
-        let name = row["name"].as_str().unwrap();
-        let key = format!("table.{name}");
-        writeln!(out, "({key:?}, p.{name}.len()),").unwrap();
-        if row["paginated_extension"] == true {
-            page_tables.push(key);
-        }
-    }
-    for key in ["strings", "code", "data"] {
-        writeln!(out, "(\"pool.{key}\", p.{key}.len()),").unwrap();
-    }
-    out.push_str("] }\n");
+    let page_tables: Vec<_> = tables
+        .iter()
+        .filter(|row| row["paginated_extension"] == true)
+        .map(|row| format!("table.{}", row["name"].as_str().unwrap()))
+        .collect();
     writeln!(out, "pub const PAGE_TABLES: &[&str] = &{page_tables:?};").unwrap();
     out.push_str("pub fn header(p: &Plan, visit: &mut dyn FnMut(&str)) {\n");
     for field in rows(&format["header"]) {

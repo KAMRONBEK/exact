@@ -96,6 +96,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 }],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -115,6 +116,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -134,6 +136,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -153,6 +156,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "".into(),
@@ -198,6 +202,7 @@ pub(crate) fn door_test_schema() -> ModuleSchema {
                         arg: "url".into(),
                     },
                 ],
+                read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
                 doc: "".into(),
@@ -1107,6 +1112,19 @@ fn seeded_non_user_origins_cannot_open_interactive_auth_even_with_spoofed_flags(
         .unwrap();
     door.complete_call(&mut coords, ctx.request_id, false)
         .unwrap();
+}
+
+#[test]
+fn ids_accept_only_json_strings() {
+    let schema = door_test_schema();
+    let ty = TypeRef::Id {
+        entity: "Card".into(),
+    };
+    validate_json_value(&schema, "card", &ty, &json!("01")).unwrap();
+    assert!(matches!(
+        validate_json_value(&schema, "card", &ty, &json!(1)),
+        Err(DoorError::InvalidArgument { field, .. }) if field == "card"
+    ));
 }
 
 #[test]

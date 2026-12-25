@@ -5,19 +5,7 @@
 extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
+use exact_layout::no_std_prelude::{self, *};
 mod alignment;
 mod distribution;
 mod fast_path;
@@ -34,9 +22,14 @@ use FlexMode::{Fast, General, Quirks};
 
 enum State {
     Pooled(layout::FlexScratch),
-    Initial(QuestionKind, layout::FlexScratch),
+    Initial(
+        QuestionKind,
+        layout::FlexScratch,
+        Option<Box<dyn resume::Resuming>>,
+    ),
     Layout(layout::Layout),
-    Intrinsic(Box<intrinsic::Intrinsic>),
+    /// The scratch is kept for the frame's next question.
+    Intrinsic(Box<intrinsic::Intrinsic>, layout::FlexScratch),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,20 +39,25 @@ enum FlexMode {
     Quirks,
 }
 
-pub struct FlexFrame {
-    state: State,
+/// What a factory gives its frames.
+struct Links {
     mode: FlexMode,
     children: fn(NodeKey) -> BoxChildren,
-    resume: Option<Box<dyn resume::Resuming>>,
+    /// The search for `flex-wrap: balance`. A frame without it refuses two or more items
+    /// that have a size to break at; no other question needs the search.
+    balance: Option<fn() -> Box<dyn layout::Balancing>>,
+}
+
+pub struct FlexFrame {
+    state: State,
+    links: &'static Links,
 }
 
 impl FlexFrame {
-    fn new(kind: &QuestionKind, mode: FlexMode, children: fn(NodeKey) -> BoxChildren) -> Self {
+    fn new(kind: &QuestionKind, links: &'static Links) -> Self {
         Self {
-            state: State::Initial(kind.clone(), layout::FlexScratch::default()),
-            mode,
-            children,
-            resume: None,
+            state: State::Initial(kind.clone(), layout::FlexScratch::default(), None),
+            links,
         }
     }
 
@@ -83,7 +81,7 @@ impl FlexFrame {
 
     #[inline(never)]
     fn init_state(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Option<FrameStep> {
-        let State::Initial(kind, scratch) = &mut self.state else {
+        let State::Initial(kind, scratch, resume) = &mut self.state else {
             return None;
         };
         if parent.display == Display::Flex
@@ -104,9 +102,9 @@ impl FlexFrame {
                     parent,
                     space,
                     ctx,
-                    self.mode,
-                    self.resume.take(),
-                    (self.children)(ctx.node),
+                    self.links,
+                    resume.take(),
+                    (self.links.children)(ctx.node),
                     scratch,
                 ) {
                     Ok(layout) => self.state = State::Layout(layout),
@@ -115,8 +113,16 @@ impl FlexFrame {
             }
             QuestionKind::Intrinsic(input) => {
                 let input = *input;
-                match intrinsic::Intrinsic::new(ctx.node, input, ctx, (self.children)(ctx.node)) {
-                    Ok(frame) => self.state = State::Intrinsic(Box::new(frame)),
+                match intrinsic::Intrinsic::new(
+                    ctx.node,
+                    input,
+                    ctx,
+                    (self.links.children)(ctx.node),
+                ) {
+                    Ok(frame) => {
+                        let scratch = core::mem::take(scratch);
+                        self.state = State::Intrinsic(Box::new(frame), scratch);
+                    }
                     Err(error) => return Some(error.into()),
                 }
             }
@@ -149,22 +155,21 @@ impl FlexFrame {
 
 impl SolverFrame for FlexFrame {
     fn prepare_for_pool(&mut self) -> bool {
-        self.resume = None;
         let scratch = match &mut self.state {
             State::Layout(layout) => layout.take_scratch(),
-            State::Initial(_, scratch) | State::Pooled(scratch) => core::mem::take(scratch),
-            State::Intrinsic(_) => layout::FlexScratch::default(),
+            State::Initial(_, scratch, _)
+            | State::Pooled(scratch)
+            | State::Intrinsic(_, scratch) => core::mem::take(scratch),
         };
         self.state = State::Pooled(scratch);
         true
     }
     fn recycle(&mut self, _node: NodeKey, kind: &QuestionKind) -> bool {
         let scratch = match &mut self.state {
-            State::Pooled(scratch) | State::Initial(_, scratch) => core::mem::take(scratch),
+            State::Pooled(scratch) | State::Initial(_, scratch, _) => core::mem::take(scratch),
             _ => layout::FlexScratch::default(),
         };
-        self.resume = None;
-        self.state = State::Initial(kind.clone(), scratch);
+        self.state = State::Initial(kind.clone(), scratch, None);
         true
     }
     fn finished_children(&self, run: CompletedChildren<'_>) {
@@ -173,17 +178,17 @@ impl SolverFrame for FlexFrame {
         }
     }
     fn resume(&mut self, saved: &SavedChildren<'_>) -> bool {
-        let State::Initial(QuestionKind::Layout(space), _) = &self.state else {
+        let State::Initial(QuestionKind::Layout(space), _, resume) = &mut self.state else {
             return false;
         };
-        let resumed = saved
+        *resume = saved
             .placements()
-            .and_then(|ctx| resume::Resume::new(ctx, space));
-        self.resume = resumed.map(|resume| Box::new(resume) as _);
-        self.resume.is_some()
+            .and_then(|ctx| resume::Resume::new(ctx, space))
+            .map(|saved| Box::new(saved) as _);
+        resume.is_some()
     }
     fn allows_cold_inline_dispatch(&self) -> bool {
-        self.mode == Fast
+        self.links.mode == Fast
     }
     fn try_answer_cold_inline(
         &self,
@@ -192,7 +197,7 @@ impl SolverFrame for FlexFrame {
         cold: &mut ColdContext<'_>,
         budget: &mut Budget,
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-        if self.mode != Fast {
+        if self.links.mode != Fast {
             return None;
         }
         simple_inline::try_answer_simple_flex(kind, ctx, cold, budget)
@@ -212,7 +217,7 @@ impl SolverFrame for FlexFrame {
         match &mut self.state {
             State::Initial(..) | State::Pooled(_) => unreachable!(),
             State::Layout(frame) => frame.step(ctx, parent, budget, limit),
-            State::Intrinsic(frame) => Self::step_intrinsic(frame, ctx, budget, limit),
+            State::Intrinsic(frame, _) => Self::step_intrinsic(frame, ctx, budget, limit),
         }
     }
 }
@@ -221,7 +226,30 @@ pub fn flex_factory(
     _: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    Ok(Box::new(FlexFrame::new(kind, Fast, BoxChildren::new)))
+    Ok(Box::new(FlexFrame::new(
+        kind,
+        &Links {
+            mode: Fast,
+            children: BoxChildren::new,
+            balance: None,
+        },
+    )))
+}
+
+/// `flex_factory` for a tree that can hold `flex-wrap: balance`, whose lines the factories
+/// without the search refuse.
+pub fn balanced_flex_factory(
+    _: NodeKey,
+    kind: &QuestionKind,
+) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    Ok(Box::new(FlexFrame::new(
+        kind,
+        &Links {
+            mode: Fast,
+            children: BoxChildren::new,
+            balance: Some(layout::balance),
+        },
+    )))
 }
 
 /// Horizontal flex layout with quirks mode percentage bounds on replaced items.
@@ -229,7 +257,14 @@ pub fn quirks_flex_factory(
     _: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    Ok(Box::new(FlexFrame::new(kind, Quirks, BoxChildren::new)))
+    Ok(Box::new(FlexFrame::new(
+        kind,
+        &Links {
+            mode: Quirks,
+            children: BoxChildren::new,
+            balance: None,
+        },
+    )))
 }
 
 /// Flex layout for a store that supplies text as measured leaves.
@@ -237,7 +272,14 @@ pub fn measured_flex_factory(
     _: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    Ok(Box::new(FlexFrame::new(kind, Fast, BoxChildren::measured)))
+    Ok(Box::new(FlexFrame::new(
+        kind,
+        &Links {
+            mode: Fast,
+            children: BoxChildren::measured,
+            balance: None,
+        },
+    )))
 }
 
 /// A frame that neither keeps a layout nor resumes one, and links nothing that does.
@@ -271,8 +313,11 @@ impl SolverFrame for Whole {
 pub fn row_factory(_: NodeKey, kind: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     Ok(Box::new(Whole(FlexFrame::new(
         kind,
-        Fast,
-        BoxChildren::new,
+        &Links {
+            mode: Fast,
+            children: BoxChildren::new,
+            balance: None,
+        },
     ))))
 }
 
@@ -283,8 +328,11 @@ pub fn measured_row_factory(
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     Ok(Box::new(Whole(FlexFrame::new(
         kind,
-        Fast,
-        BoxChildren::measured,
+        &Links {
+            mode: Fast,
+            children: BoxChildren::measured,
+            balance: None,
+        },
     ))))
 }
 
@@ -293,7 +341,14 @@ pub fn general_flex_factory(
     _: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    Ok(Box::new(FlexFrame::new(kind, General, BoxChildren::new)))
+    Ok(Box::new(FlexFrame::new(
+        kind,
+        &Links {
+            mode: General,
+            children: BoxChildren::new,
+            balance: Some(layout::balance),
+        },
+    )))
 }
 
 pub fn register_flex(registry: &mut SolverRegistry) {

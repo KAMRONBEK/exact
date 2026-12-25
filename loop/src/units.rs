@@ -908,16 +908,18 @@ fn packages(
         let target = std::env::var_os("CARGO_TARGET_DIR").map(|path| root.join(path));
         return Ok((BTreeMap::new(), target.unwrap_or_default(), PathBuf::new()));
     }
+    let read = |root: &Path| {
+        crate::process::capture_blocking(
+            root,
+            &["cargo", "metadata", "--format-version", "1", "--offline"],
+            deadline,
+            environment,
+        )
+    };
+    #[cfg(not(test))]
+    let text = read(root)?;
     #[cfg(test)]
-    let (workspace, fixture) = (root, crate::tests::metadata_fixture(root, deadline)?);
-    #[cfg(test)]
-    let root = fixture.as_ref().map_or(root, |(_, path)| path.as_path());
-    let text = crate::process::capture_blocking(
-        root,
-        &["cargo", "metadata", "--format-version", "1", "--offline"],
-        deadline,
-        environment,
-    )?;
+    let text = crate::tests::workspace_metadata(root, deadline, read)?;
     let metadata: Metadata =
         serde_json::from_str(&text).map_err(|e| format!("cargo metadata: {e}"))?;
     let edges: HashMap<_, _> =
@@ -960,9 +962,6 @@ fn packages(
     }
     let target = metadata.target_directory;
     let build = metadata.build_directory.unwrap_or_else(|| target.clone());
-    #[cfg(test)]
-    let [target, build] =
-        [target, build].map(|path| workspace.join(path.strip_prefix(root).unwrap_or(&path)));
     Ok((packages, target, build))
 }
 

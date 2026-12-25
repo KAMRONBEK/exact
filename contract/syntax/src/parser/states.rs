@@ -11,6 +11,19 @@ use super::*;
 use crate::state::{state_attr, STATES};
 
 impl Parser<'_> {
+    pub(super) fn check_property_owner(name: &str, span: Span, owner: &str) -> R<()> {
+        // The four local inset overrides are typed style rows (LLP 1123 D9).
+        let inset = name.strip_prefix("--exact-safe-area-inset-");
+        if name.starts_with("--") && !matches!(inset, Some("top" | "right" | "bottom" | "left")) {
+            return Err(SyntaxError {
+                id: "syntax-expected-attr",
+                message: format!("`{name}` cannot be declared in {owner}. Write it on the element and choose its value there"),
+                span,
+            });
+        }
+        Ok(())
+    }
+
     /// Whether the line starts a state part: `:` and a name (`::` is a part).
     pub(super) fn at_state(&self) -> bool {
         matches!(
@@ -42,8 +55,12 @@ impl Parser<'_> {
             return Err(SyntaxError {
                 id: "syntax-state",
                 message: format!(
-                    "`{state}` is not a state Contract has; a state part is one of {} (LLP 1121 D8)",
-                    STATES.iter().map(|s| format!("`:{s}`")).collect::<Vec<_>>().join(", ")
+                    "`{state}` is not a state Contract has; a state part is one of {}",
+                    STATES
+                        .iter()
+                        .map(|s| format!("`:{s}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 span,
             });
@@ -58,7 +75,9 @@ impl Parser<'_> {
         {
             return Err(SyntaxError {
                 id: "syntax-state",
-                message: format!("`{state}` stands alone: a state part names one state, never a combination (LLP 1121 D8)"),
+                message: format!(
+                    "`{state}` stands alone: a state part names one state, never a combination"
+                ),
                 span,
             });
         }
@@ -82,7 +101,7 @@ impl Parser<'_> {
             {
                 return p.err(
                     "syntax-state",
-                    format!("a block in `{state}`: a state part holds rows only, never another state or part (LLP 1121 D8)"),
+                    format!("a block in `{state}`: a state part holds rows only, never another state or part"),
                 );
             }
             if literal {
@@ -105,6 +124,7 @@ impl Parser<'_> {
             });
         }
         for a in declared {
+            Self::check_property_owner(&a.name, a.span, &within)?;
             let name = state_attr(&state, &a.name);
             if attrs.iter().any(|b| b.name == name) {
                 return Err(SyntaxError {

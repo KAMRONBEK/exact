@@ -53,25 +53,24 @@ fn a_label_defers_only_to_the_controls_a_product_selects() {
     })
     .unwrap();
     assert!(both.contains("view is UIButton || view is UITextField"));
-    let select_only = hook(SwiftHooks {
+    let select = |captured_shown| SwiftHooks {
         select_control: true,
+        captured_shown,
         ..typography()
-    })
-    .unwrap();
+    };
+    let select_only = hook(select(false)).unwrap();
     assert!(select_only.contains("view is UIButton") && !select_only.contains("UITextField"));
 
-    let mut shown_select = String::new();
-    SwiftHooks {
-        select_control: true,
-        captured_shown: true,
-        ..SwiftHooks::default()
-    }
-    .emit_host_hooks(&mut shown_select);
-    assert!(
-        shown_select.contains("guard let shown = snapshot.shown(target) else"),
-        "deliverSelectValue unwraps snapshot first and must not optional-chain snapshot?.shown"
-    );
-    assert!(!shown_select.contains("snapshot?.shown(target)"));
+    let shown = host_hooks(select(true));
+    assert!(shown.contains("guard let shown = snapshot.shown(target) else { return false }"));
+    assert!(!shown.contains("snapshot?.shown(target)"));
+    assert!(shown.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
+    assert!(shown.contains(
+        "if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+    ));
+    let direct = host_hooks(select(false));
+    assert!(direct.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
+    assert!(direct.contains("runPosted(completion: completion)\n    return true"));
 }
 
 #[test]
@@ -317,28 +316,6 @@ fn sdui_hooks_are_void_without_surfaces_and_bind_session_bridge_when_selected() 
 }
 
 #[test]
-fn fold_source_matches_the_selected_sdk() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("SDKSettings.json");
-    let select = || crate::build::fold_sdk_source(dir.path().to_str().unwrap());
-    assert!(select().is_err());
-    for (version, file) in [
-        ("26.5", "FoldContinuous.swift"),
-        ("27.0.2", "FoldContinuous.swift"),
-        ("27.1", "FoldHinge.swift"),
-        ("27.10.1", "FoldHinge.swift"),
-        ("28", "FoldHinge.swift"),
-    ] {
-        std::fs::write(&path, format!(r#"{{"Version":"{version}"}}"#)).unwrap();
-        assert!(select().unwrap().ends_with(file), "{version}");
-    }
-    for bad in ["{", "{}", r#"{"Version":"27.x"}"#] {
-        std::fs::write(&path, bad).unwrap();
-        assert!(select().is_err(), "{bad}");
-    }
-}
-
-#[test]
 fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
     let hello = contract::compile_path(&crate::root().join("apps/hello/app.contract")).unwrap();
     assert!(
@@ -580,7 +557,7 @@ component App
     )
     .unwrap();
     let policy = super::owner_policy(&routed);
-    assert!(policy.routed && policy.enabled && policy.keep_height);
+    assert!(policy.insets.routed && policy.enabled && policy.keep_height);
     let label = contract::compile(
         r#"
 component App
@@ -590,7 +567,7 @@ component App
     )
     .unwrap();
     assert!(!super::owner_policy(&label).enabled);
-    assert!(!super::owner_policy(&label).inset_padding);
+    assert!(!super::owner_policy(&label).insets.padding);
     for (attribute, enabled, keeps) in [
         ("", false, false),
         (
@@ -658,10 +635,10 @@ fn window_padding_refreshes_for_viewport_samples_without_a_controller_report() {
     let source = include_str!("../../tests/navigation/window_padding.contract");
     // Naming the route's scroll adds local side insets beside the window padding.
     let named = super::owner_policy(&contract::compile(source).unwrap());
-    assert!(named.enabled && named.inset_padding && !named.dynamic_inset_padding);
+    assert!(named.enabled && named.insets.padding && !named.insets.dynamic_padding);
     let unnamed = source.replace(r#" navigationScroll="places""#, "");
     let policy = super::owner_policy(&contract::compile(&unnamed).unwrap());
-    assert!(policy.inset_padding && !policy.enabled && !policy.dynamic_inset_padding);
+    assert!(policy.insets.padding && !policy.enabled && !policy.insets.dynamic_padding);
     for (scroll, viewport) in [(true, true), (false, true), (true, false)] {
         let mut out = String::new();
         SwiftHooks {
@@ -1459,36 +1436,41 @@ fn the_launch_hooks_open_a_session_only_through_the_part_the_reference_app_omits
 }
 
 #[test]
-fn viewport_scroll_keeps_the_selected_gesture_base() {
+fn viewport_scroll_selects_the_gesture_base_and_editor_reveal() {
     for (scroll, viewport, touch) in [
         (false, true, false),
         (true, false, true),
         (true, true, true),
         (true, true, false),
     ] {
-        let mut links = String::new();
-        SwiftHooks {
-            scroll,
-            viewport,
-            button: true,
-            scroll_touch: touch,
-            ..Default::default()
+        for field in [false, true] {
+            let mut links = String::new();
+            SwiftHooks {
+                scroll,
+                viewport,
+                field,
+                button: true,
+                scroll_touch: touch,
+                ..Default::default()
+            }
+            .emit(&mut links);
+            for alias in ["SceneControlBase = UIControl", "SceneButtonBase = UIButton"] {
+                assert_eq!(links.contains(alias), !touch, "{alias}");
+            }
+            let base = if touch {
+                "SceneTapScroll"
+            } else {
+                "UIScrollView"
+            };
+            let active = scroll && viewport;
+            assert_eq!(links.contains("typealias ViewportScrollBase"), active);
+            let reveal = links.contains("KeyboardHost.prepareCaretReveal");
+            assert_eq!(reveal, active && field);
+            if active {
+                assert!(links.contains(&format!("typealias ViewportScrollBase = {base}")));
+            }
+            let expected = if active { "ViewportScroll" } else { base };
+            assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
         }
-        .emit(&mut links);
-        for alias in ["SceneControlBase = UIControl", "SceneButtonBase = UIButton"] {
-            assert_eq!(links.contains(alias), !touch, "{alias}");
-        }
-        let base = if touch {
-            "SceneTapScroll"
-        } else {
-            "UIScrollView"
-        };
-        let active = scroll && viewport;
-        assert_eq!(links.contains("typealias ViewportScrollBase"), active);
-        if active {
-            assert!(links.contains(&format!("typealias ViewportScrollBase = {base}")));
-        }
-        let expected = if active { "ViewportScroll" } else { base };
-        assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
     }
 }

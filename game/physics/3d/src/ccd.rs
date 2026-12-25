@@ -67,7 +67,7 @@ impl Body {
 
 mod search;
 mod trajectory;
-use search::{approach_side, search};
+use search::{approach_side, search, Found, Proof};
 use trajectory::{at_time, carry, turning_advance};
 
 #[cfg(physics_sweep_progress)]
@@ -105,6 +105,10 @@ pub(crate) struct Drift {
     /// positive normal impulse, published or not.
     pub(crate) pushed: Option<Vec<ManifoldKey>>,
     flight: Vec<Flight>,
+    /// What the last search of each sweep proved, while its paths stand.
+    proofs: Vec<Option<Proof>>,
+    /// The bodies whose paths the last event restarted.
+    met: Vec<usize>,
     loads: paths::Loads,
     pub(super) changed_paths: Vec<(u32, Aabb)>,
     /// The pairs the advance budget ended before certifying in this step,
@@ -121,6 +125,8 @@ impl Drift {
             + bytes(&self.impacts)
             + bytes(&self.discovered)
             + bytes(&self.flight)
+            + bytes(&self.proofs)
+            + bytes(&self.met)
             + self.loads.held_bytes()
             + bytes(&self.changed_paths)
             + bytes(&self.uncertified)
@@ -207,15 +213,20 @@ impl Drift {
             ..Default::default()
         }));
 
+        let (proofs, met) = (&mut self.proofs, &mut self.met);
+        proofs.clear();
+        proofs.resize(self.sweeps.len(), None);
+        met.clear();
+
         #[cfg(test)]
         let mut iterations = 0;
         #[cfg(test)]
         let mut shortest_recheck = f64::from(h);
         #[cfg(test)]
         let dynamic = b.iter().filter(|body| body.dynamic()).count() as u64;
-        let mut cache = trajectory::SweepCache::new();
         // Hits that fall exactly at the substep's end are drained too, in key
-        // order; a clamp there has no remainder to hold.
+        // order; a clamp there has no remainder to hold. A pair held against a
+        // prescribed path is searched once more there for a closing point.
         while clock <= h {
             let remaining = h - clock;
             #[cfg(test)]
@@ -230,17 +241,25 @@ impl Drift {
                     shortest_recheck,
                 );
             }
+            for i in met.drain(..) {
+                for (sweep, proof) in self.sweeps.iter().zip(proofs.iter_mut()) {
+                    if sweep.1.contains(&i) {
+                        *proof = None;
+                    }
+                }
+            }
             let mut first: Option<(f32, Event, &mut Sweep, u32)> = None;
-            for (si, sweep) in self.sweeps.iter_mut().enumerate() {
+            for (sweep, proof) in self.sweeps.iter_mut().zip(proofs.iter_mut()) {
                 #[cfg(test)]
                 {
                     self.phase_sweep += 1;
                 }
-                let ids = sweep.1;
-                let tag = cache.tag(si, ids, flight);
-                if cache.is_clear(si, tag) {
-                    continue;
+                match proof {
+                    Some(Proof::Clear) => continue,
+                    Some(Proof::Held) if remaining > 0. => continue,
+                    _ => {}
                 }
+                let ids = sweep.1;
                 let writable = ids
                     .into_iter()
                     .any(|i| b[i].dynamic() && !flight[i].clamped);
@@ -259,12 +278,11 @@ impl Drift {
                     continue;
                 }
                 let cap = l.max_ccd_advances - flight[ids[0]].advances.max(flight[ids[1]].advances);
-                let limit = first.as_ref().map_or(f32::INFINITY, |&(best, ..)| best);
                 let found = search(
                     (b, flight),
                     sweep,
                     (d, ground),
-                    (clock, remaining, limit, c, sub + 1 == c.substeps),
+                    (clock, remaining, c, sub + 1 == c.substeps),
                     cap,
                     &mut self.geometry,
                     #[cfg(test)]
@@ -277,12 +295,17 @@ impl Drift {
                     ),
                 );
                 self.geometry.side = None;
-                let Some((mut t, hit, count)) = found? else {
-                    if limit == f32::INFINITY {
-                        cache.mark_clear(si, tag);
+                let (mut t, hit, count) = match found? {
+                    Found::Meets(t, hit, count) => (t, hit, count),
+                    // The look at the end settles a held pair.
+                    Found::Proved(p) => {
+                        *proof = Some(if remaining > 0. { p } else { Proof::Clear });
+                        continue;
                     }
-                    continue;
                 };
+                if remaining == 0. && matches!(hit, Event::Clamp(_)) {
+                    continue;
+                }
                 if let Event::Clamp(n) = hit {
                     let start = flight[ids[0]].at.max(flight[ids[1]].at);
                     let next = (clock + t).min(h);
@@ -306,7 +329,7 @@ impl Drift {
                         self.geometry.side = None;
                         if let Some(end) = certified {
                             if end == h {
-                                cache.mark_clear(si, tag);
+                                *proof = Some(Proof::Clear);
                                 continue;
                             }
                             t = end - clock;
@@ -339,13 +362,14 @@ impl Drift {
                 first.as_ref().map_or(h, |f| (clock + f.0).min(h)),
             );
             let Some((dt, hit, sweep, count)) = first else {
+                if remaining > 0. && proofs.contains(&Some(Proof::Held)) {
+                    clock = h;
+                    continue;
+                }
                 break;
             };
             let (key, ids, restitution, ..) = *sweep;
             let (proxies, local) = ground.shapes(d, key);
-            if remaining == 0. && matches!(hit, Event::Clamp(_)) {
-                break;
-            }
             // An interval ending on a conservative bound may leave the
             // material separated along another axis. Revisit that placement
             // before imposing a constraint; retain the original drift arc.
@@ -369,7 +393,6 @@ impl Drift {
                     if b[i].dynamic() && !flight[i].clamped {
                         flight[i].advances += count;
                     }
-                    cache.touch(i);
                 }
                 continue;
             }
@@ -406,13 +429,12 @@ impl Drift {
                     }
                     return paths::refuse(b, flight, ids);
                 };
+                met.push(i);
                 paths::release_cluster(flight, i, next);
-                cache.invalidate_all();
             }
             clock = (clock + dt).min(h);
             let remaining = h - clock;
             for i in ids {
-                cache.touch(i);
                 if b[i].dynamic() && !flight[i].clamped {
                     let state = &mut flight[i];
                     if clock > state.at {
@@ -420,6 +442,9 @@ impl Drift {
                         state.at = clock;
                     }
                     state.advances += count;
+                }
+                if b[i].dynamic() {
+                    met.push(i);
                 }
             }
             match hit {
@@ -447,7 +472,7 @@ impl Drift {
                     let response =
                         paths::contact_response(d, b, flight, ids, n, clock, &mut coupled)?;
                     for (k, velocity) in coupled {
-                        cache.touch(k);
+                        met.push(k);
                         let state = &mut flight[k];
                         if clock > state.at {
                             b[k].drift_along(clock - state.at, state.turn)?;

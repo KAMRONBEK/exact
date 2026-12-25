@@ -2,6 +2,7 @@
 mod css;
 
 use contract_syntax::lex_raw::{scan_raw, RawKind};
+use contract_syntax::migrate::{converted, is_retired, migrate_with_format, press_property};
 use contract_syntax::{Attr, Expr, File, Node, Span, SyntaxError, TemplatePart};
 use css::Scope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,25 +11,35 @@ use std::path::{Path, PathBuf};
 
 /// Migrate retired syntax and scoped style values in one file.
 pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
-    let migrated = contract_syntax::migrate::migrate(source)?;
-    if !migrated.contains("--")
-        || !scan_raw(&migrated)
-            .iter()
-            .any(|t| t.kind == RawKind::Ident && t.text(&migrated).starts_with("--"))
-    {
+    let (migrated, edits) = migrate_with_format(source, scoped_edits)?;
+    if edits.is_empty() {
         return Ok(migrated);
     }
-    let mut errors = Vec::new();
-    match inline(&migrated, &mut errors) {
-        Ok(after) if errors.is_empty() => return Ok(after.unwrap_or(migrated)),
-        Err(error) if errors.len() < crate::MAX_DIAGNOSTICS => errors.push(error),
-        _ => {}
+    let mut out = String::with_capacity(migrated.len());
+    let mut copied = 0;
+    for (range, text) in edits {
+        out.push_str(&migrated[copied..range.start]);
+        out.push_str(&text);
+        copied = range.end;
     }
-    errors.sort_by_key(|e| (e.span.line, e.span.col));
-    if migrated != source {
-        original_locations(source, &migrated, &mut errors);
-    }
-    Err(errors)
+    out.push_str(&migrated[copied..]);
+    contract_syntax::parse(&out).map_err(|e| vec![converted(&out, e)])?;
+    Ok(out)
+}
+
+/// Render refusals with the same character columns as the structured findings.
+pub fn migration_refusals(file: &str, source: &str, errors: Vec<SyntaxError>) -> Vec<String> {
+    let mut locate = crate::edits::diagnostic_ranges(file.into(), source);
+    errors
+        .into_iter()
+        .map(|error| {
+            let site = match locate(error.span) {
+                Some(r) => format!("{file}:{}:{}", r.line, r.column),
+                None => format!("{file}:"),
+            };
+            format!("{site} [{}] {}", error.id, error.message)
+        })
+        .collect()
 }
 
 impl crate::CompileSession {
@@ -63,7 +74,7 @@ impl crate::CompileSession {
             let Ok(source) = crate::sources::read_entry_source(cx, &root, entry) else {
                 return Vec::new();
             };
-            let Ok((mut file, sources)) = crate::sources::load_partial_in(
+            let Ok((file, sources)) = crate::sources::load_partial_in(
                 cx,
                 entry,
                 &source.text,
@@ -72,32 +83,69 @@ impl crate::CompileSession {
             ) else {
                 return Vec::new();
             };
-            // Resources and mutations share the task placement diagnostic.
-            // Omit them here so a refusal cannot flag a valid task or hide nested uses.
-            for child in file.components.iter_mut().skip(1) {
-                child.mutations.clear();
-                child.resources.clear();
-            }
             let Some((app, children)) = file.components.split_first() else {
                 return Vec::new();
             };
             if children.iter().all(|c| c.tasks.is_empty()) {
                 return Vec::new();
             }
+            // Resources and mutations share the task placement diagnostic.
+            // Omit them here so a refusal cannot flag a valid task or hide nested uses.
+            let mut placement = file.clone();
+            for child in placement.components.iter_mut().skip(1) {
+                child.mutations.clear();
+                child.resources.clear();
+            }
             // Use the inliner's placement decision, including regions around slot fills.
             // Several refused uses still require just one edit per declaration.
-            let (expanded, errors) = contract_syntax::inline::expand_checked(&file, true);
-            let sites: BTreeSet<_> = errors
+            let (expanded, errors) = contract_syntax::inline::expand_checked(&placement, true);
+            let mut sites: BTreeSet<_> = errors
                 .iter()
                 .filter(|e| e.id == "syntax-child-request-place")
                 .map(|e| e.span)
                 .collect();
-            let misplaced: BTreeSet<_> = expanded
-                .instances
-                .iter()
-                .filter(|i| i.span.is_some_and(|span| sites.contains(&span)))
-                .map(|i| &i.component)
-                .collect();
+            let misplaced = |sites: &BTreeSet<Span>| -> BTreeSet<_> {
+                expanded
+                    .instances
+                    .iter()
+                    .filter(|i| i.span.is_some_and(|span| sites.contains(&span)))
+                    .map(|i| &i.component)
+                    .collect()
+            };
+            // A known placement error would stop type checking before other rows
+            // reach the frame checks. Omit only the tasks already diagnosed.
+            if !expanded.task_frames.is_empty() {
+                let known = misplaced(&sites);
+                let mut check = std::borrow::Cow::Borrowed(&file);
+                if !known.is_empty() {
+                    for child in check.to_mut().components.iter_mut().skip(1) {
+                        if known.contains(&child.name) {
+                            child.tasks.clear();
+                        }
+                    }
+                }
+                if let Err(errors) = crate::compile_file_output(
+                    &check,
+                    None,
+                    None,
+                    true,
+                    contract_lower::Profile::Web,
+                ) {
+                    sites.extend(
+                        errors
+                            .into_iter()
+                            .filter(|e| {
+                                e.id == "syntax-child-request-place"
+                                    && expanded.instances.iter().any(|i| {
+                                        i.span == Some(e.span)
+                                            && expanded.task_frames.contains_key(&i.component)
+                                    })
+                            })
+                            .map(|e| e.span),
+                    );
+                }
+            }
+            let misplaced = misplaced(&sites);
             let mut warnings = Vec::new();
             for child in children.iter().filter(|c| misplaced.contains(&c.name)) {
                 for task in &child.tasks {
@@ -114,16 +162,20 @@ impl crate::CompileSession {
                     let mut warning =
                         task_warning(app.declared_name(), child.declared_name(), task);
                     if let Some(before) = originals.get(path) {
-                        original_locations(
-                            before,
-                            &sources.texts[id],
-                            std::slice::from_mut(&mut warning),
-                        );
+                        match authored_task(before, &sources.texts[id], task) {
+                            Some(span) => warning.span = span,
+                            None => warning = converted(&sources.texts[id], warning),
+                        }
                     }
                     let file = relative.to_string_lossy().replace('\\', "/");
+                    let site = if warning.span.line == 0 {
+                        file
+                    } else {
+                        format!("{file}:{}", warning.span)
+                    };
                     warnings.push(format!(
-                        "{file}:{}: warning [{}] {}",
-                        warning.span, warning.id, warning.message
+                        "{site}: warning [{}] {}",
+                        warning.id, warning.message
                     ));
                 }
             }
@@ -194,84 +246,54 @@ fn task_warning(root: &str, child: &str, task: &contract_syntax::Task) -> Syntax
     }
 }
 
-fn inline(migrated: &str, errors: &mut Vec<SyntaxError>) -> Result<Option<String>, SyntaxError> {
-    let file = contract_syntax::parse_source_partial_raw(migrated, 0)
-        .map_err(|mut p| p.errors.remove(0))?;
-    for style in &file.styles {
-        for attr in style.attrs.iter().chain(&style.media) {
-            if property_name(&attr.name).starts_with("--") {
-                return Err(manual(attr.span, "move the declaration from the reusable style to its owning element or app design"));
-            }
-        }
+type Edits = Vec<(Range<usize>, String)>;
+
+/// Resolve local reads in either syntax. Only a pre-Slate file retires the declarations.
+fn scoped_edits(source: &str, legacy: bool) -> Result<Edits, Vec<SyntaxError>> {
+    if !source.contains("--")
+        || !scan_raw(source)
+            .iter()
+            .any(|t| t.kind == RawKind::Ident && t.text(source).starts_with("--"))
+    {
+        return Ok(Vec::new());
     }
-    let mut editor = Editor::new(migrated, &file);
-    for component in file.components.iter().chain(&file.members) {
-        for node in &component.view {
-            editor.node(node, &mut Vec::new(), errors)?;
-        }
+    // The parser keeps the original call and its extent beside a method repair.
+    let file = match contract_syntax::parse_source_partial_raw(source, 0) {
+        Ok(file) => file,
+        Err(partial) => match partial.file {
+            Some(file) if partial.errors.iter().all(|e| is_retired(e.id)) => *file,
+            _ => return Err(partial.errors),
+        },
+    };
+    let mut editor = Editor::new(source, &file, legacy);
+    let mut errors = Vec::new();
+    match editor.file(&mut errors) {
+        Err(error) if errors.len() < crate::MAX_DIAGNOSTICS => errors.push(error),
+        _ => {}
     }
-    let mut edits = editor.edits;
-    if !errors.is_empty() || edits.is_empty() {
-        return Ok(None);
+    if errors.is_empty() {
+        return Ok(editor.edits);
     }
-    edits.sort_by_key(|(range, _)| range.start);
-    let mut out = String::with_capacity(migrated.len());
-    let mut copied = 0;
-    for (range, text) in edits {
-        let before = migrated.get(copied..range.start).ok_or_else(|| {
-            manual(
-                Span::point(1, 1),
-                "overlapping property edits need an explicit source edit",
-            )
-        })?;
-        out.push_str(before);
-        out.push_str(&text);
-        copied = range.end;
-    }
-    out.push_str(&migrated[copied..]);
-    contract_syntax::parse(&out)?;
-    Ok(Some(out))
+    errors.sort_by_key(|e| (e.span.line, e.span.col));
+    Err(errors)
 }
 
-// The Slate conversion may have inserted whole lines. Retain an exact
-// authored location when the token is unique or a repeated declaration
-// kept its position among declarations. Otherwise label the converted site.
-fn original_locations(before: &str, after: &str, errors: &mut [SyntaxError]) {
-    let old = scan_raw(before);
-    let new = scan_raw(after);
-    for error in errors {
-        let at = error.span;
-        if let Some(token) = new.iter().find(|t| t.line == at.line && t.col == at.col) {
-            let spelling = token.text(after);
-            let matches = |t: &contract_syntax::lex_raw::RawToken, text: &str| {
-                t.kind == token.kind && t.text(text) == spelling
-            };
-            let mut candidates = old.iter().filter(|t| matches(t, before));
-            let indices: Vec<_> = new.iter().filter(|t| matches(t, after)).collect();
-            let original = if indices.len() == 1 && candidates.clone().count() == 1 {
-                candidates.next()
-            } else if token.kind == RawKind::Ident
-                && (spelling.starts_with("--") || spelling == "task")
-                && candidates.clone().count() == indices.len()
-            {
-                indices
-                    .iter()
-                    .position(|t| t.start == token.start)
-                    .and_then(|i| candidates.nth(i))
-            } else {
-                None
-            };
-            if let Some(t) = original {
-                error.span = Span::at(t.line, t.col, t.col + (at.end_col - at.col), 0);
-                continue;
-            }
-        }
-        error.message = format!(
-            "At line {}, column {} after the syntax conversion, {}",
-            at.line, at.col, error.message
-        );
-        error.span = Span::point(1, 1);
-    }
+/// The authored place of a declaration found in converted text. Conversion keeps
+/// the file's task declarations in order.
+fn authored_task(before: &str, after: &str, task: &contract_syntax::Task) -> Option<Span> {
+    let declarations = |text: &str| -> Vec<Span> {
+        let raw = scan_raw(text);
+        let tokens: Vec<_> = raw.iter().filter(|t| !t.is_trivia()).collect();
+        tokens
+            .windows(2)
+            .filter(|pair| pair[0].text(text) == "task" && pair[1].text(text) == task.name)
+            .map(|pair| Span::at(pair[0].line, pair[0].col, pair[0].col + 4, 0))
+            .collect()
+    };
+    let index = declarations(after)
+        .iter()
+        .position(|at| (at.line, at.col) == (task.span.line, task.span.col))?;
+    declarations(before).get(index).copied()
 }
 
 fn manual(span: Span, reason: impl AsRef<str>) -> SyntaxError {
@@ -301,16 +323,18 @@ fn literal(expr: &Expr) -> Option<&str> {
 struct Editor<'a> {
     source: &'a str,
     file: &'a File,
+    legacy: bool,
     lines: Vec<usize>,
     edits: Vec<(Range<usize>, String)>,
     remaining: usize,
 }
 
 impl<'a> Editor<'a> {
-    fn new(source: &'a str, file: &'a File) -> Self {
+    fn new(source: &'a str, file: &'a File, legacy: bool) -> Self {
         Self {
             source,
             file,
+            legacy,
             lines: std::iter::once(0)
                 .chain(source.match_indices('\n').map(|(at, _)| at + 1))
                 .collect(),
@@ -319,9 +343,44 @@ impl<'a> Editor<'a> {
         }
     }
 
+    fn file(&mut self, errors: &mut Vec<SyntaxError>) -> Result<(), SyntaxError> {
+        let file = self.file;
+        for style in &file.styles {
+            for attr in style.attrs.iter().chain(&style.media) {
+                if self.legacy && property_name(&attr.name).starts_with("--") {
+                    return Err(manual(attr.span, "move the declaration from the reusable style to its owning element or app design"));
+                }
+            }
+        }
+        for component in file.components.iter().chain(&file.members) {
+            for node in &component.view {
+                self.node(node, &mut Vec::new(), errors)?;
+            }
+        }
+        self.edits.sort_by_key(|(range, _)| range.start);
+        if self.edits.windows(2).any(|e| e[0].0.end > e[1].0.start) {
+            return Err(manual(
+                Span::point(1, 1),
+                "overlapping property edits need an explicit source edit",
+            ));
+        }
+        Ok(())
+    }
+
     fn range(&self, span: Span) -> Range<usize> {
         let line = self.lines[span.line as usize - 1];
         line + span.col as usize - 1..line + span.end_col as usize - 1
+    }
+
+    /// A whole expression, or its first token when it spans lines.
+    fn extent(&self, e: &Expr) -> Span {
+        match self.file.names.expression(e) {
+            Some((first, last)) if first.line == last.line => {
+                Span::at(first.line, first.col, last.end_col, first.source_id)
+            }
+            Some((first, _)) => first,
+            None => e.span(),
+        }
     }
 
     fn remove(&mut self, attr: &Attr) -> Result<(), SyntaxError> {
@@ -378,7 +437,7 @@ impl<'a> Editor<'a> {
             | Node::WithStyle { attrs, .. }
             | Node::Section { attrs, .. } => attrs.as_slice(),
             Node::Use { .. } | Node::Slot { .. } | Node::Children { .. }
-                if errors.is_empty() && !scopes.is_empty() =>
+                if self.legacy && errors.is_empty() && !scopes.is_empty() =>
             {
                 return Err(manual(
                     node.span(),
@@ -388,14 +447,21 @@ impl<'a> Editor<'a> {
             _ => &[],
         };
         for a in attrs {
-            if !a.name.starts_with("--") && property_name(&a.name).starts_with("--") {
+            if self.legacy && !a.name.starts_with("--") && property_name(&a.name).starts_with("--")
+            {
                 return Err(manual(
                     a.span,
                     "make the state-dependent declaration explicit in each affected style",
                 ));
             }
         }
-        let declarations: Vec<_> = attrs.iter().filter(|a| a.name.starts_with("--")).collect();
+        let declarations: Vec<_> = attrs
+            .iter()
+            .filter(|a| match node {
+                Node::Element { tag, .. } => contract_lower::dataset::custom(tag, &a.name),
+                _ => self.legacy && a.name.starts_with("--"),
+            })
+            .collect();
         let local = !declarations.is_empty();
         if local {
             if !matches!(node, Node::Element { .. }) {
@@ -405,28 +471,38 @@ impl<'a> Editor<'a> {
                 ));
             }
             scopes.push(Scope::new());
-            define(&declarations, scopes, &mut self.remaining, errors)?;
-            if errors.is_empty() {
+            define(
+                &declarations,
+                scopes,
+                self.legacy,
+                &mut self.remaining,
+                errors,
+            )?;
+            if self.legacy && errors.is_empty() {
                 for declaration in declarations {
                     self.remove(declaration)?;
                 }
             }
         }
         if errors.is_empty() && !scopes.is_empty() {
-            if matches!(node, Node::Element { tag, .. } if tag == "outlet") {
+            if self.legacy && matches!(node, Node::Element { tag, .. } if tag == "outlet") {
                 return Err(manual(
                     node.span(),
                     "pass the inherited value into the routed component at this outlet",
                 ));
             }
             for attr in attrs {
-                if matches!(
-                    attr.name.as_str(),
-                    "class" | "style" | contract_syntax::ast::STYLE_LIST_ATTR
-                ) {
+                if self.legacy
+                    && matches!(
+                        attr.name.as_str(),
+                        "class" | "style" | contract_syntax::ast::STYLE_LIST_ATTR
+                    )
+                {
                     return Err(manual(attr.span, "make the referenced style's inherited values explicit before migrating this element"));
                 }
+                // A retired press row is refused under its authored name, before it moves.
                 let row = property_name(&attr.name);
+                let row = press_property(row).unwrap_or(row);
                 if contract_lower::tags::style(row) {
                     self.expression(&attr.value, scopes)?;
                 }
@@ -444,13 +520,14 @@ impl<'a> Editor<'a> {
     fn expression(&mut self, e: &Expr, scopes: &[Scope<'_>]) -> Result<(), SyntaxError> {
         if let Some(text) = literal(e) {
             let span = e.span();
-            let value = css::resolve(text, scopes, false, &mut self.remaining)
-                .map_err(|why| manual(span, why))?;
+            let value = match css::resolve(text, scopes, false, &mut self.remaining) {
+                Ok(value) => value,
+                Err(_) if !self.legacy => return Ok(()),
+                Err(why) => return Err(manual(span, why)),
+            };
             if value.changed {
-                self.edits.push((
-                    self.range(span),
-                    serde_json::to_string(&value.text).expect("string is JSON"),
-                ));
+                self.edits
+                    .push((self.range(span), crate::gallery::literal(&value.text)));
             }
             return Ok(());
         }
@@ -463,7 +540,8 @@ impl<'a> Editor<'a> {
                 for arm in arms { self.expression(&arm.body, scopes)?; }
             }
             Expr::Number(..) | Expr::Bool(..) | Expr::None(_) => {}
-            _ => return Err(manual(e.span(), "make the computed style's possible CSS values explicit before replacing inherited properties")),
+            _ if !self.legacy => {}
+            _ => return Err(manual(self.extent(e), "make the computed style's possible CSS values explicit before replacing inherited properties")),
         }
         Ok(())
     }
@@ -472,6 +550,7 @@ impl<'a> Editor<'a> {
 fn define<'a>(
     attrs: &[&'a Attr],
     scopes: &mut [Scope<'a>],
+    legacy: bool,
     remaining: &mut usize,
     errors: &mut Vec<SyntaxError>,
 ) -> Result<(), SyntaxError> {
@@ -480,16 +559,23 @@ fn define<'a>(
         let text = match (literal(&a.value), &a.value) {
             (Some(text), _) => text.to_owned(),
             (_, Expr::Number(value, _)) => value.to_string(),
+            _ if !legacy => {
+                scopes.last_mut().unwrap().insert(a.name.as_str(), None);
+                continue;
+            }
             _ => {
                 return Err(manual(
                     a.span,
-                    format!("pass the computed value of {} explicitly", a.name),
+                    format!("Keep {} on the element for a web stylesheet. To use its computed value in a Contract style, pass the value explicitly", a.name),
                 ))
             }
         };
-        let value =
-            css::resolve(&text, &[], false, remaining).map_err(|why| manual(a.span, why))?;
-        pending.insert(a.name.as_str(), (a.span, text, value.reads));
+        let reads = match css::resolve(&text, &[], false, remaining) {
+            Ok(value) => value.reads,
+            Err(_) if !legacy => BTreeSet::new(),
+            Err(why) => return Err(manual(a.span, why)),
+        };
+        pending.insert(a.name.as_str(), (a.span, text, reads));
     }
     // A declaration inherits its parent's computed value. A declaration on
     // this element shadows it even when the new declaration is later in source.
@@ -508,7 +594,8 @@ fn define<'a>(
     while let Some(name) = ready.pop() {
         let (span, text, _) = pending.remove(name).unwrap();
         let value = match css::resolve(&text, scopes, true, remaining) {
-            Ok(value) => value,
+            Ok(value) => Some(value),
+            Err(_) if !legacy => None,
             Err(why) => {
                 // Keep this name shadowed while checking independent declarations.
                 // No edits are applied when any declaration needs a decision.
@@ -516,7 +603,7 @@ fn define<'a>(
                 if errors.len() >= crate::MAX_DIAGNOSTICS {
                     return Ok(());
                 }
-                css::Value::default()
+                Some(css::Value::default())
             }
         };
         scopes.last_mut().unwrap().insert(name, value);
@@ -528,7 +615,13 @@ fn define<'a>(
             }
         }
     }
-    if let Some((name, (span, _, _))) = pending.first_key_value() {
+    if !legacy {
+        // Leave unresolved reads for the compiler, which sees the expanded tree.
+        scopes
+            .last_mut()
+            .unwrap()
+            .extend(pending.keys().map(|name| (*name, None)));
+    } else if let Some((name, (span, _, _))) = pending.first_key_value() {
         return Err(manual(
             *span,
             format!("{name} depends on a property cycle; resolve its value before migration"),

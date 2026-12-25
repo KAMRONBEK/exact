@@ -7,6 +7,7 @@ platform = "linux"
 requires = ["command -v bun"]
 
 paths = [
+    "modules/packages/in-app-browser/web/in-app-browser.mjs",
     "web/src",
     "web/tests/control-input-caret.test.mjs",
     "web/tests/fetch-policy.test.mjs",

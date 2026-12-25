@@ -186,6 +186,23 @@ test "add, open, delete after asking":
   an unknown URL); a missing detail says so.
 - To jump to an element, call `scrollIntoView("tags")` in an action.
 
+## Inline titles and menus on iOS
+
+Use `h2 "Notes" text-align="start"` in a route header to put the title after
+the leading buttons. Both `start` and `left` use the bar’s leading edge, which
+is on the right in a right-to-left layout. A second line of text supplies the
+subtitle. Leave off `text-align` for a centered title. A level-one heading
+stays large.
+
+A button in the header can open a menu directly under the route. A button
+in the page can open a menu beside it, even without a navigation stack.
+Give each menu a unique ID and `popover="auto" role="menu"`. Set the opener's
+`popovertarget` to that ID. Each action button needs the same target,
+`popovertargetaction="hide"` and a press handler. Put a symbol image before
+the action title, a second line of text after it and an `hr` between sections.
+UIKit reads the visible title and subtitle unless you give the action an
+`aria-label` or name it with `aria-labelledby`.
+
 ## A screen open twice
 
 A screen as a component, `component Finder(entry: Entry):` used as `Finder(entry=e)`, has

@@ -1,6 +1,6 @@
 use super::*;
 use crate::answer::{Mail, Mailbox};
-use exact_module_schema::{local, Target};
+use exact_module_schema::local;
 use std::{fs, sync::mpsc, time::Duration};
 
 const LIMIT: Duration = Duration::from_secs(5);
@@ -77,6 +77,7 @@ fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
         }],
         SessionGrants::default(),
         Some(data.path()),
+        Target::Linux,
     )
     .unwrap();
     let mut host = crate::Host::boot(plan, "/", calls, (), (480, 360)).unwrap();
@@ -243,7 +244,8 @@ fn seeded_standard_writes_belong_to_one_active_press() {
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
     let links = exact_linux_api::providers::links(&plan);
-    let mut calls = Services::start(&plan, vec![], SessionGrants::default(), None).unwrap();
+    let mut calls =
+        Services::start(&plan, vec![], SessionGrants::default(), None, Target::Linux).unwrap();
     let focus = calls.foreground.clone();
     let (tx, rx) = mpsc::channel();
     calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
@@ -282,6 +284,7 @@ fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
         }],
         SessionGrants::default(),
         None,
+        Target::Linux,
     )
     .unwrap();
     let (tx, rx) = mpsc::channel();
@@ -356,7 +359,7 @@ impl Driver {
             schema,
             open: Box::new(move || Box::new(Held { entered, release })),
         };
-        let services = Services::start(&plan, vec![package], grants, None).unwrap();
+        let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
         let source = services.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
         let (notify, ready) = mpsc::channel();
@@ -438,6 +441,7 @@ fn seeded_wrong_reply_is_refused_and_a_panicking_owner_is_retired() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn seeded_view_command_is_linked_to_its_declared_view() {
     let app = tempfile::tempdir().unwrap();
@@ -481,6 +485,7 @@ component App:
             }],
             SessionGrants::default(),
             None,
+            Target::Linux,
         )
     };
     let mut wrong = schema.clone();

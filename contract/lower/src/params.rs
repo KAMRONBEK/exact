@@ -367,7 +367,7 @@ pub fn declared(params: &[ParamToken]) -> (Vec<LowerError>, Vec<usize>) {
                 errors.push(refuse(
                     "forma-param-control",
                     format!(
-                        "param `{}`: a {} takes `control=` {}, not `{c}` (D15)",
+                        "param `{}`: a {} takes `control=` {}, not `{c}`",
                         t.full,
                         p.kind,
                         controls(&p.kind).join(", ")
@@ -522,7 +522,7 @@ pub fn folded_in(
                 let n = match (p.kind.as_str(), v) {
                     ("length", Value::Length(Length::Px(n))) => *n,
                     ("length", other) => {
-                        errors.push(refuse("forma-range-unit", format!("param `{}` is `{}`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not (D15)", t.full, other.css())));
+                        errors.push(refuse("forma-range-unit", format!("param `{}` is `{}`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not", t.full, other.css())));
                         break;
                     }
                     (_, Value::Number(n)) | (_, Value::Duration(n)) => *n,
@@ -841,7 +841,7 @@ pub fn unknown(
             Err(e) if e.id == "forma-param-unknown" => Some(LowerError {
                 id: "forma-param-unknown",
                 message: format!(
-                    "`{}` in the design's `params` block names no param of this app, so its value applies to nothing: was its declaring file moved or renamed (a new identity, D15)?",
+                    "`{}` in the design's `params` block names no param of this app, so its value applies to nothing: was its declaring file moved or renamed (a new identity)?",
                     entry.name.value
                 ),
                 span: Span::at(entry.name.line, entry.name.col, entry.name.col + entry.name.value.len() as u32, source_id),
@@ -983,16 +983,8 @@ mod tests {
 
     #[test]
     fn two_files_whose_names_hash_alike_are_refused_naming_both() {
-        // Two paths with one hash, found by the birthday bound.
-        let mut seen = std::collections::HashMap::new();
-        let (a, b) = (0..1_000_000u32)
-            .find_map(|i| {
-                let file = format!("f{i}.contract");
-                seen.insert(file_hash(&file), file.clone())
-                    .filter(|other| *other != file)
-                    .map(|other| (other, file))
-            })
-            .expect("a collision");
+        let (a, b) = ("f6059.contract", "f264602.contract");
+        assert_eq!(file_hash(a), file_hash(b));
         let token = |file: &str| ParamToken {
             token: token_name(&format!("{file}#C"), "x"),
             full: full_name(&format!("{file}#C"), "x"),
@@ -1008,16 +1000,16 @@ mod tests {
             package: None,
             root: None,
         };
-        let e = collisions(&[token(&a), token(&b)]);
+        let e = collisions(&[token(a), token(b)]);
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].id, "forma-param-collision");
         assert!(
-            e[0].message.contains(&a) && e[0].message.contains(&b),
+            e[0].message.contains(a) && e[0].message.contains(b),
             "{}",
             e[0].message
         );
         assert!(
-            collisions(&[token(&a), token(&a)]).is_empty(),
+            collisions(&[token(a), token(a)]).is_empty(),
             "one file twice is one identity"
         );
     }

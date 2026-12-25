@@ -8,10 +8,11 @@ use exact_core_route::{RouteTables, Routes};
 use exact_kernel_style::{PropId, StyleId};
 use exact_location::url::web_path_key;
 use exact_plan::{
-    bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, HandlersId,
-    HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan, RegionKind, RegionsId, StrId,
-    TimersRow, TypesId, Value,
+    bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, ComponentDefsId,
+    ComponentUsesId, HandlersId, HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan,
+    RegionKind, RegionsId, StrId, TimersRow, TypeKind, TypesId, Value,
 };
+use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -19,6 +20,54 @@ use std::{
     rc::Rc,
     sync::{Arc, OnceLock},
 };
+
+mod routing;
+pub(crate) use routing::RouterCache;
+
+/// Hash a declared type independently of its plan table indices.
+pub(crate) fn type_key<T: serde::Serialize>(
+    plan: &RawPlan,
+    id: TypesId,
+    depth: usize,
+    seen: &mut BTreeMap<u32, [u8; 32]>,
+    kind: fn(TypeKind) -> T,
+) -> Result<[u8; 32], String> {
+    if let Some(key) = seen.get(&id.0) {
+        return Ok(*key);
+    }
+    if depth > 64 {
+        return Err("Type exceeds 64 levels. Simplify the nested type.".into());
+    }
+    let ty = plan.type_(id);
+    let element = ty
+        .elem
+        .map(|id| type_key(plan, id, depth + 1, seen, kind))
+        .transpose()?;
+    let fields = ty
+        .fields
+        .iter()
+        .map(|id| {
+            let field = plan.field(id);
+            Ok((
+                plan.str(field.name),
+                type_key(plan, field.ty, depth + 1, seen, kind)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let key = Sha256::digest(
+        serde_json::json!([
+            kind(ty.kind),
+            plan.str(ty.name),
+            plan.list_maximum(id),
+            element,
+            fields
+        ])
+        .to_string(),
+    )
+    .into();
+    seen.insert(id.0, key);
+    Ok(key)
+}
 
 pub(crate) fn descendants(
     plan: &Plan,
@@ -61,6 +110,26 @@ pub(crate) fn decode(
     code: Code,
 ) -> Result<Vec<Instruction>, exact_plan::bytecode::DecodeError> {
     exact_plan::bytecode::instructions(plan.code(code)).collect()
+}
+
+pub(crate) fn guard_ops(plan: &Plan, code: Code) -> Option<Vec<(Opcode, u64)>> {
+    exact_plan::bytecode::instructions(plan.code(code))
+        .map(|op| op.map(|op| (op.op, op.args[0])))
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+/// Depth, string index and equality sense of a comparison with an item's name.
+/// The caller checks that the item belongs to the intended visit.
+pub(crate) fn visit_comparison(plan: &Plan, code: Code) -> Option<(u64, u64, bool)> {
+    use Opcode::{Eq, Field, LoadItem, Ne, Return, Str};
+    match guard_ops(plan, code)?.as_slice() {
+        [(LoadItem, depth), (Field, 1), (Str, name), (op @ (Eq | Ne), _), (Return, _)]
+        | [(Str, name), (LoadItem, depth), (Field, 1), (op @ (Eq | Ne), _), (Return, _)] => {
+            Some((*depth, *name, *op == Eq))
+        }
+        _ => None,
+    }
 }
 
 /// Only a single instruction followed by Return is a direct expression.
@@ -118,6 +187,7 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -156,47 +226,6 @@ impl std::ops::Index<usize> for Timers<'_> {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct RouterCache {
-    key: Option<[u8; 32]>,
-    routes: OnceCell<Result<Option<Rc<Routes>>, String>>,
-}
-
-impl RouterCache {
-    pub(crate) fn for_publication(&mut self, key: [u8; 32]) -> &Self {
-        if self.key != Some(key) {
-            self.key = Some(key);
-            self.routes.take();
-        }
-        self
-    }
-}
-
-/// Checked tables shared by all projection threads.
-pub(crate) struct SharedRouting {
-    routes: Result<Option<Arc<RouteTables>>, String>,
-    index: Arc<IndexTables>,
-}
-
-impl SharedRouting {
-    /// A router cache over the shared tables, with reading caches of its own.
-    pub(crate) fn router_cache(&self) -> RouterCache {
-        let routes = self
-            .routes
-            .clone()
-            .map(|tables| tables.map(|tables| Rc::new(Routes::sharing(tables))));
-        RouterCache {
-            key: None,
-            routes: routes.into(),
-        }
-    }
-
-    /// A plan index over the shared tables, with evaluation caches of its own.
-    pub(crate) fn index(&self) -> OnceCell<Rc<PlanIndex>> {
-        Rc::new(PlanIndex::sharing(self.index.clone())).into()
-    }
-}
-
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<exact_plan::NodesId>, Option<ArmsId>), Children>;
 
@@ -205,14 +234,21 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) split_ranges_only: OnceLock<bool>,
+    pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
     pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
-    slot_callers: OnceLock<HashMap<ArmsId, Option<ArmsId>>>,
+    slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
+    keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) every_page_lists: OnceLock<bool>,
+    session_fieldset: OnceLock<bool>,
+    /// Whether the window scrolls a page of the app, and whether one has a header.
+    pub(crate) page_scroll: OnceLock<(bool, bool)>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -221,13 +257,15 @@ pub(crate) struct ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
-    pub(crate) tooltips: crate::tooltip::Policy,
+    pub(crate) tooltips: contract::TooltipSettings,
     pub(crate) mounted_refs: bool,
     pub(crate) shortcuts: Option<crate::shortcuts::Policy>,
+    pub(crate) command_key: Cell<bool>,
     pub(crate) modules: crate::modules::Modules,
     pub(crate) app_module: crate::app_data::esm::AppModule,
     pub(crate) motion: crate::motion::Motion,
@@ -239,13 +277,20 @@ pub(crate) struct Facts {
     dialog_arguments: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
+    pub(crate) custom_properties: OnceCell<bool>,
+    pub(crate) split_custom_writer: OnceCell<bool>,
+    pub(crate) slider_css: OnceCell<String>,
+    pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
     pub(crate) unscoped_dialog: Cell<bool>,
-    pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) action_clock: OnceCell<bool>,
+    focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) date_fields: OnceCell<BTreeSet<&'static str>>,
+    pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
     pub(crate) styles: Rc<crate::expr::StyleFacts>,
@@ -257,10 +302,16 @@ pub(crate) struct Facts {
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
+    pub(crate) scalar_decoder: Cell<bool>,
+    pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
     pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
+    pub(crate) multiple_lists: OnceCell<bool>,
+    /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
+    pub(crate) each_prefix: Cell<bool>,
+    pub(crate) indexed_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -275,12 +326,19 @@ pub(crate) struct Facts {
     pub(crate) route_blur: Cell<bool>,
     /// View emission found cached rows or mounted scopes that need rollback.
     pub(crate) cache_journal: Cell<bool>,
+    pub(crate) binding_only: Cell<bool>,
     pub(crate) member_collection: Cell<bool>,
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,
     pub(crate) binding_instances: OnceCell<bool>,
+    /// Whether a view of a split keeps binding scopes of its own accord.
+    pub(crate) own_instances: OnceCell<bool>,
     pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
+    /// The leaf slots that some page leaves out of its rows.
+    pub(crate) leaf_row_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
+    /// The page carries the function that keeps the records of an answer.
+    pub(crate) keeps_records: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
@@ -297,6 +355,10 @@ pub(crate) struct Facts {
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
+    /// The routes whose views this page leaves out. A link to one loads its document.
+    pub(crate) undrawn_routes: BTreeSet<String>,
+    /// The route-name arms that each route selects, for a live page beside documents.
+    pub(crate) route_selections: OnceCell<Vec<Option<std::collections::BTreeMap<u32, usize>>>>,
     /// A cold document needs URL reads, but has not activated the navigation session.
     pub(crate) cold_region: Option<ColdRegion>,
     pub(crate) route_href: Cell<bool>,
@@ -306,6 +368,7 @@ pub(crate) struct Facts {
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
     pub(crate) reached: OnceCell<crate::active::Reached>,
     local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
+    conditional_mutations: OnceCell<BTreeMap<u32, usize>>,
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
@@ -316,14 +379,19 @@ pub(crate) struct Facts {
     pub(crate) slot_reads: RefCell<BTreeMap<(u32, u32), BTreeSet<u32>>>,
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
+    pub(crate) failures: OnceCell<crate::resource::sources::Failures>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
+    pub(crate) finite_writes: OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
+    pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
+    pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
+    mouse_offsets: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
     pub(crate) changing_mode: OnceCell<bool>,
@@ -334,10 +402,12 @@ pub(crate) struct Facts {
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
-    pub(crate) live_style_choice: bool,
+    pub(crate) local_actions: bool,
+    pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
+    disabled_fieldsets: OnceCell<BTreeSet<u32>>,
     pub(crate) has_press_haptic: OnceCell<bool>,
     pub(crate) emitted_press_haptic: Cell<bool>,
     pub(crate) transition_css: Cell<bool>,
@@ -348,15 +418,17 @@ pub(crate) struct Facts {
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
+    pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
+    pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
-    viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,
+    viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
     pub(crate) route_options: crate::routes::codec::Options,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
@@ -429,7 +501,7 @@ impl Facts {
             media,
             development,
             test_hooks,
-            authored_tab_keys,
+            tab_keys,
             route_options,
             app_id,
             tx_split,
@@ -464,19 +536,21 @@ impl Facts {
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
         target.media = self.media.clone();
-        target.live_style_choice = self.live_style_choice;
+        target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
-        target.authored_tab_keys = self.authored_tab_keys.clone();
+        target.undrawn_routes = self.undrawn_routes.clone();
+        target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
+        target.split_navigation = self.split_navigation;
         target.tx_split = self.tx_split;
         target.variable_address = self.variable_address;
         target.release_single_session = self.release_single_session;
         target.tx_constant_derives = self.tx_constant_derives.clone();
     }
 
-    pub(crate) fn local_style_turn(&self) -> bool {
-        self.live_style_choice || self.live_length
+    pub(crate) fn local_turn(&self) -> bool {
+        self.mounted_turn || self.live_length
     }
 
     /// A field can change the destination only in a turn that owns the router.
@@ -536,40 +610,18 @@ impl<'p> Plan<'p> {
             | O::Unit
             | O::LoadSlot
             | O::LoadDerive
-            | O::LoadResource
             | O::LoadParam
             | O::LoadItem
             | O::LoadIndex
             | O::LoadBound
-            | O::LoadLocal
-            | O::PendingResource
-            | O::FailedResource
-            | O::CurrentResource
-            | O::HasMoreResource
-            | O::CappedResource
-            | O::FailedMoreResource
-            | O::FailureMoreResource
-            | O::PendingMoreResource
-            | O::FailureResource
-            | O::PendingMutation
-            | O::FailedMutation
-            | O::FailureMutation => (0, true),
-            O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
-            O::Add
-            | O::Sub
-            | O::Mul
-            | O::Div
-            | O::Rem
-            | O::Eq
-            | O::Ne
-            | O::Lt
-            | O::Le
-            | O::Gt
-            | O::Ge
-            | O::Concat => (2, true),
+            | O::LoadLocal => (0, true),
+            op if crate::active::reads_request_state(op) => (0, true),
+            O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
+            O::CallFn => (usize::from(self.functions.get(id)?.arity), true),
             O::NativeProps => (id * 2, true),
             O::Record => (self.types[id].fields.len as usize, true),
+            op => (crate::expr::primitive_arity(op)?, true),
         })
     }
 
@@ -581,6 +633,7 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            event_fields: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -623,6 +676,7 @@ impl<'p> Plan<'p> {
         let mut plan = self.unselected();
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
+        plan.event_fields = self.event_fields;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -644,6 +698,13 @@ impl<'p> Plan<'p> {
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         source.facts.share_view_with(&mut out.facts);
+        // These read the plan alone, never what a route selects from it or publishes without.
+        out.facts.effects.clone_from(&source.facts.effects);
+        out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts.url_input.clone_from(&source.facts.url_input);
+        out.facts
+            .viewport_reads
+            .clone_from(&source.facts.viewport_reads);
         out.facts.tx_split = source.facts.tx_split;
         out.facts.release_single_session = source.facts.release_single_session;
         out.facts
@@ -658,6 +719,28 @@ impl<'p> Plan<'p> {
             .delay_for_timer(exact_plan::TimersId(self.timers.original(index) as u32))
     }
 
+    pub(crate) fn external_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+        self.module_events
+            .iter()
+            .map(|e| e.action)
+            .chain(self.tools.iter().map(|t| t.action))
+            .chain(self.sequences.iter().filter_map(|s| s.ended))
+    }
+
+    pub(crate) fn mutation_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+        self.mutations
+            .iter()
+            .filter_map(|m| m.then)
+            .chain(self.mutation_failures.iter().map(|row| row.action))
+    }
+
+    pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
+        self.mutations[index]
+            .then
+            .into_iter()
+            .chain(self.failure_action(index))
+    }
+
     pub(crate) fn timer_inputs(&self, index: usize) -> impl Iterator<Item = exact_plan::Code> {
         let t = &self.timers[index];
         [t.gate, t.key].into_iter().chain(self.delay_code(index))
@@ -668,6 +751,28 @@ impl<'p> Plan<'p> {
             .chain([self.action(self.timers[index].action).body])
     }
 
+    /// Stop at the first matching instruction, including those in derives and source inputs.
+    pub(crate) fn any_instruction(
+        &self,
+        roots: Vec<Code>,
+        mut test: impl FnMut(&Instruction) -> bool,
+    ) -> bool {
+        let mut found = false;
+        crate::active::visit(self, roots, |ops, pending| {
+            if ops.iter().any(&mut test) {
+                found = true;
+                pending.clear();
+            }
+        });
+        found
+    }
+
+    pub(crate) fn all_resource_inputs(&self) -> impl Iterator<Item = Code> + '_ {
+        self.resources
+            .iter()
+            .flat_map(|r| crate::active::resource_inputs(self, r))
+    }
+
     pub(crate) fn all_timer_codes(&self) -> impl Iterator<Item = exact_plan::Code> + '_ {
         self.timers.indices().flat_map(|i| self.timer_codes(i))
     }
@@ -676,6 +781,43 @@ impl<'p> Plan<'p> {
         let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
+    }
+
+    pub(crate) fn uses_mouse_offsets(&self) -> bool {
+        *self
+            .facts
+            .mouse_offsets
+            .get_or_init(|| self.handlers.iter().any(|h| self.reads_mouse_offsets(&h)))
+    }
+
+    /// A split session keeps the opening document's listeners when it mounts another route.
+    pub(crate) fn session_fieldset(&self, census: &crate::census::Census) -> bool {
+        if self.facts.tx_split || census.split_regions {
+            *self
+                .facts
+                .view
+                .session_fieldset
+                .get_or_init(|| !self.selection().disabled_fieldsets().is_empty())
+        } else {
+            !self.disabled_fieldsets().is_empty()
+        }
+    }
+
+    pub(crate) fn disabled_fieldsets(&self) -> &BTreeSet<u32> {
+        self.facts.disabled_fieldsets.get_or_init(|| {
+            use crate::projection::props;
+            self.view_nodes()
+                .filter(|(id, node)| {
+                    node.node_type == exact_kernel_style::NodeType::View as u8
+                        && props::direct(self, *id, PropId::SemanticTag) == Some("fieldset")
+                        && props::binding(self, *id, PropId::Disabled).is_some_and(|b| {
+                            scalar_literal(self, b.expr) != Some(Value::Bool(false))
+                        })
+                        && crate::regions::emitted_node(self, node)
+                })
+                .map(|(id, _)| id as u32)
+                .collect()
+        })
     }
 
     pub(crate) fn takes_mouse_record(&self) -> bool {
@@ -703,24 +845,6 @@ impl<'p> Plan<'p> {
         node: &NodesRow,
     ) -> impl Iterator<Item = exact_plan::EventKind> + '_ {
         node.handlers.iter().map(move |id| self.handler(id).event)
-    }
-
-    fn cached_routes(&self, cache: &RouterCache) -> Result<Option<Rc<Routes>>, String> {
-        cache
-            .routes
-            .get_or_init(|| {
-                if self.router.is_none() {
-                    return Ok(None);
-                }
-                #[cfg(all(test, debug_assertions))]
-                if let Some(work) = &self.facts.publication_work.routing {
-                    use std::sync::atomic::Ordering::Relaxed;
-                    work.metadata.fetch_add(1, Relaxed);
-                    work.table_checks.fetch_add(1, Relaxed);
-                }
-                Routes::with_index(self.plan, true).map(|r| Some(Rc::new(r)))
-            })
-            .clone()
     }
 
     pub(crate) fn multiple_handlers(&self) -> bool {
@@ -752,24 +876,21 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn viewport_reads(&self) -> &exact_plan_analysis::viewport_reads::Reads {
-        self.facts
-            .viewport_reads
-            .get_or_init(|| exact_plan_analysis::viewport_reads::Reads::of(self))
+        &self.declared_viewports().all
     }
 
-    pub(crate) fn evaluation_router(&self) -> Result<Option<Rc<Routes>>, String> {
-        #[cfg(test)]
-        if self.facts.publication_work.rebuild_evaluation_router {
-            return self.cached_routes(&RouterCache::default());
-        }
-        match self.router_cache {
-            Some(cache) => self.cached_routes(cache),
-            None => self
-                .router
-                .is_some()
-                .then(|| Routes::new(self.plan).map(Rc::new))
-                .transpose(),
-        }
+    pub(crate) fn viewport_reads_by_resource(
+        &self,
+    ) -> &BTreeMap<exact_plan::ResourcesId, exact_plan_analysis::viewport_reads::Reads> {
+        &self.declared_viewports().each
+    }
+
+    fn declared_viewports(&self) -> &exact_plan_analysis::viewport_reads::Declared {
+        self.facts.viewport_reads.get_or_init(|| {
+            #[cfg(test)]
+            crate::census::record_visit(&self.facts.publication_work.viewport_analyses);
+            exact_plan_analysis::viewport_reads::Declared::of(self)
+        })
     }
 
     pub(crate) fn boot(&self, url: &str) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
@@ -779,6 +900,28 @@ impl<'p> Plan<'p> {
     pub(crate) fn boot_document(
         &self,
         url: &str,
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.settle(url, &[], ordinals)
+    }
+
+    /// The page as a reader of another language opens it.
+    pub(crate) fn boot_in(
+        &self,
+        url: &str,
+        locale: &exact_plan::LocalesRow,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        let locale = exact_plan::Value::str(self.str(locale.name));
+        let slots: Vec<_> = crate::texts::writes(self)
+            .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
+            .collect();
+        self.settle(url, &slots, false)
+    }
+
+    fn settle(
+        &self,
+        url: &str,
+        slots: &[(&str, exact_plan::Value)],
         ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
@@ -804,7 +947,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
+        project_document(index, url, routes, slots, ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {
@@ -819,91 +962,6 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Rc::new(PlanIndex::new(Arc::new(self.plan.clone())))
-    }
-
-    /// Builds this publication's routing tables and plan index, or reads the ones built.
-    pub(crate) fn shared_routing(&self) -> SharedRouting {
-        let cache = self
-            .router_cache
-            .expect("a publication plan caches its router");
-        let routes = self.cached_routes(cache);
-        SharedRouting {
-            routes: routes.map(|routes| routes.map(|routes| routes.tables().clone())),
-            index: self
-                .facts
-                .snapshot_index
-                .get_or_init(|| self.new_index())
-                .tables()
-                .clone(),
-        }
-    }
-
-    pub(crate) fn route_table(&self) -> &exact_route::Table {
-        self.facts
-            .view
-            .route_table
-            .get_or_init(|| exact_core_route::route_table(self.plan))
-    }
-
-    fn count_route_node(&self) {
-        #[cfg(test)]
-        self.facts
-            .route_index_work
-            .set(self.facts.route_index_work.get() + 1);
-    }
-
-    pub(crate) fn route_index(&self) -> &exact_route::PatternIndex {
-        self.facts.view.route_index.get_or_init(|| {
-            let mut table = std::borrow::Cow::Borrowed(self.route_table());
-            for (i, row) in self.route_table().routes.iter().enumerate() {
-                if row.notfound {
-                    continue;
-                }
-                let key = web_path_key(&row.pattern, true).expect("checked web pattern");
-                if key != row.pattern {
-                    table.to_mut().routes[i].pattern = key.into_owned();
-                }
-            }
-            table.pattern_index(|| self.count_route_node())
-        })
-    }
-
-    pub(crate) fn route_pattern(&self, url: &str) -> Option<usize> {
-        let path = web_path_key(url.split(['?', '#']).next()?, false)?;
-        #[cfg(test)]
-        if self.facts.scan_route_patterns {
-            return self.scan_route_patterns(&path);
-        }
-        self.route_index().lookup(&path, || self.count_route_node())
-    }
-
-    #[cfg(test)]
-    fn scan_route_patterns(&self, path: &str) -> Option<usize> {
-        let segments = |path: &str| {
-            if path == "/" {
-                0
-            } else {
-                path[1..].split('/').count()
-            }
-        };
-        self.routes.iter().position(|row| {
-            self.count_route_node();
-            if row.notfound {
-                return false;
-            }
-            let pattern = web_path_key(self.str(row.pattern), true).unwrap();
-            segments(&pattern) == segments(path)
-                && pattern[1..]
-                    .split('/')
-                    .zip(path[1..].split('/'))
-                    .all(|(part, input)| {
-                        if part.starts_with(':') {
-                            !input.is_empty()
-                        } else {
-                            part == input
-                        }
-                    })
-        })
     }
 
     pub(crate) fn baked_arms(&self) -> &BTreeMap<exact_plan::RegionsId, usize> {
@@ -942,6 +1000,14 @@ impl<'p> Plan<'p> {
             .or_else(|| site.parent.and_then(|id| self.node(id).arm))
     }
 
+    /// The caller's arm for a fill that shows once. The state of a fill that shows more often
+    /// belongs to each place, not to the caller's visit.
+    pub(crate) fn single_fill_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
+        (!self.keyed_fills().contains(&site.def))
+            .then(|| self.caller_arm(site))
+            .flatten()
+    }
+
     // Plan validation requires a node or region to share its parent's arm.
     // Follow only region edges to visit each enclosing arm once, innermost first.
     pub(crate) fn arm_path(
@@ -963,20 +1029,71 @@ impl<'p> Plan<'p> {
         if arms.is_empty() || self.component_use_frames.is_empty() {
             return arms;
         }
+        while let Some(call) = arms.last().and_then(|(arm, _)| self.fill_call(*arm)) {
+            arms.pop();
+            arms.extend(self.arm_path(self.caller_arm(call)));
+        }
+        arms
+    }
+
+    /// The call whose children `arm` holds.
+    pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
         let callers = self.facts.view.slot_callers.get_or_init(|| {
             self.component_use_frames
                 .iter()
-                .filter_map(|frame| {
-                    let slot = frame.slot_arm?;
-                    Some((slot, self.caller_arm(self.component_use(frame.use_id))))
-                })
+                .filter_map(|frame| Some((frame.slot_arm?, frame.use_id)))
                 .collect()
         });
-        while let Some(&caller) = arms.last().and_then(|(arm, _)| callers.get(arm)) {
-            arms.pop();
-            arms.extend(self.arm_path(caller));
-        }
-        arms
+        callers.get(&arm).map(|id| self.component_use(*id))
+    }
+
+    /// Children need an occurrence key when a component shows them in a loop, at several
+    /// outlets, or through another component that repeats them.
+    pub(crate) fn keyed_fills(&self) -> &BTreeSet<ComponentDefsId> {
+        self.facts.view.keyed_fills.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            let mut repeated = BTreeSet::new();
+            let mut forwarded = HashMap::<_, Vec<_>>::new();
+            for slot in &self.component_slots {
+                if !seen.insert(slot.def) {
+                    repeated.insert(slot.def);
+                    continue;
+                }
+                let mut arm = slot.arm;
+                while let Some(id) = arm {
+                    let region = self.region(self.arm(id).region);
+                    if region.kind == RegionKind::Each {
+                        repeated.insert(slot.def);
+                        break;
+                    }
+                    arm = if let Some(call) = self.fill_call(id) {
+                        forwarded.entry(call.def).or_default().push(slot.def);
+                        self.caller_arm(call)
+                    } else {
+                        region.arm
+                    };
+                }
+            }
+            let mut pending: Vec<_> = repeated.iter().copied().collect();
+            while let Some(def) = pending.pop() {
+                for caller in forwarded.remove(&def).unwrap_or_default() {
+                    if repeated.insert(caller) {
+                        pending.push(caller);
+                    }
+                }
+            }
+            repeated
+        })
+    }
+
+    /// Every arm around children that a component shows more than once.
+    pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
+        self.component_use_frames
+            .iter()
+            .filter_map(|frame| self.fill_call(frame.slot_arm?))
+            .filter(|u| self.keyed_fills().contains(&u.def))
+            .flat_map(|u| self.lexical_arms(self.caller_arm(u)))
+            .map(|(arm, _)| arm)
     }
 
     pub(crate) fn repeat_regions(
@@ -990,6 +1107,24 @@ impl<'p> Plan<'p> {
     // A loop may enclose ordinary nodes and conditional regions before the active site.
     pub(crate) fn repeated(&self, arm: Option<ArmsId>) -> bool {
         self.repeat_regions(arm).next().is_some()
+    }
+
+    /// Whether the view emits a list whose rows extend an outer key. It must count every such list
+    /// that `view_arms::regions` emits, or that list's rows lose the outer key.
+    fn has_nested_rows(&self) -> bool {
+        self.regions.iter().enumerate().any(|(id, region)| {
+            crate::viewport_list::nested_each(self, id)
+                && crate::regions::included(self, region.parent, region.arm)
+                && self
+                    .arm_path(region.arm)
+                    .all(|(arm, _)| !crate::bindings::dead_length_arms(self).contains(&arm))
+        })
+    }
+
+    /// Rows inside rows need their parent's key in front, unless the whole key is written already.
+    pub(crate) fn note_nested_rows(&self, qualified: bool) {
+        let prefix = !self.facts.flat_view.get() && !qualified && self.has_nested_rows();
+        self.facts.each_prefix.set(prefix);
     }
 
     pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {
@@ -1010,6 +1145,58 @@ impl<'p> Plan<'p> {
     pub(crate) fn view_bindings(&self) -> impl Iterator<Item = exact_plan::BindingsRow> + '_ {
         self.view_nodes()
             .flat_map(move |(_, node)| bindings(self, &node))
+    }
+
+    /// A shared component reads the field only for callers that need it.
+    pub(crate) fn event_field_read(&self, action: ActionsId, field: &str) -> Option<String> {
+        let read = self.event_fields?.get(field)?;
+        if let Some(slots) = read.forwarded.get(&action) {
+            let (_, name) = field.split_once('.')?;
+            return Some(
+                slots
+                    .iter()
+                    .map(|slot| format!("$f[{slot}].{name}"))
+                    .collect::<Vec<_>>()
+                    .join("||"),
+            );
+        }
+        read.actions.contains(&action).then(|| "true".into())
+    }
+
+    /// Listeners below a reader of the same event, including through slot fills.
+    pub(crate) fn focus_paths(&self) -> &BTreeSet<HandlersId> {
+        self.facts.focus_paths.get_or_init(|| {
+            use exact_plan::EventKind::{Focusin, Focusout};
+            let mut paths = BTreeSet::new();
+            let Some(read) = self
+                .event_fields
+                .and_then(|fields| fields.get(crate::events::WITHIN))
+            else {
+                return paths;
+            };
+            for node in self.nodes.iter() {
+                for id in node.handlers.iter() {
+                    let event = self.handler(id).event;
+                    if !matches!(event, Focusin | Focusout) {
+                        continue;
+                    }
+                    let parents = exact_core_plan::ancestor_nodes(self, node.parent, node.arm);
+                    if parents.into_iter().any(|p| {
+                        self.node(p).handlers.iter().any(|ancestor| {
+                            let h = self.handler(ancestor);
+                            h.event == event && read.actions.contains(&h.action)
+                        })
+                    }) {
+                        paths.insert(id);
+                    }
+                }
+            }
+            paths
+        })
+    }
+
+    pub(crate) fn shared_focus_path(&self) -> bool {
+        !self.component_uses.is_empty() && !self.focus_paths().is_empty()
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
@@ -1077,6 +1264,37 @@ impl<'p> Plan<'p> {
         (nodes, regions)
     }
 
+    /// The nodes and regions under a parent, if they are all that it draws. A component use or a
+    /// slot beside them draws rows too.
+    pub(crate) fn sole_children(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> Option<(&[usize], &[usize])> {
+        let (nodes, regions, uses, slots) = self.children_all(parent, arm);
+        (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
+    }
+
+    /// Whether a region, component, slot or head outside any arm comes before `order` in a parent.
+    /// The markup leaves a head out, and the first update puts its place holder in.
+    pub(crate) fn rows_before(&self, parent: Option<exact_plan::NodesId>, order: u32) -> bool {
+        let (nodes, regions, uses, slots) = self.children_all(parent, None);
+        let head = |node: exact_plan::NodesRow| {
+            node.node_type == exact_kernel_style::NodeType::Head as u8 && node.order < order
+        };
+        nodes
+            .iter()
+            .any(|i| head(self.node(exact_plan::NodesId(*i as u32))))
+            || regions.iter().any(|i| self.regions[*i].order < order)
+            || uses.iter().any(|i| self.component_uses[*i].order < order)
+            || slots.iter().any(|i| self.component_slots[*i].order < order)
+    }
+
+    /// Whether an element of the root view holds this region and nothing else.
+    pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
+        self.sole_children(Some(parent), None) == Some((&[], &[id]))
+    }
+
     pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {
         let (nodes, regions, uses, slots) = self.children_all(None, Some(arm));
         nodes.is_empty() && regions.is_empty() && uses.is_empty() && slots.is_empty()
@@ -1092,6 +1310,23 @@ impl<'p> Plan<'p> {
             .iter()
             .map(|i| (*i, &self.component_uses[*i]))
     }
+    pub(crate) fn conditional_mutations(&self) -> &BTreeMap<u32, usize> {
+        self.facts.conditional_mutations.get_or_init(|| {
+            self.mutations
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| self.slot(m.slot).owner.is_some())
+                .map(|(i, m)| (m.slot.0, i))
+                .collect()
+        })
+    }
+
+    // An arm owns the observer. The mutation table already supplies the single
+    // value for its lifetime, including assignment and reply rollback.
+    pub(crate) fn instance_value(&self, id: u32) -> bool {
+        self.slots[id as usize].owner.is_some() && !self.conditional_mutations().contains_key(&id)
+    }
+
     /// Reached slots in declaration order, with their runtime index and plan id.
     pub(crate) fn local_slots(&self, owner: exact_plan::ArmsId) -> &[(usize, u32)] {
         let by_arm = self.facts.local_slots.get_or_init(|| {

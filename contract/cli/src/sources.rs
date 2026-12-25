@@ -19,10 +19,13 @@ pub(crate) use preflight::{
 pub(crate) mod packages;
 mod refused;
 mod settings;
+pub use settings::environment_settings;
+pub(crate) use settings::resolve_test_addresses;
 mod static_data;
 pub(crate) use static_data::check_text_inputs;
 mod tail;
 pub(crate) use tail::graph_base_from_compiled;
+mod unique_names;
 mod uses;
 pub use tail::GraphBase;
 pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, UseLine};
@@ -30,7 +33,7 @@ pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, 
 pub(crate) use refused::Refused;
 
 use crate::cx::CompileCx;
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs, Unreadable};
+use crate::resolve::{resolve_reading_in, Origin, ResolveInputs};
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -61,6 +64,8 @@ pub(crate) struct Sources {
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
+    /// The name in each `members` header and its component's resolved name.
+    pub(crate) member_owners: Vec<(Span, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
     /// directory installed under two names is two), in order.
     pub(crate) packages: Vec<Package>,
@@ -210,9 +215,11 @@ pub(crate) fn check_source_types(
             None,
         ));
     }
-    contract_types::check_all(file, false, contract_lower::tags::style, strings)
-        .map(|checked| (checked.types, Some(checked.expanded)))
-        .map_err(|errors| errors.into_iter().take(crate::MAX_DIAGNOSTICS).collect())
+    contract_syntax::inline::or_shared(file, |file| {
+        contract_types::check_all(file, false, contract_lower::tags::style, strings.clone())
+            .map(|checked| (checked.types, Some(checked.expanded)))
+            .map_err(|errors| errors.into_iter().take(crate::MAX_DIAGNOSTICS).collect())
+    })
 }
 
 pub(crate) fn load(
@@ -253,27 +260,6 @@ impl Loader<'_, '_> {
             paths.extend_from_slice(&self.sources.paths);
             paths.extend_from_slice(&self.sources.consulted);
         }
-    }
-
-    fn check_collection_count<'b>(
-        &self,
-        units: impl Iterator<Item = &'b Unit>,
-    ) -> Result<(), Vec<CompileError>> {
-        let declarations = units.flat_map(|unit| unit.file.collections());
-        if let Some((error, first)) = contract_types::collection_count_error(declarations) {
-            let mut error = CompileError::from(error);
-            let file = self.shown(first.source_id as usize);
-            error
-                .message
-                .push_str(&format!(" (first declared in `{file}`)"));
-            error.related = Box::new([crate::RelatedLocation {
-                span: first,
-                file: None,
-                note: "first collection declared here".into(),
-            }]);
-            return Err(vec![self.sources.resolve(error)]);
-        }
-        Ok(())
     }
 
     fn load_inputs(&mut self) -> Result<(), Vec<CompileError>> {
@@ -366,7 +352,7 @@ impl Loader<'_, '_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
+        let (motion, mut vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -374,10 +360,21 @@ impl Loader<'_, '_> {
             self.units.first().and_then(|u| u.file.theme.as_ref()),
         );
         self.motion = motion;
+        for unit in &self.units {
+            vars.declare_elements(&unit.file);
+        }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
+                if let Some(tokens) = &self.vars {
+                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
+                    if !inputs.refused.is_empty() {
+                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
+                        return Err(resolve(&self.sources, errors));
+                    }
+                    self.sources.var_fallbacks.extend(inputs.fallbacks);
+                }
                 contract_syntax::normalize_merged(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 let escaped = contract_lower::params::escaped(&file, &owned);
@@ -454,6 +451,7 @@ fn design(
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Option<contract_syntax::DesignSource>, CompileError> {
+    let root = cx.design_app.as_deref().unwrap_or(root);
     let path = sources.manifest.as_ref().map_or_else(
         || design_path_in(cx, root),
         |manifest| design_path_from(cx, root, Some(&manifest.json)),
@@ -743,6 +741,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 declaration_opens: 0,
                 app_design_source: None,
                 imports: Vec::new(),
+                member_owners: Vec::new(),
                 packages: Vec::new(),
                 consulted: Vec::new(),
                 motion: Vec::new(),
@@ -937,13 +936,7 @@ impl Loader<'_, '_> {
         )
         .map_err(|(id, message)| {
             let error = use_error(id, format!("{}: {message}", described(u)), u);
-            let target = unreadable
-                .and_then(|target| match target {
-                    Unreadable::Path(path) => home(&path, from, root),
-                    Unreadable::Export(name) => Some(name),
-                })
-                .filter(|name| crate::map::public_path(name));
-            vec![unreadable_target(error, target)]
+            self.reference_error(error, from, unreadable)
         })?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
@@ -999,7 +992,7 @@ impl Loader<'_, '_> {
     /// syntax's refusals, and dropped.
     fn vars(&mut self, file: &mut File) {
         let Some(tokens) = &self.vars else { return };
-        let found = contract_lower::var_tokens::rewrite(file, tokens);
+        let found = contract_lower::var_tokens::rewrite_rows(file, tokens);
         let sources = &self.sources;
         let refused = found.refused.into_iter();
         (self.refused.errors).extend(refused.map(|e| sources.resolve(e.into())));
@@ -1022,6 +1015,8 @@ impl Loader<'_, '_> {
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
         }
+        let files: Vec<&File> = self.units.iter().map(|unit| &unit.file).collect();
+        contract_syntax::check_style_name(&files).map_err(|e| vec![e.into()])?;
         let (unique, mut scopes) = match self.imports.take() {
             Some(imports) if imports.0.len() == self.units.len() => imports,
             _ => self.import_scopes()?,
@@ -1108,6 +1103,7 @@ impl Loader<'_, '_> {
                 })
                 .collect(),
         );
+        let sized = Arc::new(uses::sized_components(&self.units, &unique));
         let builtin_types = Arc::new(builtin_types());
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
@@ -1129,6 +1125,7 @@ impl Loader<'_, '_> {
             scope.shapes = Arc::clone(&shapes);
             scope.modules = Arc::clone(&modules);
             scope.data_bindings = Arc::clone(&data_bindings);
+            scope.sized = Arc::clone(&sized);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
                 .names
@@ -1146,6 +1143,14 @@ impl Loader<'_, '_> {
                 .collect();
             atoms.sort();
             unit.file.atom_scopes.insert(index as u32, atoms);
+            let mut calls: Vec<_> = scope
+                .names
+                .iter()
+                .filter(|((kind, local), target)| *kind == Kind::Call && local != *target)
+                .map(|((_, local), target)| (local.clone(), target.clone()))
+                .collect();
+            calls.sort();
+            unit.file.call_scopes.insert(index as u32, calls);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
@@ -1202,7 +1207,7 @@ impl Loader<'_, '_> {
                 .collect());
         }
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
-            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are (LLP 1162.001 D1)", s.name);
+            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are", s.name);
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
         let mut shared = HashSet::new();
@@ -1212,182 +1217,23 @@ impl Loader<'_, '_> {
             }
         }
         self.splice_members();
-        Ok((self.merge(), scopes))
-    }
-
-    /// Each unit's own declarations, by namespace and name, to their
-    /// program-unique names: the declared name when no earlier file (the root
-    /// first, then depth-first `use` order) has it in that namespace, else
-    /// `{name}__{file stem}`, numbered until unique. One file's two
-    /// declarations of a name keep it, so the passes that refuse that refuse it.
-    fn unique_names(&self) -> Vec<HashMap<(Kind, String), String>> {
-        // Note: `self.vars()` may rewrite `var(...)` in place before `unique_names()`, so
-        // use the cached raw summary when no var/motion rewrites occurred, otherwise compute
-        // directly from `&unit.file` (single read-only pass, zero File clones).
-        let use_cached = self.vars.is_none() && self.motion.is_empty();
-        let summaries: Vec<std::borrow::Cow<'_, contract_syntax::scope::FileRefSummary>> = self
-            .units
-            .iter()
-            .map(|unit| {
-                if use_cached {
-                    if let Some(s) = &unit.summary {
-                        return std::borrow::Cow::Borrowed(s.as_ref());
-                    }
-                }
-                std::borrow::Cow::Owned(contract_syntax::scope::summary(&unit.file))
-            })
-            .collect();
-        let owned_summaries: Vec<contract_syntax::scope::FileRefSummary> =
-            summaries.iter().map(|s| s.as_ref().clone()).collect();
-        let mut taken: HashSet<(Kind, String)> = self
-            .data_sources_from(&owned_summaries)
-            .into_iter()
-            .map(|name| (Kind::Call, name))
-            .collect();
-        // Each file's local bindings: another file's `fn` or shape of one of
-        // these names is renamed, or the binding's calls would reach it. A
-        // members block's are its listing file's (LLP 1091.002 D4).
-        let listed = self.listed_by();
-        let (bound, in_blocks) = self.bindings_by_file_from(&owned_summaries);
-        // Collision checks need only the files that bind this spelling.
-        let by_name = |files: &[&HashSet<String>]| {
-            let mut by: HashMap<String, Vec<usize>> = HashMap::new();
-            for (file, names) in files.iter().enumerate() {
-                for name in *names {
-                    by.entry(name.clone()).or_default().push(file);
-                }
+        let mut file = self.merge();
+        if let Some(map) = self
+            .sources
+            .views
+            .values_mut()
+            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+        {
+            if crate::package_views::map_layers(&file, &map.tag) {
+                use exact_module_schema::local::maps;
+                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
             }
-            by
-        };
-        let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
-        let called: Vec<&HashSet<String>> = owned_summaries.iter().map(|s| &s.called).collect();
-        self.units
-            .iter()
-            .enumerate()
-            .map(|(index, unit)| {
-                let stem: String = self.sources.paths[index]
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or("file")
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                    .collect();
-                let mut own = HashMap::new();
-                for (kind, name) in declarations(&unit.file) {
-                    let key = (kind, name.to_owned());
-                    if own.contains_key(&key) {
-                        continue;
-                    }
-                    let mut unique = name.to_owned();
-                    let mut n = 1;
-                    // A used file's shape named like a roster function is
-                    // renamed, or every file's call of the roster function
-                    // would construct it.
-                    // A name the compiler answers (`length`, `path`, …) that
-                    // another file calls without declaring or naming it: this
-                    // file's declaration would capture that call.
-                    let captures = |name: &str| {
-                        compiler_call(name)
-                            && self.units.iter().enumerate().any(|(other, unit)| {
-                                other != index
-                                    && called[other].contains(name)
-                                    // Named by a use of a callable: a shape or `fn`
-                                    // the used file declares (a style of the name
-                                    // is not one).
-                                    && !unit.file.uses.iter().zip(&unit.targets).any(|(u, &t)| {
-                                        u.names.iter().any(|n| {
-                                            n.local() == name
-                                                && declarations(&self.units[t].file).any(
-                                                    |(kind, d)| kind == Kind::Call && d == n.name,
-                                                )
-                                        })
-                                    })
-                                    && !unit.file.fns.iter().any(|f| f.name == name)
-                                    && !unit.file.shapes.iter().any(|s| s.name == name)
-                            })
-                    };
-                    // A shape named `action` would be what every other file's bare
-                    // `action` type reads (the checker prefers a shape).
-                    let roster = |name: &str| {
-                        kind == Kind::Call
-                            // An intrinsic's spelling: a `fn` of it is never
-                            // what a call of the name reads, so one imported
-                            // under another name must not take it back.
-                            && (name == "action"
-                                || STATUS_CALLS.contains(&name)
-                                // A shape spelled `path`: its constructor is
-                                // the router's `path()` under any alias.
-                                || (name == "path"
-                                    && unit.file.shapes.iter().any(|s| s.name == name))
-                                || (index > 0 && exact_plan::Stdlib::from_name(name).is_some())
-                                || captures(name)
-                                || bound_by
-                                    .get(name)
-                                    .is_some_and(|files| files.iter().any(|&other| other != index))
-                                || in_blocks_by.get(name).is_some_and(|files| {
-                                    files.iter().any(|&other| listed[other] != Some(index))
-                                }))
-                    };
-                    // A generated name is no binding's in any file either, or
-                    // the binding's calls (in its own file too) would reach it.
-                    let bound_anywhere = |unique: &str| {
-                        unique != name
-                            && (bound_by.contains_key(unique) || in_blocks_by.contains_key(unique))
-                    };
-                    while taken.contains(&(kind, unique.clone()))
-                        || roster(&unique)
-                        || bound_anywhere(&unique)
-                    {
-                        n += 1;
-                        unique = if n == 2 {
-                            format!("{name}__{stem}")
-                        } else {
-                            format!("{name}__{stem}_{}", n - 1)
-                        };
-                    }
-                    taken.insert((kind, unique.clone()));
-                    own.insert(key, unique);
-                }
-                own
-            })
-            .collect()
-    }
-
-    /// Every declared name, by namespace, to the first unit that declares it
-    /// and that unit's path, for refusing a name a file does not see — the
-    /// generated ones too, so `Helper__ui` is no way around a `use`.
-    fn declared_elsewhere(
-        &self,
-        unique: &[HashMap<(Kind, String), String>],
-    ) -> HashMap<(Kind, String), Elsewhere> {
-        let mut declaring: HashMap<(Kind, &str), Vec<usize>> = HashMap::new();
-        for (index, own) in unique.iter().enumerate() {
-            for (kind, declared) in own.keys() {
-                declaring.entry((*kind, declared)).or_default().push(index);
+            for component in &mut file.components {
+                crate::package_views::map_children(map, &mut component.view)
+                    .map_err(|e| vec![e])?;
             }
         }
-        let mut out = HashMap::new();
-        for (index, unit) in self.units.iter().enumerate() {
-            let file = self.shown(index);
-            let at = |kind: Kind, declared: &str| Elsewhere {
-                file: file.clone(),
-                unit: index,
-                declared: declared.to_owned(),
-                declaring: declaring
-                    .get(&(kind, declared))
-                    .cloned()
-                    .unwrap_or_default(),
-            };
-            for (kind, name) in declarations(&unit.file) {
-                out.entry((kind, name.to_owned()))
-                    .or_insert_with(|| at(kind, name));
-            }
-            for ((kind, declared), generated) in &unique[index] {
-                out.entry((*kind, generated.clone()))
-                    .or_insert_with(|| at(*kind, declared));
-            }
-        }
-        out
+        Ok((file, scopes))
     }
 
     fn merge(&mut self) -> File {
@@ -1461,6 +1307,10 @@ impl Loader<'_, '_> {
             atom_scopes: files
                 .iter_mut()
                 .flat_map(|file| std::mem::take(&mut file.atom_scopes))
+                .collect(),
+            call_scopes: files
+                .iter_mut()
+                .flat_map(|file| std::mem::take(&mut file.call_scopes))
                 .collect(),
             keyframes: all!(keyframes),
             timelines: all!(timelines),

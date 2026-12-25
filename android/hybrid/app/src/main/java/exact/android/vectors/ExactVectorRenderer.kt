@@ -1,6 +1,5 @@
 package exact.android
 
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -52,7 +51,7 @@ internal class VectorIconCache<T : Any> {
  * Session-scoped HWUI inline-`<svg>` renderer decoding baked `assets/vectors.bin`
  * (`vector/src/record.rs`) and applying live `EXVC` `Table::VectorPaint` overrides (`P12`).
  */
-class ExactVectorRenderer(private val assets: AssetManager) {
+class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) {
     private class PaintSpec(
         val kind: Int, // 0=none, 1=current, 2=color, 3=row
         val lightRgba: Int = 0,
@@ -394,7 +393,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
     private fun ensureCatalogue() {
         if (catalogueLoaded) return
         val bytes = try {
-            assets.open("vectors.bin").use { it.readBytes() }
+            files.open("vectors.bin").use { it.readBytes() }
         } catch (e: Throwable) {
             throw IllegalStateException("failed to open assets/vectors.bin", e)
         }

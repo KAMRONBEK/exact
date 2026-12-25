@@ -1,7 +1,12 @@
-//! Integration & P9 opt-in tests for precompiled `app.ibc` (`ibex-carrier`) on `android/hybrid`.
+//! Android app sources can use precompiled bytecode or a linked Rust worker.
 
+#[cfg(exact_rust_sources)]
+use exact_android::SourceSession;
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
+
+#[cfg(any(exact_rust_sources, all(exact_native, exact_local_calls)))]
+mod wire;
 
 fn viewport() -> Viewport {
     Viewport {
@@ -9,6 +14,21 @@ fn viewport() -> Viewport {
         height: 844.0,
         font: 16.0,
     }
+}
+
+#[cfg(exact_rust_sources)]
+fn open_linked(plan: &[u8], rust_sources: &[&str]) -> Result<Session, String> {
+    Session::boot_with_inputs(
+        plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        exact_android::BootInputs {
+            rust_sources,
+            ..Default::default()
+        },
+    )
 }
 
 #[test]
@@ -48,8 +68,10 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
         "base Native.kt must carry zero IBC JNI methods (P9)"
     );
     assert!(
-        real.contains("assets.open(\"app.ibc\")") && real.contains("IbexNative"),
-        "real ExactIbexBoot must read app.ibc fail-closed and call IbexNative"
+        real.contains("context.releaseFiles().open(\"app.ibc\")")
+            && !real.contains("assets.open")
+            && real.contains("IbexNative"),
+        "real ExactIbexBoot must read app.ibc of the release that runs fail-closed and call IbexNative"
     );
     assert!(
         !real.contains("UnsatisfiedLinkError"),
@@ -64,7 +86,7 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
 
 #[cfg(not(feature = "ibex-carrier"))]
 #[test]
-fn non_empty_ibc_and_app_source_plans_fail_closed_without_ibex_carrier_feature() {
+fn without_ibex_reject_bytecode_and_require_exactly_the_linked_sources() {
     let plan = contract::compile("component App\n  view\n    text \"hello\"\n")
         .expect("compile plain contract")
         .encode();
@@ -82,29 +104,115 @@ fn non_empty_ibc_and_app_source_plans_fail_closed_without_ibex_carrier_feature()
         .expect("any Some(ibc) must fail closed without ibex-carrier feature");
         assert!(err.contains("ibex-carrier"), "{err}");
     }
-    let src_plan = contract::compile(
-        "type Out = { msg: string }\ncomponent App\n  resource r = greet(\"world\") as shape Out else empty()\n  view\n    text r.msg\n",
-    )
-    .expect("compile app-source contract")
-    .encode();
-    let err = Session::boot_with_kept_and_ibc(
+    let source = "type Out = { msg: string }\ncomponent App\n  resource r = greet(\"world\") as shape Out else empty()\n  view\n    text r.msg\n";
+    let src_plan = contract::compile(source).unwrap().encode();
+    let error = Session::boot(
         &src_plan,
         1,
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
-        None,
-        None,
     )
     .err()
-    .expect("app-source plan must fail closed without ibex-carrier feature");
-    assert!(err.contains("ibex-carrier"), "{err}");
+    .expect("no carrier registered");
+    #[cfg(not(exact_rust_sources))]
+    assert!(error.contains("ibex-carrier"));
+    #[cfg(exact_rust_sources)]
+    {
+        use exact_engine_api::Verdict;
+        assert!(error.contains("sources differ"));
+        let plain = exact_android::BootInputs {
+            source_provider: Some((std::sync::Arc::new(|| {}), |_| {
+                panic!("plain plans must not start a source provider")
+            })),
+            ..Default::default()
+        };
+        let mut plain = Session::boot_with_inputs(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            plain,
+        )
+        .unwrap();
+        assert!(!plain.owner_wake(1));
+        // A provider can leave a call queued until its worker has room for it.
+        let (wake, wakes) = std::sync::mpsc::channel();
+        let inputs = exact_android::BootInputs::default().with_linked_sources(
+            (&["greet"], |wake| {
+                Box::new(move |session, now| {
+                    if now >= 5 && !session.take_source_calls(now).is_empty() {
+                        wake();
+                    }
+                })
+            }),
+            std::sync::Arc::new(move || wake.send(()).unwrap()),
+        );
+        let mut deferred = Session::boot_with_inputs(
+            &src_plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            inputs,
+        )
+        .unwrap();
+        assert!(wakes.try_recv().is_err());
+        assert!(!deferred.owner_wake(5), "taking a call requested a drain");
+        assert!(wakes.try_recv().is_ok());
+        let other = contract::compile(&source.replace("greet", "welcome"))
+            .unwrap()
+            .encode();
+        for bad in [
+            open_linked(&plan, &["greet"]),
+            open_linked(&src_plan, &["welcome"]),
+            open_linked(&other, &["greet"]),
+            open_linked(&src_plan, &["greet", "welcome"]),
+        ] {
+            assert!(bad.err().unwrap().contains("sources differ"));
+        }
+        let first = open_linked(&src_plan, &["greet"]).unwrap();
+        let second = open_linked(&other, &["welcome"]).unwrap();
+        for (mut session, name, answer) in [
+            (first, "greet", "hello"),
+            (second, "welcome", "good morning"),
+        ] {
+            let calls = session.take_source_calls(10);
+            let [call] = calls.as_slice() else {
+                panic!("expected one call")
+            };
+            assert_eq!(call.source, name);
+            let value = exact_plan::Value::record(vec![exact_plan::Value::str(answer)]);
+            let complete = |session: &mut Session| {
+                session.complete_source(&call.capability, Ok(value.to_bytes()), 10)
+            };
+            assert_eq!(complete(&mut session), Verdict::Accepted);
+            assert_eq!(complete(&mut session), Verdict::Consumed);
+            assert!(session.take_source_calls(10).is_empty());
+            assert!(session.take_source_cancels().is_empty());
+            let mut view = wire::Mirror::default();
+            view.apply(session.take_delta().unwrap());
+            let snapshot = session.snapshot();
+            assert!(view.reachable().into_iter().any(|id| {
+                let node = &view.nodes[&id];
+                node.text == answer
+                    && snapshot.item(id).unwrap().node.generation == node.generation
+                    && snapshot
+                        .row::<exact_scene::Text>(id)
+                        .is_some_and(|(_, text)| text == answer)
+            }));
+            assert!(session.acknowledge_in_flight());
+        }
+    }
 }
 
-#[cfg(feature = "ibex-carrier")]
-mod ibex_runtime_tests {
+#[cfg(any(exact_rust_sources, feature = "ibex-carrier"))]
+mod source_runtime_tests {
     use super::*;
+    #[cfg(feature = "ibex-carrier")]
     use exact_android::window::AndroidApp;
+    #[cfg(feature = "ibex-carrier")]
     use exact_js_ibex_compile::compile_module;
     use exact_scene::{Kind, Snapshot, Text};
 
@@ -127,6 +235,7 @@ component NotesApp:
       text `Words: ${summary.words}`
 "#;
 
+    #[cfg(feature = "ibex-carrier")]
     const NOTES_TS: &str = r#"
 let turnLeak = 0;
 export function summarizeNote(query: string): { title: string; words: number } {
@@ -158,6 +267,7 @@ export function summarizeNote(query: string): { title: string; words: number } {
         panic!("switch button not found");
     }
 
+    #[cfg(feature = "ibex-carrier")]
     #[test]
     fn long_list_recipe_loads_all_three_pages_across_fresh_calls() {
         let recipe = include_str!("../../../contract/reference/docs/recipes/long-lists.md");
@@ -208,6 +318,7 @@ export function summarizeNote(query: string): { title: string; words: number } {
             .any(|s| s == "Product 1"));
     }
 
+    #[cfg(feature = "ibex-carrier")]
     #[test]
     fn session_drives_precompiled_ibex_calls_on_boot_and_events_end_to_end() {
         let plan = contract::compile(NOTES_CONTRACT)
@@ -278,6 +389,7 @@ export function summarizeNote(query: string): { title: string; words: number } {
         );
     }
 
+    #[cfg(feature = "ibex-carrier")]
     #[test]
     fn corrupt_empty_or_missing_ibc_fails_closed_at_boot() {
         let plan = contract::compile("component App\n  view\n    text \"hello\"\n")
@@ -329,8 +441,107 @@ export function summarizeNote(query: string): { title: string; words: number } {
         assert!(err_empty.contains("empty app.ibc"), "{err_empty}");
     }
 
+    #[cfg(exact_rust_sources)]
+    exact_android::register_rust_sources!(["greet"], |wake: exact_android::SourceWake| {
+        let (send, replies) = std::sync::mpsc::channel();
+        move |session: &mut dyn SourceSession, now: u64| {
+            for (cap, bytes) in replies.try_iter() {
+                assert_eq!(
+                    session.complete_source(&cap, Ok(bytes), now),
+                    exact_engine_api::Verdict::Accepted
+                );
+            }
+            for call in session.take_source_calls(now) {
+                use exact_plan::Value;
+                assert_eq!(call.source, "greet");
+                assert_eq!(call.args, Value::list(vec![Value::str("alpha")]).to_bytes());
+                let inline = Value::record(vec![Value::str("inline")]);
+                assert_eq!(
+                    session.complete_source(&call.capability, Ok(inline.to_bytes()), now),
+                    exact_engine_api::Verdict::ReplyRefused
+                );
+                let (send, wake) = (send.clone(), wake.clone());
+                std::thread::spawn(move || {
+                    let value = Value::record(vec![Value::str("ALPHA")]);
+                    if send.send((call.capability, value.to_bytes())).is_ok() {
+                        wake();
+                    }
+                });
+            }
+        }
+    });
+
+    #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
     #[test]
-    fn http_to_ibex_to_http_chain_pumps_without_extra_events() {
+    fn local_stream_updates_dependent_typescript_in_the_same_delta() {
+        use super::wire;
+        use exact_plan::Value;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"use samples from "local/counter"
+component App:
+  resource raw = samples() as shape string
+  derive current = raw == "" ? "initial" : raw
+  resource echo = copyText(current) as shape string
+  view:
+    main:
+      text `Direct: ${current}`
+      text `Echo: ${echo}`
+"#,
+        )
+        .unwrap();
+        let ibc = compile_module(
+            "app.ts",
+            "export function copyText(value: string): string { return value }",
+        )
+        .unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(
+            mirror.texts_under(mirror.roots[0]),
+            ["Direct: initial", "Echo: initial"]
+        );
+        let (ticket, _) = wire::local_call(
+            &session.take_local_calls(),
+            "local/counter",
+            "samples",
+            Value::list(vec![]),
+        );
+        for (sequence, text) in [(1, "changed"), (2, "again")] {
+            let now_ms = sequence * 10;
+            let bytes = Value::from(text).to_bytes();
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0]),
+                [format!("Direct: {text}"), format!("Echo: {text}")]
+            );
+            assert_eq!(
+                session.publish_local_sample(ticket, sequence, &bytes, now_ms),
+                None
+            );
+            assert!(session.take_and_acknowledge_delta().is_none());
+        }
+    }
+
+    #[test]
+    fn http_to_source_to_http_chain_pumps_without_extra_events() {
         const CHAIN_CONTRACT: &str = r#"
 type Box = { value: string }
 
@@ -342,34 +553,53 @@ source fetchDetail(slug: string) -> Box:
 
 component ChainApp:
   resource seed = fetchSeed() as shape Box else empty()
-  resource slug = makeSlug(seed.value) when seed.value != "" as shape Box else empty()
+  resource slug = greet(seed.value) when seed.value != "" as shape Box else empty()
   resource detail = fetchDetail(slug.value) when slug.value != "" as shape Box else empty()
   view:
     column:
       text `Detail: ${detail.value}`
 "#;
+        #[cfg(feature = "ibex-carrier")]
         const CHAIN_TS: &str = r#"
-export function makeSlug(seed: string): { value: string } {
+export function greet(seed: string): { value: string } {
   return { value: seed ? seed.trim().toUpperCase() : "" };
 }
 "#;
         let plan = contract::compile(CHAIN_CONTRACT)
             .expect("compile chain contract")
             .encode();
-        let ibc = compile_module("app.ts", CHAIN_TS).expect("compile chain ts");
-        let mut session = Session::boot_with_kept_and_ibc(
+        let inputs = exact_android::BootInputs {
+            #[cfg(feature = "ibex-carrier")]
+            ibc: Some(
+                compile_module("app.ts", CHAIN_TS)
+                    .expect("compile chain ts")
+                    .bytes,
+            ),
+            ..Default::default()
+        };
+        #[cfg(exact_rust_sources)]
+        let (notify, wakes) = std::sync::mpsc::channel();
+        #[cfg(exact_rust_sources)]
+        let inputs = inputs.with_linked_sources(
+            exact_android_source_factory(),
+            std::sync::Arc::new(move || {
+                notify.send(std::thread::current().id()).unwrap();
+            }),
+        );
+        let mut session = Session::boot_with_inputs(
             &plan,
             1,
             viewport(),
             SafeAreaInsets::default(),
             FixedMeasure,
-            None,
-            Some(ibc.bytes),
+            inputs,
         )
         .expect("boot chain session");
         let reqs1 = session.take_http_requests();
         assert_eq!(reqs1.len(), 1, "expected initial seed HTTP request");
         assert_eq!(reqs1[0].url, "https://api.example/seed");
+        #[cfg(exact_rust_sources)]
+        assert!(!session.owner_wake(1), "idle resume requested a drain");
 
         assert!(session.complete_http(
             reqs1[0].id,
@@ -378,14 +608,20 @@ export function makeSlug(seed: string): { value: string } {
             br#"{"value":"alpha"}"#.to_vec(),
             10,
         ));
-        // Follow-on HTTP request released by the Ibex TS reply must be immediately queued
-        // without injecting any unrelated UI event.
+        #[cfg(exact_rust_sources)]
+        {
+            session.take_and_acknowledge_delta();
+            assert!(session.take_http_requests().is_empty());
+            let worker = wakes
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            assert_ne!(worker, std::thread::current().id());
+            assert!(session.owner_wake(15));
+            assert!(!session.owner_wake(16), "duplicate wake requested a drain");
+        }
         let reqs2 = session.take_http_requests();
-        assert_eq!(
-            reqs2.len(),
-            1,
-            "HTTP -> Ibex -> HTTP must release follow-on HTTP request in the same turn"
-        );
+        assert_eq!(reqs2.len(), 1, "source reply must queue the detail request");
+        assert_eq!(reqs2[0].method, "GET");
         assert_eq!(reqs2[0].url, "https://api.example/items/ALPHA");
 
         assert!(session.complete_http(
@@ -401,44 +637,92 @@ export function makeSlug(seed: string): { value: string } {
             texts.iter().any(|t| t == "Detail: loaded-ok"),
             "follow-on HTTP response must land; got {texts:?}"
         );
+        #[cfg(exact_rust_sources)]
+        {
+            drop(session);
+            assert_eq!(
+                wakes.recv_timeout(std::time::Duration::from_secs(5)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            );
+        }
     }
 
+    #[cfg(exact_rust_sources)]
     #[test]
-    fn ibex_delivery_syncs_sibling_window_auth_epoch() {
-        use exact_core_engine::ibex_carrier::drive_ibex_calls_with_fence;
-        use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
-        use exact_core_plan::StyleColumn;
-        use exact_engine_api::{
-            Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
-        };
-        use exact_js_api::EngineConfig;
-        use exact_loader::{Exchange, Loader, Request, Transport};
-        use std::sync::Arc;
+    fn linked_names_follow_plan_order_and_a_mistyped_reply_spends_only_its_call() {
+        use exact_engine_api::Verdict;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  resource a = greet() as shape string
+  resource b = farewell() as shape string
+  view:
+    text `${a} / ${b}`
+"#,
+        )
+        .unwrap()
+        .encode();
+        assert!(open_linked(&plan, &["greet", "farewell"])
+            .err()
+            .unwrap()
+            .contains("sources differ"));
+        let open = || open_linked(&plan, &["farewell", "greet"]).unwrap();
+        let stale = open().take_source_calls(1).remove(0).capability;
+        let mut session = open();
+        let [first, second]: [_; 2] = session.take_source_calls(1).try_into().unwrap();
+        assert_eq!(stale.ticket(), first.capability.ticket());
+        assert_eq!(
+            session.complete_source(&stale, Ok(Vec::new()), 2),
+            Verdict::StaleGeneration
+        );
+        let mut answer =
+            |call, value: Value| session.complete_source(call, Ok(value.to_bytes()), 2);
+        assert_eq!(
+            answer(&second.capability, Value::str("bye")),
+            Verdict::Accepted
+        );
+        assert_eq!(
+            answer(&first.capability, Value::Bool(true)),
+            Verdict::ReplyRefused
+        );
+        assert_eq!(
+            answer(&first.capability, Value::str("hi")),
+            Verdict::Consumed
+        );
+        assert!(session.take_source_cancels().is_empty());
+    }
 
-        struct FixedPlatform;
-        impl StyledPlatform for FixedPlatform {
-            fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-                let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
-                let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
-                Metrics::new(chars as f32 * size * 0.5, size * 1.2, size * 0.8)
-            }
-        }
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn switching_queries_cancels_only_the_revoked_worker_ticket() {
+        let plan = contract::compile(NOTES_CONTRACT).unwrap().encode();
+        let mut session = open_linked(&plan, &["summarizeNote"]).unwrap();
+        let [old]: [_; 1] = session.take_source_calls(1).try_into().unwrap();
+        assert!(session.take_and_acknowledge_delta().is_some());
+        let (id, generation) = button_id_and_gen(session.snapshot());
+        assert!(session.press(session.snapshot().header.revision, id, generation, 2));
+        let [new]: [_; 1] = session.take_source_calls(3).try_into().unwrap();
+        assert_ne!(old.capability.ticket(), new.capability.ticket());
+        assert_eq!(session.take_source_cancels(), [old.capability.ticket()]);
+        assert!(session.take_source_cancels().is_empty());
+        assert_eq!(
+            session.complete_source(&old.capability, Ok(Vec::new()), 4),
+            exact_engine_api::Verdict::Cancelled
+        );
+        session.take_and_acknowledge_delta();
+        let (id, generation) = button_id_and_gen(session.snapshot());
+        assert!(session.press(session.snapshot().header.revision, id, generation, 5));
+        assert_eq!(
+            session.complete_source(&new.capability, Ok(Vec::new()), 6),
+            exact_engine_api::Verdict::Cancelled
+        );
+        assert!(
+            session.take_source_cancels().is_empty(),
+            "the worker already observed the cancellation on delivery"
+        );
+    }
 
-        #[derive(Default)]
-        struct RecordingTransport {
-            started: Vec<String>,
-            aborted: usize,
-        }
-        impl Transport for RecordingTransport {
-            fn start(&mut self, _exchange: Exchange, request: &Request) {
-                self.started.push(request.url.clone());
-            }
-            fn abort(&mut self, _exchange: &Exchange) {
-                self.aborted += 1;
-            }
-        }
-
-        const AUTH_CONTRACT: &str = r#"
+    const AUTH_CONTRACT: &str = r#"
 routes nav
   home "/home" Home
     secret "/secret" Secret window=reuse
@@ -491,6 +775,102 @@ component NotFound
   view
     text "NotFound"
 "#;
+
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_sibling_sign_out_revokes_a_worker_call_before_its_reply_lands() {
+        use exact_android::window::AndroidApp;
+        use exact_engine_api::Verdict;
+        let plan = contract::compile(AUTH_CONTRACT).unwrap().encode();
+        // The reply can arrive on the wake, on another owner turn, or with no fence wake.
+        type Turn = fn(&mut Session);
+        let turns: [Turn; 3] = [
+            |session| assert!(session.owner_wake(20)),
+            |session| assert!(session.take_source_calls(20).is_empty()),
+            |_| {},
+        ];
+        for turn in turns {
+            let app = AndroidApp::from_bytes(&plan).unwrap();
+            let open = |id, primary, url| {
+                let inputs = exact_android::BootInputs {
+                    rust_sources: &["loadSecret"],
+                    ..Default::default()
+                };
+                Session::new_in_app_with_hook(
+                    &app,
+                    id,
+                    primary,
+                    !primary,
+                    url,
+                    None,
+                    inputs,
+                    viewport(),
+                    SafeAreaInsets::default(),
+                    FixedMeasure,
+                    || {},
+                    |_| Ok(()),
+                )
+                .unwrap()
+            };
+            let mut first = open(1, true, "/home");
+            let mut second = open(2, false, "/secret");
+            let [call]: [_; 1] = second.take_source_calls(1).try_into().unwrap();
+            assert!(first.take_and_acknowledge_delta().is_some());
+            assert!(second.take_and_acknowledge_delta().is_some());
+
+            let (id, generation) = button_id_and_gen(first.snapshot());
+            assert!(first.press(first.snapshot().header.revision, id, generation, 10));
+            assert_eq!(app.auth_epoch(), 1);
+
+            turn(&mut second);
+            let secret = exact_plan::Value::record(vec![exact_plan::Value::str("TOP_SECRET")]);
+            let verdict = second.complete_source(&call.capability, Ok(secret.to_bytes()), 21);
+            assert!(
+                matches!(verdict, Verdict::StaleGeneration | Verdict::Cancelled),
+                "{verdict:?}"
+            );
+            assert!(second.take_and_acknowledge_delta().is_some());
+            let texts = scene_texts(second.snapshot());
+            assert!(!texts.iter().any(|t| t.contains("Secret")), "{texts:?}");
+        }
+    }
+
+    #[cfg(feature = "ibex-carrier")]
+    #[test]
+    fn ibex_delivery_syncs_sibling_window_auth_epoch() {
+        use exact_core_engine::ibex_carrier::drive_ibex_calls_with_fence;
+        use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
+        use exact_core_plan::StyleColumn;
+        use exact_engine_api::{
+            Answered, Engine, Event, Metrics, Question, StyledPlatform, Verdict,
+        };
+        use exact_js_api::EngineConfig;
+        use exact_loader::{Exchange, Loader, Request, Transport};
+        use std::sync::Arc;
+
+        struct FixedPlatform;
+        impl StyledPlatform for FixedPlatform {
+            fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+                let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+                let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
+                Metrics::new(chars as f32 * size * 0.5, size * 1.2, size * 0.8)
+            }
+        }
+
+        #[derive(Default)]
+        struct RecordingTransport {
+            started: Vec<String>,
+            aborted: usize,
+        }
+        impl Transport for RecordingTransport {
+            fn start(&mut self, _exchange: Exchange, request: &Request) {
+                self.started.push(request.url.clone());
+            }
+            fn abort(&mut self, _exchange: &Exchange) {
+                self.aborted += 1;
+            }
+        }
+
         const AUTH_TS: &str = r#"
 export function loadSecret(path: string): { token: string } {
   return { token: path === "/secret" ? "TOP_SECRET" : "NONE" };

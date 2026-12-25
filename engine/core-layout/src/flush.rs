@@ -101,10 +101,15 @@ impl CoreLayoutDriver {
                 &mut custom_caption,
             );
             let face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
+            let mut titles = None;
+            if self.looks_for_titles() {
+                let mut captions = button.captions.iter().flat_map(|c| c.iter());
+                titles = captions.find_map(|id| self.reservations.get(id).cloned());
+            }
             let effective_font =
                 caption_font.unwrap_or_else(|| font_size(LayoutKind::Button, style));
             #[cfg(exact_button_metrics)]
-            let measured = (!custom_caption)
+            let measured = (!custom_caption && !titles.as_deref().is_some_and(leaf::uncaptured))
                 .then(|| leaf::button::configured(style, &self.measurer.borrow()))
                 .flatten();
             #[cfg(not(exact_button_metrics))]
@@ -114,7 +119,13 @@ impl CoreLayoutDriver {
                 let face = symbol
                     .and_then(|id| metrics.symbol_size(&self.nodes.find(&slot_key(id))?.text))
                     .or(face);
-                match leaf::button::ButtonLeaf::try_new(configuration, metrics, joined, face) {
+                match leaf::button::ButtonLeaf::try_new(
+                    configuration,
+                    metrics,
+                    joined,
+                    titles.clone(),
+                    face,
+                ) {
                     Ok(leaf) => {
                         self.install_button_leaf(id, key, Rc::new(leaf));
                         // A new face can change only the cross size of a column child.
@@ -137,7 +148,7 @@ impl CoreLayoutDriver {
             let leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
-                None,
+                titles,
                 effective_font,
                 face,
                 Some(ButtonChrome::for_title(style, symbol_extent)),
@@ -172,19 +183,12 @@ impl CoreLayoutDriver {
         self.poll_releases();
         self.refresh_queries(slices).await?;
         self.refresh_tables()?;
+        system_spacing! { self.space_columns(text, slices).await?; }
         *self.measurer.borrow_mut() = text.clone();
         self.flush_dirty_buttons();
         self.summarize_measured_text(slices).await?;
         self.asked.set(0);
-        const STACK_ROOTS: usize = 4;
-        let count = self.roots.len();
-        let mut stack_roots = [(
-            NodeKey::default(),
-            ConstraintSpace::default(),
-            Solver::Block,
-        ); STACK_ROOTS];
-        let mut stack_len = 0usize;
-        let mut many_roots = Vec::with_capacity(if count > STACK_ROOTS { count } else { 0 });
+        let mut root_specs = core::mem::take(&mut self.root_specs);
         for &slot in &self.roots {
             slices.charge().await;
             let Some(meta) = self.nodes.find(&slot_key(slot)) else {
@@ -203,18 +207,8 @@ impl CoreLayoutDriver {
                 env: self.inline_env_revision(),
                 ..Default::default()
             };
-            if count > STACK_ROOTS {
-                many_roots.push((viewport, cs, Solver::Block));
-            } else {
-                stack_roots[stack_len] = (viewport, cs, Solver::Block);
-                stack_len += 1;
-            }
+            root_specs.push((viewport, cs, Solver::Block));
         }
-        let root_specs = if count > STACK_ROOTS {
-            many_roots.as_slice()
-        } else {
-            &stack_roots[..stack_len]
-        };
         let mut dirty_emit: Vec<SlotId> = core::mem::take(&mut self.releafed);
         let mut saved = dirty_emit.len()..dirty_emit.len();
         let mut dirty_seen = FlushMarks(
@@ -227,7 +221,7 @@ impl CoreLayoutDriver {
         for pass in 1..=MAX_PASSES {
             let mut res = self
                 .job
-                .txn_revalidate_roots(root_specs, slices)
+                .txn_revalidate_roots(&root_specs, slices)
                 .await
                 .map_err(refused)?;
             let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
@@ -267,6 +261,7 @@ impl CoreLayoutDriver {
                 };
                 self.save_meta(slot);
                 if let Some(meta) = self.nodes.find_mut(&slot_key(slot)) {
+                    any_moved |= meta.participates;
                     meta.participates = false;
                     meta.size = LayoutSize::default();
                     meta.placed_offset = LayoutPoint::default();
@@ -280,6 +275,15 @@ impl CoreLayoutDriver {
             }
             for (receipt_root, is_layout_root, receipt) in &receipts.0 {
                 let (receipt_root, is_layout_root) = (*receipt_root, *is_layout_root);
+                // Removals are applied first. Where one took the boundary away, a box above it was
+                // hidden in the turn, and what changed inside is hidden too.
+                let slot = (!is_layout_root).then(|| self.scene_slot((receipt_root, 0)));
+                let boundary = slot
+                    .flatten()
+                    .and_then(|slot| self.nodes.find(&slot_key(slot)));
+                if boundary.is_some_and(|meta| !meta.participates) {
+                    continue;
+                }
                 for (i, op) in receipt.ops.iter().enumerate() {
                     if i % 32 == 0 {
                         slices.charge().await;
@@ -315,7 +319,7 @@ impl CoreLayoutDriver {
                 stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
             }
             if !self
-                .refresh_observations(slices, &mut dirty_emit, &mut released)
+                .refresh_observations(slices, &mut dirty_emit, &mut released, pass == MAX_PASSES)
                 .await?
             {
                 break;
@@ -366,6 +370,8 @@ impl CoreLayoutDriver {
             dirty_emit.shrink_to(64);
         }
         self.releafed = dirty_emit;
+        root_specs.clear();
+        self.root_specs = root_specs;
         stats.host_measurements = self.asked.get();
         Ok(stats)
     }

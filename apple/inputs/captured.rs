@@ -457,6 +457,20 @@ macro_rules! host_entries {
                 e.engine.set_list_placement(true, pixel);
             }
         }
+        /// # Safety
+        /// Supply the live, exclusive session and two writable, disjoint bounds.
+        #[cfg(exact_native)]
+        #[export_name = concat!($prefix, "list_coast")]
+        pub unsafe extern "C" fn list_coast(
+            raw: *mut c_void, node: u32, lo: *mut f64, hi: *mut f64,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Some(bounds) = s.engine().ok().and_then(|e| e.engine.scroll_coast_interval(node)) else {
+                return false;
+            };
+            (*lo, *hi) = bounds;
+            true
+        }
         crate::entries::scroll_entries!(
             $prefix, Session<$e>, all(), scroll_quiet, scroll_interactive, take_renewed
         );
@@ -676,7 +690,7 @@ pub(crate) mod dialogs {
     #[cfg(any(not(exact_core_product), exact_sheet_return))]
     mod sheet_return {
         use super::{ShownSession, Target};
-        use exact_apple_session::ListAnchor;
+        use exact_apple_session::{ListAnchor, ListDestination};
 
         #[no_mangle]
         extern "C" fn exact_clock_shown_list_anchor(
@@ -696,16 +710,20 @@ pub(crate) mod dialogs {
             anchor: &ListAnchor,
             target: &mut Target,
             top: &mut f64,
+            heading: &mut bool,
+            pending: &mut bool,
         ) -> bool {
             let resolved = session
                 .engine()
                 .ok()
                 .and_then(|s| s.engine.resolve_list_anchor(anchor));
-            let Some((mount, reveal)) = resolved else {
-                return false;
+            *pending = matches!(resolved, Some(ListDestination::Pending));
+            *heading = matches!(resolved, Some(ListDestination::Heading(_)));
+            (*target, *top) = match resolved {
+                Some(ListDestination::Control(t) | ListDestination::Heading(t)) => (t, f64::NAN),
+                Some(ListDestination::Reveal(list, y)) => (list, y),
+                Some(ListDestination::Pending) | None => return false,
             };
-            *target = mount;
-            *top = reveal.unwrap_or(f64::NAN);
             true
         }
     }

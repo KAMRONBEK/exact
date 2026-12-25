@@ -253,8 +253,8 @@ async function drive(browser, server, q, development, ballast, walkModel, replyU
   if (derivedSeed) script = once(script, 'if(n1.model!==next)', 'if(true)');
   const placementSeed = !ballast && q.id.startsWith('work-removal-') && process.argv.includes('--seed-control-placement');
   if (placementSeed) {
-    const cached = 'if(node&&node._row===row){if(node===cursor';
-    script = once(script, cached + '||!fresh&&node.contains(focus===undefined?focus=document.activeElement:focus)', cached);
+    const cached = 'if(node&&node._row===row){if(';
+    script = once(script, cached + 'node===cursor||', cached);
   }
   // The page activates itself as it loads unless the sequence acts before activation.
   const self = q.events[0]?.[0] === 'activate';

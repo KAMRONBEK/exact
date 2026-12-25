@@ -1,0 +1,43 @@
+component App:
+  state seen = ""
+  action over(what: string, v: bool):
+    seen = seen + what + (v ? "+" : "-")
+  action down(e: PointerEvent):
+    seen = seen + `d${round(e.offsetX)}`
+  action move(e: PointerEvent):
+    seen = seen + `m${round(e.offsetX)}`
+  action wheel(e: WheelEvent):
+    seen = seen + `w${round(e.offsetX)}`
+  action press:
+    seen = seen + "p"
+  view:
+    column width="100%" height="100%":
+      svg testId="drawing" viewBox="0 0 100 100" width=100 height=40 hover=over("d"):
+        rect x=10 y=10 width=80 height=80 fill="#2266cc"
+      svg testId="chart" viewBox="0 0 100 100" width=100 height=40 pointerdown=down pointermove=move wheel=wheel:
+        rect x=10 y=10 width=80 height=80 fill="#2266cc"
+      image "symbol:star" testId="picture" width=40 height=40 alt="Star" hover=over("i")
+      text "Word" testId="word" hover=over("t")
+      text "Wheel" testId="turned" width=100 wheel=wheel
+      view testId="plain" width=100 height=40 hover=over("v")
+      view testId="holder" width=100 height=40 hover=over("h"):
+        svg viewBox="0 0 100 100" width=100 height=40:
+          rect x=10 y=10 width=80 height=80 fill="#2266cc"
+      svg testId="scaled" viewBox="0 0 100 100" width=100 height=40 scale=0.5:
+        rect x=10 y=10 width=80 height=80 fill="#2266cc"
+      button testId="button" width=100 height=40 press=press:
+        svg testId="inside" viewBox="0 0 100 100" width=40 height=40 hover=over("b"):
+          rect x=10 y=10 width=80 height=80 fill="#2266cc"
+        text "Save"
+      row testId="outer" hover=over("o"):
+        row hover=over("g"):
+          svg testId="deep-drawing" viewBox="0 0 100 100" width=40 height=40 hover=over("1"):
+            rect x=10 y=10 width=80 height=80 fill="#2266cc"
+          image "symbol:star" testId="deep-picture" width=40 height=40 alt="Star" hover=over("2")
+          text "Words" testId="deep-word" hover=over("3")
+          view testId="deep-box" width=40 height=40 hover=over("4")
+          text "Selectable" testId="deep-paragraph" user-select="text"
+          button testId="deep-button" aria-label="Deep" width=60 height=40 hover=over("6") press=press:
+            svg testId="deepest" viewBox="0 0 100 100" width=40 height=40 hover=over("7"):
+              rect x=10 y=10 width=80 height=80 fill="#2266cc"
+      text seen testId="seen"

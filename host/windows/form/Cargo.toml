@@ -35,6 +35,7 @@ gpu-fields = ["exact-windows-editor/gpu-fields", "windows/Win32_System_RemoteDes
 contract = { path = "../../../contract/cli" }
 
 [dev-dependencies]
+display = { package = "exact-linux", path = "../../linux", features = ["bitmap-wrap"] }
 contract = { path = "../../../contract/cli" }
 
 [dependencies]

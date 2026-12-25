@@ -241,11 +241,10 @@ fn computed_after_delay_is_read_at_arm_and_rearm_and_refuses_a_bad_value() {
     assert_eq!(session.due(), Some((1250.0, crate::Due::Timer(0))));
     schedule(&mut session, 800.0, 2.0).unwrap();
     for (ms, divisor) in [
-        (0.0, 1.0),
-        (-1.0, 1.0),
-        (1.5, 1.0),
         (0.0, 0.0),
         (1.0, 0.0),
+        (-1.0, 0.0),
+        (4294967295.5, 1.0),
         (4294967296.0, 1.0),
     ] {
         assert!(matches!(
@@ -269,6 +268,23 @@ fn computed_after_delay_is_read_at_arm_and_rearm_and_refuses_a_bad_value() {
         session.due(),
         Some((1900.0 + 4294967295.0, crate::Due::Timer(0)))
     );
+    // A fraction rounds up, and a delay below 1 runs at the soonest.
+    for (key, (ms, waits)) in [
+        (1.5, 2.0),
+        (1.0, 1.0),
+        (0.25, 1.0),
+        (0.0, 1.0),
+        (-0.5, 1.0),
+        (-1e300, 1.0),
+        (4294967294.5, 4294967295.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        schedule(&mut session, ms, 10.0 + key as f64).unwrap();
+        let due = Some((1900.0 + waits, crate::Due::Timer(0)));
+        assert_eq!(session.due(), due, "{ms}");
+    }
 }
 
 #[test]

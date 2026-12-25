@@ -80,6 +80,7 @@ define_style_names! {
     ("r", "css SVG 2", AttrTarget::Styles(&[StyleId::R])),
     // style rows, by their CSS property names
     ("white-space", "css CSS Text 3", AttrTarget::Styles(&[StyleId::WhiteSpace])),
+    ("writing-mode", "css CSS Writing Modes 4", AttrTarget::Styles(&[StyleId::WritingMode])),
     ("text-wrap-style", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
     ("text-wrap", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
     // @ref LLP 1104 D3 — `::placeholder`'s `color`, the part block's
@@ -184,14 +185,18 @@ define_style_names! {
     ("row-gap", "css CSS Box Alignment 3", AttrTarget::Styles(&[StyleId::RowGap])),
     ("column-gap", "css CSS Box Alignment 3", AttrTarget::Styles(&[StyleId::ColumnGap])),
     ("padding", "css CSS Box 4", AttrTarget::Styles(&[ StyleId::PaddingTop, StyleId::PaddingRight, StyleId::PaddingBottom, StyleId::PaddingLeft, ])),
-    ("padding-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingLeft, StyleId::PaddingRight])),
+    ("padding-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd])),
+    ("padding-inline-start", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingInlineStart])),
+    ("padding-inline-end", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingInlineEnd])),
     ("padding-block", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingTop, StyleId::PaddingBottom])),
     ("padding-top", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingTop])),
     ("padding-right", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingRight])),
     ("padding-bottom", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingBottom])),
     ("padding-left", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingLeft])),
     ("margin", "css CSS Box 4", AttrTarget::Styles(&[ StyleId::MarginTop, StyleId::MarginRight, StyleId::MarginBottom, StyleId::MarginLeft, ])),
-    ("margin-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginLeft, StyleId::MarginRight])),
+    ("margin-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginInlineStart, StyleId::MarginInlineEnd])),
+    ("margin-inline-start", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginInlineStart])),
+    ("margin-inline-end", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginInlineEnd])),
     ("margin-block", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginTop, StyleId::MarginBottom])),
     ("margin-top", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginTop])),
     ("margin-right", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginRight])),
@@ -299,6 +304,8 @@ define_style_names! {
     ("-exact-hit-slop-left", "exact LLP 1061", AttrTarget::Styles(&[StyleId::HitSlopLeft])),
     // A content owner's clearance of its chrome, per edge (LLP 1123 D4), and
     // the safe area where a box is, as an author sets it (D9).
+    ("-exact-additional-safe-area", "exact LLP 1123 D11", AttrTarget::Styles(&[StyleId::SafeArea])),
+    ("-exact-safe-area-padding", "exact LLP 1123 D11", AttrTarget::Styles(&[StyleId::SafeArea])),
     ("-exact-safe-area-ignore", "exact LLP 1263.001 D2", AttrTarget::Styles(&[StyleId::SafeArea])),
     ("-exact-safe-area", "exact LLP 1123 D4", AttrTarget::Styles(&[StyleId::SafeArea])),
     ("--exact-safe-area-inset-top", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetTop])),

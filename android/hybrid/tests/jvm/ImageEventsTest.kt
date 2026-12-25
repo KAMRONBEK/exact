@@ -3,17 +3,78 @@ package exact.android
 import android.content.ContextWrapper
 import exact.android.images.IMAGE_ERROR
 import exact.android.images.IMAGE_LOAD
+import exact.android.images.ImageCacheKey
+import exact.android.images.ImageRequest
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
+import exact.android.images.imageDataBytes
+import exact.android.images.imageDataHeader
 import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
 internal object ImageEventsTest {
+    private fun retryDelays() {
+        val failures = ImageStore.FailureHistory()
+        val small = ImageCacheKey("https://example.invalid/photo", 32, 32, FIT_FILL)
+        val large = small.copy(bucketH = 64)
+        failures.decoded(small, loaded = false, asset = false, now = 0)
+        failures.decoded(large, loaded = true, asset = false, now = 0)
+        check(!failures.suppressed(large, 1))
+        check(failures.suppressed(small, 4999) && !failures.suppressed(small, 5000))
+        failures.decoded(small, loaded = false, asset = false, now = 5000)
+        check(failures.suppressed(small, 14999) && !failures.suppressed(small, 15000))
+        failures.decoded(small, loaded = true, asset = false, now = 15000)
+        failures.decoded(small, loaded = false, asset = false, now = 15001)
+        check(!failures.suppressed(small, 20001)) { "Recovery must reset the delay" }
+
+        failures.transport(small.url, 503, 20001)
+        check(failures.suppressed(large, 25000) && !failures.suppressed(small, 25001))
+        failures.decoded(large, loaded = false, asset = false, now = 25001)
+        failures.transport(small.url, 422, 25002)
+        check(!failures.suppressed(large, 30002)) { "A successful fetch resets transport backoff" }
+        failures.transport(small.url, 404, 30002)
+        val inline = small.copy(url = "data:image/png;base64,%%%%")
+        failures.decoded(inline, loaded = false, asset = true, now = 0)
+        failures.pruneInline(setOf(inline.url))
+        check(failures.suppressed(inline, 1_000_000))
+        failures.pruneInline(emptySet())
+        check(!failures.suppressed(inline, 1_000_000))
+        check(failures.suppressed(large, 1_000_000))
+    }
+
+    private fun evictOldFailures() {
+        val failures = ImageStore.FailureHistory()
+        fun asset(i: Int) = ImageCacheKey("assets/$i.png", 32, 32, FIT_COVER)
+        fun remote(i: Int) = asset(i).copy(url = "https://example.invalid/$i")
+        fun fail(i: Int) {
+            failures.decoded(asset(i), loaded = false, asset = true, now = 0)
+            failures.transport(remote(i).url, 404, 0)
+        }
+        fun expect(i: Int, suppressed: Boolean) {
+            check(failures.suppressed(asset(i), 1_000_000) == suppressed) { "asset $i" }
+            check(failures.suppressed(remote(i), 1_000_000) == suppressed) { "source $i" }
+        }
+        repeat(1024, ::fail)
+        expect(0, true)
+        fail(1024)
+        expect(1024, true)
+        expect(0, true)
+        expect(1, false)
+        failures.clear()
+        expect(1024, false)
+    }
+
     fun run() {
+        retryDelays()
+        evictOldFailures()
         val root = Files.createTempDirectory("image-events").toFile()
         val context = object : ContextWrapper(null) {
             override fun getCacheDir(): File = root
@@ -21,7 +82,10 @@ internal object ImageEventsTest {
         }
         val assets = File(root, "app_assets").apply { mkdir() }
         File(assets, "broken.png").writeText("broken")
-        ImageIO.write(BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), "png", File(assets, "good.png"))
+        val color = 0xff25834c.toInt()
+        val image = BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB)
+        image.setRGB(0, 0, color)
+        ImageIO.write(image, "png", File(assets, "good.png"))
         val replies = LinkedBlockingQueue<(HttpReply) -> Unit>()
         val transport = HttpTransport(object : HttpBackend {
             override fun execute(
@@ -49,33 +113,47 @@ internal object ImageEventsTest {
             val scene = SceneState()
             val delivered = ArrayList<String>()
             val pending = ArrayDeque<(Boolean) -> Unit>()
-            store.results = ImageResults(scene) { rev, id, gen, event, settle ->
-                delivered.add("$rev/$id/$gen/$event")
+            lateinit var queued: ImageRequest
+            store.results = ImageResults(scene) { rev, request, settle ->
+                queued = request
+                val mount = request.mount
+                delivered.add("$rev/${mount.id}/${mount.generation}/${request.kind.get()}")
                 pending.addLast(settle)
             }
-            fun show(vararg nodes: Pair<Int, String>, generation: Int = 1, transparentParent: Boolean = false) {
-                scene.revision++
-                scene.nodes.clear()
-                scene.imageNodesByUrl.clear()
+            fun show(
+                vararg nodes: Pair<Int, String>,
+                generation: Int = 1,
+                transparentParent: Boolean = false,
+                renewed: Int? = null,
+                width: Float = 32f,
+                fit: Int = FIT_FILL,
+            ) {
+                val buf = ByteBuffer.allocate(512 + nodes.sumOf { it.second.length }).order(ByteOrder.LITTLE_ENDIAN)
+                buf.putLong(scene.revision + 1).putInt(1).put(1)
+                buf.putInt(nodes.size)
+                for ((id, _) in nodes) buf.putInt(id)
+                buf.putInt(0) // removals
+                if (renewed == null) buf.putInt(0) else buf.putInt(1).putInt(renewed)
+                buf.putInt(nodes.size)
                 for ((id, url) in nodes) {
-                    scene.nodes[id] = SceneNode(id).also {
-                        it.kind = KIND_IMAGE
-                        it.generation = generation
-                        it.imageUrl = url
-                        it.width = 32f
-                        it.height = 32f
-                    }
-                    scene.imageNodesByUrl.getOrPut(url) { linkedSetOf() }.add(id)
+                    buf.putInt(id).put((MASK_GEOM or MASK_META_STR).toByte())
+                    buf.putInt(generation).put(KIND_IMAGE.toByte()).put(0).putInt(0).putInt(0)
+                    buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(32f).put(0)
+                    val source = url.toByteArray()
+                    buf.putInt(0).putInt(0).putInt(source.size).put(source).putInt(0).put(0)
                 }
+                repeat(4) { buf.putInt(0) } // gesture and reorder tables
+                scene.applyDelta(buf.array().copyOf(buf.position()))
+                for ((id, _) in nodes) scene.nodes.getValue(id).objectFit = fit
                 if (transparentParent) {
                     scene.nodes[4] = SceneNode(4).apply { opacity = 0f }
                     scene.nodes.getValue(1).parentId = 4
                 }
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
             }
-            fun drain() {
+            fun drain(): List<String> {
                 check(ready.poll(5, TimeUnit.SECONDS) != null) { "no terminal image result at revision ${scene.revision}" }
-                store.drainReadyUrls(ArrayList())
+                return ArrayList<String>().also(store::drainReadyUrls)
             }
             fun expect(expected: String, retry: Boolean = false) {
                 check(delivered.singleOrNull() == expected) { "expected $expected, got $delivered" }
@@ -274,6 +352,83 @@ internal object ImageEventsTest {
             drain()
             expect("47/1/1/$IMAGE_ERROR")
 
+            val bytes = png.readBytes()
+            val body = Base64.getEncoder().encodeToString(bytes)
+            val inline = "data:image/png;base64,$body"
+            check(imageDataBytes(inline, bytes.size).contentEquals(bytes))
+            check(imageDataBytes(inline, 1) == null)
+            check(imageDataBytes("data:image/png;base64,AAAB", 1) == null)
+            // ImageIO has no WebP reader. Check the lossless bytes passed to Android.
+            val webp = "data:image/webp;base64,"
+            val lossless = Base64.getDecoder().decode(
+                "UklGRjoAAABXRUJQVlA4TC0AAAAvJ8AEABcgEEjaH3qN+RcQFPk/2vwHXwrUtG0ElWR7D7qbA/bmiP6HdABrfw8A",
+            )
+            val webpUrl = webp + Base64.getEncoder().encodeToString(lossless)
+            check(imageDataHeader(webpUrl) == webp)
+            check(imageDataBytes(webpUrl, IMAGE_BODY_CEILING_BYTES).contentEquals(lossless))
+
+            val cache = ImageStore::class.java.getDeclaredField("cache").apply { isAccessible = true }
+                .get(store) as android.util.LruCache<*, *>
+            cache.evictAll()
+            val maxSize = cache.maxSize()
+            cache.resize(inline.length + 8)
+            show(1 to inline)
+            check(drain().single() == inline)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val bitmap = checkNotNull(store.getOrFetch(inline, 32, 32, FIT_FILL))
+            check(bitmap.width == 2 && bitmap.height == 1 && bitmap.getPixel(0, 0) == color)
+            check(store.getOrFetch(inline, 32, 32, FIT_FILL) === bitmap)
+            check(cache.size() == inline.length + bitmap.allocationByteCount) { "inline charge ${cache.size()}" }
+
+            // A larger key is held only while the scene already owns the source.
+            val larger = " DATA:IMAGE/PNG;BASE64,$body "
+            cache.evictAll()
+            show(good)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val neighbor = checkNotNull(store.getOrFetch(good.second, 32, 32, FIT_FILL))
+            show(1 to larger)
+            check(drain().single() == larger)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            check(store.getOrFetch(larger, 32, 32, FIT_FILL)?.getPixel(0, 0) == color)
+            check(store.getOrFetch(good.second, 32, 32, FIT_FILL) === neighbor) { "inline key evicted its neighbor" }
+            check(cache.size() == bitmap.allocationByteCount + neighbor.allocationByteCount)
+            show()
+            check(cache.size() == neighbor.allocationByteCount) { "oversized key outlived its view" }
+            show(1 to larger)
+            check(drain().single() == larger)
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            cache.evictAll()
+            check(cache.size() == 0)
+            cache.resize(maxSize)
+
+            for (format in listOf("jpeg", "gif")) {
+                val encoded = ByteArrayOutputStream()
+                check(ImageIO.write(BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB), format, encoded))
+                val url = "data:image/$format;base64," + Base64.getEncoder().encodeToString(encoded.toByteArray())
+                show(1 to url)
+                check(drain().single() == url)
+                expect("${scene.revision}/1/1/$IMAGE_LOAD")
+                check(store.getOrFetch(url, 32, 32, FIT_FILL)?.width == 2)
+            }
+            for (source in listOf(
+                "data:image/png;base64,",
+                "data:image/png;base64,%%%%",
+                "data:İmage/png;base64,$body",
+                "data:image/jpeg;base64,$body",
+                "data:image/svg+xml;base64,$body",
+            )) {
+                show(1 to source)
+                check(drain().isEmpty())
+                expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            }
+            // The PNG reader accepts trailing bytes. Only the store's body limit rejects this image.
+            val oversized = bytes.copyOf(16 * 1024 * 1024 + 1)
+            show(1 to "data:image/png;base64," + Base64.getEncoder().encodeToString(oversized))
+            check(drain().isEmpty()) { "decoded more than 16 MiB" }
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            check(replies.isEmpty()) { "data URL reached HTTP" }
+
             val blue = 0xff0078e6.toInt()
             val orange = 0xffee700f.toInt()
             fun reply(color: Int, policy: String): HttpReply {
@@ -311,7 +466,124 @@ internal object ImageEventsTest {
             redisplay("late", "private, no-store", orange)
             redisplay("visible", "private, No-Store", orange)
 
+            // A scroll can retry the same missing file before the owner handles the first miss.
+            show(1 to "app:/data/missing.png")
+            drain()
+            syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+            val retryMiss = queued.retryAfterDrain(IMAGE_ERROR, { false }) { true }
+            check(!retryMiss) { "retrying the same bitmap displaced its pending error" }
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+
+            // A file can arrive while the owner is waiting for a new image size.
+            for (width in listOf(32f, 80f)) {
+                val resized = 1 to "app:/data/resized-$width.png"
+                show(resized)
+                drain()
+                val before = scene.revision
+                png.copyTo(File(data, "resized-$width.png"))
+                scene.nodes.getValue(1).width = width
+                scene.revision++
+                syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+                drain()
+                val stale = queued.retryAfterDrain(IMAGE_ERROR, { false }) { error("posted an obsolete bitmap") }
+                expect("$before/1/1/$IMAGE_ERROR", retry = stale)
+                var busy = false
+                val retry = queued.retryAfterDrain(IMAGE_LOAD, { busy }) {
+                    busy = true
+                    false
+                }
+                expect("${scene.revision}/1/1/$IMAGE_LOAD", retry)
+                busy = false
+                val retryAccepted = queued.retryAfterDrain(IMAGE_LOAD, { busy }) {
+                    busy = true
+                    true
+                }
+                expect("${scene.revision}/1/1/$IMAGE_LOAD", retryAccepted)
+                show(resized)
+                store.drainReadyUrls(ArrayList())
+                check(delivered.isEmpty()) { "resizing replayed an accepted load" }
+            }
+
+            // A failed decode belongs to one bitmap, even after another variant succeeds.
+            fun outcome(kind: Int) {
+                drain()
+                expect("${scene.revision}/1/1/$kind")
+            }
+            show(1 to remote, width = 64f)
+            outcome(IMAGE_ERROR)
+            check(replies.isEmpty()) { "A 404 must cover every size" }
+
+            png.copyTo(File(assets, "broken.png"), overwrite = true)
+            show(broken, width = 33f)
+            outcome(IMAGE_LOAD)
+            show()
+            show(broken)
+            outcome(IMAGE_ERROR)
+
+            // The owner may have published a new size while settling the error.
+            for (retry in listOf(true, false)) {
+                show()
+                show(broken)
+                drain()
+                val revision = scene.revision
+                show(broken, width = 33f)
+                expect("$revision/1/1/$IMAGE_ERROR", retry)
+                if (retry) expect("${scene.revision}/1/1/$IMAGE_LOAD")
+                drain()
+                check(delivered.isEmpty())
+            }
+
+            val resized = 1 to "https://example.invalid/resize.png"
+            show(resized)
+            checkNotNull(replies.poll(5, TimeUnit.SECONDS))(HttpReply(200, emptyList(), byteArrayOf(1)))
+            outcome(IMAGE_ERROR)
+            show()
+            show(resized, fit = FIT_COVER)
+            val coverReply = checkNotNull(replies.poll(5, TimeUnit.SECONDS)) { "decode failure blocked another fit" }
+            coverReply(reply(blue, "no-store"))
+            outcome(IMAGE_LOAD)
+            show()
+            show(resized)
+            outcome(IMAGE_ERROR)
+            check(replies.isEmpty())
+
+            // A closed dialog can retain the mount and the same source.
             show(missing)
+            drain()
+            val open = scene.revision
+            dialog(false)
+            val hidden = queued.retryAfterDrain(IMAGE_ERROR, { false }) { error("posted to a closed dialog") }
+            expect("$open/1/1/$IMAGE_ERROR", hidden)
+            check(delivered.isEmpty())
+            dialog(true)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            show(good)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+
+            // The UI batch can run between rejecting a torn delta and applying its replacement.
+            show(missing)
+            scene.resetOnDecodeFailure()
+            store.suspendImageEvents()
+            drain()
+            check(delivered.isEmpty())
+            show(missing)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            scene.resetOnDecodeFailure()
+            store.suspendImageEvents()
+            show(missing)
+            store.drainReadyUrls(ArrayList())
+            check(delivered.isEmpty()) { "recovery replayed an accepted failure" }
+            show(missing)
+            store.drainReadyUrls(ArrayList())
+            check(delivered.isEmpty()) { "whole snapshot replayed an accepted failure" }
+            show(missing, renewed = 1)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+
+            show(good)
             store.shutdown()
             drain()
             check(delivered.isEmpty() && pending.isEmpty())

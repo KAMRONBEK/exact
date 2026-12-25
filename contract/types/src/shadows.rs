@@ -1,11 +1,21 @@
 //! An app's action or `fn` named like a standard function shadows it, as a JavaScript
 //! function declared over a global does. An action `sortBy(key)` therefore shadows
 //! standard `sortBy(xs, f, "desc")`; calling it with three arguments must report the
-//! action's arity refusal.
+//! action's arity refusal. The root's action shadows nothing in another component, although
+//! that component's calls expand into the root.
 
 use crate::Shapes;
-use contract_syntax::File;
+use contract_syntax::{members::declared, Expr, File};
 use exact_plan::Stdlib;
+
+/// These scalar calls leave existing page source and write result names available.
+pub(crate) fn stdlib_reserves_name(name: &str) -> bool {
+    use Stdlib::*;
+    !matches!(
+        Stdlib::from_name(name),
+        None | Some(Cbrt | Atan2 | Exp | Log | Pow)
+    )
+}
 
 /// Each action and `fn` named like a standard function, by (its component,
 /// empty for a `fn`; its name). An action prop (`action`, its arity
@@ -21,6 +31,19 @@ pub(crate) fn declare(file: &File, shapes: &mut Shapes) {
         if Stdlib::from_name(name).is_some() {
             let key = (component.to_string(), name.clone());
             shapes.shadows.entry(key).or_insert((kind, span));
+        }
+    }
+    let Some((root, others)) = file.components.split_first() else {
+        return;
+    };
+    for a in (root.actions.iter()).filter(|a| Stdlib::from_name(&a.name).is_some()) {
+        let others = (others.iter()).filter(|c| declared(c).all(|(name, ..)| name != a.name));
+        for e in crate::routes::component_expressions(others) {
+            if let Expr::Call(name, _, span) = e {
+                if *name == a.name {
+                    shapes.unbound_calls.insert(*span);
+                }
+            }
         }
     }
 }

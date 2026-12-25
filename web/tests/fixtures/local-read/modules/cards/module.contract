@@ -1,0 +1,3 @@
+module:
+  read signedIn() -> boolean
+  read search(query: string) -> string

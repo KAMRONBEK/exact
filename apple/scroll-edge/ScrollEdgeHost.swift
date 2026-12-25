@@ -59,6 +59,7 @@ final class ScrollEdgeHost {
   private static func resetEffects(on view: UIView?) {
     guard let scroll = scrollView(for: view) else { return }
     applyEffect(nil, to: scroll)
+    scroll.backgroundColor = nil
   }
   func isTracking(_ id: UInt32) -> Bool { active[id] != nil }
 

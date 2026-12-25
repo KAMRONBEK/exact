@@ -236,6 +236,7 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
         file: "pricing/index.html".into(),
         route_name: "pricing".into(),
         has_inline_tabs: false,
+        moves_focus: false,
         has_reactive_each: false,
         has_cold_handlers: true,
     };
@@ -429,9 +430,10 @@ component App:
     });
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let loc_html = std::fs::read_to_string(out.join("locations/downtown/index.html")).unwrap();
+    let loc_html = loc_html.replace(crate::native_route::RELOAD, "");
     assert!(
         !loc_html.contains("<script"),
-        "static pages= route must ship 0 B JS"
+        "a static pages= route has a script"
     );
     let home_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
@@ -447,6 +449,149 @@ component App:
         order_html.contains("urlEncode") && order_html.contains("/locations/downtown"),
         "cold /order must include urlEncode and static pages in regionUrlMap"
     );
+}
+
+/// The router arrives with the first link, in an app with scroll boxes too. The page then only
+/// remembers the entry that the link leaves.
+fn paragraphs(page: &str) -> String {
+    (0..45)
+        .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+        .collect()
+}
+
+#[test]
+fn a_split_page_waits_for_its_first_link_to_load_the_router() {
+    let rows = concat!(
+        "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
+        "        column:\n",
+        "          column:\n",
+        "            scroll height=120 testId=\"public\":\n",
+        "              text \"Public\"\n",
+        "        column:\n",
+        "          column:\n",
+        "            for name in [\"a\", \"b\"] key=name:\n",
+        "              scroll height=200:\n",
+        "                column:\n",
+        "                  for i in range(40) key=i:\n",
+        "                    text `Row ${i}`\n",
+    );
+    let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
+    let publish_text = |example: &str, visit: &str, scroller: &str| {
+        let pages = [
+            "      if page == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            "        text example\n",
+            scroller,
+            &paragraphs("Home"),
+            "      if page == \"about\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            &paragraphs("About"),
+        ]
+        .concat();
+        let source = [
+            "routes nav:\n  home \"/\"\n  about \"/about\"\n",
+            "component App:\n",
+            &format!("  state example = \"{example}\"\n"),
+            "  derive page = top(nav).name\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            visit,
+            &if visit.is_empty() {
+                pages
+            } else {
+                pages.lines().map(|line| format!("    {line}\n")).collect()
+            },
+        ]
+        .concat();
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let out = dir.path().join("out");
+        let chunks: Vec<_> = std::fs::read_dir(out.join("regions"))
+            .unwrap()
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect();
+        let routers = chunks.iter().filter(|js| js.contains("async handleLink("));
+        let [router] = routers.collect::<Vec<_>>()[..] else {
+            panic!("expected one router");
+        };
+        let page = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+        let (home, about) = (page("index.html"), page("about/index.html"));
+        (home, about, router.clone(), chunks.concat())
+    };
+    let publish = |visit, scroller| publish_text("if(row.key.includes('['))", visit, scroller);
+    for (scroller, boxes) in [("", false), (rows, true)] {
+        let (page, about, router, chunks) = publish("", scroller);
+        assert!(!page.contains("function routeMove("));
+        // The outer column gets a row. Only its inner column and static box need keys
+        // in the markup. Repeated boxes get distinct keys when their rows are adopted.
+        let keys = page.matches(" data-k=\"n").count();
+        assert_eq!(keys, if boxes { 2 } else { 0 });
+        assert!(!about.contains(" data-k=\"n"));
+        // A string that resembles the row guard must survive activation.
+        assert!(chunks.contains(r#""if(row.key.includes('['))""#));
+        assert!(chunks.contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
+        // With a password, the router keeps private rows out of history by rules of its own.
+        assert_eq!(router.contains("entryPaths="), boxes);
+        // Focus can move before the page wakes or before the router loads.
+        assert!(page.contains("node:document.activeElement"));
+        assert!(chunks.contains("node:document.activeElement"));
+        let all = page + &chunks;
+        // The browser goes to the part that a link names. The commit places the others, and
+        // every page of an app with scroll boxes.
+        assert_eq!(all.contains("focusReset:'manual',scroll:'manual'"), boxes);
+        assert_eq!(all.contains("scroll:u.hash?undefined:'manual'"), !boxes);
+    }
+    // The row keys of a looped visit have its number. Back can give the visit another one.
+    let (.., router, _) = publish(
+        "      for visit in [top(nav)] key=visit.id:\n        column navigationKey=`${visit.id}`:\n",
+        rows,
+    );
+    assert!(router.contains("n.scrollTop,routeOwner(n)]"));
+    assert!(!router.contains("n.scrollTop,null]"));
+    // Text that matches the adoption site leaves the page awake instead of stopping the build.
+    let (page, ..) = publish_text("fresh=false;node._k=row.key;", "", "");
+    assert!(page.contains("\"fresh=false;node._k=row.key;\""));
+}
+
+#[test]
+fn a_split_page_that_keeps_its_panes_keeps_its_router() {
+    let source = [
+        "routes nav:\n  tab home \"/\"\n  tab about \"/about\"\n  notfound render=build\n",
+        "component App:\n  state count = 0\n  action add():\n    count = count + 1\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      button \"Count\" press=add\n      text `${count}`\n",
+        "      for tab in nav.tabs key=tab.name:\n",
+        "        for visit in tab.stack key=visit.id:\n",
+        "          column navigationKey=`${visit.id}`:\n",
+        "            scroll height=200:\n",
+        "              text visit.name\n",
+        "      if top(nav).name == \"home\":\n",
+        "        link \"About\" href=\"/about\"\n",
+        &paragraphs("Home"),
+        "      if top(nav).name == \"about\":\n",
+        &paragraphs("About"),
+    ]
+    .concat();
+    let manifest = r#"{"name":"Panes","app":{"id":"test.panes","name":"Panes"}}"#;
+    let (dir, built) = build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let out = dir.path().join("out");
+    let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+    let regions = std::fs::read_dir(out.join("regions")).unwrap();
+    let files: Vec<_> = regions
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .chain([page])
+        .collect();
+    let holds = |text: &str| files.iter().filter(|js| js.contains(text)).count();
+    assert!(holds("routeScrollAdd(node)") > 0);
+    assert!(holds("row.attrs?.['data-route-frame']") > 0);
+    // A router in a file of its own would come after the boxes that register with it.
+    assert_eq!(holds("async handleLink("), 0);
 }
 
 #[test]
@@ -823,5 +968,244 @@ fn a_page_that_reads_its_address_compares_its_first_values() {
     assert!(takes_markup("index.html"));
     for file in ["routes/1.html", "search/index.html", "about/index.html"] {
         assert!(!takes_markup(file), "{file}");
+    }
+}
+
+#[test]
+fn seeded_release_platform_rows_select_one_session_without_a_write_table() {
+    let src = format!(
+        r#"type Device = {{ width: number }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+{}      text "Ready"
+      text "Set"
+      for n in [1, 1, 2] key=n:
+        text `${{n}} ${{device.width}}`
+"#,
+        paragraphs("Row").replace("        text", "      text")
+    );
+    let html = crate::expr_tests::build(&src).unwrap();
+    assert!(!html.contains("JSON.parse(parentKey"));
+    assert!(!html.contains("mutations["));
+    assert!(!html.contains("JSON.stringify(key("));
+}
+
+#[test]
+fn numeric_field_keys_survive_a_refused_division_by_zero() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let source = r#"type Row = { id: number }
+component App:
+  state denom = 1
+  derive rows = [Row(id=1 / denom)]
+  action zero:
+    denom = 0
+  view:
+    column:
+      button "Zero" press=zero
+      for row in rows key=row.id:
+        text "Row"
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const key = () => root.firstElementChild.children[1].dataset.k;
+assert.match(key(), /"1:0"/);
+buttons(root)[0].onclick(ev());
+assert.match(key(), /"1:0"/);
+"#,
+    );
+}
+
+#[test]
+fn seeded_release_keys_share_only_the_current_row_projection() {
+    let source = r#"type Row = { id: string }
+component App:
+  state visible = true
+  state rows = [Row(id="a:b"), Row(id="a:b"), Row(id="a\"b")]
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button "Toggle" press=toggle
+      for row in rows key=row.id:
+        text row.id
+      if visible:
+        for row in rows key=row.id:
+          text row.id
+      for outer in rows key=outer.id:
+        for inner in rows key=outer.id:
+          text inner.id
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    let indexed = source.replace(
+        "for inner in rows key=outer.id:",
+        "for inner, n in rows key=n:",
+    );
+    let pairs = crate::expr_tests::build(&indexed).unwrap();
+    assert_eq!(pairs.matches("(v){return v[0][0]}").count(), 1);
+    assert_eq!(pairs.matches("(v){return v[1]}").count(), 1);
+    assert_eq!(js.matches("(v){return v[0]}").count(), 1);
+    assert!(js.contains("return v[0]") && js.contains("JSON.stringify(key("));
+    let js = js.replacen("function each(", "globalThis.loop=each;function each(", 1);
+    crate::component_factories::component_dom::run(
+        &js,
+        r#"
+const assert = require("node:assert/strict");
+const rows = ['a:b','a:b','a"b'];
+assert.deepEqual(loop(rows,v=>v,(_,k)=>[k],[]),rows.map((v,i)=>JSON.stringify(v)+':'+(i===1?1:0)));
+const before=walk(root);
+buttons(root)[0].onclick(ev());
+assert.equal(walk(root).length,before.length-3);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root),before);
+"#,
+    );
+}
+
+#[test]
+fn refusal_and_retirement_discard_the_callback_only_derive() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let manifest = r#"{"name":"Feed","app":{"id":"dev.exact.feed","name":"Feed"},
+        "event_streams":{"event":{"on_event":"record"}}}"#;
+    let source = r#"source changes() -> string:
+  url "https://feed.example/changes"
+component App:
+  state seen = ""
+  state count = 0
+  resource event = changes()
+  derive selected = event == "skip"
+  action record:
+    seen = selected ? "ignored" : event
+    count = 1 / (event == "bad" ? 0 : 1)
+  view:
+    column:
+      text (failed(event) ? "failed" : seen)
+      Badge(value=seen)
+      Badge(value="fixed")
+
+component Badge(value: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${value} ${taps}` press=tap
+"#;
+    let (dir, built) = build_app(manifest, source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let js = extract_scripts(&doc_script(dir.path(), "index.html").0);
+    let js = js.replace(
+        "async function startEvents(entry,spec){",
+        r#"async function startEvents(entry,spec){
+let callbackScope;
+globalThis.publish=value=>turn(()=>{resources[entry.resource].value=value;spec.event();callbackScope=routeSeen});
+globalThis.retireCallback=()=>{scopeRetire(null,callbackScope);scopeRetire(callbackScope,null)};
+globalThis.cached=()=>deriveCache.size;
+return;"#,
+    );
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+retireCallback();
+assert.equal(cached(), 0);
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+assert.equal(publish('bad'), 'CommitRefused');
+assert.equal(cached(), 0);
+"#,
+    );
+}
+
+/// Only a page that sends and assigns a refreshing mutation carries the code that asks for its
+/// lists again.
+#[test]
+fn a_page_with_a_failure_handler_refreshes_after_a_cancellation() {
+    for (sent, on_failed, cancel, refreshes) in [
+        ("saved", "note = e.message", "note = \"\"", false),
+        ("saved", "note = e.message", "saved = none", true),
+        (
+            "saved",
+            "saved = note == \"\" ? some(1) : none",
+            "note = \"\"",
+            true,
+        ),
+        ("other", "note = e.message", "saved = none", false),
+    ] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state note = ""
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+    on failed(e):
+      {on_failed}
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    {cancel}
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{note}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
+        assert_eq!(
+            helper.contains("ended.add"),
+            refreshes,
+            "{sent}, {on_failed}, {cancel}"
+        );
+    }
+    // A component that a condition shows keeps its mutations in the arm.
+    for (sent, refreshes) in [("saved", true), ("other", false)] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    saved = none
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{pending(other)}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert!(!plan.conditional_mutations().is_empty());
+        let helper = super::apply_write(&plan, false);
+        assert_eq!(helper.contains("ended.add"), refreshes, "{sent}");
     }
 }

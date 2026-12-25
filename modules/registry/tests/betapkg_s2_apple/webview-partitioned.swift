@@ -36,7 +36,8 @@ struct Probe {
     let checks = Checks()
     let a = try? exactPartitionUUID(appId: "app", partitionId: "work")
     checks.that(
-      a != nil && a == (try? exactPartitionUUID(appId: "app", partitionId: "work")),
+      a?.uuidString == "ED711C46-E452-5A5F-8260-B8F66853080A"
+        && a == (try? exactPartitionUUID(appId: "app", partitionId: "work")),
       "a partition's identifier is not stable")
     checks.that(
       a != (try? exactPartitionUUID(appId: "app2", partitionId: "work"))

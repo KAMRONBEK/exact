@@ -166,3 +166,31 @@ fn replacing_a_secret_moves_the_old_bytes_into_undo() {
     assert_eq!(store.get("key").unwrap().as_bytes(), &[65; 16384]);
     assert!(store.writes().is_empty());
 }
+
+#[test]
+fn a_declared_body_leaves_out_a_parameter_only_a_header_names() {
+    use exact_data_seam::fetches::declared_request;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{TypeKind, Value};
+
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    let load = b.source("load", &[string, string], string);
+    b.fetch(
+        load,
+        "POST",
+        "https://api.example.test/items",
+        "https://api.example.test",
+        &["token", "id"],
+        &[("Authorization", "Bearer {token}")],
+        "json",
+        "",
+        "",
+    );
+    let plan = b.finish().expect("valid plan");
+    let args = [Value::str("t0k"), Value::str("a")];
+    let request = declared_request(&plan, "load", &args, |_| None).unwrap();
+    assert_eq!(String::from_utf8(request.body).unwrap(), r#"{"id":"a"}"#);
+    let auth = ("Authorization".to_string(), "Bearer t0k".to_string());
+    assert!(request.headers.contains(&auth));
+}

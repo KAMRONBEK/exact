@@ -121,14 +121,14 @@ fn fx_hsv(h: f32, s: f32, v: f32) -> vec3f {
     return v * mix(vec3f(1.0), clamp(p, vec3f(0.0), vec3f(1.0)), s);
 }
 
-fn fx_grid_factor(world: vec3f, m: array<vec4f, 8>) -> f32 {
+fn fx_grid_factor(world: vec3f, grid: vec3f) -> f32 {
     let footprint = fwidth(world.xz);
-    if (m[6].x <= 0.0 || m[6].z <= 0.0) {
+    if (grid.x <= 0.0 || grid.z <= 0.0) {
         return 1.0;
     }
-    let cell = m[6].x;
-    let width = m[6].y;
-    let strength = m[6].z;
+    let cell = grid.x;
+    let width = grid.y;
+    let strength = grid.z;
     let coord = world.xz / cell;
     let fw = max(footprint / cell, vec2f(1e-4));
     let half_w = 0.5 * (width / cell);
@@ -151,7 +151,9 @@ struct FxSurface {
 fn fx_eval_surface(
     world: vec3f,
     n_in: vec3f,
-    m: array<vec4f, 8>,
+    surface_id: f32,
+    grid_coat: vec4f,
+    effect: vec4f,
     base_in: vec3f,
     emissive_in: vec3f,
     metallic_in: f32,
@@ -159,14 +161,14 @@ fn fx_eval_surface(
     over: u32,
 ) -> FxSurface {
     var s: FxSurface;
-    s.base = base_in * fx_grid_factor(world, m);
+    s.base = base_in * fx_grid_factor(world, grid_coat.xyz);
     s.emissive = emissive_in;
     s.metallic = metallic_in;
     s.roughness = rough_in;
-    s.clearcoat = m[6].w;
+    s.clearcoat = grid_coat.w;
     s.normal = n_in;
-    let fx_packed = u32(max(m[7].y, 0.0));
-    s.rim = m[7].w;
+    let fx_packed = u32(max(effect.y, 0.0));
+    s.rim = effect.w;
     var mode = fx_packed & 7u;
     var strength = 1.0;
 
@@ -179,7 +181,7 @@ fn fx_eval_surface(
         if ((flags & 512u) != 0u) {
             s.rim = o[3].z;
         }
-        if ((flags & 64u) != 0u && (o[2].w < 0.0 || m[2].w == o[2].w)) {
+        if ((flags & 64u) != 0u && (o[2].w < 0.0 || surface_id == o[2].w)) {
             mode = u32(o[4].z);
             strength = o[4].w;
         }

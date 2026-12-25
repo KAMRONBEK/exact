@@ -146,6 +146,17 @@ fn a_refused_dependency_leaves_its_caller_uncached() {
 }
 
 #[test]
+fn a_cached_derive_reads_a_visit_draft_once() {
+    let source = include_str!("../tests/fixtures/reply-visits.contract")
+        .replace("action edit", "derive echo = draft + draft\n  action edit")
+        .replace("value=draft", "value=echo");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    define(&plan, 0).unwrap();
+    assert_eq!(prelude(&plan).matches("routeLocal(").count(), 1);
+}
+
+#[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  view:\n    text label\n";
     let compiled = contract::compile(source).unwrap();
@@ -392,4 +403,58 @@ component App:
     assert!(validates(&plan, 3));
     assert!(validates(&plan, 4));
     assert!(!validates(&plan, 5));
+
+    // Without a cache, the field and length reads inline the record and list.
+    for (reader, name) in [(1, "quote"), (5, "prices")] {
+        let body = crate::expr::expr(&plan, plan.derives[reader].body).unwrap();
+        assert!(execute(&format!(
+            r#"{}{}
+let s0=0;
+try {{ {body}; throw Error("accepted"); }}
+catch(error) {{ if(!error.message.includes('NonFiniteValue') || !error.message.includes('{name}')) throw error; }}"#,
+            prelude(&plan),
+            crate::expr::Helper::FiniteParts.source(),
+        )));
+    }
+}
+
+#[test]
+fn seeded_release_forwarders_keep_independent_refusals() {
+    let mut compiled = contract::compile(
+        r#"component App:
+  state n = 1
+  derive ratio = 10 / n
+  derive firstRead = ratio
+  derive secondRead = firstRead
+  derive inverse = 1 / (secondRead - 5)
+  derive directly = n
+  action advance:
+    n = n + 1
+  view:
+    button `${secondRead}` press=advance
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let (_, checks, _) = validation(&plan).unwrap();
+    assert_eq!(checks, "d0('');d3('');");
+    assert_eq!(call(&plan, 4, &Scope::default()).unwrap(), "s0");
+    assert_eq!(call(&plan, 2, &Scope::default()).unwrap(), "d0('')");
+    assert!(!prelude(&plan).contains("function d1("));
+    assert!(execute(&format!(
+        r#"{}{RUNTIME}
+let s0=1;
+{checks}
+for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
+    s0=n;
+    try {{ {checks} throw Error("accepted"); }}
+    catch(error) {{ if(!error.message.includes(name)) throw error; }}
+}}"#,
+        prelude(&plan)
+    )));
+    compiled.derives[0].unsettled = true;
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(call(&plan, 1, &Scope::default()).unwrap(), "d1('')");
 }

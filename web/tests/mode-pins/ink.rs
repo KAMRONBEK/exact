@@ -90,7 +90,7 @@ fn inherited_keyword_publications() {
     let app = temp.path().join("app");
     for on in [false, true] {
         let mut source = format!(
-            "component App\n  state on = {on}\n  action flip\n    on = not on\n  view\n    column color-scheme=\"light\"\n{FLIP}      column color=\"ink\"\n"
+            "component App\n  state on = {on}\n  action flip\n    on = !on\n  view\n    column color-scheme=\"light\"\n{FLIP}      column color=\"ink\"\n"
         );
         let mut ids = Vec::new();
         for keyword in ["inherit", "unset", "currentColor"] {
@@ -168,7 +168,7 @@ fn reachable_ink_publications() {
     ] {
         for on in [false, true] {
             let source = format!(
-                "component App\n  state on = {on}\n  action flip\n    on = not on\n  view\n    column color-scheme=\"light\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      column color=\"{owner}\"\n        column {outer}\n          column {inner} gap=\"space\" testId=\"pin\"\n            text \"Inherited\" testId=\"reader\"\n"
+                "component App\n  state on = {on}\n  action flip\n    on = !on\n  view\n    column color-scheme=\"light\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      column color=\"{owner}\"\n        column {outer}\n          column {inner} gap=\"space\" testId=\"pin\"\n            text \"Inherited\" testId=\"reader\"\n"
             );
             fixture(&app, &source);
             let extra = if kind == "literal-over-changing" {
@@ -204,7 +204,7 @@ fn tint_boundary_publications() {
             r##"component App
   state on = {on}
   action flip
-    on = not on
+    on = !on
   view
     column color-scheme="light"
 {FLIP}      column color="ink"
@@ -251,7 +251,7 @@ fn boundary_control_ink_publications() {
     let mut rows = Vec::new();
     for on in [false, true] {
         let mut source = format!(
-            "component App\n  state on = {on}\n  action flip\n    on = not on\n  view\n    column color-scheme=\"light\" color=\"ink\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      text (on ? \"On\" : \"Off\") id=\"phase\" testId=\"phase\"\n"
+            "component App\n  state on = {on}\n  action flip\n    on = !on\n  view\n    column color-scheme=\"light\" color=\"ink\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      text (on ? \"On\" : \"Off\") id=\"phase\" testId=\"phase\"\n"
         );
         ids.clear();
         for (kind, boundary) in [
@@ -335,7 +335,7 @@ fn edited_pin_ink_publications() {
                 r#"component App
   state on = {on}
   action flip
-    on = not on
+    on = !on
   view
     column color="ink" testId="edit-owner"
 {FLIP}      input type="checkbox" checked=on aria-label="On"
@@ -409,7 +409,7 @@ fn wide_scheme_ink_publications() {
                 r#"component App
   state on = {on}
   action flip
-    on = not on
+    on = !on
   view
     column color-scheme="light" color="ink" testId="wide-owner"
 {FLIP}      input type="checkbox" checked=on aria-label="On"
@@ -485,7 +485,7 @@ fn scheme_only_fragment_publications() {
             r##"component App
   state on = false
   action flip
-    on = not on
+    on = !on
   view
     column box-shadow="0px 1px 2px light-dark(#000000, #ffffff)"
 {FLIP}      input type="checkbox" checked=on aria-label="On"

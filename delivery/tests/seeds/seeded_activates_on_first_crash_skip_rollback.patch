@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -216,7 +216,7 @@
+@@ -231,7 +231,7 @@
              };
          }
          let mut quarantine = None;

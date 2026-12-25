@@ -3,7 +3,7 @@ use exact_core_eval::{
 };
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{Opcode, Plan, SlotsId, Stdlib, TypeKind, Value};
+use exact_plan::{Opcode, Plan, RegionKind, SlotsId, Stdlib, TypeKind, Value};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -12,7 +12,26 @@ struct TestScope {
     derives: Vec<Rc<[Step]>>,
 }
 
+impl TestScope {
+    fn new(slots: Vec<Value>) -> Self {
+        Self {
+            slots,
+            derives: Vec::new(),
+        }
+    }
+}
+
 impl Scope for TestScope {
+    fn component_prop(
+        &mut self,
+        _: &Plan,
+        _: u32,
+        _: usize,
+        _: usize,
+    ) -> Result<Option<Value>, Trap> {
+        panic!("A plan with no component definitions should skip the prop lookup")
+    }
+
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
         self.slots
             .get(slot.0 as usize)
@@ -23,7 +42,12 @@ impl Scope for TestScope {
         self.derives.get(id as usize).cloned()
     }
     fn cut(&self, region: Option<u32>) -> Option<u16> {
-        region.is_none().then_some(0)
+        // The scope sits in the first arm's only frame.
+        match region {
+            Some(0) => Some(0),
+            None => Some(1),
+            _ => None,
+        }
     }
 }
 
@@ -36,14 +60,48 @@ fn test_plan() -> (Plan, SlotsId, SlotsId) {
     let s0 = b.slot("s0", ty_num, init_n);
     let s1 = b.slot("s1", ty_str, init_s);
     let empty_code = b.code(Asm::new());
-    let d0 = b.derive("d0", ty_num, empty_code);
-    b.set_derive_unsettled(d0, None);
-    let d1 = b.derive("d1", ty_num, empty_code);
-    b.set_derive_unsettled(d1, None);
-    let d2 = b.derive("d2", ty_num, empty_code);
-    b.set_derive_unsettled(d2, None);
-    let plan = b.finish().unwrap();
-    (plan, s0, s1)
+    let yes = b.constant(&Value::Bool(true));
+    let (_, arms) = b.region(RegionKind::When, None, None, 0, yes, empty_code, 2);
+    for (name, owner) in [("d0", None), ("d1", Some(arms[0])), ("d2", None)] {
+        let id = b.derive(name, ty_num, empty_code);
+        b.set_derive_unsettled(id, owner);
+    }
+    (b.finish().unwrap(), s0, s1)
+}
+
+/// Even a discarded measurement or navigation refusal belongs to each reader.
+#[test]
+fn a_call_in_a_nested_derive_can_rule_out_sharing() {
+    for call in [Stdlib::Floor, Stdlib::Frame, Stdlib::Measure, Stdlib::Push] {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let mut body = Asm::new();
+        for _ in 0..call.arity() {
+            body.number(1.);
+        }
+        body.call(call).op(Opcode::Pop, &[]).number(2.);
+        let body = b.code(body);
+        let inner = b.derive("inner", ty, body);
+        b.set_derive_unsettled(inner, None);
+        let mut body = Asm::new();
+        body.load_derive(inner).call(Stdlib::Floor);
+        let body = b.code(body);
+        let outer = b.derive("outer", ty, body);
+        b.set_derive_unsettled(outer, None);
+        let mut reader = Asm::new();
+        reader
+            .load_derive(outer)
+            .load_derive(outer)
+            .simple(Opcode::Add);
+        let reader = b.code(reader);
+        b.derive("reader", ty, reader);
+        let plan = b.finish().unwrap();
+        assert_eq!(
+            exact_core_eval::shares(&plan),
+            call == Stdlib::Floor,
+            "{call:?}"
+        );
+    }
 }
 
 #[test]
@@ -82,10 +140,7 @@ fn growing_stacks_isolate_derives_and_callbacks() {
     }
     a.list(20);
     let list_steps = lower(&a.finish()).unwrap();
-    let mut scope = TestScope {
-        slots: vec![Value::Number(7.0), Value::str("ok")],
-        derives: vec![],
-    };
+    let mut scope = TestScope::new(vec![Value::Number(7.0), Value::str("ok")]);
     let got = run(&list_steps, &plan, &mut scope).unwrap();
     assert_eq!(
         got,
@@ -202,10 +257,7 @@ fn concat_equality_and_order_keep_string_and_number_semantics() {
     let eval_concat = |lhs: Value, rhs: Value| {
         let mut a = Asm::new();
         a.load_slot(SlotsId(0)).load_slot(s1).simple(Opcode::Concat);
-        let mut scope = TestScope {
-            slots: vec![lhs, rhs],
-            derives: vec![],
-        };
+        let mut scope = TestScope::new(vec![lhs, rhs]);
         run(&lower(&a.finish()).unwrap(), &plan, &mut scope)
     };
     assert_eq!(
@@ -275,10 +327,7 @@ fn string_stdlib_and_native_props_match_unicode_and_number_edges() {
     let eval_call = |val: Value, f: Stdlib| {
         let mut a = Asm::new();
         a.load_slot(s0).call(f);
-        let mut scope = TestScope {
-            slots: vec![val],
-            derives: vec![],
-        };
+        let mut scope = TestScope::new(vec![val]);
         run(&lower(&a.finish()).unwrap(), &plan, &mut scope).unwrap()
     };
     let long_upper = "ABC-DEF-".repeat(40);
@@ -353,16 +402,10 @@ fn bounds_depth_limit_is_exact_at_64_vs_65() {
     a.load_slot(s0).list(1);
     let steps = lower(&a.finish()).unwrap();
 
-    let mut scope_ok = TestScope {
-        slots: vec![empty_deep],
-        derives: vec![],
-    };
+    let mut scope_ok = TestScope::new(vec![empty_deep]);
     assert!(run(&steps, &plan, &mut scope_ok).is_ok());
 
-    let mut scope_too_deep = TestScope {
-        slots: vec![scalar_deep],
-        derives: vec![],
-    };
+    let mut scope_too_deep = TestScope::new(vec![scalar_deep]);
     assert_eq!(
         run(&steps, &plan, &mut scope_too_deep),
         Err(Trap::ValueTooDeep { pc: 5 })
@@ -372,10 +415,7 @@ fn bounds_depth_limit_is_exact_at_64_vs_65() {
 #[test]
 fn missing_jump_target_never_resumes_a_callback() {
     let (plan, _, _) = test_plan();
-    let mut scope = TestScope {
-        slots: vec![],
-        derives: vec![],
-    };
+    let mut scope = TestScope::new(vec![]);
     let steps = [Step {
         run: exact_core_eval::op::jump,
         pc: 0,
@@ -391,10 +431,7 @@ fn missing_jump_target_never_resumes_a_callback() {
 #[test]
 fn a_short_callback_cannot_use_its_callers_operands() {
     let (plan, _, _) = test_plan();
-    let mut scope = TestScope {
-        slots: vec![],
-        derives: vec![],
-    };
+    let mut scope = TestScope::new(vec![]);
     for call in [true, false] {
         let mut a = Asm::new();
         let end = a.label();
@@ -447,10 +484,7 @@ fn a_filter_copies_the_kept_prefix_only_at_the_first_rejection() {
         .place(end);
     let steps = lower(&wire.finish()).unwrap();
     let filter = |items| {
-        let mut scope = TestScope {
-            slots: vec![Value::list(items)],
-            derives: vec![],
-        };
+        let mut scope = TestScope::new(vec![Value::list(items)]);
         allocations::measure(|| run(&steps, &plan, &mut scope).unwrap())
     };
     let (mixed, _, _, _) = filter([1., 2., 0., 3., 0., 4.].map(Value::Number).to_vec());
@@ -462,4 +496,40 @@ fn a_filter_copies_the_kept_prefix_only_at_the_first_rejection() {
     let (all, many, _, _) = filter(vec![Value::Number(1.); 128]);
     assert_eq!(all, Value::list(vec![Value::Number(1.); 128]));
     assert_eq!(many, one);
+}
+
+#[test]
+fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
+    let source = r#"component App:
+  state visible: number[] = []
+  state selected: number[] = []
+  derive count = visible.filter(id => selected.includes(id)).length
+  view:
+    text count.toString()
+"#;
+    let plan = contract::compile(source).unwrap();
+    let steps = lower(plan.code(plan.derives[0].body)).unwrap();
+    let count = |visible, selected| {
+        let mut scope = TestScope {
+            slots: vec![Value::list(visible), Value::list(selected)],
+            derives: vec![],
+        };
+        run(&steps, &plan, &mut scope)
+    };
+    use Value::Number;
+    let nan = f64::from_bits(0xfff8_0000_0000_0001);
+    assert_eq!(
+        count(
+            [nan, -0., 2., 2., 8.].map(Number).to_vec(),
+            [2., f64::NAN, 2., 0.].map(Number).to_vec()
+        ),
+        Ok(Number(4.))
+    );
+    let first = || vec![Number(1.); 65_534];
+    assert_eq!(count(vec![Number(1.); 3], first()), Ok(Number(3.)));
+    assert_eq!(count(vec![Number(0.); 2], first()), Ok(Number(0.)));
+    assert!(matches!(
+        count(vec![Number(0.); 3], first()),
+        Err(Trap::IterationLimit { .. })
+    ));
 }

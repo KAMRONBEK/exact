@@ -38,10 +38,10 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             ..Default::default()
         };
         let mut no_menus = String::new();
-        hooks.select_menus(&mut no_menus, &mut sources, true, false, false, false);
+        hooks.select_menus(&mut no_menus, &mut sources, true, false, false);
         assert!(sources.is_empty() && !no_menus.contains("settleBarSelection"));
         assert!(no_menus.contains("func bindButtonMenu"));
-        hooks.select_menus(&mut plain, &mut sources, false, true, false, false);
+        hooks.select_menus(&mut plain, &mut sources, false, true, false);
         assert!(!plain.contains("BarPop"));
         assert_eq!(
             sources,
@@ -49,7 +49,11 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         );
         let mut routed = String::new();
         sources.clear();
-        hooks.select_menus(&mut routed, &mut sources, true, true, false, false);
+        hooks.images = true;
+        hooks.select_menus(&mut routed, &mut sources, true, true, false);
+        hooks.images = false;
+        assert!(routed.contains("host.buttonSymbol"));
+        assert!(!plain.contains("host.buttonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
         for file in ["BarMenu.swift", "BarSelection.swift", "ButtonMenu.swift"] {
             assert!(sources.iter().any(|s| s.ends_with(file)), "{file}");
@@ -72,7 +76,7 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             ("context_menus", |h, _| {
                 let mut reg = String::new();
                 let mut srcs = Vec::new();
-                h.select_menus(&mut reg, &mut srcs, false, true, true, false);
+                h.select_menus(&mut reg, &mut srcs, false, true, true);
             }),
         ];
         for (name, enable) in cases {
@@ -133,6 +137,20 @@ fn filled_button_without_effects_omits_visual_style_and_disabled_styled_selects_
 }
 
 #[test]
+fn a_pressable_box_that_can_be_disabled_selects_its_fade() {
+    for (button, fades) in [
+        (r##"background-color="#06f" disabled=true"##, true),
+        (r##"background-color="#06f""##, false),
+        ("disabled=true", false),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    button {button}:\n      text \"Save\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(swift_hooks::fades_disabled(&plan), fades, "{button}");
+    }
+}
+
+#[test]
 fn invoker_code_is_selected_independently_of_dialogs() {
     for (button, target, selected) in [
         ("", "dialog", false),
@@ -156,7 +174,7 @@ fn invoker_code_is_selected_independently_of_dialogs() {
             ..Default::default()
         };
         archive
-            .emit_links(&plan, false, Some(true), false, &mut Vec::new())
+            .emit_links(&plan, false, Some(true), &mut Default::default())
             .unwrap();
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(
@@ -164,5 +182,23 @@ fn invoker_code_is_selected_independently_of_dialogs() {
             selected,
             "{button}"
         );
+    }
+}
+
+#[test]
+fn a_header_default_needs_no_button_face() {
+    let editor = include_str!("../../tests/navigation_forms/back_guards.contract");
+    for enabled in [false, true] {
+        let plain = editor.replace(r#" -exact-return-presses="default""#, "");
+        let plan = contract::compile(if enabled { editor } else { &plain }).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks {
+            button: true,
+            ..Default::default()
+        };
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("item.style = .prominent"), enabled);
+        assert!(!links.contains("ButtonFaceOverride.borderedProminent"));
     }
 }

@@ -26,6 +26,6 @@ component App:
           paint-order="stroke"
           vector-effect="non-scaling-stroke"
           filter="blur(2px)"
-          mask="url(#m)"
-          clip-path="url(#c)"
+          mask="url(#missing)"
+          clip-path="url(#missing)"
           marker-start="url(#k)"

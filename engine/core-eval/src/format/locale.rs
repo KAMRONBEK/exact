@@ -1,7 +1,6 @@
 //! The formatters in a locale other than `en-US`, from the format data the
 //! compiler bakes for each strings table (LLP 1054.000.003 D6). The record's fields and template syntax are documented in
-//! `contract/lower/src/formats.rs`; the JS target's `format-locale.js` reads the
-//! same record the same way. Each entry's rules are the `en-US` ones of
+//! `contract/lower/src/formats.rs`. Each entry's rules are the `en-US` ones of
 //! [`super`], with the locale's symbols, digits, grouping, templates and
 //! names.
 
@@ -206,6 +205,16 @@ fn write_pair(mut tpl: &str, a: &str, b: &str, out: &mut Buf, mut f: impl FnMut(
     out.push_str(tpl);
 }
 
+/// Standalone names in the compiler's locale record, shared with the web publisher.
+pub fn date_names<'a>(data: &'a str, style: &str) -> Option<&'a str> {
+    let field = match style {
+        "weekday" => Field::Weekdays as usize,
+        "weekday-narrow" => FIELD_COUNT,
+        _ => FIELD_COUNT + 1 + exact_plan::DATE_STYLES.iter().position(|&s| style == s)?,
+    };
+    data.split('\u{1e}').nth(field)
+}
+
 /// A localized entry's value from the record `data`, in the hour cycle
 /// `cycle` forces; `None` where [`super::formatting`] would refuse.
 pub(super) fn formatting(
@@ -235,14 +244,25 @@ pub(super) fn formatting(
             }
         }
         Stdlib::FormatDate => {
-            let pair = match style(2)? {
+            let style = style(2)?;
+            if style == "iso" {
+                return super::format_date(args);
+            }
+            let wall = super::date_wall(args.first()?, num(1)?);
+            if let Some(names) = super::date_names(data, style) {
+                let name = wall.map_or("", |w| {
+                    let i = super::name_index(w, style.starts_with("month"));
+                    names.split('\u{1f}').nth(i).unwrap_or("")
+                });
+                return Some(Value::str(name));
+            }
+            let pair = match style {
                 "medium" => (F::Medium, F::MediumNames),
                 "month-year" => (F::MonthYear, F::MonthYearNames),
                 "month-day" => (F::MonthDay, F::MonthDayNames),
-                "iso" => return super::format_date(args),
                 _ => return None,
             };
-            if let Some(w) = super::date_wall(args.first()?, num(1)?) {
+            if let Some(w) = wall {
                 write_date(&mut r, w, pair, &mut out);
             }
         }
@@ -257,9 +277,9 @@ pub(super) fn formatting(
             let (n, s) = (num(0)?, style(1)?);
             match (s, num(2)) {
                 ("compact", _) => compact(&mut r, n, &mut out),
-                ("decimal", Some(d)) => {
+                ("decimal" | "percent", Some(d)) => {
                     let d = super::digits(d, 100)? as usize;
-                    styled(&mut r, n, "decimal", "", Some(d), &mut out)?;
+                    styled(&mut r, n, s, "", Some(d), &mut out)?;
                 }
                 _ => styled(&mut r, n, s, style(2).unwrap_or(""), None, &mut out)?,
             }
@@ -290,7 +310,8 @@ fn styled(
         "percent" => {
             let pct = r.get(Field::Percent);
             let syms = take_symbols(&mut pct.split('\u{1f}').skip(2))?;
-            (pct, Some(""), 0, 0, 2, syms)
+            let d = exact_digits.unwrap_or(0);
+            (pct, Some(""), d, d, 2, syms)
         }
         "currency" => {
             let i = CURRENCIES.iter().position(|c| c.0 == code)?;

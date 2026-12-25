@@ -122,6 +122,73 @@ impl<'a> From<&'a StyleChange> for StyleChange<&'a str> {
 
 pub mod selection;
 
+/// Keep an ordinary published site request a test id on the wire.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SiteRead {
+    Id(String),
+    TextLines {
+        id: String,
+        expected: Option<selection::PresentedNode>,
+    },
+}
+
+impl From<&str> for SiteRead {
+    fn from(id: &str) -> Self {
+        Self::Id(id.into())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Geometry {
+    Ready {
+        presented: u64,
+        nodes: Vec<NodeGeometry>,
+    },
+    Pending {
+        reason: String,
+    },
+    Unsupported {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NodeGeometry {
+    pub node: u32,
+    pub test_id: Option<String>,
+    #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<Bounds>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextGeometry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Bounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TextGeometry {
+    Advance { lines: Vec<LineAdvance> },
+    Unsupported { reason: String },
+    Protected,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LineAdvance {
+    pub left: f64,
+    pub right: f64,
+    pub baseline: f64,
+    pub ascent: f64,
+    pub descent: f64,
+}
+
 /// What the session asks of a host.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,12 +197,25 @@ pub enum Record {
     Build,
     /// The committed values of these root state paths, in the persisted text form.
     State(StateRead),
-    /// Boot the app at a URL, or navigate it there.
     StyleTrace {
         test_id: String,
         property: String,
     },
+    /// Boot the app at a URL, or navigate it there.
     Open(String),
+    /// Open with native time and timer delivery. The host cannot replay this run.
+    OpenLive(String),
+    StartFrames {
+        span: String,
+        scroll: Option<String>,
+    },
+    StopFrames(String),
+    Drag {
+        test_id: String,
+        by: f64,
+        duration_ms: u32,
+    },
+    FinishDrag,
     /// Press the first node with this test id.
     Press(String),
     /// Type `text` as the whole value of the field with this test id.
@@ -154,9 +234,20 @@ pub enum Record {
     /// The texts under the first node with this test id, in tree order; none when no node
     /// has it.
     Texts(String),
+    /// Authored tests read the presented crop in logical pixels relative to the target.
+    Screenshot {
+        test_id: String,
+        rect: [u32; 4],
+    },
+    /// A complete Enter key press on a field.
+    Enter(String),
+    /// Whether a node with this test ID is mounted.
+    Has(String),
     Url,
     /// Released requests not yet answered or cancelled, in release order.
     Requests,
+    /// Read pending work only if this host is already running on live time.
+    LiveRequests,
     /// Requests cancelled since the last `Cancelled`, in order.
     Cancelled,
     /// Deliver a completion to a request, named as `Requests` named it.
@@ -166,7 +257,7 @@ pub enum Record {
     },
     /// Where the first node with this test id came from.
     Inspect(String),
-    PublishedSite(String),
+    PublishedSite(SiteRead),
     SelectNode(selection::Candidate),
     /// Read a node only while its presentation and mounted identity still match.
     Selected {
@@ -267,21 +358,34 @@ impl Record {
         }
     }
 
+    pub fn needs_live_host(&self) -> bool {
+        matches!(
+            self,
+            Self::LiveRequests
+                | Self::StartFrames { .. }
+                | Self::StopFrames(_)
+                | Self::Drag { .. }
+                | Self::FinishDrag
+        )
+    }
+
     /// The operation table's verb this record serves (LLP 1172.025 A4); `None` for a record
     /// every host answers.
     pub fn verb(&self) -> Option<&'static str> {
         Some(match self {
             Record::Build => "why",
             Record::StyleTrace { .. } => "style",
-            Record::Open(_) => "open",
+            Record::Open(_) | Record::OpenLive(_) => "open",
+            Record::StartFrames { .. } | Record::StopFrames(_) => "record",
             Record::Press(_) => "press",
             Record::Type { .. } => "type",
             Record::Back => "back",
-            Record::Scroll { .. } => "scroll",
+            Record::Scroll { .. } | Record::Drag { .. } | Record::FinishDrag => "scroll",
             Record::Clock { .. } => "clock",
             Record::Texts(_) => "show",
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => "test",
             Record::State(_) => "wait",
-            Record::Requests => "requests",
+            Record::Requests | Record::LiveRequests => "requests",
             Record::Reply { .. } => "answer",
             Record::Inspect(_) | Record::PublishedSite(_) => "inspect",
             Record::SelectNode(_) => "select",
@@ -317,6 +421,22 @@ impl StateRead {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DisplayFrame {
+    pub timestamp_ms: f64,
+    pub target_ms: f64,
+    pub offset: Option<f64>,
+    pub dragging: bool,
+    pub decelerating: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FrameSpan {
+    pub samples: Vec<DisplayFrame>,
+    pub scroll: Option<String>,
+    pub observer_ms: f64,
+}
+
 /// One answer per record, of the record's own kind.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -327,6 +447,12 @@ pub enum Answered {
     /// The canonical URL, or the router's refusal.
     StyleTrace(exact_style_api::StyleTrace),
     Opened(Result<String, Unrouted>),
+    Recording,
+    Frames(FrameSpan),
+    DragPath {
+        from: [f64; 2],
+        to: [f64; 2],
+    },
     /// A press, a typing or a Back: the engine's verdict on its turn, and how it got there.
     Input {
         verdict: Verdict,
@@ -340,6 +466,9 @@ pub enum Answered {
         now_ms: f64,
     },
     Texts(Vec<String>),
+    /// A base64 PNG of the requested crop, one pixel per logical pixel.
+    Screenshot(String),
+    Has(bool),
     Url(String),
     Requests(Vec<Work<CapabilityInfo>>),
     Cancelled(Vec<Ticket>),
@@ -362,6 +491,8 @@ pub enum Answered {
         file: String,
         site: Site,
         source_revision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        geometry: Option<Geometry>,
     },
     SelectionRead(Result<selection::Found, selection::Absence>),
     SelectionStale(selection::StaleSelection),

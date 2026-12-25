@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Viewer", "id": "dev.exact.viewer" },
+  "packages": ["local/live-video"]
+}

@@ -9,3 +9,4 @@ publish = false
 exact-engine-api = { path = "../../engine/api" }
 exact-js-value = { path = "../value" }
 exact-plan = { path = "../../plan" }
+sha2 = "0.10"

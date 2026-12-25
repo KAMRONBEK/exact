@@ -370,6 +370,16 @@ fn dither_discard_false_omits_discard_from_opaque_lit_shade_and_renders() {
     let with_dither = inspect_wgsl(true);
     let without_dither = inspect_wgsl(false);
 
+    for name in ["fx_eval_surface", "fx_grid_factor"] {
+        let signature = format!("fn {name}(");
+        let (_, body) = with_dither.split_once(&signature).expect("effect function");
+        let (args, _) = body.split_once(')').expect("effect parameters");
+        assert!(
+            !args.contains("array"),
+            "{name} takes a storage array by value"
+        );
+    }
+
     fn shade_body(src: &str) -> &str {
         let start = src.find("fn lit_shade(").expect("fn lit_shade");
         let rest = &src[start..];

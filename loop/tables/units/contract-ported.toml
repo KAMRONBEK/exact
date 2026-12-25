@@ -1,7 +1,7 @@
 check = "cargo test --locked -p contract --test all ported::"
-measured_ms = 2954
-budget_ms = 6000
-readings_ms = [2737, 2711, 2865, 2796, 2954]
+measured_ms = 2698
+budget_ms = 5400
+readings_ms = [2698, 2418, 2463, 2459, 2425]
 
 gate = true
 

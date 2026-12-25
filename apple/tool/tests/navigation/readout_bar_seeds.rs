@@ -57,6 +57,10 @@ pub(crate) fn run_seeds(
         {
             continue;
         }
+        if from == "arranged ? nil : row" && stdout.contains("CHROME_ARRANGEMENT_REQUIRES_IOS_27_1")
+        {
+            continue;
+        }
         let (source, other) = if chrome_src.contains(from) {
             (chrome_src, badge_path)
         } else {

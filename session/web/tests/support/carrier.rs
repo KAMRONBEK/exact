@@ -110,9 +110,9 @@ impl Running {
                 "else {res.write('<!doctype html><html><head><title>Loading</title>');setTimeout(()=>res.end('</head>'+readFileSync(join(site,row?.document??'404.html'))),150);}",
             ),
             "hidden-input" => {
-                let anchor = "!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})";
+                let anchor = "if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))";
                 assert_eq!(source.matches(anchor).count(), 1);
-                source = source.replace(anchor, "false");
+                source = source.replace(anchor, "if(false)");
             }
             "lookup-history" | "lookup-history-unchecked" => {
                 let anchor = "      await call('Page.navigate',{url:destination});";

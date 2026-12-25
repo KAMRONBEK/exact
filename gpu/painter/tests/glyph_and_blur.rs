@@ -380,6 +380,7 @@ fn overlay_replay_matches_the_full_frame_and_refuses_unsupported_commands() {
         assert!(begin(&mut readback, list).is_err());
         let mut next = empty();
         assert!(readback.step(&mut painter, 1, &mut next).is_err());
+        assert!(readback.pending());
         painter
             .observe_embedded_replies(&[Reply {
                 submission: SubmissionId(100),
@@ -406,6 +407,32 @@ fn overlay_replay_matches_the_full_frame_and_refuses_unsupported_commands() {
     assert_ne!(expected, changed);
     assert_eq!(cached(&recolored), changed.1);
 
+    // Lose the device after submitting the last batch, before its readback.
+    let mut recovered = painter();
+    begin(&mut readback, &list).unwrap();
+    assert!(readback.step(&mut recovered, 1, &mut empty()).unwrap());
+    let loss = Reply {
+        submission: SubmissionId(100),
+        generation: 1,
+        body: ReplyBody::DeviceLost { generation: 1 },
+    };
+    recovered.observe_embedded_replies(&[loss]).unwrap_err();
+    recovered.reset_for_generation();
+    let mut out = empty();
+    let err = readback.step(&mut recovered, 2, &mut out).unwrap_err();
+    assert!(err.contains("stale canvas generation"));
+    assert_eq!(out, empty());
+    readback
+        .begin(
+            Handle::new(1, 2),
+            Handle::new(1, 2),
+            [180, 96],
+            &list,
+            &mut SyntheticRasterizer,
+        )
+        .unwrap();
+    assert!(readback.step(&mut recovered, 2, &mut out).unwrap());
+
     let refuses = |list: &PaintList| {
         let (result, frame) = encode(list, true);
         assert!(result.unwrap_err().contains("new_with_rasterizer"));
@@ -413,6 +440,7 @@ fn overlay_replay_matches_the_full_frame_and_refuses_unsupported_commands() {
         begin(&mut readback, list).unwrap();
         let mut out = empty();
         assert!(readback.step(&mut painter(), 1, &mut out).is_err());
+        assert!(!readback.pending());
         assert_eq!(out, empty());
         assert!(frame.commands.is_empty() && frame.bytes.is_empty());
     };
@@ -949,7 +977,7 @@ fn drive_external_frame_api(d: &mut impl Device, format: Format) -> Vec<u8> {
 }
 
 fn bgra_to_rgba(mut bytes: Vec<u8>) -> Vec<u8> {
-    for px in bytes.chunks_exact_mut(4) {
+    for px in bytes.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     bytes
@@ -1192,8 +1220,8 @@ fn nonrectangular_mask_clip_applies_to_glyphs_and_blur_rect() {
             fn rasterize(&mut self, face: u32, _gid: u16, _size_bits: u32) -> Option<GlyphBitmap> {
                 if face == 1 {
                     let mut pixels = vec![0u8; 32 * 32 * 4];
-                    for c in pixels.chunks_exact_mut(4) {
-                        c.copy_from_slice(&[20, 200, 240, 255]);
+                    for c in pixels.as_chunks_mut::<4>().0 {
+                        *c = [20, 200, 240, 255];
                     }
                     Some(GlyphBitmap {
                         width: 32,

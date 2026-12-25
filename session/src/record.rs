@@ -124,6 +124,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             input,
             arrival: None,
             handler: Handler::Absent,
+            repeated_control: false,
             writes: vec![],
             issued: vec![],
             cancelled: vec![],
@@ -175,6 +176,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             input,
             arrival: turn.arrival,
             handler,
+            repeated_control: detail.repeated_control,
             writes: turn.writes.iter().enumerate().map(write).collect(),
             issued: turn.released.iter().filter_map(issued).collect(),
             cancelled: turn.cancelled.clone(),
@@ -222,8 +224,17 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 .clone()
                 .unwrap_or_else(|| format!("node {node}"))
         };
+        let recorded = |text: &str| {
+            if detail.secure_input {
+                "•••".into()
+            } else {
+                text.to_owned()
+            }
+        };
         let input = match cause {
             Cause::Open(url) => return (Input::Open { url: url.clone() }, Handler::Router),
+            #[cfg(any(exact_native, target_os = "ios"))]
+            Cause::Event(Event::Traverse { .. }) => return (Input::Back, Handler::Router),
             Cause::Event(Event::Back | Event::DismissModal { .. }) => {
                 return (Input::Back, Handler::Router)
             }
@@ -239,6 +250,16 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::ContextMenu { node }) => Input::ContextMenu {
                 target: label(*node),
             },
+            Cause::Event(Event::Touch(t)) => Input::Other {
+                kind: format!("touch {:?} {} {:?}", t.phase, label(t.node), t.offset),
+            },
+            Cause::Event(Event::Reveal { node }) => Input::Reveal {
+                target: label(*node),
+            },
+            Cause::Event(Event::Key { node, key }) => Input::Key {
+                target: label(*node),
+                key: key.clone(),
+            },
             Cause::Event(Event::Enter { node }) => Input::Enter {
                 target: label(*node),
             },
@@ -251,11 +272,11 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             },
             Cause::Event(Event::Text { node, text }) => Input::Type {
                 target: label(*node),
-                text: text.clone(),
+                text: recorded(text),
             },
             Cause::Event(Event::Paste { node, text }) => Input::Paste {
                 target: label(*node),
-                text: text.clone(),
+                text: recorded(text),
             },
             Cause::Event(Event::Field { .. }) => return other("field"),
             Cause::Event(Event::Shown { .. }) => return other("shown"),
@@ -279,6 +300,16 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                     Some(Entry::Deliver(_, Some(Reply::Called(Ok(_))))) => "called".into(),
                     Some(Entry::Deliver(_, Some(Reply::Called(Err(f))))) => {
                         format!("failed {:?} {:?}", f.kind, f.message)
+                    }
+                    Some(Entry::Stream(_, event)) => {
+                        use exact_core_engine::TestStream::*;
+                        match event {
+                            Open(_) => "stream open",
+                            Event(..) | Sample(_) => "stream event",
+                            End(None, _) => "stream close",
+                            End(Some(_), _) => "stream error",
+                        }
+                        .into()
                     }
                     _ => "reply absent".into(),
                 };
@@ -392,18 +423,20 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             .map_or((None, subject), |(s, r)| (Some(s), r));
         let requested = ticket_ref(reference);
         let qualified = requested.and_then(|(ticket, generation)| Some((ticket, generation?)));
-        if let Some((ticket, generation)) = qualified {
+        let foreign = session.filter(|&s| requested.is_some() && s != self.name);
+        // A plain ticket for this session takes priority over a matching test id.
+        if qualified.is_some() || foreign.is_some() {
             let scene = self.engine.scene();
             if let Some((node, shown)) = shown_node(&scene, subject) {
                 let turns = self.visible_turns();
                 let mut answer = self.node(&turns, subject, node, shown);
-                if session.is_none_or(|s| s == self.name) {
+                if let (Some((ticket, generation)), None) = (qualified, foreign) {
                     answer.abandoned_request = self.abandoned_reference(&scene, ticket, generation);
                 }
                 return Ok(Why::Node(answer));
             }
         }
-        if let Some(session) = session.filter(|&s| requested.is_some() && s != self.name) {
+        if let Some(session) = foreign {
             return Err(format!(
                 "request {reference} is session {session}'s, not this session's ({}); ask `why` in that session's app",
                 self.name
@@ -582,6 +615,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 .writes
                 .iter()
                 .enumerate()
+                .rev()
                 .filter(|(_, w)| w.slot == path)
             {
                 let detail = detail

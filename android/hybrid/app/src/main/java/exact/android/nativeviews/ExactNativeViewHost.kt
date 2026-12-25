@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -79,7 +78,6 @@ internal class ExactNativeViewHost private constructor(
     private val lastVisibleOrder = ArrayList<Int>(4)
     private val occlusionCache = OcclusionSyncCache()
     private val punchClipScratch = BackdropClipOutScratch()
-    private val canvasScreenLoc = IntArray(2)
     private var destroyed = false
     private var hardwareLayerAcquired = false
     private var syncDeferredWhileDeferring = false
@@ -111,7 +109,7 @@ internal class ExactNativeViewHost private constructor(
         canvasView.nativeViewPreLayerPunch = ::punchNativeViewDescendants
         canvasView.nativeViewPunchClipOut = ::applyCanvasPunchClipOut
         canvasView.hasVisibleNativeViewAt = ::hasVisibleNativeViewAt
-        canvasView.setOnGenericMotionListener { _, ev -> canvasView.handleNativeGenericMotion(ev) }
+        canvasView.edges.behind += ::staysBehind
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
             accessibilityManager = am
@@ -224,7 +222,25 @@ internal class ExactNativeViewHost private constructor(
     ): Int {
         val b = bindings[nodeId] ?: return ExactCanvasView.PUNCH_SKIP_HIDDEN
         if (b.isHidden || b.instance == null) return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        b.viewport.inRow = canvasView.edges.recording
+        if (b.viewport.inRow) {
+            val gesture = canvasView.gestureTransform(nodeId)?.opacity ?: 1f
+            b.drawInRow(canvas, (scene.nodes[nodeId]?.opacity ?: 1f) * gesture)
+            return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        }
         return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
+    }
+
+    /**
+     * Whether [scroller] shows a view with a surface of its own, which no recording holds, or one
+     * that lies under a view outside the scroller. That view shows only what is behind the canvas.
+     */
+    private fun staysBehind(scroller: Int): Boolean {
+        val (inside, outside) = bindings.values.filter { !it.isHidden && it.instance != null }
+            .partition { scene.isWithin(it.nodeId, scroller) }
+        return inside.any { row ->
+            resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
+        }
     }
 
     private fun isVisibleNativeView(nodeId: Int): Boolean {
@@ -647,7 +663,6 @@ internal class ExactNativeViewHost private constructor(
             canvasView.nativeViewPreLayerPunch = null
             canvasView.nativeViewPunchClipOut = null
             canvasView.hasVisibleNativeViewAt = null
-            canvasView.setOnGenericMotionListener(null)
             accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
         } catch (t: Throwable) {
             android.util.Log.w("Exact", formatNativeViewErrorLog("host", "destroy", t))
@@ -661,17 +676,6 @@ internal class ExactNativeViewHost private constructor(
             if (ownsModule) {
                 shared.close()
             }
-        }
-    }
-
-    private fun forwardTouchInCanvasCoords(ev: MotionEvent): Boolean {
-        canvasView.getLocationOnScreen(canvasScreenLoc)
-        val mapped = MotionEvent.obtain(ev)
-        return try {
-            mapped.setLocation(ev.rawX - canvasScreenLoc[0], ev.rawY - canvasScreenLoc[1])
-            canvasView.dispatchNativeViewHandoffTouch(mapped)
-        } finally {
-            mapped.recycle()
         }
     }
 
@@ -690,8 +694,9 @@ internal class ExactNativeViewHost private constructor(
             clipChildren = true
             clipToPadding = false
             bgColor = node.bgColor
-            ancestorScrollAxes = { scrollableAncestorAxes(scene, id, canvasView.renderRootOverride) }
-            forwardTouchToCanvas = ::forwardTouchInCanvasCoords
+            val route = NativeHandoff(scene, canvasView, id)
+            handoff = route
+            forwardTouchToCanvas = route::forward
         }
         val binding = NativeBinding(nodeId = id, container = container, generation = node.generation).apply {
             this.isHidden = startHidden
@@ -960,6 +965,7 @@ internal class ExactNativeViewHost private constructor(
         val topPx = (projection.topDp * density).roundToInt()
         val widthPx = (projection.widthDp * density).roundToInt().coerceAtLeast(1)
         val heightPx = (projection.heightDp * density).roundToInt().coerceAtLeast(1)
+        binding.shown = projection
         binding.leftPx = leftPx
         binding.topPx = topPx
         binding.widthPx = widthPx

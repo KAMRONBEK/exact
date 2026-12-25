@@ -22,6 +22,8 @@ pub(in crate::state) struct Sites<'a> {
     wanted: BTreeSet<SlotId>,
     earlier: Option<VecDeque<(Vec<u32>, SlotId)>>,
     preserved: Option<BTreeMap<String, Pending>>,
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    pub(super) selection_sites: Option<Vec<SoleSite>>,
 }
 
 #[derive(Default)]
@@ -100,6 +102,10 @@ impl Sole for Sites<'_> {
     }
 
     fn begin(&mut self) {
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        if let Some(sites) = &mut self.selection_sites {
+            sites.clear();
+        }
         self.landing = Landing {
             whole: true,
             ..Landing::default()
@@ -185,6 +191,11 @@ impl Sole for Sites<'_> {
         writes: &LocalWrites<Value>,
         _: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap> {
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        if let Some(sites) = &mut self.selection_sites {
+            sites.push(site);
+            return Ok((Vec::new(), 0));
+        }
         let path = site.node.clone();
         // Another panel pass can revisit a pending port. Drop its index journal first.
         if let Some(previous) = self.landing.found.remove(&path) {
@@ -529,6 +540,8 @@ impl<'a> Sites<'a> {
                                 &inside,
                                 &mut live,
                                 MAX_STRING,
+                                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                                None,
                             )?
                             .node
                     }
@@ -1037,7 +1050,7 @@ impl Registry {
 
 #[derive(Default)]
 pub(crate) struct Windows {
-    regions: BTreeSet<u32>,
+    pub(super) regions: BTreeSet<u32>,
     registry: Registry,
     readers: Vec<Directory<()>>,
     pub(super) budget: Budget,
@@ -1111,7 +1124,14 @@ impl Windows {
             wanted: BTreeSet::new(),
             earlier: None,
             preserved: None,
+            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            selection_sites: None,
         }
+    }
+
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    pub(super) fn at_site(&self, site: &SoleSite) -> Option<&List> {
+        Some(&self.get(self.registry.find(&site.node)?)?.list)
     }
 
     fn write_owner(&self, address: &str) -> Option<SlotId> {

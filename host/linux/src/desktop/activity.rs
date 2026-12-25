@@ -528,6 +528,7 @@ pub(super) fn next_deadline(service: Option<&mut Service>, due: Option<f64>) -> 
 
 fn show(
     Local {
+        dev: development,
         name,
         images,
         plan,
@@ -541,6 +542,7 @@ fn show(
 ) -> Result<(), String> {
     let (display, service) = connect(placements);
     let options = super::Options {
+        settings: crate::settings::open(&plan, || super::app_dir(&plan.app_id, development)),
         entry,
         dev,
         activities: Some(display),

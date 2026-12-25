@@ -19,6 +19,17 @@ pub(super) fn linked_minimum(build: &str) -> Result<String> {
     Ok(version.to_owned())
 }
 
+/// `DTXcode` packs major, minor and patch: Xcode 26.4.1 is `2641`.
+pub(super) fn xcode_number(version: &str) -> String {
+    let parts: Vec<u32> = version
+        .trim()
+        .split('.')
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    let part = |i: usize, or| parts.get(i).copied().unwrap_or(or);
+    format!("{:02}{}{}", part(0, 16), part(1, 0), part(2, 0))
+}
+
 fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata> {
     let (_, platform_name, _) = catalogue::names(simulator);
     let query = |flag: &str| run("xcrun", &strings(&["--sdk", platform_name, flag]));
@@ -33,16 +44,7 @@ fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata
     let mut xcode_build = "16A242d".to_string();
     for line in xcode_out.lines() {
         if let Some(ver) = line.strip_prefix("Xcode ") {
-            let parts: Vec<u32> = ver
-                .trim()
-                .split('.')
-                .filter_map(|p| p.parse().ok())
-                .collect();
-            xcode = format!(
-                "{:02}{}0",
-                parts.first().copied().unwrap_or(16),
-                parts.get(1).copied().unwrap_or(0)
-            );
+            xcode = xcode_number(ver);
         } else if let Some(b) = line.strip_prefix("Build version ") {
             xcode_build = b.trim().to_string();
         }
@@ -75,6 +77,7 @@ fn emit_pack(
     let simulator = target == SdkTarget::Simulator;
     let mut manifest = HostPackManifest::default_for(target);
     let host = &mut manifest.hosts[0];
+    host.clipboard_writer = true;
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
         fs::remove_dir_all(&bundle_dst)?;
@@ -129,7 +132,7 @@ fn emit_pack(
 /// Packs an unsigned `dev-sim` (`ios-sim-host`, `PLATFORM_IOSSIMULATOR = 7`) directory
 /// with `apple/manifest.json`, `apple/dev-sim/Hello.app`, and compact `ledger.json`.
 pub fn pack_dev_sim(out: &Path, commit: &str) -> Result<PathBuf> {
-    let prepared = prebuilt::prepare_for(prebuilt::Recipe::SIMULATOR_PACK, |_| Ok(()))?;
+    let prepared = prebuilt::prepare_for(prebuilt::Recipe::LIVE, |_| Ok(()))?;
     emit_pack(
         out,
         commit,

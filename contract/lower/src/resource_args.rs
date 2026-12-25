@@ -4,7 +4,7 @@
 //! element's request.
 
 use super::{LowerError, Lowerer};
-use contract_syntax::{Component, Expr, OwnedRow};
+use contract_syntax::{data_name, Component, Expr, OwnedRow};
 use contract_types::{Ref, Scope, Ty};
 
 impl Lowerer<'_> {
@@ -140,7 +140,7 @@ impl Lowerer<'_> {
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {
             if !has_account_partition {
-                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
+                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying. Remove `keep`")));
             }
         }
         if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
@@ -162,7 +162,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`, LLP 1240.002 D4). Remove `keep`",
+                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`",
                         r.source
                     ),
                 ));
@@ -226,7 +226,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 43] = [
+const PURE: [&str; 51] = [
     "length",
     "isEmpty",
     "toString",
@@ -260,10 +260,18 @@ const PURE: [&str; 43] = [
     "ceil",
     "round",
     "calendarDiff",
+    "calendarAdd",
+    "utcOffsetAt",
     "toFixed",
     "formatDecimal",
     "sin",
     "cos",
+    "sqrt",
+    "cbrt",
+    "atan2",
+    "exp",
+    "log",
+    "pow",
     "sum",
     "sortBy",
     "toUpperCase",
@@ -348,11 +356,7 @@ impl LaunchWalk<'_> {
                 self.within(std::slice::from_ref(name), body)
             }
             Expr::Call(name, args, _) => {
-                if PURE.contains(&name.as_str())
-                    || contract_types::records::is_record_call(name.as_str(), self.shapes)
-                {
-                    args.iter().try_for_each(|e| self.expr(e))
-                } else if let Some((decl, body)) = self.fns.get(name.as_str()).copied() {
+                if let Some((decl, body)) = self.fns.get(name.as_str()).copied() {
                     if self.fn_depth >= 8 {
                         return Err(format!(
                             "its request calls `{name}()` past the pure helper expansion limit"
@@ -364,6 +368,10 @@ impl LaunchWalk<'_> {
                     let walked = self.within(&params, body);
                     self.fn_depth -= 1;
                     walked
+                } else if PURE.contains(&name.as_str())
+                    || contract_types::records::is_record_call(name, self.shapes)
+                {
+                    args.iter().try_for_each(|e| self.expr(e))
                 } else {
                     Err(format!("its request reads `{name}()`, which is not a pure function of literals and the router"))
                 }
@@ -389,7 +397,7 @@ impl LaunchWalk<'_> {
                     Ok(())
                 }
                 Some(Ref::Resource(_) | Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer")),
-                _ => Err(format!("its request reads `{name}`, which is not a literal, the router or a derive of them")),
+                _ => Err(format!("its request reads `{}`, which is not a literal, the router or a derive of them", data_name(name))),
             },
         }
     }

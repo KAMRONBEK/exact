@@ -2,9 +2,14 @@ use super::*;
 
 pub(super) fn is_dialog_fixture(source: &Path) -> bool {
     let fixtures = root().join("apple/tool/tests/dialog_access");
-    ["app.contract", "sheet.contract", "nested.contract"]
-        .iter()
-        .any(|file| source == fixtures.join(file))
+    [
+        "app.contract",
+        "sheet.contract",
+        "nested.contract",
+        "list.contract",
+    ]
+    .iter()
+    .any(|file| source == fixtures.join(file))
 }
 
 pub(super) fn app_source(app: &str) -> PathBuf {

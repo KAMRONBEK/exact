@@ -41,14 +41,6 @@ pub fn stop_layout_capture() -> u64 {
     LAYOUT_INSNS.with(Cell::get)
 }
 
-/// Run `f` while any wrapped [`LayoutDriver::flush`] records retired instructions,
-/// returning `(result, layout_instructions)`.
-pub fn capture_layout<T>(f: impl FnOnce() -> T) -> (T, u64) {
-    start_layout_capture();
-    let out = f();
-    (out, stop_layout_capture())
-}
-
 struct MeasuredFuture<'a> {
     inner: LayoutFlush<'a>,
     active: bool,

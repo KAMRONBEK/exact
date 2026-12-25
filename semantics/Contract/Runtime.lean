@@ -829,6 +829,8 @@ def gateKey (env : Env) : Option Expr → Result (Option Value)
   | .none => .ok .none
   | .some k => eval fuel env false [] k >>= fun v => rowKey v >>= fun kv => .ok (.some kv)
 
+/-- The delay that arms a timer: a computed one rounds up to a whole
+millisecond, and one below 1 runs at the soonest, as 1 does. -/
 def armInterval (env : Env) (tm : Timer) : Result F64 :=
   match tm.delay with
   | .none => .ok tm.interval
@@ -836,8 +838,8 @@ def armInterval (env : Env) (tm : Timer) : Result F64 :=
     eval fuel env false [] e >>= fun v =>
     match v with
     | .num ms =>
-      if Number.isFinite ms && 1 ≤ ms && ms ≤ 4294967295 && ms == ms.floor then .ok ms
-      else .error (.refused "a delay must be a whole number of milliseconds in 1..4294967295")
+      if Number.isFinite ms && ms.ceil ≤ 4294967295 then .ok (if 1 ≤ ms then ms.ceil else 1)
+      else .error (.refused "a delay must be finite and at most 4294967295 milliseconds")
     | _ => .error (.refused "a delay must be a number")
 
 /-- One timer after a commit (D8): a false gate drops it (an infinite

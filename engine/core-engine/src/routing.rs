@@ -1,10 +1,8 @@
 use super::*;
 use core::ops::Range;
-use exact_core::SlotId;
 use exact_core_plan::RouteLinks;
-use exact_plan::{EventKind, Value};
 use exact_route::{Router, StackPresentation, ViewportGeometry};
-use exact_scene::{Entry, Presentation, Rows};
+use exact_scene::Rows;
 
 #[derive(Default)]
 pub(super) struct Entries {
@@ -137,12 +135,9 @@ pub(super) fn viewport_geometry_from_fold(
     preferences: u32,
 ) -> ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
-    let dual_screen = fold.cols >= 2;
-    if !dual_screen {
-        return ViewportGeometry {
-            compact_split: preferences & (1 << 30) != 0,
-            ..ViewportGeometry::new(width_px, false)
-        };
+    let geometry = ViewportGeometry::for_split(width_px, fold.cols, preferences);
+    if !geometry.dual_screen {
+        return geometry;
     }
     let vp_width = viewport.width as f32 / 64.0;
     if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
@@ -157,7 +152,7 @@ pub(super) fn viewport_geometry_from_fold(
             hinge_w,
         )
     } else {
-        ViewportGeometry::new(width_px, true)
+        geometry
     }
 }
 
@@ -287,7 +282,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         let modal_group = item.modal_group.map_or(0, |g| {
             u32::try_from(g.saturating_add(1)).unwrap_or(u32::MAX)
         });
-        #[allow(unused_mut)]
         let mut row = Entry::new(
             item.visit_id,
             0,
@@ -298,10 +292,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             modal_group,
             u32::from(item.column),
         );
+        row.presented_stack = item.presented_stack;
         #[cfg(exact_native)]
         {
             if selected.is_some() {
-                row.presented_stack = item.presented_stack;
                 row.order = if item.presented_stack != 0 {
                     item.order
                 } else {
@@ -328,9 +322,8 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     if let Some((_, visit)) = pair {
         entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
     }
-    // Emit an active native `empty=` split placeholder `Entry` keyed by
-    // `PLACEHOLDER_VISIT_BIT | route` when an open split is topmost without a modal
-    // and its `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
+    // The placeholder starts its own column on the selected tab. Portable
+    // entries count from the first tab, native entries from the selected root.
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
         if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
@@ -354,20 +347,19 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             }
             if let Some((ph_route, ph_col)) = active.placeholder {
                 let placeholder_visit = exact_route::PLACEHOLDER_VISIT_BIT | u64::from(ph_route);
-                #[allow(unused_mut)]
                 let mut row = Entry::new(
                     placeholder_visit,
                     0,
                     0,
-                    0,
+                    active.active_start as u32,
                     Presentation::Push as u32,
                     ph_route,
                     0,
                     u32::from(ph_col),
                 );
+                row.presented_stack = projected[active.active_start].presented_stack;
                 #[cfg(exact_native)]
-                if let Some(tab_idx) = selected {
-                    row.presented_stack = tab_idx as u32 + 1;
+                if selected.is_some() {
                     row.order = 0;
                 }
                 entries.rows.insert(placeholder_visit, (row, String::new()));
@@ -431,7 +423,7 @@ fn set_router_refusal(plan: &Plan, router: Option<Router>) {
 }
 
 /// Check a router link, or drop it at compile time: a run-time drop keeps its tables linked.
-pub(super) fn link<const ROUTES: bool>(links: &mut Links) {
+pub fn link<const ROUTES: bool>(links: &mut Links) {
     let check = |routes| if ROUTES { Some(checked(routes)) } else { None };
     links.routes = links.routes.take().and_then(check);
 }
@@ -583,9 +575,8 @@ where
             },
             &mut writes,
         );
-        if broadcast && verdict == Verdict::Accepted && self.window.record_reset(&self.plan) {
-            #[cfg(not(exact_core_no_std))]
-            Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        if broadcast && verdict == Verdict::Accepted && self.record_reset() {
+            self.session.as_mut().unwrap().discard_launches();
             self.broadcast_auth_fence_if_attached();
         }
         self.record(Cause::Open(self.url.clone()), verdict, writes);
@@ -791,6 +782,63 @@ where
             .map(|i| i.source)
     }
 
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    pub(super) fn traverse(
+        &mut self,
+        shown: Acknowledgement,
+        outlet: u32,
+        source: u64,
+        destination: u64,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !ROUTES || outlet == 0 || self.view.status.recovering() || self.view.status.routed() {
+            return Verdict::Dropped;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::Dropped;
+        };
+        // Two edits can cancel without publishing a revision. Check for an actual delta.
+        let base = session.core().scene_base();
+        if base.head != base.frozen.unwrap_or(base.acknowledged)
+            && session.core().visit_pending(|_| false) != Some(true)
+        {
+            return Verdict::Dropped;
+        }
+        // The outlet can own a shared Back control outside every keyed page.
+        #[cfg(any(exact_native, not(exact_core_product)))]
+        if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
+            return Verdict::Dropped;
+        }
+        let Some((routes, current)) = session.route() else {
+            return Verdict::Dropped;
+        };
+        let mut router = routes.router(current).expect("settled router");
+        {
+            let scene = self.view.scene.snapshot();
+            let Some(target) = scene.entry(destination) else {
+                return Verdict::Dropped;
+            };
+            let h = scene.header;
+            if shown != Acknowledgement::new(h.session, h.revision, h.generation)
+                || target.outlet != outlet
+                || !router.traverse_back(source, destination, |id| {
+                    scene.entry(id).is_some_and(|row| {
+                        row.outlet == outlet
+                            && row.column == target.column
+                            && row.modal_group == target.modal_group
+                            && row.presented_stack == target.presented_stack
+                            && !row.back_guarded()
+                    })
+                })
+            {
+                return Verdict::Dropped;
+            }
+        }
+        let value = routes.value(&router);
+        let sample = self.sample_turn_clock();
+        self.commit_router(value, sample, writes, false)
+    }
+
     /// Pop the selected stack, leaving a root unchanged.
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
         #[cfg(test)]
@@ -961,7 +1009,8 @@ where
     }
 
     /// Keep each route's header and tablist drawn where they are authored, for a host that
-    /// puts no native bar over them.
+    /// puts no native bar over them. Set it before the first revision: a change that leaves
+    /// the bars alone keeps them as published.
     pub fn set_drawn_bars(&mut self, enabled: bool) {
         self.view.sites.drawn_bars = enabled;
     }
@@ -1001,7 +1050,7 @@ where
     /// hosts whose native stack pops before notifying the engine) is unaffected.
     #[cfg(exact_back_fence_active)]
     pub fn post_back_fenced(&mut self, expected_visit: Option<u64>) -> Verdict {
-        self.back_fences.2 = Verdict::Idle;
+        self.receiver.dispatched = Verdict::Idle;
         let v = ROUTES
             .then(|| self.post(Event::Back))
             .unwrap_or(Verdict::Dropped);
@@ -1037,9 +1086,9 @@ where
 
     /// Dispatch verdict of the most recent input processed by `run()`, independent of any
     /// unrelated due-timer refusal returned in the same turn.
-    #[cfg(exact_back_fence_active)]
+    #[cfg(exact_dispatch_receipt)]
     pub fn last_dispatch_verdict(&self) -> Verdict {
-        self.back_fences.2
+        self.receiver.dispatched
     }
 
     /// Fence the most recently queued input against pending `showModal` commands at dispatch time
@@ -1060,7 +1109,6 @@ where
 
     #[cfg(exact_back_fence_active)]
     pub(super) fn advance_back_fence_on_pop(&mut self) -> Option<Option<u64>> {
-        self.back_fences.2 = Verdict::Idle;
         if !self.back_fences.1.is_empty() {
             let seq = self.back_fences.0;
             self.back_fences.0 = seq.wrapping_add(1);
@@ -1087,14 +1135,17 @@ where
     pub(crate) fn sync_auth_fence(&mut self) -> bool {
         false
     }
-}
 
-impl WindowState {
-    pub(super) fn record_reset(&mut self, plan: &Plan) -> bool {
-        let guarded = !plan.route_guards.is_empty();
+    pub(super) fn record_reset(&mut self) -> bool {
+        let guarded = !self.plan.route_guards.is_empty();
         #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
-        if !guarded || self.app.is_none() {
-            self.navigation_epoch += 1;
+        if !guarded || self.window.app.is_none() {
+            self.window.navigation_epoch += 1;
+        }
+        // Retire launches before a later timer in this wake can issue a new one.
+        #[cfg(not(exact_core_no_std))]
+        if guarded {
+            self.discard_window_launches();
         }
         guarded
     }

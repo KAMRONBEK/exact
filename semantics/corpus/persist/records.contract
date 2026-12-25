@@ -1,0 +1,32 @@
+// A persisted state may hold a record, or an option or list of records
+// (LLP 1116 D5). The `(stored)` variant starts from kept records, and from
+// kept text that no longer fits the type, which leaves the initializer.
+type Cell = {
+  letter: string,
+  by: option<string>,
+}
+
+type Game = {
+  title: string,
+  cells: Cell[2],
+}
+
+component App:
+  state games: Game[2] = [] persist
+  state last: option<Game> = none persist
+  state best = Cell(letter="", by=none) persist
+  derive shown = `${games.length} ${last?.title ?? "none"} ${best.letter} ${best.by ?? "nobody"}`
+  action play:
+    let game = Game(title=`game ${games.length}`, cells=[Cell(letter="a", by=some("b"))])
+    games = games.concat([game]).slice(0, 2)
+    last = some(game)
+    best = Cell(letter="z", by=some("b"))
+  view:
+    column:
+      text shown testId="shown"
+      button "play" press=play testId="play"
+
+test "the store follows a record":
+  expect text "shown" == "0 none  nobody"
+  tap "play"
+  expect text "shown" == "1 game 0 z b"

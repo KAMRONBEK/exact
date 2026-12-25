@@ -24,6 +24,9 @@ pub struct Product {
     /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`).
     #[cfg(not(target_os = "android"))]
     pub row_pairs: Option<exact_engine_origin::RowPairConfig>,
+    /// The display's pixels to a point.
+    #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+    pub display_scale: f32,
 }
 
 impl Product {
@@ -43,6 +46,8 @@ impl Product {
                 Collecting::opened_with_accounts(selection, session, platform, viewport, origin)?;
             #[cfg(not(target_os = "android"))]
             collecting.set_row_pairs(self.row_pairs);
+            #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+            collecting.set_display_scale(self.display_scale);
             Ok(collecting)
         })
     }

@@ -1,7 +1,6 @@
 #[path = "support/activation.rs"]
 mod activation;
 use exact_static_web::{build, Build};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -276,28 +275,33 @@ component App:
             if let Some(control) = &control {
                 let control = control.join(&name).join(mode);
                 let launch = if ordinary_control && !development {
-                    limits["route_requests"]["ordinary_launch_differences"].get(&name)
+                    limits["route_requests"]["launch_rows"].get(&name)
                 } else {
                     None
                 };
+                let launch: Option<Vec<usize>> =
+                    launch.map(|rows| rows.clone().try_into().unwrap());
                 compared += compare_publication(
                     &control,
                     &site,
                     |file| docs.contains_key(file),
-                    launch.map(|digests| (origin.as_str(), digests)),
+                    launch.as_deref(),
                     &mut differences,
                 );
-                if let ("owners8", Some(digests)) = (name.as_str(), launch) {
-                    seeded_document_differs(
-                        &temp.path().join("launch-seed"),
-                        &control,
-                        &site,
-                        docs,
-                        Some((&origin, digests)),
-                    );
+                if let ("owners8", Some(rows)) = (name.as_str(), &launch) {
+                    let [ordinary, early] =
+                        [&control, &site].map(|site| read(&site.join(DETAIL_DOCUMENT)));
+                    let other = early.replacen("start(0,", "start(1,", 1);
+                    for (from, to) in [
+                        (&early, &early),
+                        (&ordinary, &ordinary),
+                        (&ordinary, &other),
+                    ] {
+                        assert!(!launches(from, to, rows), "a seeded launch document");
+                    }
                 }
             } else if name == "owners8" && !development {
-                seeded_document_differs(&temp.path().join("seed"), &site, &site, docs, None);
+                seeded_document_differs(&temp.path().join("seed"), &site, docs);
             }
         }
     }
@@ -320,7 +324,7 @@ fn compare_publication(
     control: &Path,
     site: &Path,
     selected: impl Fn(&str) -> bool,
-    launch: Option<(&str, &toml::Value)>,
+    launch: Option<&[usize]>,
     differences: &mut Vec<String>,
 ) -> usize {
     let files = |path: &Path| {
@@ -342,14 +346,8 @@ fn compare_publication(
     );
     let mut compared = 0;
     for name in actual {
-        let agrees = if let (DETAIL_DOCUMENT, Some((origin, digests))) = (name.as_str(), launch) {
-            let expected = digests.as_array().unwrap();
-            assert_eq!(expected.len(), 2, "ordinary and early document digests");
-            launch_digests(&control.join(&name), &site.join(&name), origin).is_some_and(|pair| {
-                pair.iter()
-                    .zip(expected)
-                    .all(|(actual, expected)| Some(actual.as_str()) == expected.as_str())
-            })
+        let agrees = if let (DETAIL_DOCUMENT, Some(rows)) = (name.as_str(), launch) {
+            launches(&read(&control.join(&name)), &read(&site.join(&name)), rows)
         } else if selected(&name) {
             continue;
         } else {
@@ -363,30 +361,14 @@ fn compare_publication(
     compared
 }
 
-fn launch_digests(control: &Path, site: &Path, origin: &str) -> Option<[String; 2]> {
-    let html = [control, site].map(|path| fs::read_to_string(path).unwrap());
-    if origin != FIXTURE_ORIGIN && html.iter().any(|html| html.contains(FIXTURE_ORIGIN)) {
-        return None;
-    }
-    // The browser fixture supplies a fresh loopback port for each run.
-    let normalized = html.map(|html| html.replace(origin, FIXTURE_ORIGIN));
-    let [ordinary, early] = normalized.each_ref().map(|html| html.as_bytes());
-    let prefix = ordinary
-        .iter()
-        .zip(early)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let [ordinary, early] = [ordinary, early].map(|bytes| &bytes[prefix..]);
-    let suffix = ordinary
-        .iter()
-        .rev()
-        .zip(early.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    Some(
-        [ordinary, early]
-            .map(|bytes| format!("{:x}", Sha256::digest(&bytes[..bytes.len() - suffix]))),
-    )
+fn read(document: &Path) -> String {
+    fs::read_to_string(document).unwrap()
+}
+
+/// Whether the ordinary document leaves every request to its activation and the early one starts
+/// these resources in its launch script.
+fn launches(ordinary: &str, early: &str, rows: &[usize]) -> bool {
+    launch_starts(ordinary).is_none() && launch_starts(early).as_deref() == Some(rows)
 }
 
 fn check_bytes(
@@ -431,14 +413,8 @@ fn check_bytes(
     );
 }
 
-fn seeded_document_differs(
-    seed: &Path,
-    control: &Path,
-    site: &Path,
-    limits: &toml::Table,
-    launch: Option<(&str, &toml::Value)>,
-) {
-    let receipt = control.with_extension("json");
+fn seeded_document_differs(seed: &Path, site: &Path, limits: &toml::Table) {
+    let receipt = site.with_extension("json");
     let publication: serde_json::Value =
         serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
     fs::copy(receipt, seed.with_extension("json")).unwrap();
@@ -446,20 +422,15 @@ fn seeded_document_differs(
         let name = row["file"].as_str().unwrap();
         let file = seed.join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let mut bytes = fs::read(control.join(name)).unwrap();
+        let mut bytes = fs::read(site.join(name)).unwrap();
         if name == DETAIL_DOCUMENT {
             bytes.push(b' ');
         }
         fs::write(file, bytes).unwrap();
     }
     let mut differences = Vec::new();
-    compare_publication(
-        seed,
-        site,
-        |file| limits.contains_key(file),
-        launch,
-        &mut differences,
-    );
+    let selected = |file: &str| limits.contains_key(file);
+    compare_publication(seed, site, selected, None, &mut differences);
     assert_eq!(
         differences,
         [site.join(DETAIL_DOCUMENT).display().to_string()]
@@ -467,8 +438,7 @@ fn seeded_document_differs(
 }
 
 /// The resources a document's launch script starts, none when it has no launch script.
-fn launch_starts(document: &Path) -> Option<Vec<usize>> {
-    let html = fs::read_to_string(document).unwrap();
+fn launch_starts(html: &str) -> Option<Vec<usize>> {
     let script = html.split_once("<script data-exact-route-requests>")?.1;
     let script = script.split_once("</script>").unwrap().0;
     let calls = script.split_once("try{for(const send of [").unwrap().1;
@@ -545,7 +515,7 @@ fn each_lifted_admission_condition_sends_its_row_from_the_document() {
                 fragment: None,
             });
             assert_eq!(result.exit_code, 0, "{case}: {:?}", result.findings);
-            let starts = launch_starts(&out.join(document));
+            let starts = launch_starts(&read(&out.join(document)));
             if starts.as_deref() != Some(expected) {
                 failures.push(format!("{case} ({development}): {starts:?}"));
             }

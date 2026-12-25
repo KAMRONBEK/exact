@@ -589,3 +589,29 @@ component App
     );
     contract::compile_path(&app.write("app.contract", root)).unwrap();
 }
+
+#[test]
+fn members_can_declare_a_private_target_for_the_view() {
+    let app = App::new("local-id");
+    app.write(
+        "id.contract",
+        "members Entry:\n  derive fieldID = localId(\"field\")\n",
+    );
+    let source = r#"component App:
+  view:
+    Entry()
+component Entry:
+  members "./id.contract"
+  action edit:
+    focus(fieldID)
+  view:
+    input id=fieldID aria-label="Name"
+"#;
+    let split = contract::compile_path(&app.write("app.contract", source)).unwrap();
+    let flat = contract::compile(&source.replace(
+        r#"members "./id.contract""#,
+        r#"derive fieldID = localId("field")"#,
+    ))
+    .unwrap();
+    assert_eq!(split.encode(), flat.encode());
+}

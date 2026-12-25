@@ -65,6 +65,17 @@ fn a_refused_page_reports_the_envelope_without_projecting_its_data_again() {
     };
     let error = decode(br#"{"errors":[{"message":"offline"}],"data":{}}"#);
     assert_eq!(error.message(), Some("read: offline"));
+    let error = decode(
+        br#"{"errors":[{"message":"denied","extensions":{"errorCode":"LIMIT"}}],"data":{"n":1}}"#,
+    );
+    assert_eq!(
+        crate::Failure::option(Some(&error)),
+        Value::some(Value::record(vec![
+            Value::str("LIMIT"),
+            Value::str("read: denied"),
+            Value::str("LIMIT"),
+        ]))
+    );
     assert_eq!(
         decode(b"{}").message(),
         Some("read: the reply has nothing at `/data`")
@@ -649,4 +660,107 @@ fn mapped_array_tokens_are_unsigned_ascii_without_leading_zeroes() {
         decode("/labels/+1", br#"[{"labels":{"+1":"second"}}]"#),
         second
     );
+}
+
+#[test]
+fn field_defaults_match_explicit_values_in_both_collection_readers() {
+    let p = source(
+        "type Row = { pin: bool = true, seen: bool? = false }",
+        "Row[]",
+        "",
+    );
+    let mapped = |body: &str| {
+        crate::decode_bound_mapped(
+            &p,
+            &p.fetches[0],
+            p.resources[0].ty,
+            &["/pin".into(), "/seen".into()],
+            body.as_bytes(),
+        )
+        .0
+    };
+    for (body, pin, seen) in [
+        ("[{}]", true, Value::some(Value::Bool(false))),
+        (
+            r#"[{"pin":true,"seen":false}]"#,
+            true,
+            Value::some(Value::Bool(false)),
+        ),
+        (r#"[{"pin":false,"seen":null}]"#, false, Value::NONE),
+    ] {
+        let expected = Value::list(vec![Value::record(vec![Value::Bool(pin), seen])]);
+        let (reply, bound) = both(&p, body);
+        assert_eq!(
+            exact_js_value::declared::project(
+                &p,
+                &p.fetches[0],
+                p.resources[0].ty,
+                body.as_bytes()
+            )
+            .ok(),
+            reply
+        );
+        assert_eq!(reply, Some(expected.clone()), "{body}");
+        assert_eq!(bound, Some(expected.clone()), "{body}");
+        assert_eq!(mapped(body), Some(Ok(expected)), "{body}");
+    }
+    let null = r#"[{"pin":null}]"#;
+    assert_eq!(both(&p, null), (None, None));
+    assert!(matches!(mapped(null), Some(Err(e)) if e.actual == "null"));
+}
+
+#[test]
+fn field_defaults_fill_none_and_an_empty_list() {
+    let p = source(
+        "type Row = { note: string? = none, tags: string[] = [] }",
+        "Row[]",
+        "",
+    );
+    let row = Value::record(vec![Value::NONE, Value::list(Vec::new())]);
+    for body in ["[{}]", r#"[{"note":null,"tags":[]}]"#] {
+        let expected = Some(Value::list(vec![row.clone()]));
+        assert_eq!(both(&p, body), (expected.clone(), expected), "{body}");
+    }
+}
+
+#[test]
+fn field_defaults_keep_number_spellings_and_string_values() {
+    let p = source(
+        r#"type Row = { title: string = "x", count: number? = -12.50, key: number = 1e3 }"#,
+        "Row[]",
+        "",
+    );
+    let ty = p.resources[0].ty;
+    let paths = ["/title".into(), "/count".into(), "/key".into()];
+    for body in [
+        "[{}]",
+        r#"[{"title":"x","count":-12.50,"key":1e3}]"#,
+        r#"[{"title":"","count":null,"key":0}]"#,
+    ] {
+        let expected = |count, key| {
+            Value::list(vec![Value::record(if body.contains("null") {
+                vec![Value::str(""), Value::NONE, key]
+            } else {
+                vec![Value::str("x"), Value::some(count), key]
+            })])
+        };
+        let (reply, bound) = both(&p, body);
+        let explicit = body.contains("null");
+        let typed = expected(
+            Value::Number(-12.5),
+            Value::Number(if explicit { 0.0 } else { 1000.0 }),
+        );
+        let spelled = expected(
+            Value::str("-12.50"),
+            Value::str(if explicit { "0" } else { "1e3" }),
+        );
+        assert_eq!(reply, Some(typed.clone()), "{body}");
+        assert_eq!(
+            exact_js_value::declared::project(&p, &p.fetches[0], ty, body.as_bytes()).ok(),
+            Some(typed)
+        );
+        assert_eq!(bound, Some(spelled.clone()), "{body}");
+        let mapped = crate::decode_bound_mapped(&p, &p.fetches[0], ty, &paths, body.as_bytes()).0;
+        assert_eq!(mapped, Some(Ok(spelled)), "{body}");
+    }
 }

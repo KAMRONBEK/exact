@@ -47,6 +47,10 @@ const USAGE: &str = "usage:
   difftest expansion [<dir|file>…] [--seed <u64>] [--count <n>] [--batch <n>]";
 
 fn main() -> ExitCode {
+    contract::stack::with_compiler_stack(run)
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("gate") => contract_difftest::gate::run(&args[1..]),

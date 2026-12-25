@@ -1,4 +1,4 @@
-use crate::control_emission::pick;
+use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{invalid, refusal, IO};
 use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
@@ -23,8 +23,147 @@ pub(crate) fn plan_has_tabpanel(plan: &Plan) -> bool {
         .get_or_init(|| (0..plan.nodes.len()).any(|site| is_tabpanel(plan, site)))
 }
 
-pub(crate) fn plan_has_inert(plan: &Plan) -> bool {
-    crate::plan::has_prop(plan.bindings.iter(), exact_kernel_style::PropId::Inert)
+/// True when a row with an authored `inert` can also be covered. Only a visit and a container
+/// made of visits are covered.
+pub(crate) fn covered_inert(plan: &Plan) -> bool {
+    use exact_kernel_style::PropId::{Inert, NavigationKey};
+    let has = |site, prop| crate::projection::props::has_prop(plan, site, prop);
+    (0..plan.nodes.len()).any(|site| {
+        has(site, Inert)
+            && (has(site, NavigationKey)
+                || crate::resource::navigation_shell(plan, exact_plan::NodesId(site as u32)))
+    })
+}
+
+/// Whether a node is a page of a stack. The view's first element, whose key reads the router, is
+/// the box around all pages.
+pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::{Opcode, SlotsId};
+    let key = crate::plan::first_prop(plan, node, exact_kernel_style::PropId::NavigationKey);
+    key.is_some_and(|key| {
+        let first = node.parent.is_none() && node.arm.is_none();
+        Some(key.expr) != crate::resource::outlet_key(plan)
+            && !(first
+                && plan.any_instruction(vec![key.expr], |op| {
+                    op.op == Opcode::LoadSlot && plan.router == Some(SlotsId(op.args[0] as u32))
+                }))
+    })
+}
+
+/// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
+/// absolute or fixed box takes no room there. A page that is a part of a table collapses in it.
+pub(crate) fn page_in_flow(plan: &Plan) -> bool {
+    use exact_kernel_style::{PropId, StyleId};
+    *plan.facts.page_in_flow.get_or_init(|| {
+        if !crate::routes::joined(plan) {
+            return false;
+        }
+        let flows = |site: usize, node: &exact_plan::NodesRow| {
+            let tag = crate::projection::props::literal(plan, site, PropId::SemanticTag);
+            let position = crate::plan::first_style(plan, node, StyleId::PositionType)
+                .and_then(|style| crate::plan::scalar_literal(plan, style.expr));
+            !tag.is_some_and(|tag| matches!(&*tag, "thead" | "tbody" | "tfoot" | "tr"))
+                && !position.is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
+        };
+        // A shared component that a declared split shows gets its key from the publisher.
+        let shared = plan.component_uses.iter().any(|site| {
+            let arm = plan.component_defs[site.def.0 as usize].arm;
+            let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+            crate::routes::split::visit_depth(plan, site).is_some()
+                && (roots.peek().is_none() || roots.any(|(id, node)| flows(id, &node)))
+        });
+        shared
+            || plan.nodes.iter().enumerate().any(|(site, node)| {
+                (is_page(plan, &node) || is_tabpanel(plan, site)) && flows(site, &node)
+            })
+    })
+}
+
+/// Whether an element can hold a size while it is covered: a page, or the panel around pages. Its
+/// row always names its styles, because `hold_size` adds the size to them, and only a row that
+/// names them takes the size away again.
+pub(crate) fn holds_size(plan: &Plan, id: exact_plan::NodesId) -> bool {
+    page_in_flow(plan)
+        && (is_page(plan, &plan.node(id)) || crate::resource::navigation_shell(plan, id))
+}
+
+/// Whether a page can lie under a modal: inert, but shown and still in the flow.
+fn has_overlay(plan: &Plan) -> bool {
+    crate::routes::split::declared_sheets(plan)
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
+                && crate::routes::split::literal_value(plan, b.expr)
+                    .is_none_or(|v| matches!(v, "modal" | "sheet"))
+        })
+}
+
+/// Whether an element that holds a size can have scroll bars of its own. A shared page may take its
+/// first element from another component, so there any scroller counts.
+fn page_scrolls(plan: &Plan) -> bool {
+    let shared = plan.component_uses.iter().any(|site| {
+        let arm = plan.component_defs[site.def.0 as usize].arm;
+        let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+        let scrolls = |(id, node)| crate::route_scroll::is_scroller(plan, id, &node);
+        crate::routes::split::visit_depth(plan, site).is_some()
+            && (roots.peek().is_none() || roots.any(scrolls))
+    });
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        crate::route_scroll::is_scroller(plan, site, &node)
+            && (shared || holds_size(plan, exact_plan::NodesId(site as u32)))
+    })
+}
+
+/// Before another page comes on top, record the size of each page in the flow: a covered page
+/// keeps it, for its own lists and scrollers. A page that starts covered has its own styles' size.
+pub(crate) fn hold_pages(plan: &Plan) -> String {
+    if !page_in_flow(plan) {
+        return String::new();
+    }
+    let split = crate::routes::split::selected(plan);
+    // A page under a modal is inert and must not keep the size there, nor may a list beside its
+    // detail, so an app with modals or a split holds it in properties that only the covering
+    // style reads.
+    let below = split || has_overlay(plan);
+    let (width, height) = if below {
+        ("--exact-page-w", "--exact-page-h")
+    } else {
+        ("width", "height")
+    };
+    // Elsewhere only a covered page is inert, unless the app sets `inert` itself.
+    let declared = |b: exact_plan::BindingsRow| {
+        b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
+    };
+    let (inert, fixed) = if below || plan.bindings.iter().any(declared) {
+        ("", "if(at.position!=='fixed')")
+    } else {
+        ("if(!n.inert)", "")
+    };
+    // The computed size of a content box leaves its scroll bars out, so there they go while it is
+    // covered.
+    let bars = choose(below, "--exact-page-bars:0", "scrollbar-width:none");
+    let bars = optional(page_scrolls(plan), || {
+        format!("+(at.boxSizing==='content-box'?';{bars}':'')")
+    });
+    let top = pick(split, ",[data-route-top]");
+    format!(
+        "if(r._top!==(r._top=routeTop()[0]))\
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
+         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width{bars};}}"
+    )
+}
+
+/// Adds the recorded size to the styles of a covered page before the patch compares them, so an
+/// update that leaves the page alone writes nothing. A kept row starts from its own styles again.
+/// A list in a split has no `inert` here.
+pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
+    let covered = choose(split, "row.attrs['data-route-top']===false", "row.inert");
+    optional(page_in_flow(plan), || {
+        format!(
+            "if({covered}&&node._box)\
+             row.attrs={{...row._attrs??=row.attrs,style:row._attrs.style+node._box}};"
+        )
+    })
 }
 
 // Cancelling an inherited transition can start another one level down.
@@ -38,21 +177,16 @@ for(const a of node.parentElement.getAnimations?.()||[])\
 if(a.transitionProperty==='pointer-events'||a.transitionProperty==='interactivity')a.cancel();";
 
 pub(crate) fn split_input_js(plan: &Plan) -> String {
-    let tab = plan_has_tabpanel(plan).then_some(PANEL_INPUT).unwrap_or("");
+    let tab = pick(plan_has_tabpanel(plan), PANEL_INPUT);
     format!("function routeSettleInput(node){{{tab}{PANE_INPUT}}}")
 }
 
 pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'static str, String) {
     let has_tabpanel = plan_has_tabpanel(plan);
-    let has_inert = plan_has_inert(plan);
-    let (tab, snap) = if split {
-        ("", "routeSettleInput(node);")
-    } else {
-        (if has_tabpanel { PANEL_INPUT } else { "" }, PANE_INPUT)
-    };
-    let end = control_end
-        .then_some("if(node.inert)controlInside(node,controlEnd);")
-        .unwrap_or("");
+    let has_inert = covered_inert(plan);
+    let tab = pick(has_tabpanel && !split, PANEL_INPUT);
+    let snap = choose(split, "routeSettleInput(node);", PANE_INPUT);
+    let end = pick(control_end, "if(node.inert)controlInside(node,controlEnd);");
     if has_tabpanel && has_inert && !split {
         let guard = "if(name==='inert'&&row.inert!==undefined)continue;if(name==='data-route-pane'&&node._cov===undefined)node._cov=node.getAttribute(name)==='';";
         let patch = format!(
@@ -64,21 +198,18 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
         );
         return (guard, patch);
     }
-    let (guard, expr) = if has_inert {
-        (
-            "if(name==='inert'&&row.inert!==undefined)continue;",
-            "!!row.inert||row.attrs.inert===''",
-        )
-    } else {
-        ("", "!!row.inert")
-    };
+    let guard = pick(
+        has_inert,
+        "if(name==='inert'&&row.inert!==undefined)continue;",
+    );
+    let authored = pick(has_inert, "||row.attrs.inert===''");
     // The split commit owns visible lists. Making one inert mid-patch can
     // flush layout before the detail regains its width and clamp its scroll.
     let outside_list = pick(
         split && !plan.route_splits.is_empty(),
         "&&!routeSplitPanes.includes(node)",
     );
-    let patch = format!("if(row.inert!==undefined{outside_list}){{const inert={expr};if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
+    let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
     (guard, patch)
 }
 
@@ -87,29 +218,55 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
         .is_some_and(|role| role == "tabpanel")
 }
 
+/// Takes a covered page out of the flow, in the size that `hold_pages` left in properties.
+/// `fixed` keeps it out of the scroll range as well. A page that the script has not measured keeps
+/// its own styles; a fallback of `revert-layer` would drop them.
+pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
+    let bars = pick(
+        page_scrolls(plan),
+        format!("{covered}[style*=\"--exact-page-bars\"]{{scrollbar-width:none!important}}"),
+    );
+    let size = pick(
+        sized,
+        format!(
+            "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+             height:var(--exact-page-h)!important}}{bars}"
+        ),
+    );
+    format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
+}
+
 // Normal declarations in the first layer yield to authored table collapse.
 // Important declarations there keep later layers from delaying the clip.
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
         // A modal leaves its immediate presenter inert but visible. A retained
         // modal in another tab is itself inert and must reveal nothing.
-        let overlay = plan.bindings.iter().any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
-                && crate::routes::split::literal_value(plan, b.expr)
-                    .is_none_or(|v| matches!(v, "modal" | "sheet"))
-        });
+        let overlay = has_overlay(plan);
         let covered = if overlay {
             r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#
         } else {
             r#"[data-route-pane=""][inert]"#
         };
-        let panel = pick(plan_has_tabpanel(plan), r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert]))){pointer-events:none!important}"#);
-        format!(
+        let inactive = r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert])))"#;
+        let tabs = plan_has_tabpanel(plan);
+        let panel = pick(
+            tabs,
+            format!("{inactive}{{pointer-events:none!important}}"),
+        );
+        let mut css = format!(
             "@layer{{:where({covered}){{visibility:hidden}}\
              [data-route-pane]{{transition-behavior:normal!important}}\
              {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
-        )
+        );
+        if page_in_flow(plan) {
+            let panel = pick(
+                tabs,
+                format!("{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}"),
+            );
+            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(plan, covered, overlay)));
+        }
+        css
     })
 }
 
@@ -132,7 +289,21 @@ pub(crate) fn document_sheet(css: &str) -> String {
     format!("{css}{DOCUMENT_BASE_CSS}")
 }
 
-/// Hash the final script after CSS expansion. Keep its position and execution order.
+/// Keep the script in place so it can still read its parent through document.currentScript.
+pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])> {
+    let script = activation
+        .strip_prefix("<script>")?
+        .strip_suffix("</script>")?;
+    if script.contains("</script>") {
+        return None;
+    }
+    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
+    let file = format!("assets/session.{}.js", &digest[..12]);
+    let tag = format!(r#"<script src="/{file}"></script>"#);
+    Some((file, tag, script.as_bytes()))
+}
+
+/// Hash the final script after CSS expansion.
 pub(crate) fn cache_session(
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &BTreeMap<String, std::ops::Range<usize>>,
@@ -142,17 +313,10 @@ pub(crate) fn cache_session(
             .get_mut(document)
             .expect("a published document exists");
         let activation = std::str::from_utf8(&html[range.clone()]).expect("generated script");
-        let Some(script) = activation
-            .strip_prefix("<script>")
-            .and_then(|s| s.strip_suffix("</script>"))
-            .filter(|s| !s.contains("</script>"))
-        else {
+        let Some((file, tag, script)) = session_asset(activation) else {
             continue;
         };
-        let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
-        let file = format!("assets/session.{}.js", &digest[..12]);
-        let bytes = script.as_bytes().to_vec();
-        let tag = format!(r#"<script src="/{file}"></script>"#);
+        let bytes = script.to_vec();
         html.splice(range.clone(), tag.bytes());
         files.insert(file, bytes);
     }
@@ -160,7 +324,7 @@ pub(crate) fn cache_session(
 
 pub(crate) fn open_document(
     title: &str,
-    lang: &str,
+    (lang, rtl): (&str, bool),
     page: &Page,
     styles: (&str, &str, &str),
     viewport: &str,
@@ -175,9 +339,9 @@ pub(crate) fn open_document(
     let (markup, scripts) = if launch.is_empty() {
         (page.html.as_str(), "")
     } else {
-        // Projection appends these two fields after the rendered markup.
+        // The launch starts before the data and scripts that follow the markup.
         page.html
-            .split_at(page.html.len() - page.shape_data.len() - page.activation.len())
+            .split_at(page.html.len() - page.tail - page.activation.len())
     };
     let css = crate::sanitize::escape_inline_style(css);
     let preconnect = &page.request_head.preconnect;
@@ -193,7 +357,7 @@ pub(crate) fn open_document(
         .collect();
     // Preserve comparison operators in the media prelude. Only raw-text
     // terminators need escaping in the generated size sheet.
-    let sizes = if sizes.is_empty() {
+    let sizes = if sizes.is_empty() || !page.media_styles {
         String::new()
     } else {
         format!(
@@ -211,7 +375,8 @@ pub(crate) fn open_document(
     } else {
         r#"<link rel="icon" href="data:,">"#
     };
-    let mut html = format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
+    let dir = pick(rtl, r#" dir="rtl""#);
+    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
     // Leave room for the closing tags before retaining the document for assembly.
     html.reserve_exact(page.html.len() + launch.len() + DOCUMENT_END.len());
     html.push_str(markup);
@@ -302,10 +467,20 @@ fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
         .contains('%')
         .then(|| exact_location::decode_url(root, false));
     let root = decoded.as_deref().unwrap_or(root);
+    // A script at the root has a digest between its name and its extension.
+    let parts: Vec<_> = root.split('.').collect();
+    let plain = match parts[..] {
+        [name, digest, extension]
+            if digest.len() == 12 && digest.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            format!("{name}.{extension}")
+        }
+        _ => root.to_owned(),
+    };
     let suffix = if contract::WEB_OUTPUT_DIRECTORIES.contains(&root) {
         "/"
     } else if matches!(
-        root,
+        &*plain,
         "404.html"
             | "delivery.js"
             | "delivery.json"
@@ -407,14 +582,19 @@ pub(crate) fn publish_recorded(
             }
         }
     }
-    if out.exists() {
-        return Err(refusal(
+    let check_replaceable = || match &receipt {
+        _ if !out.exists() => Ok(None),
+        Some(receipt) => receipt.check_replaceable(out).map(Some),
+        None => Err("This build keeps no record".into()),
+    };
+    let unrelated = |reason| {
+        refusal(
             IO,
-            "Output already exists; a build cannot erase unrelated files",
-            "Choose a new output destination",
+            format!("Output already exists; a build cannot erase unrelated files. {reason}"),
+            "Move or delete the output directory, or choose a new output destination",
         )
-        .into());
-    }
+    };
+    check_replaceable().map_err(unrelated)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -508,11 +688,35 @@ pub(crate) fn publish_recorded(
         };
         measured.push(entry);
     }
-    let mut receipt = receipt.map(|r| r.stage(out, stage.path())).transpose()?;
-    std::fs::rename(stage.path(), out).map_err(io_error(
-        "publish staging directory",
-        "Choose a new output destination in a writable parent and retry",
-    ))?;
+    // Files may have been added while this build was staged.
+    let replaced = check_replaceable().map_err(unrelated)?;
+    let digests = artifacts.iter().map(|a| a.revision.clone());
+    let digests = names.iter().cloned().zip(digests).collect();
+    let mut receipt = receipt
+        .map(|r| r.stage(out, stage.path(), digests))
+        .transpose()?;
+    let publish_error = || {
+        io_error(
+            "publish staging directory",
+            "Choose a new output destination in a writable parent and retry",
+        )
+    };
+    if let Some(sidecar) = replaced {
+        let mut old = tempfile::Builder::new()
+            .prefix(".exact-site-")
+            .tempdir_in(parent)
+            .map_err(publish_error())?;
+        let kept = old.path().join("site");
+        std::fs::rename(out, &kept).map_err(publish_error())?;
+        if let Err(error) = std::fs::rename(stage.path(), out) {
+            // Without the restore, the old site stays in its temporary directory.
+            old.disable_cleanup(std::fs::rename(&kept, out).is_err());
+            return Err(publish_error()(error).into());
+        }
+        let _ = std::fs::remove_file(sidecar);
+    } else {
+        std::fs::rename(stage.path(), out).map_err(publish_error())?;
+    }
     stage.disable_cleanup(true);
     if let Some(receipt) = &mut receipt {
         receipt.disable_cleanup(true);
@@ -533,7 +737,7 @@ pub(crate) fn publish_recorded(
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "output_tests.rs"]

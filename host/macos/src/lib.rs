@@ -13,6 +13,8 @@ mod launch;
 pub mod links;
 mod links_desktop;
 mod links_optional;
+mod links_router;
+mod menu_titles;
 mod native_views;
 pub mod package;
 pub mod plist;
@@ -40,6 +42,8 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     min_height: 240.0,
     keep_running: false,
     compact_toolbar: false,
+    hidden_title: false,
+    background: None,
 };
 
 /// Window options parsed from `app.json` (`host.macos.window`).
@@ -54,6 +58,30 @@ pub struct WindowConfig {
     pub keep_running: bool,
     #[serde(default)]
     pub compact_toolbar: bool,
+    #[serde(default)]
+    pub hidden_title: bool,
+    /// Opaque sRGB colors for light and dark appearances, in that order.
+    #[serde(default)]
+    pub background: Option<[u32; 2]>,
+}
+
+fn window_background(value: &serde_json::Value) -> Result<[u32; 2], String> {
+    let pair = value
+        .as_object()
+        .ok_or("host.macos.window.background must be an object with light and dark colors")?;
+    for key in pair.keys() {
+        reject_if!(!matches!(key.as_str(), "light" | "dark") =>
+            "unknown host.macos.window.background.{key}, use only light and dark");
+    }
+    let color = |key: &str| {
+        value[key]
+            .as_str()
+            .and_then(|s| s.strip_prefix('#'))
+            .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|s| u32::from_str_radix(s, 16).ok())
+            .ok_or_else(|| format!("host.macos.window.background.{key} must be #rrggbb"))
+    };
+    Ok([color("light")?, color("dark")?])
 }
 
 impl WindowConfig {
@@ -88,12 +116,17 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
+    /// The manifest's language, and the development region of the bundle.
+    pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
     #[serde(default)]
     pub accessory: bool,
     #[serde(default)]
     pub store: bool,
+    /// Bundle the stdio helper for a store that serves local MCP sessions.
+    #[serde(default)]
+    pub mcp_relay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
     /// Allow the engine worker when the release plan supports it.
@@ -108,6 +141,7 @@ pub struct MacosAppConfig {
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
+    pub tooltip_delays: [Option<u16>; 2],
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
@@ -172,6 +206,9 @@ impl MacosAppConfig {
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
             .map(str::to_owned);
+        let tips = contract::TooltipSettings::from_manifest(&value)
+            .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
+        config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);
@@ -182,6 +219,7 @@ impl MacosAppConfig {
             (field("version"), &mut config.version),
             (build_number, &mut config.build_number),
             (&macos["minimumOS"], &mut config.minimum_os),
+            (&value["lang"], &mut config.lang),
         ] {
             if let Some(text) = source.as_str().filter(|s| !s.trim().is_empty()) {
                 *target = text.to_owned();
@@ -221,6 +259,8 @@ impl MacosAppConfig {
             ("/prewarmReader", &mut config.prewarm_reader),
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
+            ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
         ] {
@@ -247,6 +287,7 @@ impl MacosAppConfig {
             w.height = size("height", w.height);
             w.min_width = size("minWidth", w.min_width);
             w.min_height = size("minHeight", w.min_height);
+            w.background = win.get("background").map(window_background).transpose()?;
         }
         config.validate()?;
         Ok(config)
@@ -260,13 +301,16 @@ impl MacosAppConfig {
             version: "1.0.0".to_owned(),
             build_number: "1".to_owned(),
             minimum_os: DEFAULT_MIN_OS.to_owned(),
+            lang: "en".to_owned(),
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
             accessory: false,
             store: false,
+            mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
             launch: Vec::new(),
+            tooltip_delays: [None; 2],
             workspace: None,
             worker_engine: default_worker_engine(),
             prewarm_reader: false,
@@ -288,6 +332,10 @@ impl MacosAppConfig {
             "invalid CFBundleIdentifier `{}`; use ASCII letters, digits, `.`, `-`, or `_`",
             self.bundle_id);
         launch::validate(&self.launch)?;
+        reject_if!(self.mcp_relay && !self.store =>
+            "host.macos.mcpRelay requires host.macos.store. Supply a store.rs that opens LocalMcp or remove mcpRelay.");
+        reject_if!(self.mcp_relay && matches!(self.bundle_id.as_str(), "." | "..") =>
+            "Set an app.id that names a private directory for host.macos.mcpRelay.");
         let mut seen = std::collections::BTreeSet::new();
         for name in &self.store_sources {
             reject_if!(!self.store
@@ -306,6 +354,8 @@ impl MacosAppConfig {
 /// Options for building a native macOS `.app` bundle.
 #[derive(Clone, Debug, Default)]
 pub struct MacosBuildOptions {
+    /// Source builds use direct distribution unless the caller selects another profile.
+    pub profile: Option<exact_toolchain_api::DistributionProfile>,
     pub release: bool,
     pub unsigned: bool,
     pub out_dir: Option<PathBuf>,

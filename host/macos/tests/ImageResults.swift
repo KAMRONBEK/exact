@@ -29,10 +29,10 @@ func postAppNativeEvent(
 MainActor.assumeIsolated {
   let host = SessionView()
   let scene = host.snapshot!
-  @MainActor func complete() {
+  @MainActor func complete(_ event: SceneNativeEvent = .load) {
     MacImageResults.notify(
       host, id: 1, generation: scene.mounted.generation, kind: scene.image.kind,
-      source: scene.path, view: host.views[1], event: .load)
+      source: scene.path, view: host.views[1], event: event)
   }
   @MainActor func drain() {
     var drained = false
@@ -63,4 +63,10 @@ MainActor.assumeIsolated {
   complete()
   drain()
   precondition(host.deliveries == 1, "duplicate delivery")
+  scene.image.kind = 3
+  for event in [SceneNativeEvent.load, .imageerror, .imageerror, .load] {
+    complete(event)
+    drain()
+  }
+  precondition(host.deliveries == 4, "lost a cache result transition or repeated a miss")
 }

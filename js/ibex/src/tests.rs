@@ -853,6 +853,119 @@ fn default_sort_orders_by_utf16_code_units() {
     );
 }
 
+/// `+` keeps an unpaired surrogate when the other operand is a number, so two halves that a
+/// later `+` joins still form their character.
+#[test]
+fn adding_a_number_keeps_unpaired_surrogates() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const high = "\uD83D", low = "\uDE00", n = 7;
+                const units = (s) => Array.from(s, (c) => c.codePointAt(0).toString(16)).join(",");
+                return [units(high + n), units(n + low), units(high + (low + n))].join(" ");
+            }
+            "#
+        ),
+        "d83d,37 37,de00 1f600,37"
+    );
+}
+
+/// Spreading a string and grouping its characters keep an unpaired surrogate, as `for...of`
+/// does (https://tc39.es/ecma262/#sec-%stringiteratorprototype%.next).
+#[test]
+fn spreading_a_string_keeps_unpaired_surrogates() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const text = "\uD83Dx\uDE00\uD83D\uDE00";
+                const units = (list) => list.map((c) => c.codePointAt(0).toString(16)).join(",");
+                const iterated = [];
+                for (const c of text) iterated.push(c);
+                const spread = ((...list) => list)(...text);
+                const grouped = Object.keys(Object.groupBy(text, (c) => c));
+                return [iterated, [...text], spread, grouped].map(units).join(" ");
+            }
+            "#
+        ),
+        "d83d,78,de00,1f600 d83d,78,de00,1f600 d83d,78,de00,1f600 d83d,78,de00,1f600"
+    );
+}
+
+/// A class in an `iv` expression matches either case of a letter beyond ASCII, as one in an
+/// `iu` expression does (https://tc39.es/ecma262/#sec-maybesimplecasefolding).
+#[test]
+fn case_insensitive_v_classes_match_any_letter() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const found = ["\u00E9", "\u00C9", "e"].map((c) => /^[\u00E9]$/iv.test(c));
+                return `${found} ${"\u00D1and\u00FA".replace(/[\u00F1\u00DA]/giv, "_")}`;
+            }
+            "#
+        ),
+        "true,true,false _and_"
+    );
+}
+
+/// Assignment runs the setter of a frozen class or array and of any kind of prototype
+/// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor). A sealed array refuses a
+/// shorter length and keeps its elements (https://tc39.es/ecma262/#sec-arraysetlength).
+#[test]
+fn assignment_runs_setters_and_keeps_sealed_elements() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const seen = [];
+                let target;
+                const add = { set(n) { seen.push(this === target ? n : "lost"); } };
+                target = class { static set add(n) { seen.push(n); } };
+                Object.freeze(target).add = 1;
+                target = Object.defineProperty([0], "add", add);
+                Object.freeze(target).add = 2;
+                target = Object.create(Object.defineProperty(new Map(), "add", add));
+                target.add = 3;
+                const list = Object.seal([1, 2, 3]);
+                let refused = "";
+                try { list.length = 0; } catch (error) { refused = error.name; }
+                return `${seen} ${refused} ${list}`;
+            }
+            "#
+        ),
+        "1,2,3 TypeError 1,2,3"
+    );
+}
+
+/// A collection constructor adds its entries through the subclass's own `set` or `add`
+/// (https://tc39.es/ecma262/#sec-map-iterable).
+#[test]
+fn collection_constructors_call_an_overriding_adder() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                class Doubled extends Map { set(k, v) { return super.set(k, v * 2); } }
+                class Upper extends Set { add(v) { return super.add(v.toUpperCase()); } }
+                return [new Doubled([["a", 7]]).get("a"), ...new Upper(["b", "c"])].join(" ");
+            }
+            "#
+        ),
+        "14 B C"
+    );
+}
+
+/// The string `answer` returns from `source` on a fresh engine.
+fn text_result(source: &str) -> String {
+    let module = compile_module("answer.js", source).unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "answer", &[], None).unwrap();
+    let value = Value::from_bytes(&out.value_bytes).unwrap();
+    value.as_str().expect("a string").to_owned()
+}
+
 /// Installing the web events allocates at every step, and a collection moves the cells it
 /// keeps, intrinsics included. On a fresh VM, whose intrinsics are still in the nursery, a
 /// collection at every allocation moves them during the install; each class still inherits
@@ -1196,6 +1309,40 @@ fn seeded_length_tracking_views_span_the_current_buffer() {
     let out = engine.call_stateless(&module, "lengths", &[], None);
     let out = Value::from_bytes(&out.unwrap().value_bytes).unwrap();
     assert_eq!(out.as_str(), Some("8 32 true true TypeError TypeError"));
+}
+
+/// Both forms of the algorithm identifier give the FIPS 180 digest of "abc".
+/// Ibex keeps its TypeError for an unsupported algorithm.
+#[test]
+fn seeded_sha1_digest_matches_web_crypto() {
+    let module = compile_module(
+        "sha1.js",
+        r#"
+        export async function sha1() {
+            const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+            const abc = new Uint8Array([0x61, 0x62, 0x63]);
+            const result = crypto.subtle.digest("SHA-1", abc);
+            const bytes = await result;
+            if (!(result instanceof Promise && bytes instanceof ArrayBuffer)) return "wrong type";
+            const upper = hex(bytes);
+            const lower = hex(await crypto.subtle.digest("sha-1", abc));
+            const named = hex(await crypto.subtle.digest({ name: "sHa-1" }, abc));
+            let md5 = "none";
+            try { await crypto.subtle.digest("MD5", abc); } catch (e) { md5 = e.constructor.name; }
+            return [upper, upper === lower && upper === named, md5].join(" ");
+        }
+        "#,
+    )
+    .unwrap()
+    .with_grants(StatelessGrants::CRYPTO_RANDOM);
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "sha1", &[], None).unwrap();
+    assert_eq!(out.entropy_draws, 0);
+    let out = Value::from_bytes(&out.value_bytes).unwrap();
+    assert_eq!(
+        out.as_str(),
+        Some("a9993e364706816aba3e25717850c26c9cd0d89d true TypeError")
+    );
 }
 
 /// A top-level init that reads the clock and loops, or loops in a microtask, fails on its

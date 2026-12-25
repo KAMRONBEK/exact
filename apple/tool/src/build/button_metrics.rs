@@ -40,7 +40,6 @@ fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32
 
 #[derive(Default)]
 pub(super) struct Content {
-    glass: Option<NodesId>,
     symbols: BTreeSet<(String, String)>,
     pub(super) titles: BTreeMap<(u32, u32), BTreeSet<String>>,
 }
@@ -51,17 +50,13 @@ pub(super) fn content(plan: &Plan) -> Content {
     let mut content = Content::default();
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let eligible = mounts.button_metrics_eligible_nodes();
+    let eligible = mounts.button_metrics_eligible_nodes(true);
     return_if!(!eligible.contains(&true) => content);
     let mut by_node = vec![Vec::new(); eligible.len()];
     for index in (0..eligible.len()).filter(|&i| eligible[i]) {
         let id = NodesId(index as u32);
         let faces = configurations_for(plan, &plan.node(id));
         for &face in &faces {
-            // All four glass configurations use a different factory before iOS 26.
-            if (9..=12).contains(&face.0) {
-                content.glass.get_or_insert(id);
-            }
             content.titles.entry(face).or_default();
         }
         by_node[index] = faces;
@@ -80,11 +75,18 @@ pub(super) fn content(plan: &Plan) -> Content {
         if faces.is_empty() {
             continue;
         }
-        for binding in node_bindings(plan, &node).filter(|b| b.is_prop(prop)) {
+        for binding in node_bindings(plan, &node) {
+            // The other titles of the button, one to a line.
+            let listed = prop == PropId::Text && binding.is_prop(PropId::TextReservation);
+            if !listed && !binding.is_prop(prop) {
+                continue;
+            }
             exact_core_plan::closed_string_words(plan, &binding, |word| {
                 if prop == PropId::Text {
                     // Core Text metrics alone do not identify UIKit's caption insets.
-                    let words = word.trim().split(' ').filter(|s| !s.is_empty());
+                    let titles = word.split(|c| listed && c == '\n');
+                    let words = titles.flat_map(|title| title.trim().split(' '));
+                    let words = words.filter(|s| !s.is_empty());
                     for &face in &faces {
                         let parts = content.titles.get_mut(face).unwrap();
                         parts.extend(words.clone().map(str::to_owned));
@@ -98,12 +100,25 @@ pub(super) fn content(plan: &Plan) -> Content {
     content
 }
 
+/// The first sized glass button. All four glass configurations use a different factory before
+/// iOS 26. The other titles a button names change its size and not its face.
+fn sized_glass(plan: &Plan) -> Option<NodesId> {
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    let eligible = mounts.button_metrics_eligible_nodes(false);
+    let buttons = (0..eligible.len()).filter(|&i| eligible[i]);
+    let mut buttons = buttons.map(|i| NodesId(i as u32));
+    buttons.find(|&id| {
+        let faces = configurations_for(plan, &plan.node(id));
+        faces.iter().any(|face| (9..=12).contains(&face.0))
+    })
+}
+
 pub(crate) fn target_error(
     plan: &Plan,
     manifest: &contract::Manifest,
 ) -> Option<(NodesId, &'static str)> {
-    return_if!(!sized(plan) => None);
-    if let Some(owner) = content(plan).glass {
+    if let Some(owner) = sized_glass(plan) {
         let Ok(version) = exact_apple_stamp::plist::minimum_os(manifest, Some("16.0")) else {
             return Some((owner, "Set host.ios.minimumOS to a valid version of 26.0 or later for sized glass buttons."));
         };

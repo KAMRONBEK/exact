@@ -9,8 +9,8 @@ Pass values to a function in `app.ts`, and choose where an app keeps settings, f
 A named function in `app.ts` receives exactly the arguments in its Contract
 call. To keep a small value across launches, mark root state with `persist`
 and pass the value to the function. Set `app.id` in
-`app.json`. Keep each encoded value within 256 KiB on iOS, Android and macOS,
-or 65,536 UTF-16 code units on the web. Linux does not save it.
+`app.json`. Keep each encoded value within 256 KiB on iOS, Android, macOS
+and Linux, or 65,536 UTF-16 code units on the web.
 
 ```contract
 component Journal:

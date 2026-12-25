@@ -1,8 +1,13 @@
 use exact_core_link::{emit, emit_appkit, emit_uikit, emit_uikit_development};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 #[path = "tests/support/border_cases.rs"]
 mod border_cases;
+#[path = "tests/support/height_cases.rs"]
+mod height_cases;
 #[path = "tests/support/indexed_plans.rs"]
 mod indexed_plans;
 #[path = "tests/support/selection_cases.rs"]
@@ -54,6 +59,8 @@ fn main() {
         ("opacity-only", engine, "opacity-only"),
         ("line-clamp", link, "line-clamp"),
         ("colour", link, "colour"),
+        ("box-math", "fixtures", "box-math"),
+        ("row-math", "fixtures", "row-math"),
         ("live-font", "fixtures", "live-font"),
         ("grouped-button", "fixtures", "grouped-button"),
         ("list", "fixtures", "list-product"),
@@ -70,6 +77,7 @@ fn main() {
     });
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
+            ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),
@@ -87,18 +95,28 @@ fn main() {
         );
         write(name, "links", plan, native);
     }
+    let tokens = Path::new("fixtures/number-tokens");
+    println!("cargo:rerun-if-changed={}", tokens.display());
+    let tokens = contract::compile_path(&tokens.join("app.contract")).unwrap();
+    let android = exact_core_link::emit_android(&tokens).unwrap();
+    fs::write(output.join("number-tokens.android.rs"), android).unwrap();
+    write("number-tokens", "links", tokens, true);
     for (name, plan) in border_cases::products() {
         let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
         fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
     }
     for (cases, native) in [
         (selection_cases::CASES, false),
+        (height_cases::HEIGHTS, false),
         (selection_cases::UIKIT, true),
     ] {
         for &(name, source, fragment, replacement) in cases {
             let without = source.replace(fragment, replacement);
             for (variant, source) in [("with", source), ("without", without.as_str())] {
                 let plan = selection_cases::compile(&output, name, variant, source);
+                if name == "mounted-leading" && variant == "with" {
+                    write(name, "uikit", plan.clone(), true);
+                }
                 write(name, variant, plan, native);
             }
         }

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Plant labels</title>
+<style>
+  body { margin: 36px; color: #203e30; background: #f4f8ef; font: 16px system-ui; }
+  h1 { font: 34px Georgia; }
+  input, button { padding: 10px; font: inherit; border: 1px solid #627966; border-radius: 6px; }
+  input { width: 50%; }
+  button { background: #254b36; color: white; }
+  output { display: block; margin-top: 26px; }
+</style>
+<h1>Plant labels</h1>
+<p><label for="name">Common name</label></p>
+<input id="name" placeholder="Type a name" autocomplete="off">
+<button id="preview" type="button">Preview</button>
+<output id="result">No label yet</output>
+<script>
+  const nameField = document.querySelector("#name");
+  const label = document.querySelector("#result");
+  document.querySelector("#preview").addEventListener("click", () => {
+    label.textContent = "Plant · " + nameField.value;
+    window.postMessage("Label updated", window.location.origin);
+  });
+</script>
+</html>

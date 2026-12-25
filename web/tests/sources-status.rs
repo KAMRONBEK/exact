@@ -77,7 +77,7 @@ fn sources_status_derives_match_queued_failures_and_stalls() {
     assert_eq!(result["checkpoints"], 238);
     let mut seeded = payloads[6].clone();
     let html = seeded["html"].as_str().unwrap();
-    let anchor = "forced.clear();scan(false);schedule();verdict=";
+    let anchor = "forced.clear();scan(false);verdict=";
     assert_eq!(html.matches(anchor).count(), 1);
     seeded["html"] = html.replace(anchor, "forced.clear();verdict=").into();
     let out = run(&[seeded]);

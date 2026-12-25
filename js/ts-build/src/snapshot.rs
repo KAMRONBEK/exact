@@ -224,7 +224,8 @@ pub(super) fn stage(
     stager.enqueue_file(&entry_rel)?;
     stager.drain()?;
     for (id, runtime) in &stager.locals {
-        if let Some(paths) = &mut stager.probes {
+        // A standard declaration ships with the toolchain, not the app.
+        if let (Some(paths), true) = (&mut stager.probes, id.starts_with("local/")) {
             paths
                 .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
         }
@@ -434,7 +435,7 @@ impl Stager<'_> {
                 {
                     continue;
                 }
-                if spec.starts_with("local/") {
+                if crate::local::generated(&spec) {
                     let runtime = refs.runtime_locals.contains(&spec);
                     *self.locals.entry(spec).or_default() |= runtime;
                 } else if spec.starts_with('.') {
@@ -1081,7 +1082,7 @@ impl<'a> Visit<'a> for ModuleRefs {
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
         let id = literal_string(&it.source);
-        if id.starts_with("local/") && !it.import_kind.is_type() &&
+        if crate::local::generated(&id) && !it.import_kind.is_type() &&
             it.specifiers.iter().flatten().any(|s| !matches!(s,ImportDeclarationSpecifier::ImportSpecifier(row) if row.import_kind.is_type())) {
             self.runtime_locals.insert(id.clone());
         }
@@ -1090,7 +1091,7 @@ impl<'a> Visit<'a> for ModuleRefs {
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
         let id = literal_string(&it.source);
-        if id.starts_with("local/")
+        if crate::local::generated(&id)
             && !it.export_kind.is_type()
             && it.specifiers.iter().any(|s| !s.export_kind.is_type())
         {
@@ -1101,7 +1102,7 @@ impl<'a> Visit<'a> for ModuleRefs {
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
         let id = literal_string(&it.source);
-        if id.starts_with("local/") && !it.export_kind.is_type() {
+        if crate::local::generated(&id) && !it.export_kind.is_type() {
             self.runtime_locals.insert(id.clone());
         }
         self.specifiers.push(id);

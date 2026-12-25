@@ -1,0 +1,32 @@
+routes nav:
+  search "/" ?q: string = "all" Search
+
+source lookup(term: string) -> string:
+  url "https://requests.example/hits?q={term}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Search:
+  props:
+    visitId: string
+    q: string
+  state initial = q
+  state draft = initial
+  action another:
+    nav = push(nav, path("search", q="second"))
+  view:
+    column:
+      input bind=draft aria-label="Search" testId=`input-${visitId}`
+      Hits(term=draft.trim(), visit=visitId)
+      button "Push" press=another testId=`push-${visitId}`
+
+component Hits:
+  props:
+    term: string
+    visit: string
+  resource hits = lookup(term) as shape string
+  view:
+    text hits testId=`hits-${visit}`

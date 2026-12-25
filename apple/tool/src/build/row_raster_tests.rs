@@ -1,6 +1,44 @@
 use super::super::SwiftHooks;
 
 #[test]
+fn list_buttons_that_read_press_detail_keep_their_touch() {
+    let plan = contract::compile(
+        r#"component App:
+  state clicks = -1
+  action pick(e: MouseEvent):
+    clicks = e.detail
+  view:
+    column:
+      text `Counts ${clicks}` testId="counts"
+      list virtualized=true height=144 estimated-item-height=48:
+        for i in range(20) key=i:
+          row height=48:
+            button "Talk" press=pick width="100%" height=48 testId=`talk-${i}`
+"#,
+    )
+    .unwrap();
+    let mut hooks = SwiftHooks {
+        row_recycle: crate::selection::reports(&plan),
+        press_detail: plan.takes_mouse_record(),
+        ..Default::default()
+    };
+    assert!(hooks.row_recycle && hooks.press_detail);
+    let mut sources = Vec::new();
+    hooks.attach_optional_bridges(
+        std::path::Path::new("."),
+        false,
+        &plan,
+        false,
+        &mut String::new(),
+        &mut sources,
+    );
+    assert!(!hooks.row_raster);
+    assert!(!sources
+        .iter()
+        .any(|path| path.ends_with("RowRasterHost.swift")));
+}
+
+#[test]
 fn row_raster_hooks_are_absent_unless_opted_in() {
     let mut default_list = String::new();
     SwiftHooks {
@@ -24,6 +62,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
         ..SwiftHooks::default()
     }
     .emit(&mut opted_in);
+    assert!(!opted_in.contains("func rowRasterNeedsImageView("));
     assert!(opted_in.contains("RowRasterHost.prepareApply("));
     assert!(opted_in.contains("RowRasterHost.detach(from: view)"));
     assert!(opted_in.contains("coordinateImageDecodedBudget"));
@@ -130,6 +169,26 @@ fn worker_engine_disqualifies_incompatible_companion_features() {
         ..list()
     };
     assert!(!worker(&hinted));
+    let face = contract::compile(
+        r#"component App:
+  state inside = false
+  action seen(e: IntersectionObserverEntry):
+    inside = e.isIntersecting
+  view:
+    scroll height=200:
+      column intersect=seen
+      button "More" padding=6
+"#,
+    )
+    .unwrap();
+    assert!(!crate::selection::native_hints(&face));
+    assert!(!crate::build::button_metrics::sized(&face));
+    let observes = exact_apple_stamp::classify::unlinked_intersect(&face).is_some();
+    let mut observed = list();
+    assert!(observed.select_native_hints(false, observes));
+    assert!(worker(&observed));
+    assert!(observed.select_native_hints(exact_core_link::plan_uses_button_face(&face), observes));
+    assert!(!worker(&observed));
     assert!(hinted.worker_engine_enabled(std::path::Path::new("."), true, true, false));
     assert!(!worker(&SwiftHooks {
         window_host: true,

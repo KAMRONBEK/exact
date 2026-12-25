@@ -1,0 +1,4 @@
+component App:
+  state readings = false persist
+  view:
+    input type="checkbox" switch bind=readings aria-label="Show readings"

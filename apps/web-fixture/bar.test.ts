@@ -63,7 +63,7 @@ test("a target rendered only by another entry is refused", () => {
 });
 
 test("the web workload covers every route, URL section and driver target", () => {
-  const table = app.split("routes nav\n")[1].split("\n\n")[0];
+  const table = app.split("routes nav:\n")[1].split("\n\n")[0];
   const routes = [...table.matchAll(/^  ([\w-]+)(?: "([^"]+)")?/gm)]
     .map((m) => [m[1], m[2] ?? "<unmatched>"]);
   expect(bar.route.map((r: any) => [r.name, r.pattern]).sort()).toEqual(routes.sort());
@@ -92,7 +92,7 @@ test("the web workload covers every route, URL section and driver target", () =>
     const ceiling = routeBytes[row.ratchet_document];
     expect(ceiling, row.ratchet_document).toBeDefined();
     if (!row.stateful_regions.length) {
-      expect(ceiling.script).toBe(0);
+      expect(ceiling.script).toBe(Buffer.byteLength(read("../../web/src/back-reload.js")));
       expect(ceiling.script_brotli).toBe(bar.measures.script.static_max);
     }
   }
@@ -150,7 +150,7 @@ test("Back restores feed progress and only a fresh navigation checks restart", (
   expect(steps.slice(back + 1, fresh).find((s: any) => s.target === "live-count").predicate).toContain("text=5 updates");
   expect(steps.slice(fresh + 1).find((s: any) => s.target === "live-count").predicate).toContain("text=0 updates");
   expect(app).not.toContain("task reset");
-  const follow = app.split("  action follow(url: string)\n")[1].split("  action increment")[0];
+  const follow = app.split("  action follow(url: string):\n")[1].split("  action increment")[0];
   expect(follow).toContain("tick = 0");
   expect(follow.indexOf("tick = 0")).toBeLessThan(follow.indexOf("nav = next"));
   expect(article).not.toContain("task feed mount");

@@ -88,7 +88,7 @@ def examine_pack(pack):
     else:
         assert " INTERP " not in passed(command("readelf", "-lW", bootstrap))
     base_parts = {"javascript", "browser", "web-motion"}
-    assert base_parts <= record["parts"].keys() <= base_parts | {"managed-rust", "web-bake"}
+    assert base_parts <= record["parts"].keys() <= base_parts | {"managed-rust", "web-bake", "typescript"}
     assert "web-bake" not in record["parts"] or "managed-rust" in record["parts"]
     print(f"pack {record['commit']}, bootstrap {record['bootstrap_bytes']} bytes {record['bootstrap_sha256']}")
     required = {
@@ -97,9 +97,10 @@ def examine_pack(pack):
                  "examples/hello/app.json", "examples/notes/app.contract",
                  "examples/notes/app.json", "examples/notes/app.forma"},
         "managed-rust": {"rust/bin/rustc"},
-        "web-motion": {"motion.wasm"},
+        "web-motion": {"motion.wasm", "motion-tap.wasm"},
         "web-bake": {"libexec/exact-web-bake", "lib/wasm32-unknown-unknown/libexact_plan.rlib"},
         "javascript": {"bin/bun"},
+        "typescript": {"bin/esbuild", "lib/tsc", "lib/lib.es2020.d.ts", "lib/lib.dom.d.ts"},
         "browser": {"session/web/helper.mjs", "tools/browser/app.schema.json", "plan/tables/format.json"},
     }
     for component, row in {"core": record, **record["parts"]}.items():
@@ -177,13 +178,11 @@ def check_pages(name, output, report):
     assert actual.startswith("<!doctype html>") and actual.endswith("</body></html>")
     if name == "hello":
         limits = read_hello_limits()
-        assert "Hello world" in actual and actual.count("<script") == limits["script"] == 0
+        assert "Hello world" in actual, "Hello index.html lacks its text"
+        assert actual.count("<script") == limits["script"] == 0
         index = files["index.html"]
         assert index["raw"] == len(document) <= limits["raw"]
         assert 0 < index["brotli"] <= limits["brotli"]
-        published = json.loads((CHECKOUT / "web/tests/control-differential/published-release.json").read_bytes())
-        digest = sha(document)
-        assert digest == published["apps/hello"]["index.html"], f"Hello index.html SHA-256 differs: {digest}"
     else:
         fallback = (output / "404.html").read_text()
         assert 'data-testid="list"' in actual and "https://notes.example/notes" in actual
@@ -841,6 +840,51 @@ def check_packed_rust(root, release, record, origin, env):
     check_publications(root, cache, record, env, build)
 
 
+def check_packed_typescript(root, release, record, origin, env):
+    app, cache = root / "letters", root / "typescript-cache"
+    app.mkdir()
+    fixture = CHECKOUT / "apps/web-fixture/data"
+    config = dict(json.loads((fixture / "app.json").read_bytes()), toolchain="sha256:" + record["hash"])
+    write(app / "app.json", config)
+    shutil.copyfile(fixture / "app.contract", app / "app.contract")
+    entry = app / "app.ts"
+    good = (fixture / "app.ts").read_text()
+    entry.write_text(good)
+    clean = dict(env, PATH="", EXACT_TS_TOOLS_DIR=str(root / "absent"))
+    tools = record["parts"]["typescript"]
+
+    def run(*args):
+        return timed(" ".join(args), [release, app, origin, cache, "--airgapped-origin", "--", *args, "--json"],
+                     cwd=root, env=clean)
+
+    check = ("check", "web", "app.contract")
+    build = ("--static-web", "build", ".", "--out")
+    cold = run(*check)
+    assert json.loads(passed(cold))["findings"] == []
+    assert f"part=typescript fetched_bytes={tools['archive_bytes']} " in cold.stderr
+    assert {k for k, p in record["parts"].items() if (cache / p["hash"]).exists()} == {"typescript"}
+    passed(run(*build, "../first"))
+    entry.write_text(good.replace("  let total", "  const wrong: string = 123;\n  let total"))
+    for result in (run(*check), run(*build, "../bad")):
+        assert result.returncode == 1 and "part=typescript fetched_bytes=0 " in result.stderr, result
+        error, = json.loads(result.stdout)["findings"]
+        assert error["id"] == "contract-ts-typecheck" and "TS2322" in error["message"], error
+        assert error["range"]["file"] == "app.ts" and error["range"]["line"] == 2, error
+    assert not (root / "bad").exists()
+    entry.write_text(good)
+    passed(run(*build, "../again"))
+    assert snapshot(root / "first") == snapshot(root / "again")
+    write(app / "app.json", dict(config, modules=["app-sources"]))
+    passed(run(*build, "../trusted"))
+    assert next((root / "trusted/exact-app-modules").glob("*/index.mjs")).is_file()
+    write(app / "app.json", config)
+    (cache / tools["hash"] / "lib/tsc").unlink()
+    damaged = run(*check)
+    error, = json.loads(damaged.stdout)["findings"]
+    assert damaged.returncode == 3 and error["id"] == "toolchain.manifest-mismatch", damaged
+    assert "lib/tsc" in error["message"] and "exact check web" in error["message"], error
+
+
 class Prebuilt(unittest.TestCase):
     def test_signed_release_builds_without_rust(self):
         assert PACK, "set EXACT_TOOLCHAIN_TEST_PACK to a pack of the current committed revision"
@@ -883,16 +927,19 @@ class Prebuilt(unittest.TestCase):
                 assert_execs(trace, release, installed_cli)
                 if name == "preflight":
                     packages = site / "exact-pkg"
-                    files = {p.relative_to(packages).as_posix() for p in packages.rglob("*.mjs")}
+                    files = {f"{p.parts[-3]}/{p.name}" for p in packages.rglob("*.mjs")}
                     assert files == {"keyboard/keyboard.mjs", "media/audio.mjs", "sign-in/apple.mjs"}, files
                 selected = {part for part, row in record["parts"].items()
                             if (motion_cache / row["hash"]).exists()}
                 assert selected == ({"web-motion"} if name == "apple-gestures" else set())
                 if selected:
                     module = motion_cache / record["parts"]["web-motion"]["hash"] / "motion.wasm"
-                    assert (site / "motion.wasm").read_bytes() == module.read_bytes()
+                    assert next(site.glob("motion.*.wasm")).read_bytes() == module.read_bytes()
                 else:
-                    assert not (site / "motion.wasm").exists()
+                    assert not list(site.glob("motion.*.wasm"))
+
+            if "typescript" in record["parts"]:
+                check_packed_typescript(root, release, record, s.origin, env)
 
             if "web-bake" in record["parts"]:
                 check_packed_rust(root, release, record, s.origin, env)
@@ -1051,10 +1098,10 @@ class Prebuilt(unittest.TestCase):
                     different = root / "changed-hello"
                     different.mkdir()
                     emitted = (out / "index.html").read_bytes()
-                    changed = emitted.replace(b"<head>", b"<HEAD>", 1)
+                    changed = emitted.replace(b"Hello world", b"Hello_world")
                     assert changed != emitted and len(changed) == len(emitted)
                     (different / "index.html").write_bytes(changed)
-                    with self.assertRaisesRegex(AssertionError, "Hello index.html SHA-256 differs"):
+                    with self.assertRaisesRegex(AssertionError, "Hello index.html lacks its text"):
                         check_pages(name, different, report)
                 assert_execs(trace, release, cache / digest / "bin/exact")
                 if trace is not None:

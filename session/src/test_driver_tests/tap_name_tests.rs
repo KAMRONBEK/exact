@@ -163,7 +163,7 @@ fn tapped(app: &str, steps: &str) -> (Vec<String>, String) {
             assert!(result.assertions.is_empty(), "{result:?}");
             match call(client, Op::TestValue("log".into()))? {
                 Answer::TestValue(Ok(crate::api::TestValue::Text(log))) => {
-                    Ok((result.failures, log))
+                    Ok((messages(result.failures), log))
                 }
                 other => Err(format!("the session did not read the log: {other:?}")),
             }
@@ -285,6 +285,10 @@ fn a_name_is_read_on_the_dialog_and_menu_a_person_sees() {
     assert_eq!(log, "dialog ");
     let closed = "  tap \"Edit\"\n  tap \"Done\"\n  tap \"Save\"\n";
     assert_eq!(pressed(SURFACES, closed), "page ");
+    assert_eq!(
+        pressed(SURFACES, "  tap \"Edit\"\n  back\n  tap \"Save\"\n"),
+        "page "
+    );
     // The open menu has its items, and does not cover the page.
     let chosen = "  tap \"More\"\n  tap \"Share\"\n  tap \"Save\"\n";
     assert_eq!(pressed(SURFACES, chosen), "item page ");
@@ -318,7 +322,7 @@ fn a_dialog_button_runs_its_press_before_its_command() {
     column:
       button "Ask" press=ask
       button "Open" press=record("open ") commandfor="confirm" command="show-modal"
-      dialog id="confirm" aria-label="Sure?" cancel=record("cancel ") close=record("close "):
+      dialog id="confirm" aria-label="Sure?" closedby="none" cancel=record("cancel ") close=record("close "):
         button "Yes" press=record("yes ") commandfor="confirm" command="close" testId="yes"
         button "Stay" press=stay commandfor="confirm" command="close"
         button "Refuse" press=refuse commandfor="confirm" command="close"
@@ -331,6 +335,7 @@ fn a_dialog_button_runs_its_press_before_its_command() {
   tap "Stay"
   tap "Refuse" expect refusal
   tap "Reopen"
+  back
   tap "Leave"
   tap "Open"
   tap "Yes"
@@ -345,4 +350,258 @@ fn a_dialog_button_runs_its_press_before_its_command() {
 fn a_tap_presses_a_box_its_role_makes_a_control() {
     let steps = "  tap \"Card\"\n  tap \"Line\"\n";
     assert_eq!(pressed(ROLES, steps), "card line ");
+}
+
+#[test]
+fn back_dismisses_a_dialog_in_a_recycled_list_row() {
+    let app = r#"component App:
+  state full = true
+  state extra = false
+  state log = ""
+  action resize:
+    full = !full
+  action toggle:
+    extra = !extra
+  action open(id: string):
+    showModal(id)
+  action done(id: string):
+    log = id
+  view:
+    column:
+      button "Resize" press=resize
+      button "Toggle" press=toggle
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in range(full ? 2 : 1) key=n:
+          column height=40:
+            button "Open" press=open(`ask-${n}`) testId=`open-${n}`
+            dialog id=`ask-${n}` aria-label="Confirm" close=done(`row-${n}`):
+              text "Delete?"
+      if extra:
+        for x in range(8) key=x:
+          text "Extra"
+"#;
+    // Reuse the removed row's slots outside the list before bringing it back.
+    let steps = r#"  tap "Resize"
+  tap "Toggle"
+  tap "Toggle"
+  tap "Resize"
+  tap "open-1"
+  back
+"#;
+    assert_eq!(pressed(app, steps), "row-1");
+}
+
+#[test]
+fn back_targets_the_open_alert_even_when_a_label_shares_its_id() {
+    let app = r#"component App:
+  state log = ""
+  action ask:
+    showModal("ask")
+  action record(event: string):
+    log = log + event
+  view:
+    column:
+      text "Delete" id="ask"
+      button "Ask" press=ask
+      column id="ask" role="alertdialog" popover="manual" aria-label="Delete?" cancel=record("cancel ") close=record("close"):
+        text "Delete this item?"
+        button "Yes" press=record("delete") popovertarget="ask" popovertargetaction="hide"
+"#;
+    assert_eq!(pressed(app, "  tap \"Ask\"\n  back\n"), "cancel close");
+}
+
+#[test]
+fn back_dismisses_the_first_dialog_with_the_open_id() {
+    // The first dialog in the document is the last to mount.
+    let app = r#"component App:
+  state both = false
+  state log = ""
+  action add:
+    both = true
+  action open:
+    showModal("ask")
+  action record(event: string):
+    log = log + event
+  view:
+    column:
+      button "Add" press=add
+      button "Open" press=open
+      if both:
+        dialog id="ask" aria-label="First" disabled=true cancel=record("cancel ") close=record("first"):
+          text "First"
+      dialog id="ask" aria-label="Second" close=record("second"):
+        text "Second"
+"#;
+    let steps = "  tap \"Add\"\n  tap \"Open\"\n  back\n";
+    assert_eq!(pressed(app, steps), "cancel first");
+}
+
+#[test]
+fn seeded_local_view_fixtures_bind_live_gestures_and_check_the_payload() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice");
+    let run = |root: &Path| exact_test(root, "app.test.contract");
+    let result = run(&app);
+    assert_eq!(result.text, "3 tests, 0 failed", "{:?}", result.findings);
+
+    let dir = voice_copy(&app);
+    let root = &dir.0;
+    let test = root.join("app.test.contract");
+    std::fs::write(&test, "test \"input\"\n  tap \"open\"\n").unwrap();
+    let refusal = |expected: &str| {
+        let out = run(root);
+        assert!(
+            out.findings.iter().any(|d| d.message.contains(expected)),
+            "{out:?}"
+        );
+    };
+    refusal("Tap was refused");
+    std::fs::write(&test, "test \"drag\"\n  tap \"open\" drag 0 -80\n").unwrap();
+    refusal("views.test.json");
+    std::fs::write(&test, "test \"input\"\n  tap \"open\"\n").unwrap();
+    let file = "modules/sensor/views.test.json";
+    let fixture = root.join(file);
+    for (binding, why) in [
+        (
+            r#"{"event":"activated","args":["yes"]}"#,
+            r#"Action `activate` refused because Event(ControlPayload("invalid typed view event"))"#,
+        ),
+        (
+            r#"{"event":"activate","args":[true]}"#,
+            "use a declared event",
+        ),
+        (
+            r#"{"event":"activated","args":[]}"#,
+            "activated argument count must be 1",
+        ),
+    ] {
+        std::fs::write(
+            &fixture,
+            format!(r#"{{"test-sensor":{{"tap":{binding}}}}}"#),
+        )
+        .unwrap();
+        refusal(why);
+    }
+
+    std::fs::copy(app.join(file), &fixture).unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"use test-sensor from "local/sensor"
+component App:
+  state visible = true
+  action retire:
+    visible = false
+  action raw(text: string):
+    visible = false
+  view:
+    column:
+      test-sensor(testId="absent")
+      test-sensor(aria-label="Info", testId="caption")
+      test-sensor(label="Unbound", message=raw, testId="open")
+      test-sensor(label="Fallback", role="button", aria-label="Close", press=retire, testId="direct")
+      if visible:
+        test-sensor(label="Drag", started=retire, width=80, height=48, testId="drag")
+"#,
+    )
+    .unwrap();
+    refusal("Bind the declared view event");
+    std::fs::write(
+        &test,
+        "test \"absent\"\n  expect name \"absent\" == \"Info\"\n",
+    )
+    .unwrap();
+    refusal(r#"no accessible control has test ID "absent""#);
+    std::fs::write(&test, "test \"unmount\"\n  tap \"drag\" drag 0 -80\n").unwrap();
+    refusal("touch Move refused");
+    std::fs::write(
+        &test,
+        r#"test "direct press"
+  expect name "direct" == "Close"
+  tap "direct"
+  expect state visible == false
+"#,
+    )
+    .unwrap();
+    let direct = run(root);
+    assert_eq!(direct.text, "1 tests, 0 failed", "{:?}", direct.findings);
+    std::fs::write(fixture, r#"{"test-sensor":{}}"#).unwrap();
+    std::fs::write(
+        test,
+        "test \"roleless\"\n  expect name \"caption\" == \"Info\"\n",
+    )
+    .unwrap();
+    refusal(r#"no accessible control has test ID "caption""#);
+}
+
+fn voice_copy(app: &Path) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/sensor")).unwrap();
+    for file in ["app.json", "app.contract", "modules/sensor/module.contract"] {
+        std::fs::copy(app.join(file), dir.0.join(file)).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn seeded_local_view_fixtures_skip_first_party_providers() {
+    use std::fs;
+    let dir = Dir::fresh().unwrap();
+    let places =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/maps/tests/places");
+    fs::copy(places.join("app.json"), dir.0.join("app.json")).unwrap();
+    fs::copy(places.join("camera.contract"), dir.0.join("app.contract")).unwrap();
+    let mode = CompileMode::Authored;
+    let compiled = mode.compiled(&dir.0).unwrap();
+    let plan = compiled.plan();
+    let package = plan.str(plan.views[0].package);
+    let module = dir
+        .0
+        .join("modules")
+        .join(package.strip_prefix("local/").unwrap());
+    fs::create_dir_all(&module).unwrap();
+    fs::write(module.join("views.test.json"), "invalid").unwrap();
+    mode.start(&compiled, 1).unwrap();
+}
+
+#[test]
+fn seeded_local_view_fixtures_check_the_file_and_its_declarations() {
+    use std::fs;
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice");
+    let dir = voice_copy(&app);
+    let module = dir.0.join("modules/sensor");
+    let source = module.join("module.contract");
+    let text = fs::read_to_string(&source).unwrap();
+    fs::write(source, format!("{text}    prop muted: bool = false\n")).unwrap();
+    let mode = CompileMode::Authored;
+    let compiled = mode.compiled(&dir.0).unwrap();
+    let load = || mode.start(&compiled, 1);
+    let file = module.join("views.test.json");
+    let refused = |why: &str| {
+        let error = load().err().expect("invalid view fixture accepted");
+        assert!(error.contains(why), "{error}");
+    };
+    for (json, why) in [
+        (r#"{"unknown":{}}"#, "use a view declared in local/sensor"),
+        (r#"{"test-sensor":{"name":"muted"}}"#, "string prop"),
+        (
+            r#"{"test-sensor":{"down":{"event":"started","args":[]}}}"#,
+            "supply down, move and up",
+        ),
+    ] {
+        fs::write(&file, json).unwrap();
+        refused(why);
+    }
+    let valid = "{}".to_owned() + &" ".repeat(64 * 1024 - 2);
+    fs::write(&file, format!("{valid} ")).unwrap();
+    refused("64 KiB");
+    fs::write(&file, valid).unwrap();
+    load().unwrap();
+    #[cfg(unix)]
+    for path in [file, module, dir.0.join("modules")] {
+        let saved = dir.0.join("saved");
+        fs::rename(&path, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &path).unwrap();
+        refused("regular file");
+        fs::remove_file(&path).unwrap();
+        fs::rename(saved, path).unwrap();
+    }
 }

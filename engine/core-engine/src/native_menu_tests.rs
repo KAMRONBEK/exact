@@ -472,8 +472,6 @@ fn button_invocations_open_and_dismiss_an_ordinary_uikit_popover() {
 #[test]
 fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     use crate::failure_tests::{Host, Op};
-    use exact_engine_api::*;
-    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let source = r#"component App:
   state picked = "First"
   action pick(value: string):
@@ -496,6 +494,10 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
         ),
         source.replace("        column id=", "      row:\n        column id="),
         source.replace("action=\"hide\"", "action=\"show\""),
+        source.replace(
+            "testId=\"open\"",
+            "appearance=\"none\" role=\"menuitem\" testId=\"open\"",
+        ),
     ] {
         let plan = contract::compile(&invalid).unwrap();
         let mut h = Host::new(&plan);
@@ -505,6 +507,17 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
             "{invalid}"
         );
     }
+    for face in ["", "appearance=\"none\" ", "backgroundMaterial=\"glass\" "] {
+        page_menu_routes_the_choice(
+            &source.replace("testId=\"open\"", &format!("{face}testId=\"open\"")),
+        );
+    }
+}
+
+fn page_menu_routes_the_choice(source: &str) {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Authored, DialogPart, Invocation, NativeEvent, Role, Target};
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);
     let opened = h.apply(&Op::Open("/"));
@@ -543,4 +556,111 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
     assert_eq!(h.engine.run(), Verdict::Accepted);
     assert!(h.apply(&Op::Present).starts_with("taken"));
     assert!(checked(&h));
+}
+
+#[test]
+fn removing_the_last_action_leaves_a_live_page_with_an_empty_menu() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state done = false
+  action finish:
+    done = true
+  view:
+    main:
+      button "More" popovertarget="choices"
+      column id="choices" popover="auto" role="menu":
+        view role="separator" testId="line"
+        if !done:
+          button role="menuitem" press=finish popovertarget="choices" popovertargetaction="hide" testId="last" aria-label="Finish":
+            image "symbol:checkmark"
+            text "Done"
+            text "Save changes"
+        hr testId="rule"
+      hr testId="outside"
+      text (done ? "Saved" : "Ready") testId="status"
+"#,
+    ).unwrap();
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/"));
+    let first = h.apply(&Op::Present);
+    assert!(first.starts_with("taken"), "{first}");
+    for line in ["line", "rule"] {
+        let node = h.node(line);
+        assert_eq!(h.scene.role(node), Some(exact_scene::Role::Separator));
+    }
+    let outside = h.node("outside");
+    assert!(h.scene.row::<exact_scene::Authored>(outside).is_none());
+    let last = h.node("last");
+    assert_eq!(h.scene.name(last).as_deref(), Some("Finish"));
+    h.apply(&Op::Press("last"));
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let status = h.node("status");
+    assert_eq!(h.scene.row::<exact_scene::Text>(status).unwrap().1, "Saved");
+}
+
+#[test]
+fn an_open_row_menu_follows_its_row() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Invocation, NativeEvent, Target};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["A", "B"]
+  state saved = ""
+  action save(id: string):
+    saved = `${saved}${id}`
+  action set(next: string[]):
+    rows = next
+  view:
+    column:
+      for id in rows key=id:
+        row:
+          button "More" popovertarget=`menu-${id}` testId=`more-${id}`
+          column id=`menu-${id}` popover="auto" role="menu" testId=`menu-${id}`:
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide" testId=`save-${id}`
+      button "Move" press=set(["B", "A"]) testId="move"
+      button "Remove" press=set(["A"]) testId="remove"
+      text `saved=${saved}` testId="saved"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let [more, menu, save] = ["more-B", "menu-B", "save-B"].map(|name| host.node(name));
+    let generation = host.scene.item(save).unwrap().node.generation;
+    let choose = |host: &mut Host| {
+        let target = Target::new(host.scene.header.revision, save, generation);
+        let accepts = host.scene.accepts_target(&target);
+        host.engine.post(Event::Native {
+            target,
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: String::new(),
+        });
+        host.engine.run();
+        host.apply(&Op::Present);
+        let saved = host.node("saved");
+        let text = host
+            .scene
+            .row::<exact_scene::Text>(saved)
+            .unwrap()
+            .1
+            .clone();
+        (accepts, text)
+    };
+    let opens = |host: &Host| host.scene.row::<Invocation>(more).map(|row| row.0.target);
+    assert_eq!(opens(&host), Some(menu));
+
+    host.apply(&Op::Press("move"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(host.node("more-B"), more);
+    assert_eq!(opens(&host), Some(menu));
+    assert_eq!(choose(&mut host), (true, "saved=B".into()));
+
+    host.apply(&Op::Press("remove"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(opens(&host), None);
+    assert_eq!(choose(&mut host), (false, "saved=B".into()));
 }

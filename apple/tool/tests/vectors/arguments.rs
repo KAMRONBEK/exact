@@ -68,7 +68,7 @@ fn source(count: usize, dynamic: bool) -> String {
     out.push('\n');
     out
 }
-struct Text;
+pub(super) struct Text;
 impl StyledPlatform for Text {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         let size = r.runs[0].style.font_size;

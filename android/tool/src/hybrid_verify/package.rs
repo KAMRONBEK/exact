@@ -38,13 +38,18 @@ pub(crate) fn package(
     let parent = output.parent().ok_or("Missing APK output directory")?;
     let scratch = io(tempfile::tempdir_in(parent), "create APK staging directory")?;
     let dir = &tool_path(scratch.path())?;
-    let expected = resolve_expectations(&HybridVerifyOptions {
+    let mut opts = HybridVerifyOptions {
         app_dir: Some(app.into()),
-        ..Default::default()
-    })?;
+        host_dev: true,
+        precompiled_host: stage.is_some(),
+        unstripped_android: Some(dir.join("host.so")),
+        ..HybridVerifyOptions::for_host_pack(plan)
+    }
+    .with_version_env()?;
+    let expected = resolve_expectations(&opts)?;
     if assets.is_some() {
         check_resources(stage, plan.ok_or("Missing Android plan")?, installed)?;
-        link(sdk, app, dir, &expected)?;
+        link(sdk, dir, &expected, &opts)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -62,14 +67,8 @@ pub(crate) fn package(
     }
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
-    let opts = HybridVerifyOptions {
-        from_host_jars,
-        precompiled_host: stage.is_some(),
-        apk: sign_aligned(sdk, dir, &key)?,
-        app_dir: Some(app.into()),
-        unstripped_android: Some(dir.join("host.so")),
-        ..HybridVerifyOptions::for_host_pack(plan)
-    };
+    opts.from_host_jars = from_host_jars;
+    opts.apk = sign_aligned(sdk, dir, &key)?;
     let sizes = verify_hybrid_apk(&opts)?;
     if let (None, Some(export)) = (stage, std::env::var_os("EXACT_ANDROID_EXPORT")) {
         let dest = PathBuf::from(export);
@@ -127,7 +126,9 @@ fn assemble(
     run(
         aapt()
             .current_dir(dir)
-            .args(["package", "-u", "-0", "dex", "-0", "so", "-0", "plan"])
+            .args([
+                "package", "-u", "-0", "dex", "-0", "so", "-0", "plan", "-0", "exls",
+            ])
             // Staging already filtered the assets. AAPT defaults also drop _* and CVS directories.
             .args(["--ignore-assets", "!.git"])
             .args(["-F", "unsigned.apk", "payload"])
@@ -165,7 +166,7 @@ fn prepare_host(
             HostCode::Kotlin(lib) => (absolute()?.join("kotlin"), lib, Features::default()),
         }
     } else {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         let src = tool_path(&root.join(KOTLIN))?;
         let lib = kotlin_lib(&src)?;
         let features = Features::for_plan(plan.ok_or("Missing Android plan")?);
@@ -235,47 +236,73 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let placement = src.join("PlacementStub.kt").is_file();
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
-    "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
-        orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        ExactLocalCallsStubKt ExactWallClockStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
+    "ImageEventsStubKt images/ImageResultsStubKt images/ImageDataStubKt images/ImageSizesStubKt images/ImageSizesStub
+        InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
+        StatusBarStubKt BoxShadowStubKt HitSlopStubKt TapPositionsStubKt
+        PressDetailStubKt ExactExternalLinkStubKt
+        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt RouteSheetsStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
+        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt AppSchemeStubKt
+         SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
+         ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        FieldSchemeStubKt ExactDynamicPaletteStubKt
+         ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
+        RustSourcesStubKt
+         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
+        .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))
 }
 
 fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
-    use std::io::Error;
-    let mut dex = Vec::new();
-    for file in fs::read_dir(source)? {
-        let name = file?.file_name();
-        if let Some(name) = name.to_str().filter(|n| n.ends_with(".dex")) {
-            let index =
-                dex_entry_index(name).ok_or_else(|| Error::other("invalid DEX filename"))?;
-            dex.push((index, name.to_owned()));
-        }
-    }
-    order_dex(&mut dex).map_err(Error::other)?;
-    for (_, name) in dex {
+    for name in dex_files(source)? {
         fs::copy(source.join(&name), payload.join(name))?;
     }
     Ok(())
 }
 
-fn link(sdk: &Sdk, app: &Path, dir: &Path, expected: &HybridExpectation) -> Result<()> {
-    let label = contract::Manifest::read(app)?
+fn link(
+    sdk: &Sdk,
+    dir: &Path,
+    expected: &HybridExpectation,
+    opts: &HybridVerifyOptions,
+) -> Result<()> {
+    let manifest = expected
+        .manifest
+        .as_ref()
+        .ok_or("Missing Android app directory")?;
+    let version = opts.apk_version(manifest)?;
+    let label = manifest
         .name
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('"', "&quot;");
-    let xml = hybrid_manifest(expected.min_sdk)
+    let mut xml = hybrid_manifest(expected.min_sdk)
         .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
+    let app = opts.app_dir.as_deref();
+    let icon = stage_icon(
+        app.ok_or("Missing Android app directory")?,
+        &dir.join("icon"),
+    )?;
+    if icon {
+        let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
+        xml = xml.replacen("<application", named, 1);
+        let mut compile = sdk.command(&sdk.aapt2);
+        compile.current_dir(dir).args(["compile", "--dir", "icon"]);
+        run(compile.args(["-o", "icon.zip"]), "compile the app icon")?;
+    }
     write_manifest(dir, &xml)?;
-    run(&mut manifest_link(sdk, dir), "link Android resources").map(drop)
+    let mut command = manifest_link(sdk, dir);
+    command.args(icon.then_some("icon.zip"));
+    if let Some(code) = version.code {
+        command.arg("--version-code").arg(code);
+    }
+    if let Some(name) = version.name {
+        command.arg("--version-name").arg(name);
+    }
+    run(&mut command, "link Android resources").map(drop)
 }
 
 pub fn check_resource_plan(stage: Option<&Path>, plan: &Plan) -> Result<()> {
@@ -298,7 +325,7 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
         let item = item?;
         match item.name {
             HYBRID_PLAN if stored.is_none() && item.method == 0 => stored = Some(item.data),
-            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION => {}
+            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION | HYBRID_LAUNCH_EXLS => {}
             name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }

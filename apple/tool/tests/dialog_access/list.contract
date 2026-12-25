@@ -1,0 +1,17 @@
+component App:
+  state answers: string[] = ["A", "B"]
+  state status = "Ready"
+  action mark:
+    status = "Removing answers"
+  action finish:
+    answers = []
+    status = "Removed"
+  view:
+    column width="100%" padding=16:
+      text "Answers" id="answers-title" role="heading" aria-level=2
+      list aria-labelledby="answers-title" virtualized=true height=192 estimated-item-height=48:
+        for id in answers key=id:
+          button `Answer ${id}` commandfor="details" command="show-modal" min-height=44
+      text status
+      dialog id="details" close=finish aria-label="Details" width=320 height=200:
+        button "Delete" press=mark commandfor="details" command="close" min-height=44

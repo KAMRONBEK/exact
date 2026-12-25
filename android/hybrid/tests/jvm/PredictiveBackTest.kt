@@ -476,12 +476,17 @@ object PredictiveBackTest {
         val scene = buildPushedStackScene()
         val ctrl = PredictiveBackController()
 
-        // Suppressed under reduced motion or open dialog; direct invoke still succeeds (> 0L).
-        requireEquals(false, ctrl.onStarted(scene, 0, 200f, reducedMotion = true, hasOpenDialog = false), "reduced motion skips")
-        requireEquals(false, ctrl.isActive, "idle under reduced motion")
-        val rmInitTok = ctrl.onInvoked()
-        requireTrue(rmInitTok > 0L) { "reduced-motion invoke still dispatches Native.back" }
-        ctrl.onCommitSettled(rmInitTok, scene, hasOpenDialog = false, nowMs = 900L)
+        fun backWithoutPreview(edge: Int, reducedMotion: Boolean) {
+            requireEquals(false, ctrl.onStarted(scene, edge, 200f, reducedMotion, hasOpenDialog = false), "skip preview for edge $edge")
+            requireEquals(false, ctrl.isActive, "keep the live scene")
+            val token = ctrl.onInvoked()
+            requireTrue(token > 0L) { "Back still dispatches" }
+            requireEquals(20L, ctrl.lastInvokedExpectedVisit, "Back belongs to the original visit")
+            ctrl.onCommitSettled(token, scene, hasOpenDialog = false, nowMs = 900L)
+        }
+        backWithoutPreview(ExactPredictiveBack.EDGE_LEFT, reducedMotion = true)
+        backWithoutPreview(android.window.BackEvent.EDGE_NONE, reducedMotion = false)
+
         // Open-dialog onStarted fences releasing the gesture so it cannot fire unqualified Activity Back.
         requireEquals(false, ctrl.onStarted(scene, 0, 200f, reducedMotion = false, hasOpenDialog = true), "open dialog skips")
         requireEquals(0L, ctrl.onInvoked(), "releasing swipe begun while dialog open is fenced")
@@ -713,6 +718,16 @@ object PredictiveBackTest {
         requireEquals(20, outClip[1], "clip top trims 20px scrolled above scroller")
         requireEquals(600, outClip[2], "clip right")
         requireEquals(80, outClip[3], "clip bottom")
+
+        // During a layout transition the clip moves with the ancestor, as the field does.
+        scroller.layoutSample = doubleArrayOf(0.0, 140.0, 412.0, 300.0)
+        val moved = ExactPredictiveBack.computeLocalFieldClip(
+            scene = clipScene, fieldNodeId = 5, outgoingRootId = 4,
+            fieldLeftPx = 40, fieldTopPx = 372, fieldWidthPx = 600, fieldHeightPx = 80,
+            density = 2f, outClip = outClip,
+        )
+        requireEquals(true, moved && outClip.contentEquals(intArrayOf(0, 20, 600, 80)), "the clip moves with its scroller")
+        scroller.layoutSample = null
 
         // Unclipped field inside scroller returns false.
         val notClipped = ExactPredictiveBack.computeLocalFieldClip(

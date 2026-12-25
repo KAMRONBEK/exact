@@ -35,6 +35,7 @@ mod parts;
 mod properties;
 #[path = "routes.rs"]
 mod routes;
+mod screenshot;
 mod sequence;
 mod slate;
 mod sounds;
@@ -184,6 +185,8 @@ struct Parser<'src> {
     retired: Vec<SyntaxError>,
     edits: Vec<crate::migrate::Edit>,
     canonical_option_edits: Option<Vec<crate::migrate::Edit>>,
+    /// The types whose nested optional was refused, in order.
+    nested_optionals: Vec<String>,
     /// Method calls (`s.trim()`, `xs.length`): refused at the end of the file
     /// when it declares a `fn`, shape or action of that name, which the
     /// rewritten call would reach where TypeScript's method never would
@@ -200,7 +203,7 @@ struct Parser<'src> {
     hidden: Vec<Hidden>,
     /// Whether a component was refused before any component parsed.
     first_refused: bool,
-    /// Deterministic sequential counter for `??` / `?.` synthetic binders (`__opt_0`, ...).
+    /// Deterministic sequential counter for synthetic option binders.
     opt_seq: u32,
     /// Optional parser-driven lossless CST event sink (`None` during normal compile).
     cst: Option<blocks::CstSink>,
@@ -322,27 +325,6 @@ impl Parser<'_> {
                 format!("expected `{w}`, found {}", describe(self.peek_kind())),
             )
         }
-    }
-
-    /// A `match` arm's `some` or `none` after `case`. A value there
-    /// (`case "unread"`, `case _`) is a switch's pattern, which `match` does not
-    /// take: it matches an option only.
-    fn case_word(&mut self, w: &'static str) -> R<Span> {
-        let value = match self.peek_kind() {
-            TokenKind::Ident(x) => x != "some" && x != "none",
-            TokenKind::Str(_) | TokenKind::Number(_) | TokenKind::Template(_) => true,
-            _ => false,
-        };
-        if value {
-            return self.err(
-                "syntax-expected",
-                format!(
-                    "a `match` case is `some(x)` or `none`, found {}: `match` takes an option; to choose by a value, compare it: `if x == \"a\"` in a view or an action, `x == \"a\" ? a : b` in an expression",
-                    describe(self.peek_kind())
-                ),
-            );
-        }
-        self.expect_word(w)
     }
 
     fn newline(&mut self) -> R<()> {
@@ -531,6 +513,7 @@ impl Parser<'_> {
                         std::mem::take(&mut self.expression_ranges),
                     );
                     file.names = std::mem::take(&mut self.names);
+                    crate::normalize_vnext::mark_noops(&mut file);
                     if errors.is_empty() {
                         if !normalize {
                             return Ok(file);
@@ -659,7 +642,7 @@ impl Parser<'_> {
                 TokenKind::Ident(w) if w == "shape" => {
                     return self.err(
                         "syntax-legacy-shape",
-                        "`shape Name` was retired in Contract Slate v1 (LLP 1248): write `type Name = { field: Type, ... }`",
+                        "`shape Name` was retired in Contract Slate v1: write `type Name = { field: Type, ... }`",
                     );
                 }
                 TokenKind::Ident(w) if w == "type" => file.shapes.push(self.slate_type_decl()?),
@@ -681,7 +664,7 @@ impl Parser<'_> {
                     } else {
                         return self.err(
                             "syntax-legacy-enum",
-                            "legacy block `enum Name` was retired in Contract Slate v1 (LLP 1248): write `enum Name = Variant | Variant(field: Type)`",
+                            "legacy block `enum Name` was retired in Contract Slate v1: write `enum Name = Variant | Variant(field: Type)`",
                         );
                     }
                 }
@@ -833,7 +816,7 @@ impl Parser<'_> {
         if (relative && !path.ends_with(".contract")) || other {
             return Err(SyntaxError {
                 id: "contract-no-imports",
-                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster (LLP 1004 D4)"),
+                message: format!("`use … from \"{path}\"` is not admitted: only a `.contract` file may be used — data comes from the app's Rust data source and formatting from the stdlib roster"),
                 span,
             });
         }
@@ -871,7 +854,7 @@ impl Parser<'_> {
         if self.at_punct(":") {
             return self.err(
                 "syntax-legacy-fn-return",
-                "legacy `: ReturnType` on `fn` was retired in Contract Slate v1 (LLP 1248): write `fn name(...) -> ReturnType`",
+                "legacy `: ReturnType` on `fn` was retired in Contract Slate v1: write `fn name(...) -> ReturnType`",
             );
         }
         self.expect_punct("->")?;
@@ -882,7 +865,7 @@ impl Parser<'_> {
         let body = if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` `fn` bodies were retired in Contract Slate v1 (LLP 1248): write `fn name(...) -> Ret = expr` or `fn name(...) -> Ret:` with an indented body",
+                "braced `{ ... }` `fn` bodies were retired in Contract Slate v1: write `fn name(...) -> Ret = expr` or `fn name(...) -> Ret:` with an indented body",
             );
         } else if self.eat_block_colon() {
             self.newline()?;
@@ -955,6 +938,7 @@ impl Parser<'_> {
                     );
                 }
             };
+            Self::check_property_owner(&aname, aspan, owner)?;
             self.bump();
             let value = self.attr_value()?;
             let value = self.apply_physical_unit(value)?;
@@ -1241,7 +1225,7 @@ impl Parser<'_> {
                 let word = word_ref.clone();
                 self.err(
                     "syntax-map-view",
-                    format!("`{word}` makes a value, not view nodes: repeat children with `for x in xs key=x.id` (LLP 1017.003)"),
+                    format!("`{word}` makes a value, not view nodes: repeat children with `for x in xs key=x.id`"),
                 )
             }
             // `xs.map(x => …)` as a view line: the JSX habit, as a method call.
@@ -1254,7 +1238,7 @@ impl Parser<'_> {
                 let word = word_ref.clone();
                 self.err(
                     "syntax-map-view",
-                    format!("`{word}.map(…)` makes a value, not view nodes: repeat children with `for x in {word} key=x.id` (LLP 1017.003)"),
+                    format!("`{word}.map(…)` makes a value, not view nodes: repeat children with `for x in {word} key=x.id`"),
                 )
             }
             word => {
@@ -1303,6 +1287,12 @@ impl Parser<'_> {
                     let TokenKind::Ident(name) = self.peek_kind() else {
                         unreachable!()
                     };
+                    if name == "--" {
+                        return self.err(
+                            "syntax-expected-attr",
+                            "A custom property needs a name after `--`. Write `--progress=1`, for example.",
+                        );
+                    }
                     let name = name.clone();
                     let aspan = self.bump();
                     self.bump();

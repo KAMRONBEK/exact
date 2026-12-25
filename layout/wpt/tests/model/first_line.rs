@@ -151,14 +151,17 @@ pub(super) fn prepare(
     calc: &CalcTable,
 ) -> Result<Formatted, String> {
     let pseudo = doc.rules.iter().any(|r| r.styles_first_line());
-    if generated
-        || !styles[0].unstyled
-        || !doc.actions.is_empty()
-        || doc
+    let stable = !generated
+        && !doc
             .rules
             .iter()
-            .any(|r| r.reads_later_siblings() || r.reads_attributes())
-    {
+            .any(|r| r.reads_later_siblings() || r.reads_attributes());
+    // Only a stretched flex item proves the line width after the marker indent.
+    if doc.elements.iter().any(|e| e.name == "ul") {
+        let lines = (stable && !pseudo).then(|| flex_items::list_lines(doc, styles, computed));
+        return lines.flatten().ok_or_else(|| "list context".into());
+    }
+    if !stable || !styles[0].unstyled || !doc.actions.is_empty() {
         return if pseudo {
             Err(CONTEXT.into())
         } else {

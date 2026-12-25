@@ -46,15 +46,33 @@ pub(crate) struct Repo {
     pub(crate) cache: tempfile::TempDir,
 }
 
-/// Keep Cargo's workspace inventory in a fixture even when the test reads real unit declarations.
-pub(crate) fn metadata_fixture(
+/// What `cargo metadata` says of a workspace. Many tests read the real unit declarations of this checkout. They share one
+/// answer, because each would otherwise lay out some 10,000 files and wait for Cargo to read them. An error is not kept: it
+/// may come from the deadline of the test that asked.
+pub(crate) fn workspace_metadata(
     root: &std::path::Path,
     deadline: Option<Instant>,
-) -> Result<Option<(tempfile::TempDir, std::path::PathBuf)>, String> {
+    read: impl FnOnce(&std::path::Path) -> Result<String, String>,
+) -> Result<String, String> {
+    static CHECKOUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     if checkout.canonicalize().map_err(|e| e.to_string())? != root {
-        return Ok(None);
+        return read(root);
     }
+    let mut kept = CHECKOUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if kept.is_none() {
+        *kept = Some(checkout_metadata(root, deadline, read)?);
+    }
+    Ok(kept.clone().unwrap())
+}
+
+/// Cargo reads a copy of the manifests, so that it writes nothing in the checkout. The answer names the workspace's files by
+/// their paths in the checkout, and the copy is gone.
+fn checkout_metadata(
+    root: &std::path::Path,
+    deadline: Option<Instant>,
+    read: impl FnOnce(&std::path::Path) -> Result<String, String>,
+) -> Result<String, String> {
     let storage = tempfile::tempdir().map_err(|e| e.to_string())?;
     isolate_cargo(storage.path());
     crate::test_environment::link_registry(storage.path()).map_err(|e| e.to_string())?;
@@ -83,8 +101,37 @@ pub(crate) fn metadata_fixture(
             std::os::unix::fs::symlink(source, destination).map_err(|e| e.to_string())?;
         }
     }
-    let canonical = storage.path().canonicalize().map_err(|e| e.to_string())?;
-    Ok(Some((storage, canonical)))
+    let copy = storage.path().canonicalize().map_err(|e| e.to_string())?;
+    let quoted = |path| serde_json::to_string(path).map(|text| text.trim_matches('"').to_owned());
+    let [from, to] =
+        [quoted(copy.as_path()), quoted(root)].map(|text| text.map_err(|e| e.to_string()));
+    Ok(read(&copy)?.replace(&from?, &to?))
+}
+
+#[test]
+fn the_checkout_is_read_once_and_a_fixture_each_time() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = root.canonicalize().unwrap();
+    let expired = workspace_metadata(&root, None, |_| Err("deadline".into()));
+    crate::units::Units::load(&root, None).unwrap();
+    let kept = workspace_metadata(&root, None, |_| panic!("the checkout was read again")).unwrap();
+    // Another test may have read the checkout before this one.
+    assert!(expired == Err("deadline".into()) || expired.as_ref() == Ok(&kept));
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let packages = kept["packages"].as_array().unwrap();
+    let local: Vec<_> = packages.iter().filter(|package| package["source"].is_null()).collect();
+    assert!(local.iter().any(|package| package["name"] == "exact-loop"));
+    for package in local {
+        let manifest = std::path::Path::new(package["manifest_path"].as_str().unwrap());
+        assert!(manifest.starts_with(&root) && manifest.exists(), "{manifest:?}");
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    for answer in ["first", "second"] {
+        assert_eq!(
+            workspace_metadata(fixture.path(), None, |_| Ok(answer.into())).unwrap(),
+            answer
+        );
+    }
 }
 
 pub(crate) const FIXTURE_WAIT: Duration = Duration::from_secs(120);

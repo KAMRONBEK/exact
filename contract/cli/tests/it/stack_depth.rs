@@ -195,6 +195,21 @@ fn component_uses_fit_a_small_stack() {
     ]);
 }
 
+/// A host's test compiles its page on the thread that then mounts it, so the compiler, unoptimised
+/// too, leaves room on Rust's default stack of 2 MiB.
+#[test]
+fn the_deepest_styled_page_leaves_room_on_a_default_stack() {
+    let mut source = nested_view_source(255).replace("column", "column width=250 height=150");
+    source.push_str(&" ".repeat(4 + 255 * 2));
+    source.push_str("video \"assets/videos/deep.mp4\" muted=true width=120 height=60\n");
+    std::thread::Builder::new()
+        .stack_size(1792 << 10)
+        .spawn(move || contract::compile(&source).unwrap_or_else(|e| panic!("{e}")))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// A child's state that starts from a prop carrying the last of 3,000 root
 /// derive aliases, beside a request its region's owner asks: the check that
 /// the state does not start from that request walks the chain without a

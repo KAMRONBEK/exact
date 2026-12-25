@@ -6,6 +6,7 @@ pub(super) fn swift(
     sdk: &str,
     triple: &str,
     development: bool,
+    clips: bool,
     cache: &Path,
     host: Option<&mut Vec<String>>,
 ) -> Result<PathBuf> {
@@ -19,10 +20,13 @@ pub(super) fn swift(
     } else {
         swift_link::emit_module(&mut args, out, "ExactVectors");
     }
+    if clips {
+        args.extend(strings(&["-D", "VECTOR_CLIPS"]));
+    }
     if development {
         args.extend(strings(&["-D", "VECTOR_SEEDS"]));
     } else {
-        args.extend(strings(&["-Xfrontend", "-disable-reflection-metadata"]));
+        args.extend(strings(swift_link::embedded_release_flags()));
     }
     source_paths(&mut args, cache, sdk);
     super::paths::link_paths(&mut args);

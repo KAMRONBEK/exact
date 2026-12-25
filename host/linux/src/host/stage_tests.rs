@@ -169,6 +169,19 @@ fn seeded_measured_seek_retires_when_the_reader_moves() {
         Value::Option(None),
         Value::Number(0.),
     ];
+    let mut nearby = args.clone();
+    nearby[1] = Value::str("item-2");
+    let row = host.find("item-2").unwrap();
+    let (lo, hi) = host.scroll_quiet_interval(feed).unwrap();
+    assert!((lo..hi).contains(&40.));
+    host.command("scrollIntoView", &nearby);
+    host.command("focus", &nearby[1..2]);
+    host.apply_aims();
+    assert_eq!(host.offset(feed), 40.);
+    assert_eq!(host.focus(), Some(row));
+    assert!(host.aimed.is_empty());
+    host.set_focus(None);
+
     let reveal = |host: &mut Host, id: &str| {
         assert!(host.find("item-18").is_none());
         host.command("scrollIntoView", &args);

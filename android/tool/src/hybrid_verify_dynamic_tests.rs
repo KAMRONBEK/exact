@@ -14,6 +14,7 @@ fn seeded_hybrid_verify_enforces_dynamic_colour_p9_isolation_and_strict_exports(
     let mut dyn_dex = minimal_dex("Lexact/android/DynamicPaletteNative;");
     set_marker(&mut dyn_dex, "D8", 29);
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
         min_sdk: 29,
@@ -178,6 +179,7 @@ fn seeded_hybrid_verify_refuses_malformed_dex_tables_and_secondary_dex() {
     let so = elf(PAGE);
     let plain_dex = minimal_dex("Lexact/android/ExactActivity;");
     let exp = HybridExpectation {
+        manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
         min_sdk: 29,
@@ -455,7 +457,7 @@ fn seeded_host_jars_require_host_and_runtime_definitions_across_dex_files() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"host":{"android":{"minSdkVersion":30}}}"#,
+        r#"{"app":{"id":"org.exact.app","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#,
     )
     .unwrap();
     let raised = resolve_expectations(&HybridVerifyOptions {
@@ -542,17 +544,48 @@ fn seeded_relink_requires_both_executables_at_the_declared_minimum() {
 
 #[test]
 fn seeded_child_order_requires_matching_library_and_reader() {
+    check_wire_pair(
+        "ChildOrder",
+        "EXACT_CHILD_ORDER",
+        "child order",
+        minimal_plan_bytes(),
+        None,
+    );
+}
+
+#[test]
+fn seeded_backdrop_requires_matching_plan_library_and_reader() {
+    let glass = contract::compile(
+        r##"component App:
+  view:
+    box backgroundMaterial="glass" -exact-glass-tint="#ffffff40"
+"##,
+    )
+    .unwrap()
+    .encode();
+    for (plan, selected) in [(&glass[..], true), (minimal_plan_bytes(), false)] {
+        check_wire_pair(
+            "MaterialBackdrop",
+            "EXACT_MATERIAL_BACKDROP",
+            "material backdrop",
+            plan,
+            Some(selected),
+        );
+    }
+}
+
+fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected: Option<bool>) {
     let opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();
     let so = host_library(expected.min_sdk);
     let mut activity = minimal_dex("Lexact/android/ExactActivity;");
     set_marker(&mut activity, "R8", expected.min_sdk);
-    let order = minimal_dex("Lexact/android/ChildOrder;");
+    let order = minimal_dex(&format!("Lexact/android/{class};"));
     for reader in [false, true] {
         let mut entries = vec![
             ("AndroidManifest.xml", b"manifest".as_slice(), 0),
             ("resources.arsc", b"res", 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("assets/app.plan", plan, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
             ("classes.dex", &activity, 0),
         ];
@@ -565,7 +598,7 @@ fn seeded_child_order_requires_matching_library_and_reader() {
             if encoder {
                 tools
                     .android_exports
-                    .push_str("EXACT_CHILD_ORDER R 00002000 00000001\n");
+                    .push_str(&format!("{marker} R 00002000 00000001\n"));
             }
             let zip = crate::verify::zip_directory(std::io::Cursor::new(&apk)).unwrap();
             let entries = zip.entries(&apk, None, "invalid test archive");
@@ -579,12 +612,168 @@ fn seeded_child_order_requires_matching_library_and_reader() {
                 pack,
                 verify_hybrid_with(&apk, &opts, &expected, &tools).map(drop),
             ] {
-                if reader == encoder {
+                if reader == encoder && selected.is_none_or(|v| v == reader) {
                     result.unwrap();
                 } else {
-                    assert!(result.unwrap_err().contains("child order"));
+                    assert!(result.is_err_and(|e| e.contains(label)), "{label} accepted or misdiagnosed reader={reader} encoder={encoder} plan={selected:?}");
                 }
             }
         }
+    }
+}
+
+fn product_apk(body: &str, full: bool) -> Vec<u8> {
+    let source = format!("component App:\n  state plain = true\n  view:\n    {body}\n");
+    let plan = contract::compile(&source).unwrap().encode();
+    let so = host_library(29);
+    let activity = minimal_dex("Lexact/android/ExactActivity;");
+    let controller = minimal_dex("Lexact/android/GestureController$StyleSlot;");
+    let mut entries = vec![
+        ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+        ("resources.arsc", b"res", 0),
+        ("assets/app.plan", &plan, 0),
+        ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ("classes.dex", &activity, 0),
+    ];
+    if full {
+        entries.push(("classes2.dex", &controller, 0));
+    }
+    build_zip(&entries, true)
+}
+
+#[test]
+fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
+    let app = tempfile::tempdir().unwrap();
+    use sha2::{Digest, Sha256};
+    let source = r#"{"app":{"id":"org.exact.source","name":"Probe"}}"#;
+    std::fs::write(app.path().join("app.json"), source).unwrap();
+    let generated = app.path().join(".shells");
+    std::fs::create_dir(&generated).unwrap();
+    let config = generated.join("app.json");
+    let mut manifest = serde_json::json!({
+        "app":{"id":"org.exact.probe","name":"Probe","version":"1.2.3","buildNumber":"5"},
+        "host":{"android":{"buildNumber":"23"}}
+    });
+    let write = |value: &serde_json::Value| std::fs::write(&config, value.to_string()).unwrap();
+    write(&manifest);
+    let mut options = HybridVerifyOptions {
+        app_dir: Some(app.path().into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_expectations(&options).unwrap().package,
+        "org.exact.source"
+    );
+    let digest = format!("{:x}", Sha256::digest(source));
+    std::fs::write(generated.join("app-source.sha256"), digest).unwrap();
+    assert_eq!(
+        resolve_expectations(&options).unwrap().package,
+        "org.exact.probe"
+    );
+    options.package_override = Some("org.exact.other".into());
+    let apk = product_apk("column", false);
+    let verify = |code, name, major| {
+        let expected = resolve_expectations(&options).unwrap();
+        let mut tools = MockTools::plain(&expected.package, false);
+        let mut attributes = String::new();
+        for (key, value) in [
+            ("versionCode(0x0101021b)", code),
+            ("versionName(0x0101021c)", name),
+            ("versionCodeMajor(0x01010576)", major),
+        ] {
+            if let Some(value) = value {
+                attributes.push_str(&format!(
+                    "    A: http://schemas.android.com/apk/res/android:{key}={value}\n"
+                ));
+            }
+        }
+        let at = tools.tree.find("      E: application").unwrap();
+        tools.tree.insert_str(at, &attributes);
+        verify_hybrid_with(&apk, &options, &expected, &tools)
+    };
+    let code = Some("23");
+    let name = Some(r#""1.2.3" (Raw: "1.2.3")"#);
+    verify(code, name, None).unwrap();
+    verify(Some("0x00000017"), name, None).unwrap();
+    assert!(verify(Some("0x00000018"), name, None).is_err());
+    for (code, name, major) in [
+        (Some("5"), name, None),
+        (code, Some(r#""1.2.30""#), None),
+        (code, name, Some("1")),
+        (None, None, None),
+    ] {
+        let error = verify(code, name, major).unwrap_err();
+        assert!(error.contains("version"), "{error}");
+    }
+
+    manifest["app"].as_object_mut().unwrap().remove("version");
+    write(&manifest);
+    verify(code, None, None).unwrap();
+    assert!(verify(code, name, None).is_err());
+
+    manifest = serde_json::json!({"app":{"id":"org.exact.probe","name":"Probe"}});
+    write(&manifest);
+    verify(None, None, None).unwrap();
+    assert!(verify(code, None, None).is_err());
+    assert!(verify(None, name, None).is_err());
+    assert!(verify(None, None, Some("0")).is_err());
+    manifest["app"]["version"] = "1.2.3".into();
+    write(&manifest);
+    verify(Some("1"), name, None).unwrap();
+    assert!(verify(None, name, None).is_err());
+}
+
+#[test]
+fn seeded_gesture_controller_must_match_the_packaged_plan() {
+    let mut opts = HybridVerifyOptions::default();
+    let expected = resolve_expectations(&opts).unwrap();
+    for (body, needs) in [
+        ("column", false),
+        (r#"column transition="opacity 1s, translate 300ms""#, true),
+        (r#"column gesture="swipe(both, knee=64, commit=110)""#, true),
+    ] {
+        for full in [false, true] {
+            let apk = product_apk(body, full);
+            for (kind, style) in [("T", "T"), ("U", "U"), ("T", "U"), ("U", "T")] {
+                let mut tools = MockTools::plain(&expected.package, false);
+                tools.android_symbols.push_str(&format!(
+                    "00002000 {kind} Java_exact_android_Native_gestureCreate\n\
+                     00002010 {style} Java_exact_android_Native_gestureSetBoxStyle\n"
+                ));
+                for host_dev in [false, true] {
+                    opts.host_dev = host_dev;
+                    let result = verify_hybrid_with(&apk, &opts, &expected, &tools);
+                    if (host_dev || needs) == full && full == (kind == "T") && kind == style {
+                        result.unwrap();
+                    } else {
+                        assert!(result.unwrap_err().contains("gesture"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_markdown_must_be_present_in_the_packaged_library() {
+    let opts = HybridVerifyOptions::default();
+    let expected = resolve_expectations(&opts).unwrap();
+    for markup in [
+        r#""none""#,
+        r#""markdown""#,
+        r#"(plain ? "none" : "markdown")"#,
+    ] {
+        let apk = product_apk(&format!(r#"text "**A**" markup={markup}"#), false);
+        let mut tools = MockTools::plain(&expected.package, false);
+        let result = verify_hybrid_with(&apk, &opts, &expected, &tools);
+        if markup == r#""none""# {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().contains("Markdown"));
+        }
+        tools
+            .android_symbols
+            .push_str("00002000 R EXACT_MARKDOWN\n");
+        verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap();
     }
 }

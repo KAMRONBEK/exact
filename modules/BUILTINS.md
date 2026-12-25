@@ -18,16 +18,17 @@ nothing.
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes |
 | `openURL` | Yes | Yes | Standalone only | Yes | No |
-| `share` | Yes | Yes | No | Yes | No |
+| `share` | Yes | Yes | Standalone only | Yes | No |
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
-| `setScheme` | Yes | Yes | Accepted | Yes | Yes |
-| `haptic` | Yes | Yes | Accepted | Accepted | Accepted |
+| `setScheme` | Yes | Yes | Yes | Yes | Yes |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
+| `haptic` | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
-| `audio` element | Yes | Standalone only | No | No | No |
+| `audio` element | Yes | Standalone only | Yes | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
 | Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes |
 
@@ -78,7 +79,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `utcOffset` | `number` | Minutes east of UTC |
 | `locale` | `string` | Language, such as `"en-US"` |
 | `formatLocale` | `string` | Locale for dates and numbers |
-| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's `locale` on native hosts and `""` on the web |
+| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
 | `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
 
@@ -90,9 +91,10 @@ Every host accepts all seven fields of `exactTime()`.
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
-| `prefersReducedMotion`, `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
+| `prefersReducedMotion` | `bool` | Web, iOS, Android | `false` |
+| `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
 | `prefersContrast` | `string` | Web, iOS | `"no-preference"` |
-| `screenReader` | `string` | iOS (`"on"` or `"off"`) | `"unknown"` |
+| `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
@@ -114,13 +116,15 @@ Every host accepts all seven fields of `exactTime()`.
 | `platform` | `string` | All | |
 | `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
 | `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
-| `canShare` | `bool` | Web | `true` on iOS and macOS, `false` on Android and Linux |
+| `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
+| `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
 | `persisted` | `bool` | macOS | `false`. The web refuses it |
 | `restores` | `number` | macOS | 0. The web refuses it |
-| `frozen`, `canShareFiles`, `canSharePictures`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
+| `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it.
@@ -236,25 +240,64 @@ release reaches the app.
 
 ## Open a link and share
 
+To let a reader return to the same screen after reading a source, call
+[`openBrowser(url=link)`](PACKAGES.md#exactin-app-browser) from
+`@exact/in-app-browser`. It presents Safari on iOS, a Custom Tab on
+Android or a new tab on the web. The result tells you when the reader
+closes it. On macOS, the default browser opens and the app gets
+`dismissed: false` immediately.
+
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
 
-On Android, use the one-argument form in a standalone hybrid app.
-`exact check android` refuses `openURL` if the app declares an origin
+On Android, `openURL` and `share` need a standalone hybrid app.
+`exact check android` refuses both if the app declares an origin
 collection, uses a `canvas` element or has a nonempty `worlds` object in
-`app.json`. Use `openURL("app-settings:")` to open the app's settings.
+`app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
+opens the app's settings.
 
-`share(title=, text=, url=, files=)` opens the system share sheet. Use
+`share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS and macOS, you can
 also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. The web rejects any `files=` argument.
+`files=["#card"]`. The web and Android cannot share a picture. To share a
+text there from the same action, test the page's `canSharePictures` field:
+
+```contract
+type Page = { canSharePictures: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canSharePictures:
+      share(files=["#card"])
+    else:
+      share(text="12 reviewed")
+  view:
+    column:
+      text "12 reviewed" id="card"
+      button "Share" press=send
+```
+
+The web and Android accept `files=` only in a branch that cannot run there:
+`if page.canSharePictures`, or a comparison of `page.platform` with a literal
+name.
+
+To keep the links and emphasis of a text, pass an HTML version of it beside
+`text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and
+macOS, both are one item: Mail and Notes can take the HTML, and a plain text
+field takes `text=`. The web and Android share `text=` only. Exact puts
+`<meta charset="utf-8">` in front of your HTML and removes nothing from it.
+Escape any text that you did not write, such as a reader's name.
+
+On Android, the message and the link go to the other app as one text,
+with a space between them. Write a whole URL, such as
+`https://example.com`. Android refuses a `file` URL.
 
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=`. If a computed value produces a path at run time, the host
 refuses the whole request, including any text or pictures.
 
-This example runs on the web, iOS and macOS.
+This example runs on the web, iOS, Android and macOS.
 
 ```contract
 component App:
@@ -289,6 +332,25 @@ component App:
   view:
     button "Copy code" press=copy
 ```
+
+## Read the HTML of a paste
+
+On macOS, a `paste=` handler can read the HTML that the reader copied beside
+its text, such as the address of a link. `e.html` is `none` for a copy
+without HTML, for one over 1 MiB, and for Paste and Match Style. The field
+still inserts plain text.
+
+```contract
+component App:
+  state fragment = ""
+  action pasted(e: ClipboardEvent):
+    fragment = match e.html { case some(html) => html, case none => "" }
+  view:
+    textarea aria-label="Article" paste=pasted
+```
+
+Any app can put any HTML on the clipboard. Parse the string as data. Do not
+load it as a page or run it.
 
 ## Open a window
 
@@ -340,8 +402,7 @@ module](../docs/site/pages/platforms/ios.md#export-a-prepared-file).
 
 `setScheme("light")` and `setScheme("dark")` override the system's color
 scheme for the app. `setScheme("system")` follows the system again. On the
-web, set `app.id` in `app.json`. Android accepts the command and keeps
-following the system. See [Light and
+web, set `app.id` in `app.json`. See [Light and
 dark](../docs/site/pages/forma.md#light-and-dark).
 
 ```contract
@@ -367,6 +428,9 @@ On the web, the command calls `navigator.vibrate` if the browser has it.
 Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
+
+On Android, the command plays the closest system effect. It needs no
+permission and follows the phone's touch feedback setting.
 
 On iOS, you can [bind a cue to your own Core Haptics
 pattern](../docs/site/pages/ios-haptics.md) in `app.json`.
@@ -445,7 +509,12 @@ Add `controls=true` to a `video` element to show playback controls on the
 web, iOS, Android and macOS. If the app declares an origin collection,
 `exact check macos` requires you to omit `controls` or set it to the
 literal `false`. On iOS, macOS and Android, remote videos use `http` or
-`https` URLs, and bundled video files must be `.mp4` or `.m4v`.
+`https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
+can also play a file that native code in the app put in its
+`app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
+`app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save the
+file before you set `src`, because saving it later does not start the
+player.
 
 ```contract
 component App:
@@ -453,13 +522,134 @@ component App:
     video src="https://example.com/movie.mp4" controls=true
 ```
 
-The `audio` element plays sound on the web and in standalone iOS apps.
-On iOS, playback pauses when the app enters the background. The only
-playback attributes are `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume` and `playbackRate`. Omit event handlers and either omit
-`controls` or set it to the literal `false`. `exact check ios` refuses
-`audio` if `host.ios.backgroundModes` lists `audio` or if the app cannot
-use [`wakelock`](#keep-the-screen-on).
+`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
+and Android keep it between 0.25 and 4. `currentTime` is a position in
+seconds. The player jumps there each time the value changes.
+
+The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
+iOS, macOS and Android, except that iOS and macOS accept the literal
+`disablepictureinpicture=true`.
+
+The `audio` element plays sound on the web, in standalone iOS apps and on
+Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
+`volume`, `playbackRate` and `currentTime`, and handle `play`, `pause`,
+`ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
+either omit `controls` or set it to the literal `false`.
+
+iOS pauses the player when headphones come off, during a call and when
+another app takes over the sound. `pause` then fires, as it does after
+your own `paused=true`. Handle it so that the button shows Play:
+
+```contract
+component App:
+  state paused = true
+  action toggle:
+    paused = !paused
+  action halted:
+    paused = true
+  view:
+    column:
+      audio "assets/chapter.mp3" paused=paused pause=halted ended=halted
+      button (paused ? "Play" : "Pause") press=toggle
+```
+
+To resume in the app, change `paused` from `true` to `false`. Returning to
+the app, changing the speed or setting a new `src` leaves the sound paused.
+Without a `pause` handler, the listener presses Pause and then Play.
+When leaving the app itself pauses playback, `pause` does not fire.
+Playback resumes on return.
+
+To follow the sound, take the position from `timeupdate`. It fires about
+four times a second while the sound plays, and once after a move and at a
+pause. `durationchange` gives the length. Both are in seconds. On the
+web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
+each time it runs and leaves a paused one paused:
+
+```contract
+component App:
+  state paused = true
+  state start = 75
+  state playhead = 75
+  action tick(t: number):
+    playhead = t
+  action halted:
+    paused = true
+  action back:
+    let next = max(0, playhead - 15)
+    playhead = next
+    fastSeek("chapter", next)
+  action toggle:
+    paused = !paused
+  view:
+    column:
+      audio "assets/chapter.mp3" id="chapter" paused=paused currentTime=start timeupdate=tick pause=halted ended=halted
+      button "Back 15 seconds" press=back
+      button (paused ? "Play" : "Pause") press=toggle
+```
+
+`currentTime` is where to go: the player moves there when the value
+changes and when a new `src` is ready. Keep it apart from the state that
+`timeupdate` writes. With one state for both, every report moves the
+player.
+
+On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
+`playbackRate` and `metadata`. `exact check` refuses `currentTime` and event
+handlers there. Playback pauses while another page covers the element. A
+modal sheet leaves it playing, and an `audio` in a `dialog` plays only while
+the dialog is open.
+A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
+
+### Keep listening in the background
+
+By default, leaving the app pauses playback. For a standalone app on
+iOS and Android, set `audio_session` to `playback` in `app.json`. iOS
+also needs the `audio` background mode.
+
+```json
+{
+  "audio_session": "playback",
+  "host": { "ios": { "backgroundModes": ["audio"] } }
+}
+```
+
+These settings cover every `audio` element. Set
+`audiovisualBackgroundPlaybackPolicy` on each `video` that should keep
+playing. This button lets the listener choose.
+
+```contract
+component App:
+  state background = true
+  action toggleBackground:
+    background = !background
+  view:
+    column gap=12:
+      video "assets/clip.mp4" controls=true paused=false
+        audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="")
+      button (background ? "Pause on Home" : "Keep playing on Home") press=toggleBackground
+```
+
+Only `continuesIfPossible` requests background playback. Muted and
+zero-volume players pause. Both `automatic` and `pauses` keep the default.
+With `playback`, the last audible background player to start takes
+Now Playing and the system Play and Pause buttons. This works with or
+without video controls. On iOS, setting `paused=true` on that audio or
+video keeps system Play available. Set `metadata` for the title, artist
+and album. The title defaults to the app name. Artwork is ignored.
+
+Android adds a media playback service only when an `audio` or a `video` can
+continue. There, only the player with the system buttons goes on after Home.
+A video takes them when it starts. An `audio` takes them when no other
+player uses them, so a short sound leaves them to the music. The other
+sounds pause and come back with the app. The system Pause button silences
+every sound. Playback starts in the foreground. Pause keeps the
+notification controls for five minutes. When a call or another app takes
+the audio focus, playback stops until you play it again.
+For an iOS-only app, choose `playback-mix` to mix with other apps
+and leave them the system buttons. Omit the policy on desktop hosts.
+For static web, omit both the policy and `metadata`.
 
 ## Show a live activity
 
@@ -502,4 +692,7 @@ game](../web/AUTHORING.md#mount-a-built-game).
 ## Not available
 
 `exact check` refuses `exactMIDI()` and `exactTransport()` on every
-target.
+target. On standalone iOS, Android and web, install
+[the audio module](AUTHORING.md#schedule-short-sounds) for short timed
+sequences and [the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard)
+for the notes of a keyboard.

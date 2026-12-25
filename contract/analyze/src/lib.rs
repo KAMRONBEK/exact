@@ -30,13 +30,14 @@ mod vnext;
 
 pub use shortcuts::{
     check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
+    shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{
     handler_accepts, handler_arity, handler_arity_message, handler_payload, is_handler, HANDLERS,
 };
 
-use contract_syntax::{Component, Expr, File, Node, Span};
+use contract_syntax::{Component, Expr, File, MutationMode, Node, Span};
 use contract_types::{Checked, Ref, Scope, Shapes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -236,7 +237,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
             related: Vec::new(),
         }]);
     };
-    if !root.props.is_empty() {
+    if file.prop_names(root).next().is_some() {
         // A helper written above the root becomes the root (LLP 1156.002 D9).
         let below = if file.components.len() > 1 {
             format!(
@@ -266,7 +267,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         errors.extend(check_mutation_continuations(scoped));
         errors.extend(sends::check(scoped));
         if ci == 0 {
-            errors.extend(gates::check(scoped, &file.fns));
+            errors.extend(gates::check(expanded, &file.fns));
         }
         let view = View {
             file,
@@ -332,9 +333,18 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
             let message = if failed {
                 format!("The failure handler for `{}` cannot send it again{through}. Retry from a separate action after user input", m.name)
             } else {
+                let (action, mutation) = (&a.name, &m.name);
+                let queue = if m.mode == MutationMode::Queue {
+                    format!("`{mutation}` is a `queue`, so")
+                } else {
+                    format!("To send several writes in order, declare `mutation {mutation} … queue then {action}` and")
+                };
                 format!(
-                    "`{}` cannot send `{}`{through}: it runs when that mutation answers. To repeat while a condition holds, declare a root task: `task NAME when COND`, with `every(ms, action)` on the next indented line",
-                    a.name, m.name
+                    "`{action}` cannot send `{mutation}`{through}: `then {action}` at line {} runs it when `{mutation}` answers. \
+                     {queue} send each write from the action that makes it. The next one goes out when the one before it answers. \
+                     To repeat while a condition holds, take `{action}` out of `then` and run it from a root task: \
+                     `task NAME when COND:`, with `every(1000, {action})` on the next indented line",
+                    span.line
                 )
             };
             errors.push(AnalyzeError {

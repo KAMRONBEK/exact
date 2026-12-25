@@ -188,6 +188,11 @@ fn seeded_target_refusal_reports_each_unsupported_package() {
     let app = App::new();
     let actual = app.run(&["preflight", ".", "--json", "--target", "linux"], 1);
     assert_eq!(actual.len(), 3, "{actual:?}");
+    let media = actual[1]["remedy"].as_str().unwrap();
+    assert!(
+        media.contains("startAudioRecording") && !media.contains("VideoRecording"),
+        "{media}"
+    );
     for (index, error) in actual.iter().enumerate() {
         assert_eq!(error["code"], "contract-module-target-unsupported");
         assert_eq!(error["pointer"], format!("/packages/{index}"));
@@ -1384,17 +1389,17 @@ fn a_package_imported_only_by_typescript_counts_in_the_roster() {
     );
     app.write("app.ts", "import './clipboard';\n");
     for (name, reexport) in [
-        ("readText", false),
-        (r"read\u0054ext", false),
-        (r#""read\u0054ext""#, false),
-        (r"read\u{54}ext", false),
-        (r#""read\x54ext""#, false),
-        (r#""read\u0054ext""#, true),
+        ("writeHtml", false),
+        (r"write\u0048tml", false),
+        (r#""write\u0048tml""#, false),
+        (r"write\u{48}tml", false),
+        (r#""write\x48tml""#, false),
+        (r#""write\u0048tml""#, true),
     ] {
         let source = if reexport {
             format!("export {{ {name} }} from '@exact/clipboard';\n")
         } else {
-            format!("import {{ {name} as read, type writeText }} from '@exact/clipboard';\nexport {{ read }};\n")
+            format!("import {{ {name} as write, type writeText }} from '@exact/clipboard';\nexport {{ write }};\n")
         };
         app.write("clipboard.ts", &source);
         app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
@@ -1402,10 +1407,10 @@ fn a_package_imported_only_by_typescript_counts_in_the_roster() {
         for args in [PREFLIGHT, BUILD] {
             let errors = app.run(args, 1);
             assert_eq!(errors.len(), 1, "{name}: {errors:?}");
-            assert_eq!(errors[0]["name"], "clipboard.read", "{name}: {errors:?}");
+            assert_eq!(errors[0]["name"], "clipboard.write", "{name}: {errors:?}");
         }
         app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
-            "packages": ["@exact/clipboard"], "grants": ["clipboard.read"]}));
+            "packages": ["@exact/clipboard"], "grants": ["clipboard.write"]}));
         app.run(PREFLIGHT, 0);
         let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), true).unwrap();
         assert_eq!(
@@ -1413,7 +1418,7 @@ fn a_package_imported_only_by_typescript_counts_in_the_roster() {
                 .iter()
                 .map(|row| plan.str(row.declared))
                 .collect::<Vec<_>>(),
-            ["readText"]
+            ["writeHtml"]
         );
     }
     std::fs::remove_file(app.0.join("clipboard.ts")).unwrap();
@@ -1478,3 +1483,5 @@ mod local;
 mod providers;
 #[path = "preflight/regressions.rs"]
 mod regressions;
+#[path = "preflight/typescript.rs"]
+mod typescript;

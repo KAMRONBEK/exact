@@ -55,16 +55,15 @@ fn compile(src: &str) -> Plan {
     Plan::decode(&contract::compile(src).expect("compiles").encode()).expect("decodes")
 }
 
-fn sync_snapshot(engine: &mut CoreEngine, scene: &mut Snapshot) {
-    if let Some(rev) = engine.take_revision().expect("take revision") {
-        let ack = Acknowledgement::new(
-            rev.header.session,
-            rev.header.revision,
-            rev.header.generation,
-        );
-        scene.apply(&rev).expect("apply revision");
-        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
-    }
+fn sync_snapshot(engine: &mut CoreEngine, scene: &mut Snapshot) -> usize {
+    let Some(rev) = engine.take_revision().expect("take revision") else {
+        return 0;
+    };
+    let header = &rev.header;
+    let ack = Acknowledgement::new(header.session, header.revision, header.generation);
+    scene.apply(&rev).expect("apply revision");
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    rev.nodes.len()
 }
 
 fn node_id(engine: &mut CoreEngine, test_id: &str) -> u32 {
@@ -1290,6 +1289,7 @@ mod text_size;
 
 #[path = "layout_env_1245/grouped.rs"]
 mod grouped;
+mod inline_sides;
 #[path = "layout_env_1245/local_regions.rs"]
 mod local_regions;
 mod reserved;

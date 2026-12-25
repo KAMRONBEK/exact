@@ -130,6 +130,22 @@ fn build_component_heavy_plan(defs: usize, uses_per_def: usize) -> Plan {
 }
 
 #[test]
+fn tap_positions_follow_the_bound_action_of_each_component() {
+    let mut plan = build_component_heavy_plan(2, 1);
+    for h in &mut plan.handlers {
+        h.event = EventKind::Dblclick;
+        h.args.len = 0;
+    }
+    // Both placeholders have one parameter. Each caller has already supplied it.
+    assert!(!plan.uses_tap_positions());
+    plan.component_use_actions[1].curried.len = 0;
+    let plan = plan.redecode().unwrap();
+    assert!(plan.uses_tap_positions());
+    assert!(!plan.takes_tap_position(&plan.handlers[0]));
+    assert!(plan.takes_tap_position(&plan.handlers[1]));
+}
+
+#[test]
 fn component_validation_and_code_interner_parity() {
     let plan = build_component_heavy_plan(16, 4);
     let bytes: &'static [u8] = plan.encode().leak();

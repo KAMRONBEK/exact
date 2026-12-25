@@ -21,6 +21,7 @@ pub(super) fn resource_window(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
 ) -> Result<(), String> {
+    let settings = settings::open(&plan, || data_dir(&app));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
     show(
         app,
@@ -29,6 +30,7 @@ pub(super) fn resource_window(
         calls,
         installed,
         Options {
+            settings,
             entry,
             dev,
             ..Default::default()

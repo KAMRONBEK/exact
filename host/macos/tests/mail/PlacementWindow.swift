@@ -153,5 +153,52 @@ extension ExactMacAppDelegate {
     expect("counts", "42:41")
     settle()
     check(chat.mainAxis().offset == 1280, "an append undid a reveal at rest \(chat.mainAxis())")
+    // A paragraph in one message gains a line above the reader when the side panel opens.
+    func rest(at offset: Double) {
+      move("chat", offset)
+      wait("list settlement") { !chat.isLiveScrolling }
+      settle()
+    }
+    rest(at: 640)
+    press("expand")
+    wait("expanded message") { find("reading") != nil }
+    settle()
+    rest(at: 664)
+    func readingY() -> CGFloat {
+      let text = host.views[find("reading")!]!
+      return text.convert(text.bounds, to: chat).minY
+    }
+    let top = readingY()
+    check(abs(top - 24) <= 1, "expected text near the top, got \(top)")
+    for width: CGFloat in [180, 320] {
+      press("side")
+      wait("chat resized") { chat.frame.width == width }
+      settle()
+      check(abs(readingY() - top) <= 1, "text moved from \(top) to \(readingY()) on resize")
+    }
+    rest(at: 750)
+    guard let passage = host.views[find("passage")!] as? SceneTextView,
+      let label = passage.label
+    else { fatalError("missing paragraph") }
+    let (lines, origins) = passage.textLines(label, passage.readerText(label))
+    let point = passage.convert(CGPoint(x: chat.bounds.midX, y: 0), from: chat)
+    let line = origins.firstIndex { $0.y >= point.y }!
+    let index = CTLineGetStringIndexForPosition(
+      lines[line], CGPoint(x: point.x - origins[line].x, y: 0))
+    let baseline = passage.convert(origins[line], to: chat).y
+    press("side")
+    wait("narrow paragraph") { chat.frame.width == 180 }
+    settle()
+    let (wrapped, positions) = passage.textLines(label, passage.readerText(label))
+    let row = positions.indices.first { i in
+      let range = CTLineGetStringRange(wrapped[i])
+      return index >= range.location && index < range.location + range.length
+    }!
+    check(row > line, "the paragraph did not reflow")
+    check(abs(passage.convert(positions[row], to: chat).y - baseline) <= 1, "line moved on reflow")
+    rest(at: chat.mainAxis().maximum)
+    press("side")
+    settle()
+    check(chat.mainAxis().offset == chat.mainAxis().maximum, "reader left the end on resize")
   }
 }

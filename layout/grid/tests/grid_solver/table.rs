@@ -55,7 +55,7 @@ fn table_baselines_come_from_the_edge_rows_even_with_captions() {
             assert_eq!(edited.baselines.last, Some(px(last)));
         }
 
-        // Host tables represent cells as ordinary blocks and export grid baselines.
+        // A table with no cells or other parts exports grid baselines.
         assert_eq!(
             job.write(move |tree| {
                 for cell in [items[1], items[2]] {

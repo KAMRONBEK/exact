@@ -15,6 +15,7 @@ pub fn present<H: crate::Http + Send + 'static>(
 ) -> Result<(), String> {
     let catalogue = super::vector::decode(&app)?;
     let options = super::Options {
+        settings: crate::settings::open(&plan, || super::data_dir(&app)),
         entry,
         dev: app.dev,
         sample_failure: Some(failure),

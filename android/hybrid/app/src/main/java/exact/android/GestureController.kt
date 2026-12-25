@@ -18,10 +18,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal fun GestureController.TransformState?.heightOr(layoutHeight: Float): Float {
-    val sampled = this?.heightOverride ?: return layoutHeight
-    return if (sampled.isFinite() && sampled >= 0f) sampled else layoutHeight
-}
+internal const val GESTURE_TRANSFORMS = true
 
 /**
  * UI-thread session-scoped gesture controller for the Android hybrid canvas (LLP 1215.002).
@@ -33,51 +30,36 @@ internal fun GestureController.TransformState?.heightOr(layoutHeight: Float): Fl
  */
 class GestureController(
     private val hostView: View,
-    private val scene: SceneState,
-    private val density: Float,
+    internal val scene: SceneState,
+    internal val density: Float,
     private val touchSlopDp: Float,
-    private val onCommit: (Int, Int, String) -> Unit,
+    internal val onCommit: (Int, Int, String) -> Unit,
     private val onAutoScroll: (SceneNode, Boolean) -> Unit = { _, _ -> },
     private val onTransformsChanged: () -> Unit = {},
-) {
+) : CanvasGestureState() {
     internal var onTransformUpdated: (() -> Unit)? = null
-    class TransformState {
-        var tx: Float = 0f
-        var ty: Float = 0f
-        var scale: Float = 1f
-        var rotateDeg: Float = 0f
-        var opacity: Float = 1f
-        var heightOverride: Float = Float.NaN
-
-        internal fun readSample(values: DoubleArray) {
-            tx = values[0].toFloat()
-            ty = values[1].toFloat()
-            scale = values[2].toFloat().coerceAtLeast(0.05f)
-            rotateDeg = values[3].toFloat()
-            opacity = values[4].toFloat().coerceIn(0f, 1f)
-            heightOverride = values[5].toFloat()
-        }
-
-        fun hasNonIdentity(): Boolean =
-            abs(tx) > 0.01f ||
-                abs(ty) > 0.01f ||
-                abs(scale - 1f) > 0.0005f ||
-                abs(rotateDeg) > 0.01f ||
-                abs(opacity - 1f) > 0.002f
-    }
+    class TransformState : GestureTransform()
 
     enum class TouchDecision {
         PASS_THROUGH,
         CLAIMED,
         HANDOFF_SCROLL,
+        IGNORE_POINTER,
+        RELEASE_HANDOFF,
+        CANCEL_HANDOFF,
     }
 
-    private enum class HandoffMode { NONE, UNDECIDED, SHEET, SCROLL }
+    private enum class HandoffMode { NONE, UNDECIDED, SHEET, SCROLL, DRAINING }
 
     private var handle: Long = 0L
-    private val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
-    private data class ScaleSlot(val generation: Int, val style: CanvasMotion, val sample: TransformState)
-    private val scales = HashMap<Int, ScaleSlot>()
+    internal val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
+    private class StyleSlot(
+        val generation: Int, val style: CanvasMotion, val opacity: Float, val sample: TransformState,
+    ) {
+        var pending = true
+        var active = false
+    }
+    private val styles = HashMap<Int, StyleSlot>()
     private val photos = HashMap<Int, Int>()
     private val sheets = HashMap<Int, Int>()
     private val delivered = HashMap<Int, PhotoSize>()
@@ -102,7 +84,6 @@ class GestureController(
                 val now = nowSeconds()
                 syncTarget(id, binding, now)
                 sampleAllNow(now)
-                ensureAnimating()
             }
         }
         settlements.put(id, settle)?.let { hostView.removeCallbacks(it) }
@@ -115,7 +96,7 @@ class GestureController(
     private val registrations = HashMap<Int, MotionBinding>(8)
     private val transforms = HashMap<Int, TransformState>(8)
     private val handoffBounds = HashMap<Int, FloatArray>(4)
-    private val tmp6 = DoubleArray(6)
+    private val tmp8 = DoubleArray(8)
     private val tmp2 = DoubleArray(2)
     private val tmp3 = DoubleArray(3)
     private val tmpNodes4 = LongArray(4)
@@ -132,7 +113,8 @@ class GestureController(
     private var reorderDragging = false
     private var reorderActive = false
     private var reorderPointerId = -1
-    private var autoScrollListId = 0
+    var autoScrollListId = 0
+        private set
     var hiddenReorderRowId: Int = 0
         private set
     private var liftedActive = false
@@ -167,7 +149,8 @@ class GestureController(
     private var handoffScrollId = 0
     private var handoffDownY = 0f
     private var handoffLastY = 0f
-    private var handoffPointerId = -1
+    internal var handoffPointerId = -1
+        private set
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -179,15 +162,13 @@ class GestureController(
             val nowS = nowSeconds()
             val dt = if (lastFrameS > 0.0) (nowS - lastFrameS).coerceIn(0.0, 0.05) else 0.0
             lastFrameS = nowS
-            Native.gestureAdvance(handle, nowS)
+            Native.gestureAdvance(handle, nowS, reducedMotion())
             deliverGestures()
             var anyActive = stepReorderAutoScroll(nowS, dt)
             if (sampleReorderNow(nowS)) anyActive = true
             if (sampleVisuals(nowS)) anyActive = true
             hostView.invalidate()
-            if (EXACT_NATIVE_VIEWS_ENABLED) {
-                onTransformUpdated?.let { if (registrations.isNotEmpty() || scales.isNotEmpty() || reorderActive || hasReorderLists()) it() }
-            }
+            notifyTransformUpdated()
             if (anyActive) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
@@ -207,7 +188,7 @@ class GestureController(
         for (t in transforms.values) {
             if (t.hasNonIdentity() || !t.heightOverride.isNaN()) return true
         }
-        for (slot in scales.values) {
+        for (slot in styles.values) {
             if (slot.sample.hasNonIdentity() || !slot.sample.heightOverride.isNaN()) return true
         }
         return false
@@ -216,22 +197,32 @@ class GestureController(
     fun isReorderAutoScrolling(): Boolean = autoScrollListId != 0
 
     // Motion has first refusal. Never race its dp threshold with the canvas pixel threshold.
-    fun reserveNamedPan(dx: Float, dy: Float, scrolling: Boolean): Boolean {
-        val kind = registrations[activeTargetNodeId]?.kind ?: return false
-        if (kind == 0) return false
-        if (kind == PHOTO_HANDLE || dy >= dx) return true
-        if (scrolling) {
-            val now = nowSeconds()
-            for (pid in activePointerIds) stepPointer(pid, PHASE_CANCEL, 0f, 0f, now, EMPTY_LONGS)
-            resetTouchState()
+    internal fun claimDrag(
+        hit: CanvasHitResult?, event: MotionEvent, downX: Float, downY: Float, scrolling: Boolean,
+    ): Boolean {
+        if (handoffMode != HandoffMode.NONE) return false
+        val kind = registrations[activeTargetNodeId]?.kind
+        if (kind != null && kind != 0) {
+            if (reservesDrag(kind, event, downX, downY)) return true
+            if (scrolling) cancelPointers(touchX(event), touchY(event), nowSeconds())
         }
-        return false
+        if (!LAYOUT_PANS || gestureRecognized || reorderArmed) return false
+        return beginLayoutPan(hit, event, downX, downY) {
+            if (activeHitChain.isNotEmpty()) cancelPointers(touchX(event), touchY(event), nowSeconds())
+        }
     }
 
-    fun hasGestures(): Boolean = registrations.isNotEmpty() || hasReorderLists() || reorderActive || liftedActive
+    private fun cancelPointers(x: Float, y: Float, now: Double) {
+        for (pid in activePointerIds) stepPointer(pid, PHASE_CANCEL, x, y, now, EMPTY_LONGS)
+        resetTouchState()
+    }
+
+    fun hasGestures(): Boolean =
+        (LAYOUT_PANS && hasActivePan) || registrations.isNotEmpty() || handoffMode != HandoffMode.NONE ||
+            hasReorderLists() || reorderActive || liftedActive
 
     fun transformFor(nodeId: Int): TransformState? {
-        if (transforms.isEmpty() && scales.isEmpty() && reorderSiblingOffsets.isEmpty()) {
+        if (transforms.isEmpty() && styles.isEmpty() && reorderSiblingOffsets.isEmpty()) {
             return scene.transforms.visual(nodeId, null)
         }
         val direct = registrations[nodeId]?.kind == 0
@@ -246,7 +237,7 @@ class GestureController(
         val base = when {
             direct -> transforms[nodeId]
             photo != null -> transforms[photo]
-            else -> scales[nodeId]?.sample
+            else -> styles[nodeId]?.sample
         }
         val height = if (!direct && sheet != null) transforms[sheet]?.heightOverride else null
         val rdy = reorderSiblingOffsets[nodeId]
@@ -259,6 +250,7 @@ class GestureController(
             out.rotateDeg = base.rotateDeg
             out.opacity = base.opacity
             out.heightOverride = base.heightOverride
+            out.opacityOverride = base.opacityOverride
         } else {
             out.tx = 0f
             out.ty = rdy ?: 0f
@@ -266,6 +258,7 @@ class GestureController(
             out.rotateDeg = 0f
             out.opacity = 1f
             out.heightOverride = Float.NaN
+            out.opacityOverride = Float.NaN
         }
         if (height != null) out.heightOverride = height
         return out
@@ -275,15 +268,15 @@ class GestureController(
         if (handle == 0L && scene.motionIds.isEmpty() && scene.gestureNodeIds.isEmpty() &&
             scene.reorderLists.isEmpty()) return
         val ids = scene.gestureNodeIds.toMutableSet()
-        val scaleIds = HashSet<Int>()
+        val styleIds = HashSet<Int>()
         for (id in scene.motionIds) {
             val node = scene.nodes[id] ?: continue
             if (node.hasGesture) ids.add(id)
-            if (node.motion?.hasTransform == true) scaleIds.add(id)
+            if (node.motion?.hasTransform == true) styleIds.add(id)
         }
-        val wantHandle = ids.isNotEmpty() || scaleIds.isNotEmpty() || scene.reorderLists.isNotEmpty()
-        if (!wantHandle && registrations.isEmpty() && scales.isEmpty() &&
-            !reorderActive && !liftedActive && reorderSiblingOffsets.isEmpty()) return
+        val wantHandle = ids.isNotEmpty() || styleIds.isNotEmpty() || scene.reorderLists.isNotEmpty()
+        if (!wantHandle && registrations.isEmpty() && styles.isEmpty() &&
+            !reorderArmed && !reorderActive && !liftedActive && reorderSiblingOffsets.isEmpty()) return
         if (handle == 0L && wantHandle) {
             handle = Native.gestureCreate(touchSlopDp.toDouble())
         }
@@ -297,12 +290,12 @@ class GestureController(
             val binding = scene.motionBinding(node, canvasRoot) ?: continue
             if (binding.kind != HEIGHT_HANDLE && binding.spec.isEmpty()) continue
             next[id] = binding
-            if (binding.kind != HEIGHT_HANDLE) scaleIds.remove(binding.target)
+            if (binding.kind != HEIGHT_HANDLE) styleIds.remove(binding.target)
         }
         val priorScales = HashMap<Int, Float>()
         for ((id, source) in photos) {
             val old = registrations[source] ?: continue
-            if (id in scaleIds && scene.nodes[id]?.generation == old.path.getOrNull(old.path.size - 2)?.second) {
+            if (id in styleIds && scene.nodes[id]?.generation == old.path.getOrNull(old.path.size - 2)?.second) {
                 priorScales[id] = transforms[source]?.scale ?: 1f
             }
         }
@@ -327,20 +320,17 @@ class GestureController(
                 if (id.toLong() in activeHitChain) lostTouchTarget = true
             }
         }
-        if (lostTouchTarget) {
-            for (pid in activePointerIds) stepPointer(pid, PHASE_CANCEL, 0f, 0f, now, EMPTY_LONGS)
-            resetTouchState()
-        }
+        if (lostTouchTarget) retireTouch(now)
         if (detachedNonIdentity) {
             onTransformsChanged()
         }
 
-        val slots = scales.iterator()
+        val slots = styles.iterator()
         while (slots.hasNext()) {
             val (id, slot) = slots.next()
-            if (id !in scaleIds || scene.nodes[id]?.generation != slot.generation) {
+            if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.scale
-                Native.gestureDetachNode(h, scaleKey(id))
+                Native.gestureDetachNode(h, styleKey(id))
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()
@@ -371,7 +361,7 @@ class GestureController(
                 val live = registrations.getValue(id)
                 if (binding.kind == PHOTO_HANDLE) {
                     queueGeometry(id, live)
-                    priorScales[binding.target]?.let { setScale(id.toLong(), it, null, now) }
+                    priorScales[binding.target]?.let { setStyle(id.toLong(), 1, null, now, it) }
                 }
                 syncTarget(id, live, now)
                 continue
@@ -390,30 +380,34 @@ class GestureController(
             }
         }
 
-        for (id in scaleIds) {
+        for (id in styleIds) {
             val node = scene.nodes[id] ?: continue
             val m = node.motion ?: continue
-            val old = scales[id]
-            if (old?.style == m) continue
+            val old = styles[id]
+            // Opacity travels in the node's paint, so it can change under an equal motion row.
+            if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) continue
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f else null
-            start?.let { setScale(scaleKey(id), it, null, now) }
-            setScale(scaleKey(id), m.scale, m, now)
-            scales[id] = ScaleSlot(node.generation, m, old?.sample ?: TransformState())
+            start?.let { setStyle(styleKey(id), 1, null, now, it) }
+            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
         }
         syncReorderToNative(h)
         if (sampleVisuals(now)) ensureAnimating()
-        if (registrations.isEmpty() && scales.isEmpty() && !reorderActive && !liftedActive && reorderSiblingOffsets.isEmpty()) {
+        if (registrations.isEmpty() && styles.isEmpty() && !reorderActive && !liftedActive && reorderSiblingOffsets.isEmpty()) {
             stopAnimation()
         }
     }
 
     // Style-only samples never enter the hit chain or occupy a real scene node id.
-    private fun scaleKey(id: Int) = (1L shl 32) + id.toLong()
+    private fun styleKey(id: Int) = (1L shl 32) + id.toLong()
 
-    private fun setScale(key: Long, scale: Float, m: CanvasMotion?, now: Double) {
-        val animate = Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
-        val timing = m?.timing?.takeIf { animate }
-        check(Native.gestureSetScale(handle, key, scale.toDouble(), timing?.curve ?: -1,
+    private fun reducedMotion() = !android.animation.ValueAnimator.areAnimatorsEnabled()
+
+    private fun setStyle(
+        key: Long, prop: Int, timing: CanvasTiming?, now: Double,
+        x: Float, y: Float = 0f, z: Float = 0f, w: Float = 0f, box: SceneNode? = null,
+    ) {
+        check(Native.gestureSetBoxStyle(handle, key, prop, x.toDouble(), y.toDouble(), z.toDouble(), w.toDouble(),
+            box?.shownWidth?.toDouble() ?: 0.0, box?.shownHeight?.toDouble() ?: 0.0, timing?.curve ?: -1,
             timing?.duration?.toDouble() ?: 0.0, timing?.delay?.toDouble() ?: 0.0, timing?.p1?.toDouble() ?: 0.0,
             timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
     }
@@ -435,13 +429,13 @@ class GestureController(
     }
 
     private fun queueGeometry(id: Int, binding: MotionBinding) {
-        val size = scene.geometry(binding) ?: return
+        val size = scene.keyboardMotion.settled { scene.geometry(binding) } ?: return
         if (size == delivered[id] || !pending.add(id)) return
         hostView.post {
             if (registrations[id] !== binding || !pending.remove(id)) return@post
             val node = scene.nodes[id] ?: return@post
             if (scene.motionBinding(node, canvasRoot) != binding) return@post
-            val latest = scene.geometry(binding) ?: return@post
+            val latest = scene.keyboardMotion.settled { scene.geometry(binding) } ?: return@post
             if (latest == delivered[id]) return@post
             delivered[id] = latest
             onCommit(id, binding.kind, latest.payload())
@@ -451,17 +445,36 @@ class GestureController(
     private fun sampleVisuals(now: Double): Boolean {
         var active = false
         for ((id, sample) in transforms) {
-            if (Native.gestureSampleTransform(handle, id.toLong(), now, tmp6)) active = true
-            sample.readSample(tmp6)
+            if (Native.gestureSampleTransform(handle, id.toLong(), now, tmp8)) active = true
+            sample.readSample(tmp8)
         }
-        for ((id, slot) in scales) {
-            if (Native.gestureSampleTransform(handle, scaleKey(id), now, tmp6)) active = true
-            slot.sample.readSample(tmp6)
-            // The scene applies authored translation before the scale sample.
-            if (!scene.transforms.hasTransform(id)) {
-                slot.sample.tx = slot.style.tx
-                slot.sample.ty = slot.style.ty
+        if (styles.isEmpty()) return active
+        val animate = !reducedMotion()
+        for ((id, slot) in styles) {
+            if (!slot.pending && !slot.active) continue
+            val node = scene.nodes[id] ?: continue
+            val m = slot.style
+            val key = styleKey(id)
+            if (slot.pending || !animate) {
+                setStyle(key, 1, m.timing.takeIf { animate }, now, m.scale)
+                if (m.observesOpacity) setStyle(key, 3, m.opacityTiming.takeIf { animate }, now, slot.opacity)
+                if (m.observesTranslate) setStyle(key, 0, m.translateTiming.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node)
+                slot.pending = false
             }
+            slot.active = Native.gestureSampleTransform(handle, key, now, tmp8)
+            if (slot.active) active = true
+            val sample = slot.sample
+            sample.readSample(tmp8)
+            // The scene applies authored translation before the sample.
+            if (m.observesTranslate) {
+                sample.tx = sample.tx + node.shownWidth * tmp8[6].toFloat() * 0.01f - scene.transforms.dx(node)
+                sample.ty = sample.ty + node.shownHeight * tmp8[7].toFloat() * 0.01f - scene.transforms.dy(node)
+            } else if (!scene.transforms.hasTransform(id)) {
+                sample.tx = m.tx
+                sample.ty = m.ty
+            }
+            sample.opacityOverride = if (m.opacityTiming != null && sample.opacity != node.opacity) sample.opacity else Float.NaN
+            sample.opacity = 1f
         }
         return active
     }
@@ -532,6 +545,7 @@ class GestureController(
         val prevHidden = hiddenReorderRowId
         val hadOffsets = reorderSiblingOffsets.isNotEmpty()
         reorderActive = Native.gestureSyncReorder(h, out.toByteArray(), nowS)
+        if (!reorderActive || liveLists.isEmpty()) clearReorderContact()
         deliverGestures()
         val vis = sampleReorderNow(nowS)
         if (reorderActive || vis) {
@@ -726,6 +740,11 @@ class GestureController(
         hitGestureChain: IntArray,
         hitScrollId: Int,
     ): TouchDecision {
+        if (handoffMode != HandoffMode.NONE) {
+            if (event.actionMasked != MotionEvent.ACTION_DOWN) return continueHandoff(event)
+            // DOWN may start a new stream after the last sheet was removed, even without an UP.
+            resetTouchState()
+        }
         val h = handle
         if (h == 0L || (!hasReorderLists() && !reorderActive && registrations.isEmpty())) {
             return TouchDecision.PASS_THROUGH
@@ -795,7 +814,7 @@ class GestureController(
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
                 if (!activePointerIds.contains(pid)) activePointerIds.add(pid)
-                val st = stepPointer(pid, PHASE_DOWN, event.getX(idx), event.getY(idx), nowSeconds(), activeHitChain)
+                val st = stepPointer(pid, PHASE_DOWN, touchX(event, idx), touchY(event, idx), nowSeconds(), activeHitChain)
                 if (st == STATE_BEGAN || st == STATE_CHANGED || activePointerIds.size >= 2) {
                     gestureRecognized = true
                 }
@@ -806,15 +825,11 @@ class GestureController(
                 if (activeHitChain.isEmpty()) return TouchDecision.PASS_THROUGH
                 val nowS = nowSeconds()
 
-                if (handoffMode != HandoffMode.NONE) {
-                    return stepHandoffMove(event, nowS)
-                }
-
                 var recognizedNow = gestureRecognized
                 for (i in 0 until event.pointerCount) {
                     val pid = event.getPointerId(i)
                     if (!activePointerIds.contains(pid)) continue
-                    val st = stepPointer(pid, PHASE_MOVE, event.getX(i), event.getY(i), nowS, EMPTY_LONGS)
+                    val st = stepPointer(pid, PHASE_MOVE, touchX(event, i), touchY(event, i), nowS, EMPTY_LONGS)
                     if (st == STATE_BEGAN || st == STATE_CHANGED) {
                         recognizedNow = true
                     }
@@ -822,7 +837,6 @@ class GestureController(
                 gestureRecognized = recognizedNow
                 if (gestureRecognized) {
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
                 return TouchDecision.PASS_THROUGH
@@ -834,31 +848,19 @@ class GestureController(
                 val pid = event.getPointerId(idx)
                 activePointerIds.remove(pid)
                 val nowS = nowSeconds()
-                stepPointer(pid, PHASE_UP, event.getX(idx), event.getY(idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
-                ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
 
             MotionEvent.ACTION_UP -> {
                 if (activeHitChain.isEmpty()) return TouchDecision.PASS_THROUGH
                 val nowS = nowSeconds()
-                if (handoffMode == HandoffMode.SCROLL) {
-                    resetTouchState()
-                    return TouchDecision.HANDOFF_SCROLL
-                }
-                if (handoffMode == HandoffMode.UNDECIDED) {
-                    val pid = event.getPointerId(0)
-                    stepPointer(pid, PHASE_CANCEL, event.x, event.y, nowS, EMPTY_LONGS)
-                    resetTouchState()
-                    return TouchDecision.PASS_THROUGH
-                }
                 val wasRecognized = gestureRecognized
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
-                stepPointer(pid, PHASE_UP, event.getX(idx), event.getY(idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
-                ensureAnimating()
                 resetTouchState()
                 return if (wasRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
@@ -866,18 +868,21 @@ class GestureController(
             MotionEvent.ACTION_CANCEL -> {
                 if (activeHitChain.isEmpty()) return TouchDecision.PASS_THROUGH
                 val nowS = nowSeconds()
-                if (handoffMode != HandoffMode.SCROLL) {
-                    for (pid in activePointerIds) {
-                        stepPointer(pid, PHASE_CANCEL, event.x, event.y, nowS, EMPTY_LONGS)
-                    }
-                    sampleAllNow(nowS)
-                    ensureAnimating()
+                for (pid in activePointerIds) {
+                    stepPointer(pid, PHASE_CANCEL, touchX(event), touchY(event), nowS, EMPTY_LONGS)
                 }
+                sampleAllNow(nowS)
                 resetTouchState()
                 return TouchDecision.PASS_THROUGH
             }
         }
         return TouchDecision.PASS_THROUGH
+    }
+
+    private fun clearReorderContact() {
+        reorderArmed = false
+        reorderDragging = false
+        reorderPointerId = -1
     }
 
     private fun stepReorderTouch(
@@ -888,9 +893,7 @@ class GestureController(
         val nowS = nowSeconds()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                reorderArmed = false
-                reorderDragging = false
-                reorderPointerId = -1
+                clearReorderContact()
                 if (hitGestureChain.isEmpty()) return null
                 var hasHandle = false
                 for (id in hitGestureChain) {
@@ -933,9 +936,7 @@ class GestureController(
                     return TouchDecision.CLAIMED
                 }
                 if ((bits and 2) == 0) {
-                    reorderArmed = false
-                    reorderDragging = false
-                    reorderPointerId = -1
+                    clearReorderContact()
                     return null
                 }
                 return TouchDecision.PASS_THROUGH
@@ -950,9 +951,7 @@ class GestureController(
                     h, reorderPointerId, phase,
                     (event.getX(idx) / density).toDouble(), (event.getY(idx) / density).toDouble(), nowS, EMPTY_LONGS,
                 )
-                reorderArmed = false
-                reorderDragging = false
-                reorderPointerId = -1
+                clearReorderContact()
                 deliverGestures()
                 val prevHidden = hiddenReorderRowId
                 val hadOffsets = reorderSiblingOffsets.isNotEmpty()
@@ -971,31 +970,77 @@ class GestureController(
         return null
     }
 
-    private fun stepHandoffMove(event: MotionEvent, nowS: Double): TouchDecision {
+    private fun retireTouch(now: Double) {
+        val handoff = handoffPointerId >= 0
+        // A list drag has already left the sheet recognizer. Do not cancel it twice.
+        if (handoffMode == HandoffMode.SCROLL) resetTouchState() else cancelPointers(0f, 0f, now)
+        if (handoff) handoffMode = HandoffMode.DRAINING
+    }
+
+    internal fun retireScrollHandoff(id: Int): Boolean {
+        if (handoffPointerId < 0 || handoffScrollId != id || handoffMode == HandoffMode.SHEET) return false
+        retireTouch(nowSeconds())
+        return true
+    }
+
+    private fun continueHandoff(event: MotionEvent): TouchDecision {
+        val action = event.actionMasked
+        val terminal = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+        if (handoffMode == HandoffMode.DRAINING) {
+            if (terminal) resetTouchState()
+            return TouchDecision.IGNORE_POINTER
+        }
+        val pid = handoffPointerId
+        val index = event.findPointerIndex(pid)
+        if (index >= 0 && (action == MotionEvent.ACTION_POINTER_DOWN ||
+                action == MotionEvent.ACTION_POINTER_UP && event.actionIndex != index)
+        ) return TouchDecision.IGNORE_POINTER
+        val nowS = nowSeconds()
+        val x = if (index < 0) 0f else touchX(event, index)
+        val y = if (index < 0) 0f else touchY(event, index)
+        if (terminal || action == MotionEvent.ACTION_POINTER_UP || index < 0) {
+            val scrolling = handoffMode == HandoffMode.SCROLL
+            val claimed = gestureRecognized
+            val cancelled = action == MotionEvent.ACTION_POINTER_UP &&
+                (event.flags and MotionEvent.FLAG_CANCELED) != 0
+            if (!scrolling) {
+                val lift = handoffMode == HandoffMode.SHEET && index >= 0 &&
+                    action != MotionEvent.ACTION_CANCEL && !cancelled
+                if (lift) stepLift(pid, event, index, nowS)
+                else stepPointer(pid, PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
+                sampleAllNow(nowS)
+            }
+            resetTouchState()
+            // A remaining finger never inherits the original sheet or scroll contact.
+            if (!terminal) handoffMode = HandoffMode.DRAINING
+            if (cancelled) return TouchDecision.CANCEL_HANDOFF
+            if (!terminal || (index < 0 && action == MotionEvent.ACTION_UP)) return TouchDecision.RELEASE_HANDOFF
+            if (claimed) return TouchDecision.CLAIMED
+            return if (scrolling) TouchDecision.HANDOFF_SCROLL else TouchDecision.PASS_THROUGH
+        }
+        if (action != MotionEvent.ACTION_MOVE) return TouchDecision.PASS_THROUGH
         val scrollNode = scene.nodes[handoffScrollId]
-        val dyPx = event.y - handoffLastY
-        handoffLastY = event.y
-        val totalDyDp = (event.y - handoffDownY) / density
-        val pid = if (handoffPointerId >= 0) handoffPointerId else event.getPointerId(0)
+        val dyPx = y - handoffLastY
+        handoffLastY = y
+        val totalDyDp = (y - handoffDownY) / density
 
         when (handoffMode) {
             HandoffMode.UNDECIDED -> {
                 if (abs(totalDyDp) < touchSlopDp * 0.5f) {
-                    stepPointer(pid, PHASE_MOVE, event.x, event.y, nowS, EMPTY_LONGS)
+                    stepPointer(pid, PHASE_MOVE, x, y, nowS, EMPTY_LONGS)
                     return TouchDecision.HANDOFF_SCROLL
                 }
                 if (totalDyDp < 0f) {
                     // Dragging UP while already at Full -> scroll inner list!
-                    stepPointer(pid, PHASE_CANCEL, event.x, event.y, nowS, EMPTY_LONGS)
+                    stepPointer(pid, PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
                     handoffMode = HandoffMode.SCROLL
                     return TouchDecision.HANDOFF_SCROLL
                 } else {
                     // Dragging DOWN at top of inner list -> pull sheet down!
                     handoffMode = HandoffMode.SHEET
                     gestureRecognized = true
-                    stepPointer(pid, PHASE_MOVE, event.x, event.y, nowS, EMPTY_LONGS)
+                    stepPointer(pid, PHASE_MOVE, x, y, nowS, EMPTY_LONGS)
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
             }
@@ -1006,26 +1051,24 @@ class GestureController(
                     // Seamless continuous handoff from top of inner scroll -> pull sheet down!
                     handoffMode = HandoffMode.SHEET
                     gestureRecognized = true
-                    stepPointer(pid, PHASE_DOWN, event.x, event.y, nowS, activeHitChain)
-                    stepPointer(pid, PHASE_MOVE, event.x, event.y + touchSlopDp * density, nowS, EMPTY_LONGS)
+                    stepPointer(pid, PHASE_DOWN, x, y, nowS, activeHitChain)
+                    stepPointer(pid, PHASE_MOVE, x, y + touchSlopDp * density, nowS, EMPTY_LONGS)
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
                 return TouchDecision.HANDOFF_SCROLL
             }
 
             HandoffMode.SHEET -> {
-                val st = stepPointer(pid, PHASE_MOVE, event.x, event.y, nowS, EMPTY_LONGS)
+                val st = stepPointer(pid, PHASE_MOVE, x, y, nowS, EMPTY_LONGS)
                 if (st == STATE_BEGAN || st == STATE_CHANGED) {
                     gestureRecognized = true
                 }
                 sampleAllNow(nowS)
-                ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
 
-            HandoffMode.NONE -> return TouchDecision.PASS_THROUGH
+            HandoffMode.NONE, HandoffMode.DRAINING -> return TouchDecision.PASS_THROUGH
         }
     }
 
@@ -1070,6 +1113,11 @@ class GestureController(
         anchorCenterYDp = ay
     }
 
+    private fun stepLift(pid: Int, event: MotionEvent, index: Int, now: Double) {
+        val rows = liftPositions(event, index, activeHitChain) ?: EMPTY_LONGS
+        stepPointer(pid, PHASE_UP, touchX(event, index), touchY(event, index), now, rows)
+    }
+
     private fun stepPointer(
         pointerId: Int,
         phase: Int,
@@ -1091,7 +1139,7 @@ class GestureController(
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
         val state = Native.gestureStepPointer(
-            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes,
+            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes, reducedMotion(),
         )
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
@@ -1112,10 +1160,9 @@ class GestureController(
         if (h == 0L || target < 0.0) return@Runnable
         val advanceS = maxOf(nowSeconds(), target)
         lastNowS = advanceS
-        val st = Native.gestureAdvance(h, advanceS)
+        val st = Native.gestureAdvance(h, advanceS, reducedMotion())
         if (st == STATE_BEGAN || st == STATE_CHANGED) {
             gestureRecognized = true
-            ensureAnimating()
         }
         deliverGestures()
         sampleAllNow(advanceS)
@@ -1137,11 +1184,16 @@ class GestureController(
     private fun sampleAllNow(nowS: Double) {
         val h = handle
         if (h == 0L) return
-        if (sampleReorderNow(nowS)) ensureAnimating()
-        sampleVisuals(nowS)
+        val reorder = sampleReorderNow(nowS)
+        if (sampleVisuals(nowS) || reorder) ensureAnimating() else stopAnimation()
         hostView.invalidate()
         onTransformsChanged()
-        onTransformUpdated?.let { if (registrations.isNotEmpty() || scales.isNotEmpty() || reorderActive || hasReorderLists()) it() }
+        notifyTransformUpdated()
+    }
+
+    private fun notifyTransformUpdated() {
+        val update = onTransformUpdated ?: return
+        if (registrations.isNotEmpty() || styles.isNotEmpty() || reorderActive || hasReorderLists()) update()
     }
 
     private fun drainCommits() {
@@ -1180,7 +1232,7 @@ class GestureController(
     }
 
     private fun ensureAnimating() {
-        if (!animating && handle != 0L && (scales.isNotEmpty() || registrations.isNotEmpty() || reorderActive || liftedActive || hasReorderLists())) {
+        if (!animating && handle != 0L && (styles.isNotEmpty() || registrations.isNotEmpty() || reorderActive || liftedActive || hasReorderLists())) {
             animating = true
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
@@ -1189,6 +1241,7 @@ class GestureController(
     private fun stopAnimation() {
         if (animating) {
             animating = false
+            lastFrameS = 0.0
             Choreographer.getInstance().removeFrameCallback(frameCallback)
         }
     }
@@ -1211,6 +1264,8 @@ class GestureController(
     }
 
     fun destroy() {
+        resetTouchState()
+        if (LAYOUT_PANS) cancelLayoutPan()
         hostView.removeCallbacks(deadlineRunnable)
         pendingDeadlineS = -1.0
         stopAnimation()
@@ -1225,7 +1280,7 @@ class GestureController(
         reorderSiblingOffsets.clear()
         composedTransforms.clear()
         initialScrollReported.clear()
-        scales.clear()
+        styles.clear()
         sheets.clear()
         photos.clear()
         for (it in settlements.values) hostView.removeCallbacks(it)

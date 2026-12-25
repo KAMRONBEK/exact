@@ -229,6 +229,31 @@ impl Router {
         open(table, Self::default(), location)
     }
 
+    /// Keep the chosen visit and its ancestors. Check the whole departing
+    /// suffix before removing any visit, including others with the same URL.
+    pub fn traverse_back(
+        &mut self,
+        source: u64,
+        destination: u64,
+        can_leave: impl Fn(u64) -> bool,
+    ) -> bool {
+        let Ok(index) = selected(self) else {
+            return false;
+        };
+        let stack = &mut self.tabs[index].stack;
+        if source == destination || stack.last().map(|e| e.id) != Some(source) {
+            return false;
+        }
+        let Some(at) = stack.iter().rposition(|e| e.id == destination) else {
+            return false;
+        };
+        if !stack[at + 1..].iter().all(|e| can_leave(e.id)) {
+            return false;
+        }
+        stack.truncate(at + 1);
+        true
+    }
+
     /// A rooted launch: the location's screen alone, as [`root`] makes it.
     pub fn launch_rooted(table: &Table, location: &str) -> (Self, Option<Refusal>) {
         root(table, Self::default(), location)

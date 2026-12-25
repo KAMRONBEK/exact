@@ -7,6 +7,8 @@ SIZE_PROFILE=(
   --config 'profile.release-size.inherits="release"'
   --config 'profile.release-size.opt-level="z"'
   --config 'profile.release-size.lto="fat"'
+  # A terminal has no text styles, so a Mac's build leaves their distances out.
+  --config 'build.rustflags=["--cfg=exact_no_system_spacing"]'
 )
 
 echo "Building exact-tui-stub (shipping crypto + exact-terminal, zero compiler, zero dev-reload)..."

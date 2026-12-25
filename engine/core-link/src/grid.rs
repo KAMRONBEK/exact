@@ -176,7 +176,7 @@ fn grid_tracks_refuse_math_outside_two_length_min() {
 pub const LINK: super::GridLink = super::GridLink {
     guard_in_scope: Some(super::grid_guard_in_scope::<true>),
     configure: |p, d| configure_with(p, d, install),
-    columns: |p, b| super::grid_column_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
+    tracks: |p, b| super::grid_track_count::<true>(p, b, |word| tracks(word).map(|t| t.len())),
 };
 
 pub const TERMINAL_LINK: super::GridLink = super::GridLink {
@@ -192,19 +192,16 @@ fn configure_with(
         std::collections::BTreeMap<u32, Vec<Track>>,
     ) -> Result<Box<dyn LayoutDriver>, String>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
-    let mut rows = std::collections::BTreeMap::new();
-    for b in plan.bindings.iter().filter(|b| {
-        b.kind == exact_plan::BindingKind::Style
-            && b.id == exact_kernel_style::StyleId::GridTemplateColumns as u16
-    }) {
+    let mut templates = std::collections::BTreeMap::new();
+    for b in plan.bindings.iter() {
         for (id, word) in super::grid_templates::<true>(plan, &b) {
-            if let std::collections::btree_map::Entry::Vacant(slot) = rows.entry(id) {
-                slot.insert(tracks(word).ok_or("unsupported grid-template-columns value")?);
+            if let std::collections::btree_map::Entry::Vacant(slot) = templates.entry(id) {
+                slot.insert(tracks(word).ok_or("unsupported grid template")?);
             }
         }
     }
-    if rows.is_empty() {
+    if templates.is_empty() {
         return Ok(driver);
     }
-    installer(driver, rows)
+    installer(driver, templates)
 }

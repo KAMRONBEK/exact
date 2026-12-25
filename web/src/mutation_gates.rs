@@ -19,32 +19,17 @@ fn arithmetic(plan: &Plan) -> bool {
         for h in plan.view_handlers() {
             roots.extend(crate::active::handler_codes(plan, &h));
         }
-        for a in plan.mutations.iter().filter_map(|m| m.then) {
-            roots.push(plan.action(a).body);
-        }
-        roots.extend(plan.all_timer_codes());
-        for r in &plan.resources {
-            roots.extend(crate::active::resource_inputs(plan, r));
-        }
         roots
     };
-    for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
-        codes.push(d.body);
-    }
+    crate::active::extend_async_inputs(plan, &mut codes);
+    let derives = plan.derives.iter().filter(|d| d.owner.is_none());
+    codes.extend(derives.map(|d| d.body));
     crate::derive::summarize(plan, codes).arithmetic
 }
 
 pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {
-    let codes: Vec<_> = plan
-        .resources
-        .iter()
-        .flat_map(|r| crate::active::resource_inputs(plan, r))
-        .collect();
-    !codes.is_empty()
-        && crate::active::walk(plan, codes).iter().any(|i| {
-            i.op.operands()
-                .contains(&exact_plan::Operand::Idx("resources"))
-        })
+    let codes = plan.all_resource_inputs().collect();
+    plan.any_instruction(codes, |i| crate::active::uses_resource(i.op))
 }
 
 fn dependent_gates(plan: &Plan) -> bool {
@@ -65,9 +50,8 @@ fn gate_order(plan: &Plan) -> Result<Option<Vec<usize>>, &'static str> {
 }
 
 // Read pending dependencies first. Keep the slots in declaration order for dispatch.
-fn order_rows(source: &str, row: &str, order: &[usize]) -> Checked<String> {
-    crate::active::events::replace_once(
-        source,
+fn order_rows(source: &mut String, row: &str, order: &[usize]) -> Checked<()> {
+    source.patch(
         &format!("for(const [index,{row}]of resources.entries()){{"),
         &format!("for(const index of {order:?}){{const {row}=resources[index];"),
     )
@@ -83,7 +67,7 @@ pub(crate) fn order_route_gates(plan: &Plan, source: &mut String) -> Checked<boo
     }
     // Acyclic scalar gates settle in one pass, including alongside a viewport or mutation.
     match gate_order(plan) {
-        Ok(Some(order)) => *source = order_rows(source, "row", &order)?,
+        Ok(Some(order)) => order_rows(source, "row", &order)?,
         Ok(None) => {}
         Err("derives.cycle") => return Ok(true),
         Err(error) => return Err(error.into()),
@@ -96,26 +80,26 @@ pub(crate) fn order_route_gates(plan: &Plan, source: &mut String) -> Checked<boo
 pub(super) fn order_page_gates(
     plan: &Plan,
     head: Option<&mut String>,
-    runtime: String,
+    mut runtime: String,
 ) -> Checked<String> {
-    use crate::active::events::replace_once;
     let Some(order) = gate_order(plan)? else {
         return Ok(runtime);
     };
     if crate::resource::sources::keyed(plan) {
-        return replace_once(
-            &runtime,
+        runtime.patch(
             "resources.forEach((f,family)=>{",
             &format!("{order:?}.forEach(family=>{{const f=resources[family];"),
-        );
+        )?;
+    } else {
+        if let Some(head) = head {
+            order_rows(head, "row", &order)?;
+        }
+        order_rows(&mut runtime, "r", &order)?;
     }
-    if let Some(head) = head {
-        *head = order_rows(head, "row", &order)?;
-    }
-    order_rows(&runtime, "r", &order)
+    Ok(runtime)
 }
 
-pub(crate) fn guard_gates(plan: &Plan, runtime: String, keyed: bool) -> Checked<String> {
+pub(crate) fn guard_gates(plan: &Plan, mut runtime: String, keyed: bool) -> Checked<String> {
     if !can_cycle_gates(plan) {
         return Ok(runtime);
     }
@@ -132,17 +116,15 @@ pub(crate) fn guard_gates(plan: &Plan, runtime: String, keyed: bool) -> Checked<
             "resources.length",
         )
     };
-    let mut runtime = crate::active::events::replace_once(&runtime, head_from, head_to)?;
+    runtime.patch(head_from, head_to)?;
     if keyed && !plan.resource_pages.is_empty() {
         runtime.after("r.entries||r.platform", "||r.pageLimit||r.inputs")?;
     }
-    crate::active::events::replace_once(
-        &runtime,
+    runtime.before(
         "}while(changed);",
-        &format!(
-            "if(changed&&++passes>{limit})throw Error('resource gate cycle');}}while(changed);"
-        ),
-    )
+        &format!("if(changed&&++passes>{limit})throw Error('resource gate cycle');"),
+    )?;
+    Ok(runtime)
 }
 
 /// A resource row's `gate` property, called as its method. A component-owned
@@ -189,7 +171,7 @@ pub(crate) fn unread_router(plan: &Plan, router: exact_plan::SlotsId) -> bool {
             .filter(|derive| derive.owner.is_none())
             .map(|derive| derive.body),
     );
-    !crate::active::walk(plan, codes).iter().any(|i| {
+    !plan.any_instruction(codes, |i| {
         matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot) && i.args[0] == u64::from(router.0)
     })
 }

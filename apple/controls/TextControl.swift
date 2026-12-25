@@ -29,3 +29,5 @@ final class TextControl: SceneControlBase {
     host.applyLabel(label, id)
   }
 }
+
+@MainActor func controlLabel(_ view: UIView) -> UILabel? { (view as? TextControl)?.label }

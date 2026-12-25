@@ -5,7 +5,7 @@
 //! its trap. The function itself is the body the current engine runs: a leaf crate's
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
-use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
+use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
@@ -42,7 +42,7 @@ impl Args<'_> {
     }
     fn step(&mut self, n: usize) -> Result<(), Trap> {
         *self.steps = self.steps.saturating_add(n);
-        if *self.steps > 65536 {
+        if *self.steps > MAX_LISTS {
             Err(Trap::IterationLimit { pc: self.pc })
         } else {
             Ok(())
@@ -93,7 +93,8 @@ macro_rules! roster {
         })+
     };
 }
-fn text_of(v: &Value) -> Option<Value> {
+/// The plan's scalar ToString conversion, also used for fixed templates.
+pub fn text_of(v: &Value) -> Option<Value> {
     Some(match v {
         Value::Number(n) => {
             if n.is_finite() && *n >= -9_999_999.0 && *n <= 9_999_999.0 {
@@ -122,6 +123,22 @@ fn text_of(v: &Value) -> Option<Value> {
         _ => return None,
     })
 }
+
+#[cfg(exact_time_zones)]
+fn zone_minutes(plan: &exact_plan::Plan, epoch_ms: i64, name: &str) -> Option<f64> {
+    let index = plan
+        .time_zones
+        .binary_search_by(|row| {
+            plan.str(row.name)
+                .bytes()
+                .cmp(name.bytes().map(|b| b.to_ascii_lowercase()))
+        })
+        .ok()?;
+    let zone = tz::TimeZone::from_tz_data(plan.bytes(plan.time_zones[index].rules)).ok()?;
+    let local = zone.find_local_time_type(epoch_ms.div_euclid(1000)).ok()?;
+    Some(f64::from(local.ut_offset()) / 60.0)
+}
+
 fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
     let v = Value::list(items);
     bounds::check(&v, pc)?;
@@ -162,7 +179,15 @@ roster! {
         ToUpperCase => to_upper_case,
         Sin => sin,
         Cos => cos,
+        Sqrt => sqrt,
+        Cbrt => cbrt,
+        Atan2 => atan2,
+        Exp => exp,
+        Log => log,
+        Pow => pow,
         CalendarDiff => calendar_diff,
+        CalendarAdd => calendar_add,
+        UtcOffsetAt => utc_offset_at,
         FormatDecimal => format_decimal,
         FormatDate => format_date,
         FormatNumber => format_number,
@@ -308,45 +333,60 @@ impl Args<'_> {
     fn formatted(&self, value: Option<Value>) -> Result<Value, Trap> {
         value.ok_or_else(|| self.mismatch())
     }
-    /// A localized entry's last argument is its format locale, and the core evaluates
-    /// `en-US`, which the compiler writes as `""`.
-    fn en_us(&self) -> Result<&[Value], Trap> {
-        match self.values.split_last() {
-            Some((locale, _)) if locale.as_str() == Some("") => Ok(self.values),
-            _ => Err(self.mismatch()),
-        }
-    }
     fn to_fixed(&self) -> Result<Value, Trap> {
         self.formatted(format::fixed(self.values))
     }
     fn format_decimal(&self) -> Result<Value, Trap> {
         self.formatted(format::decimal(self.values))
     }
+    #[inline(always)]
+    fn localized_format(&self, function: Stdlib) -> Result<Value, Trap> {
+        self.formatted(format::formatting(function, self.values, self.plan))
+    }
     fn format_date(&self) -> Result<Value, Trap> {
-        self.formatted(format::format_date(self.en_us()?))
+        self.localized_format(Stdlib::FormatDate)
     }
     fn format_number(&self) -> Result<Value, Trap> {
-        self.formatted(format::format_number(self.en_us()?))
+        self.localized_format(Stdlib::FormatNumber)
     }
     fn format_day(&self) -> Result<Value, Trap> {
-        self.formatted(format::format_day(self.en_us()?))
+        self.localized_format(Stdlib::FormatDay)
     }
     fn format_time(&self) -> Result<Value, Trap> {
-        let two_digit = match (self.text(2)?, self.text(3)?) {
-            ("2-digit", "") => true,
-            ("short", "") => false,
-            _ => return Err(self.mismatch()),
-        };
-        let text = exact_stdlib::time::format_time(self.number(0)?, self.number(1)?, two_digit);
-        Ok(Value::str(&text))
+        self.localized_format(Stdlib::FormatTime)
+    }
+    fn calendar_unit(&self) -> Result<exact_stdlib::time::CalendarUnit, Trap> {
+        use exact_stdlib::time::CalendarUnit::*;
+        match self.text(2)? {
+            "years" => Ok(Years),
+            "months" => Ok(Months),
+            "days" => Ok(Days),
+            _ => Err(self.mismatch()),
+        }
+    }
+    fn calendar_add(&self) -> Result<Value, Trap> {
+        use exact_stdlib::time::calendar_add;
+        let key = calendar_add(self.text(0)?, self.number(1)?, self.calendar_unit()?);
+        Ok(key.map_or(Value::NONE, |s| Value::some(s.into())))
+    }
+    #[cfg(not(exact_time_zones))]
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc: self.pc,
+            capability: "utcOffsetAt",
+        })
+    }
+    #[cfg(exact_time_zones)]
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        let ms = self.number(0)?;
+        let zone = self.text(1)?;
+        let minutes = exact_stdlib::time::wall_ms(ms, 0.0)
+            .and_then(|ms| zone_minutes(self.plan, ms as i64, zone));
+        Ok(minutes.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
-        let months = match self.text(2)? {
-            "years" => false,
-            "months" => true,
-            _ => return Err(self.mismatch()),
-        };
-        let n = exact_stdlib::time::calendar_diff(self.text(0)?, self.text(1)?, months);
+        use exact_stdlib::time::calendar_diff;
+        let n = calendar_diff(self.text(0)?, self.text(1)?, self.calendar_unit()?);
         Ok(n.map_or(Value::NONE, |n| Value::some(Value::Number(n as f64))))
     }
     /// A mapping that changes nothing answers with its argument, as the current engine does.
@@ -403,6 +443,24 @@ impl Args<'_> {
     }
     fn cos(&self) -> Result<Value, Trap> {
         Ok(Value::Number(math::cos(self.number(0)?)))
+    }
+    fn sqrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::sqrt(self.number(0)?)))
+    }
+    fn cbrt(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::cbrt(self.number(0)?)))
+    }
+    fn atan2(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::atan2(self.number(0)?, self.number(1)?)))
+    }
+    fn exp(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::exp(self.number(0)?)))
+    }
+    fn log(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::log(self.number(0)?)))
+    }
+    fn pow(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(math::pow(self.number(0)?, self.number(1)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
         Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
@@ -618,13 +676,18 @@ impl Args<'_> {
             .plan
             .localized(locale, key)
             .ok_or_else(|| self.mismatch())?;
-        let value = |name: &str| {
-            pairs
-                .chunks_exact(2)
-                .find(|p| p[0].as_str() == Some(name))?[1]
-                .as_str()
-        };
-        let filled = exact_plan::strings::fill(text, value, MAX_STRING)
+        let mut values = alloc::collections::BTreeMap::new();
+        for pair in pairs.chunks(2) {
+            let [name, value] = pair else {
+                return Err(self.mismatch());
+            };
+            let name = name.as_str().ok_or_else(|| self.mismatch())?;
+            let value = value.as_str().ok_or_else(|| self.mismatch())?;
+            if values.insert(name, value).is_some() {
+                return Err(self.mismatch());
+            }
+        }
+        let filled = exact_plan::strings::fill(text, |name| values.get(name).copied(), MAX_STRING)
             .ok_or(Trap::StringTooLong { pc: self.pc })?;
         Ok(Value::str(&filled))
     }

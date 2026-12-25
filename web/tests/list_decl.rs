@@ -3,6 +3,9 @@
 use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 
+#[path = "support/activation.rs"]
+mod activation;
+
 fn fixture_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/long-list")
 }
@@ -17,7 +20,7 @@ fn build_app(app: &Path, development: bool) -> (serde_json::Value, String, Strin
         fragment: None,
     });
     assert_eq!(env.exit_code, 0, "dev={development}: {:?}", env.findings);
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = activation::document(&out, "index.html");
     (env.result, env.text, html)
 }
 
@@ -216,7 +219,7 @@ fn a_flat_list_omits_virtualization_styles() {
         text "Toggle"
       list virtualized=false listStyle="none" height="64px":
         for row in [0, 1] key=row:
-          box width=(selected ? "60px" : "30px") height=32 min-height=24
+          box width=(selected ? "60px" : "30px") height=32 min-height="0%"
 "#;
     let viewport = flat
         .replace(
@@ -246,6 +249,38 @@ fn a_flat_list_omits_virtualization_styles() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_flat_list_publishes_its_fields_and_live_rows() {
+    let app = r#"component App:
+  state value = "Beta"
+  action edit(v: string):
+    value = v
+  action clear:
+    value = ""
+  view:
+    column:
+      text value
+      button press=clear:
+        text "Clear"
+      list virtualized=false listStyle="none":
+"#;
+    let field = r#"        input value=value input=edit aria-label="Name"
+        text "Row"
+"#;
+    let rows = r#"        for row in ["One", "Two"] key=row:
+          button press=edit(row):
+            text row
+"#;
+    for development in [false, true] {
+        let (_, _, html) = build_source(&format!("{app}{field}"), development);
+        assert!(
+            html.contains("function controlEditor(n){"),
+            "the page writes its field, dev={development}"
+        );
+        build_source(&format!("{app}{rows}"), development);
     }
 }
 

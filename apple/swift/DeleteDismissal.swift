@@ -44,9 +44,11 @@ class DeleteScroll: DeleteScrollBase {
   let width = scroll.bounds.width
   let distance = origin - drag.location(in: nil).x
   if width > 0, distance >= max(width * 0.75, scroll.contentSize.width - width) {
-    target = closed
+    // Only a generated Delete backed by a mutation requests zero at rest.
+    let request: ExactSceneScrollPosition? = host.snapshot?.row(start.row, .scrollposition)
+    let open = scroll.contentSize.width - width + scroll.adjustedContentInset.right
+    target = request?.left == 0 ? max(closed, open) : closed
     host.press(button)
-    return
   }
   guard target > closed,
     let root = sequence(first: scroll as UIView, next: \.superview).first(where: {

@@ -173,7 +173,7 @@ impl Scope<'_> {
                         errors.push(refusal(
                             "terminal-refused",
                             format!(
-                                "`{}` on `{tag}`: a terminal entry cannot draw `{}` (LLP 1101 §4)",
+                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`",
                                 a.name,
                                 row.name().replace('_', "-")
                             ),
@@ -188,7 +188,7 @@ impl Scope<'_> {
                             errors.push(refusal(
                             "terminal-length",
                             format!(
-                                "`{}={first}` on `{tag}`: a terminal length is in cells — `Nch` (columns), `Nlh` (rows), a percentage, `auto` or 0; a number is pixels (LLP 1101 D3)",
+                                "`{}={first}` on `{tag}`: a terminal length is in cells — `Nch` (columns), `Nlh` (rows), a percentage, `auto` or 0; a number is pixels",
                                 a.name
                             ),
                             a.span,
@@ -301,6 +301,13 @@ mod tests {
                 "terminal-tag"
             ]
         );
+    }
+
+    /// A windowed row's margin is a length before layout. A terminal's line is one row.
+    #[test]
+    fn a_windowed_row_takes_a_margin_in_lines() {
+        let list = "component A\n  view\n    list virtualized=true height=\"10lh\" width=\"20ch\"\n      for x in range(40) key=x\n        column height=\"1lh\" margin-bottom=\"calc(1lh)\"\n          text `${x}`\n";
+        crate::compile_terminal(list).unwrap_or_else(|e| panic!("{e}"));
     }
 
     #[test]

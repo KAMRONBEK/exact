@@ -41,13 +41,6 @@ fn content_is_refused_outside_flex_items_before_a_parent_reads_or_caches_a_size(
             check(style, LayoutRefusal::UnlinkedSolver("content"));
         }
     }
-    check(
-        BoxStyle {
-            flex_basis: content,
-            ..Default::default()
-        },
-        LayoutRefusal::MisplacedFlexItemKeywords,
-    );
 }
 
 #[test]

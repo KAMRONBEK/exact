@@ -29,6 +29,9 @@ pub struct Recorded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrival: Option<exact_engine_api::Arrival>,
     pub handler: Handler,
+    /// The control had an edit action but already showed the requested value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeated_control: bool,
     pub writes: Vec<Written>,
     pub issued: Vec<Issued>,
     pub cancelled: Vec<u64>,
@@ -59,6 +62,13 @@ pub enum Input {
     },
     Open {
         url: String,
+    },
+    Reveal {
+        target: String,
+    },
+    Key {
+        target: String,
+        key: String,
     },
     Enter {
         target: String,
@@ -193,6 +203,8 @@ impl Display for Input {
                     points.as_deref().unwrap_or("clear")
                 )
             }
+            Input::Reveal { target } => write!(f, "scroll {target}"),
+            Input::Key { target, key } => write!(f, "key {target} {}", quoted(key)),
             Input::Enter { target } => write!(f, "enter {target}"),
             Input::Pick { target, cancel } => {
                 write!(f, "pick {target}{}", if *cancel { " cancel" } else { "" })

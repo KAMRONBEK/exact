@@ -1,4 +1,23 @@
 component App:
+  state active = ""
+  state owner = ""
+  action record(name: string):
+    owner = owner + name
+  state mounted = true
+  action removeRows:
+    mounted = false
+  state readOnly = false
+  state copies = ""
+  derive canDuplicate = active == "folder" || (active == "note" && !readOnly)
+  action enter(paneId: string):
+    active = paneId
+  action leave(paneId: string):
+    if active == paneId:
+      active = ""
+  action duplicate(paneId: string):
+    copies = copies + paneId
+  action lock:
+    readOnly = true
   state rows = range(80)
   state reversed = false
   state paused = false
@@ -200,3 +219,25 @@ component App:
           scroll width=160 height=80 testId="preview" aria-label="Preview":
             column height=480 flex-shrink=0:
               text "Body"
+
+      row height=30:
+        for paneId in ["folder", "note"] key=paneId:
+          Pane(paneId=paneId, enter=enter, leave=leave, mounted=mounted)
+        button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)
+        button "Lock" press=lock testId="lock"
+        button "Remove" press=removeRows testId="remove"
+        text active testId="active"
+        text(readOnly ? "Locked" : "Writable", testId="locked")
+      text(copies, testId="copies")
+      row:
+        button "Folder" aria-keyshortcuts="Meta+L" disabled=(active != "folder") press=record("F")
+        button "Note" -exact-menu="edit" aria-keyshortcuts="Meta+J Meta+L" disabled=(active != "note") press=record("N")
+        if active == "note":
+          button "Inspect" -exact-menu="edit" aria-keyshortcuts="Meta+I" press=record("I")
+        text owner testId="owner"
+
+component Pane(paneId: string, enter: action(string), leave: action(string), mounted: bool):
+  view:
+    column focusin=enter(paneId) focusout=leave(paneId):
+      if mounted:
+        button paneId tabindex=0 testId=paneId press=enter(paneId)

@@ -150,6 +150,76 @@ fn density_keeps_the_inertia_of_an_offset_sphere() {
     });
 }
 
+/// A compound child moves with its root alone (LLP 1188 D1), as the planar
+/// tier's `a_child_motion_command_is_refused` pins: an active target on a
+/// part is refused by name, on the first step or a later one; an inactive
+/// one is not.
+#[test]
+fn a_target_on_a_compound_part_is_refused() {
+    use exact_game_core::{Game, Identity, Input, Sim, Transform, World};
+    use exact_game_math::{Pose, Vec3};
+    use physics::*;
+    struct Parts;
+    impl Game for Parts {
+        type Args = ();
+        fn registration() -> Registration {
+            register(Registration::new())
+        }
+        fn setup(w: &mut World, _: &()) {
+            let limits = Limits {
+                max_bodies: 8,
+                max_colliders: 8,
+                max_entity_slots: 64,
+                max_map_row_slots: 16,
+                max_active_pairs: 16,
+                max_manifolds: 16,
+                max_touching_pairs: 16,
+                max_constraint_rows: 64,
+                max_joints: 1,
+                max_scratch_bytes: 1 << 20,
+                ..Limits::default()
+            };
+            initialize(w, Some(limits));
+        }
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+    }
+    for (motion, stepped, active) in [
+        (Motion::Dynamic, true, 0),
+        (Motion::Dynamic, true, 1),
+        (Motion::Dynamic, false, 2),
+        (Motion::Kinematic, true, 1),
+    ] {
+        let mut sim = Sim::new::<Parts>((), 0, Identity::default()).unwrap();
+        let part = sim.edit(|w| {
+            let shapes = [-1., 1.].map(|x| {
+                let mut shape = BodyShape::new(Shape::Box {
+                    half: Vec3::splat(0.5),
+                });
+                shape.pose.translation.x = x;
+                shape
+            });
+            let root = spawn_body(w, BodyDef::new(motion, Pose::IDENTITY), &shapes).unwrap();
+            body_parts(w, root).next().unwrap()
+        });
+        if stepped {
+            sim.edit(|w| step(w).map(drop)).unwrap();
+        }
+        let result = sim.edit(|w| {
+            let pose = w.require::<Transform>(part).0;
+            w.insert(part, KinematicTarget { active, pose });
+            step(w).map(drop)
+        });
+        let expected = match active {
+            0 => Ok(()),
+            _ => Err(StepError::Invalid("compound child motion")),
+        };
+        assert_eq!(
+            result, expected,
+            "{motion:?}, stepped {stepped}, active {active}"
+        );
+    }
+}
+
 fn first_inertia(i: [f32; 6]) -> f32 {
     i[0]
 }

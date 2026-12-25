@@ -846,8 +846,8 @@ export async function run({site=resolve(root,'target/wbar-site'),lab=false,recor
         const closure=closureFiles(files,documentFor(table,route.entry_url).document,new URL(route.entry_url,server.url).href,names);
         const value={route:route.name,files:closure,...measureBytes(files,closure)};result.bytes.push(value);
         if(route.name==='counter'&&value.script_brotli>bar.measures.script.counter_target)result.findings.push(`counter: ${value.script_brotli} Brotli script bytes > target ${bar.measures.script.counter_target}`);
-        result.failures.push(...byteFailures(route.name,value,(()=>{const c=limits.fixture_root_routes[documentFor(table,route.entry_url).document];return {raw:c?.closure_raw,brotli:c?.closure_brotli,script:route.stateful_regions.length?c?.script:0,script_brotli:route.stateful_regions.length?c?.script_brotli:0};})()));
-        if(route.stateful_regions.length===0&&value.script)result.findings.push(`${route.name}: static route delivers ${value.script} raw / ${value.script_brotli} Brotli script bytes`);
+        result.failures.push(...byteFailures(route.name,value,(()=>{const c=limits.fixture_root_routes[documentFor(table,route.entry_url).document];return {raw:c?.closure_raw,brotli:c?.closure_brotli,script:c?.script,script_brotli:c?.script_brotli};})()));
+        if(route.stateful_regions.length===0&&value.script_brotli>bar.measures.script.static_max)result.findings.push(`${route.name}: static route delivers ${value.script} raw / ${value.script_brotli} Brotli script bytes`);
       }
       writeFileSync(output,JSON.stringify(result,null,2));
     }

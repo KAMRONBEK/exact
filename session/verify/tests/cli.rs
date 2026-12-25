@@ -37,13 +37,7 @@ fn run(dir: &Path, words: &[&str]) -> Value {
 }
 
 fn run_seeded(dir: &Path, words: &[&str], seed: Option<&str>) -> Value {
-    let (envelope, _) = checked(dir, words, seed);
-    if words[0] == "verify" && !words.contains(&"--handle") {
-        if let Some(handle) = envelope["result"]["handle"]["handle"].as_str() {
-            return run(dir, &["wait", handle, "--within", "60000"]);
-        }
-    }
-    envelope
+    checked(dir, words, seed).0
 }
 
 fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
@@ -115,9 +109,9 @@ fn host_app(name: &str, host: &str) -> Copy {
 }
 
 #[test]
-fn verify_reports_an_unsupported_outline_as_incomplete() {
-    let app = host_app("web-outline", "web");
-    let source = "component App:\n  view:\n    text \"Notes\" outline-style=\"solid\"\n";
+fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
+    let app = host_app("web-order", "web");
+    let source = "component App:\n  view:\n    text \"Notes\" order=1\n";
     std::fs::write(app.0.join("app.contract"), source).unwrap();
     assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
     let receipt = run(&app.0, &["verify"]);
@@ -126,7 +120,7 @@ fn verify_reports_an_unsupported_outline_as_incomplete() {
     assert!(receipt["findings"][0]["actual"]
         .as_str()
         .unwrap()
-        .contains("value.style.outline_style"));
+        .contains("`order` (app.contract:3)"));
     assert_eq!(receipt["next"][0]["argv"], serde_json::json!(["exact", "check", "--strict"]));
     assert!(receipt["result"].get("claims").is_none());
 }
@@ -449,7 +443,8 @@ fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
     let copy = Copy::of("../../apps/notes", "save");
     let shallow = run(&copy.0, &["verify", "--depth", "0"]);
     let authored = shallow["result"]["properties"].as_array().unwrap();
-    assert_eq!(authored.len(), 4);
+    assert_eq!(authored.len(), 5);
+    assert_eq!(authored[4]["fact"], "Only a note marked as pinned shows a pin");
     assert!(authored.iter().all(|p| p["verdict"] == "held"), "{shallow}");
 
     let test = copy.0.join("app.test.contract");
@@ -482,7 +477,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let app = Copy::of("../../apps/notes", "lost-clear");
     let good = run(&app.0, &["verify"]);
     assert_eq!(
-        good["result"]["verdict"], "incomplete (hostless): 10 held, 0 false, 1 unknown",
+        good["result"]["verdict"], "incomplete (hostless): 11 held, 0 false, 1 unknown",
         "{good:#}"
     );
     assert_eq!(good["result"]["execution"], "zero-defects");
@@ -505,7 +500,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let envelope = run(&app.0, &["verify"]);
     let properties = envelope["result"]["properties"].as_array().unwrap();
     let verdicts: Vec<_> = properties.iter().map(|p| p["verdict"].as_str().unwrap()).collect();
-    assert_eq!(verdicts, ["held", "held", "false", "held"], "{envelope:#}");
+    assert_eq!(verdicts, ["held", "held", "false", "held", "held"], "{envelope:#}");
     assert_eq!(envelope["exit_code"], 1);
     assert_eq!(envelope["findings"][0]["id"], "verify.false");
     let failed = &properties[2];
@@ -826,6 +821,8 @@ fn termination_names_each_input_even_when_the_runtime_meter_trips() {
         assert!(detail.contains(phrase), "{detail}");
     }
     termination_warnings(fact(&over_receipt, "termination")).unwrap();
+    let actual = over_receipt["findings"].as_array().unwrap().last().unwrap()["actual"].as_str();
+    assert!(actual.unwrap().contains("(1 more)"), "{actual:?}");
 }
 
 #[test]
@@ -852,13 +849,11 @@ fn termination_points_to_timer_and_sequence_declarations() {
     assert_eq!(claim["verdict"], "unknown", "{claim}");
     let obligation = claim["obligation"].as_str().unwrap();
     for (at, body) in
-        [("app.contract:6:3:", "timer `poll`"), ("app.contract:8:3:", "sequence `tune`")]
+        [("app.contract:6:3", "timer `poll`"), ("app.contract:8:3", "sequence `tune`")]
     {
         assert!(
             obligation.lines().any(|line| {
-                line.starts_with(at)
-                    && line.contains(body)
-                    && line.contains("Carried state `items`")
+                line.contains(&format!("{at} {body}")) && line.contains("Carried state `items`")
             }),
             "{obligation}"
         );
@@ -1494,3 +1489,6 @@ test "unmatched"
     assert_eq!(claims[3]["verdict"], "unknown");
     assert_eq!(claims[3]["obligation"], missing[0]);
 }
+
+#[path = "support/enum_properties.rs"]
+mod enum_properties;

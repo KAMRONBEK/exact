@@ -139,6 +139,7 @@ pub struct Command {
     pub input: Option<PathBuf>,
     pub screenshot: Option<PathBuf>,
     pub report: Option<PathBuf>,
+    pub gpu_timings: bool,
     /// Each frame shown, whole and encoded as every host encodes it, a
     /// little-endian `u32` length before each: what a page's frames are compared with.
     pub frames: Option<PathBuf>,
@@ -161,7 +162,7 @@ pub struct Command {
     pub capture_at: Vec<u64>,
 }
 
-const USAGE: &str = "fix: use --held [--window] [--ticks N] [--input FILE] [--screenshot PNG] [--report JSON] [--frames FILE] [--hash] [--save FILE] [--load FILE], --offscreen, --seconds T [--input FILE], --size WxH, --scale S";
+const USAGE: &str = "fix: use --held [--window] [--ticks N] [--input FILE] [--screenshot PNG] [--report JSON [--gpu-timings]] [--frames FILE] [--hash] [--save FILE] [--load FILE], --offscreen, --seconds T [--input FILE], --size WxH, --scale S";
 
 impl Command {
     /// Reads the arguments after the program's name; refuses an unknown one.
@@ -196,6 +197,7 @@ impl Command {
                 "--ticks" => ticks = Some(value()?.parse().map_err(|_| bad())?),
                 "--input" => c.input = Some(value()?.into()),
                 "--screenshot" => c.screenshot = Some(value()?.into()),
+                "--gpu-timings" => c.gpu_timings = true,
                 "--report" => c.report = Some(value()?.into()),
                 "--frames" => c.frames = Some(value()?.into()),
                 "--save" => c.save = Some(value()?.into()),
@@ -227,6 +229,9 @@ impl Command {
             {
                 return Err("--capture-at is for grouped inspection; fix: use --held --hash --screenshot without a window, reload, save, load or frame recording".into());
             }
+        }
+        if c.gpu_timings && (!c.held || c.report.is_none() || c.window) {
+            return Err("--gpu-timings needs an offscreen held report; fix: use --held --report JSON and omit --window".into());
         }
         c.ticks = ticks.unwrap_or_default();
         let capture =
@@ -271,19 +276,22 @@ impl Command {
 }
 
 /// A Metal-only app can use the same entry as a development window.
-/// An explicit bundle takes precedence over the app's own resource.
+/// Packaging checks the app's own bundle, so a game that gives a bundle must give that one.
 #[cfg(all(target_os = "macos", not(feature = "wgpu")))]
 pub fn run<G: Game<Args: Send>>(mut options: Options<G>) -> ExitCode {
-    if options.start.bundle().is_none() {
-        let bundle = std::env::current_exe()
-            .and_then(|exe| std::fs::read(exe.with_file_name("../Resources/game.shaders")));
-        match bundle {
-            Ok(bytes) => options.start = options.start.shaders(bytes),
-            Err(e) => return ended(Err(format!(
-                "cannot load Metal shaders ({e}); fix: supply Start::shaders or package Contents/Resources/game.shaders"
-            ))),
-        }
+    let app = std::env::current_exe()
+        .and_then(|exe| std::fs::read(exe.with_file_name("../Resources/game.shaders")));
+    match (options.start.bundle(), app) {
+        (None, Ok(app)) => options.start = options.start.shaders(app),
+        (None, Err(e)) => return ended(Err(format!(
+            "cannot load Metal shaders ({e}); fix: supply Start::shaders or package Contents/Resources/game.shaders"
+        ))),
+        (Some(game), Ok(app)) if game != app => return ended(Err(
+            "Start::shaders differs from Contents/Resources/game.shaders; fix: remove Start::shaders".into(),
+        )),
+        _ => {}
     }
+    eprintln!("screen: direct Metal");
     metal::run(options)
 }
 

@@ -55,6 +55,11 @@ impl<C> Loader<C> {
     pub fn complete(&mut self, exchange: &Exchange, reply: Reply, now: Time) -> Verdict {
         self.state.complete(exchange, reply, now)
     }
+    /// The first engine request that waits on `exchange`. A background refresh has none.
+    pub fn asker(&self, exchange: &Exchange) -> Option<&C> {
+        let group = self.state.groups.get(&exchange.id)?;
+        group.waiters.first().map(|waiter| &waiter.capability)
+    }
     /// Stop carrying pending exchanges. Drop has the same failure semantics.
     pub fn close(&mut self) {
         self.state.close();

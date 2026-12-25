@@ -43,14 +43,12 @@ fn the_bundle_table_encodes_a_link_as_the_linked_mapper_does() {
     code.push_str(
         r#"final class ScreenController { var sessions: [Int] = [] }
 let routes = ["sample": "/p?url=%s"]
-precondition(tableProtocolRoute("sample://p/abc", recipients:1, routes) == "/p?url=sample%3A%2F%2Fp%2Fabc")
-precondition(tableProtocolRoute("Sample://p/a%20b?q=x&y=1#tail", recipients:1, routes) == "/p?url=Sample%3A%2F%2Fp%2Fa%2520b%3Fq%3Dx%26y%3D1%23tail")
-precondition(tableProtocolRoute("sample://p/!*'()", recipients:1, routes) == "/p?url=sample%3A%2F%2Fp%2F!*'()")
-precondition(tableProtocolRoute("sample://p/abc", recipients:2, routes) == nil)
-precondition(tableProtocolRoute("sample://p/abc", recipients:0, routes) == nil)
-precondition(tableProtocolRoute("/local", recipients:1, routes) == "/local")
-precondition(tableProtocolRoute("exact3:///path", recipients:1, routes) == "exact3:///path")
-precondition(tableProtocolRoute("other://x", recipients:1, routes) == "other://x")
+precondition(tableProtocolRoute("sample://p/abc", routes) == "/p?url=sample%3A%2F%2Fp%2Fabc")
+precondition(tableProtocolRoute("Sample://p/a%20b?q=x&y=1#tail", routes) == "/p?url=Sample%3A%2F%2Fp%2Fa%2520b%3Fq%3Dx%26y%3D1%23tail")
+precondition(tableProtocolRoute("sample://p/!*'()", routes) == "/p?url=sample%3A%2F%2Fp%2F!*'()")
+precondition(tableProtocolRoute("/local", routes) == "/local")
+precondition(tableProtocolRoute("exact3:///path", routes) == "exact3:///path")
+precondition(tableProtocolRoute("other://x", routes) == "other://x")
 // A script has no ExactProtocolRoutes, so it opens every URL as the host did before.
 precondition(appProtocolRoutes.isEmpty)
 MainActor.assumeIsolated {
@@ -64,26 +62,38 @@ MainActor.assumeIsolated {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn only_one_recipient_gets_the_encoded_link_and_sdk_callbacks_stay_private() {
+fn the_destination_encodes_the_whole_url_and_sdk_callbacks_stay_private() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("Launch.swift");
     let mut code = mapper(
         &BTreeMap::from([
             ("sample".into(), "/p?url=%s".into()),
+            ("orders-demo".into(), "/open?source=%s".into()),
             ("appauth".into(), "/auth/%s".into()),
         ]),
         &BTreeSet::from(["appauth".into()]),
         false,
     );
+    code.push_str(IOS_HEAD);
+    code.push_str(IOS_BODY);
     code.push_str(r#"
-precondition(appProtocolRoute("sample://p/abc", recipients:1) == "/p?url=sample%3A%2F%2Fp%2Fabc")
-precondition(appProtocolRoute("Sample://p/a%20b?q=x&y=1#tail", recipients:1) == "/p?url=Sample%3A%2F%2Fp%2Fa%2520b%3Fq%3Dx%26y%3D1%23tail")
-precondition(appProtocolRoute("sample://p/!*'()", recipients:1) == "/p?url=sample%3A%2F%2Fp%2F!*'()")
-precondition(appProtocolRoute("sample://p/abc", recipients:2) == nil)
-precondition(appProtocolRoute("sample://p/abc", recipients:0) == nil)
-precondition(appProtocolRoute("APPAUTH://ok", recipients:1) == nil)
-precondition(appProtocolRoute("/local", recipients:1) == "/local")
-precondition(appProtocolRoute("exact3:///path", recipients:1) == "exact3:///path")
+final class ScreenController { var sessions = [1, 2] }
+MainActor.assumeIsolated {
+  let screen = ScreenController()
+  precondition(sceneLocation(screen, "sample://p/abc", 1) == nil)
+  precondition(sceneLocation(screen, "/local", 1) == "/local")
+  screen.sessions.removeLast()
+  precondition(sceneLocation(screen, "sample://p/abc", 2) == nil)
+  precondition(sceneLocation(screen, "sample://p/abc", 1) == "/p?url=sample%3A%2F%2Fp%2Fabc")
+}
+precondition(appProtocolRoute("sample://p/abc") == "/p?url=sample%3A%2F%2Fp%2Fabc")
+precondition(appProtocolRoute("Sample://p/a%20b?q=x&y=1#tail") == "/p?url=Sample%3A%2F%2Fp%2Fa%2520b%3Fq%3Dx%26y%3D1%23tail")
+precondition(appProtocolRoute("sample://p/!*'()") == "/p?url=sample%3A%2F%2Fp%2F!*'()")
+precondition(appProtocolRoute("orders-demo://orders/42") == "/open?source=orders-demo%3A%2F%2Forders%2F42")
+precondition(appProtocolRoute("orders-demo://orders/17") == "/open?source=orders-demo%3A%2F%2Forders%2F17")
+precondition(appProtocolRoute("APPAUTH://ok") == nil)
+precondition(appProtocolRoute("/local") == "/local")
+precondition(appProtocolRoute("exact3:///path") == "exact3:///path")
 "#);
     std::fs::write(&source, code).unwrap();
     crate::run("xcrun", &["swift".to_owned(), source.display().to_string()]).unwrap();

@@ -525,12 +525,14 @@ impl Prepared {
                 }
             }
         }
-        let box_fonts = crate::work::collect(
+        // Only inline boxes and explicit leading read the primary face of a later style.
+        let mut later = &styles[1..];
+        if itemization.boxes.is_empty() && later.iter().all(|s| s.used_line_height().is_none()) {
+            later = &[];
+        }
+        let style_fonts = crate::work::collect(
             work,
-            itemization
-                .boxes
-                .iter()
-                .map(|bx| shaper.metrics(styles[bx.style].font.font)),
+            later.iter().map(|style| shaper.metrics(style.font.font)),
         )
         .await;
         let has_edges = !itemization.edges.is_empty();
@@ -804,7 +806,7 @@ impl Prepared {
             && spaced_hyphens.is_empty()
             && tabs.is_empty()
             && !has_edges
-            && box_fonts.is_empty()
+            && style_fonts.is_empty()
             && word_segmentations.is_empty()
             && vertical_calc.is_empty()
         {
@@ -818,7 +820,7 @@ impl Prepared {
                 edge_width,
                 edge_prefix,
                 removed_edge_prefix,
-                box_fonts,
+                style_fonts,
                 word_segmentations,
                 vertical_calc,
             }))

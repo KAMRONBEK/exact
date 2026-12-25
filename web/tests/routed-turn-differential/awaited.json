@@ -1,6 +1,10 @@
 {
   "PRODUCT": {},
   "UNDECIDED": {
+    "before activation / action and route bindings": [
+      ["before activation / action and route bindings","back-members","development","cold:/detail",0],
+      ["before activation / action and route bindings","back-members","release","cold:/detail",0]
+    ],
     "publication uses the baked viewport before measurement": [
       ["publication uses the baked viewport before measurement","tabs-0-rows-64-retired","development","cold:/",0],
       ["publication uses the baked viewport before measurement","tabs-0-rows-64-retired","release","cold:/",0],

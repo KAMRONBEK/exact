@@ -69,3 +69,55 @@ fn view_match_optional_none_parses_and_formats() {
     assert!(formatted.contains("some(v):"), "{formatted}");
     assert!(!formatted.contains("none:"), "{formatted}");
 }
+
+#[test]
+fn option_match_cases_keep_their_order_and_wildcard_when_formatted() {
+    let body = "component App:\n  state s: string? = none\n  derive d = match s { case none => \"n\", case some(x) => x }\n  action go:\n    match s:\n      none:\n        s = some(\"a\")\n      _:\n        s = none\n  view:\n    column:\n      text(f(s) + d)\n      match s:\n        /- none:\n          text(\"off\")\n        some(x):\n          text(x)\n        _:\n          text(\"n\")\n";
+    let written = format!(
+        "fn f(s: string?) -> string:\n  match s:\n    none: \"n\"\n    some(x): x\n\n{body}"
+    );
+    assert_eq!(format_slate(&written).unwrap(), written);
+
+    // The earlier block form gets the same colons as an enum's cases do.
+    let legacy = written
+        .replace("      _:\n", "      case _\n")
+        .replace("      none:\n        s =", "      case none\n        s =");
+    assert_ne!(legacy, written);
+    let canonical = format_slate(&legacy).unwrap();
+    assert_eq!(parse(&canonical).unwrap().components[0].actions.len(), 1);
+    assert!(canonical.contains("none:\n        s ="), "{canonical}");
+    assert!(canonical.contains("_:\n        s ="), "{canonical}");
+}
+
+#[test]
+fn disabled_option_cases_accept_the_same_separators() {
+    let body = "component App:\n  view:\n    text(f(none))\n";
+    for cases in [
+        "match s:\n    /- case none => \"off\"\n    none: \"empty\"\n    some(x): x",
+        "match s { case none => \"empty\" /- case _ => \"off\" case some(x) => x }",
+    ] {
+        let src = format!("fn f(s: string?) -> string:\n  {cases}\n{body}");
+        parse(&src).unwrap();
+    }
+}
+
+#[test]
+fn duplicate_option_case_reports_the_first_case() {
+    let src = "fn f(s: string?) -> string:\n  match s:\n    none: \"empty\"\n    some(x): x\n    some(y): y\n";
+    let error = parse(src).unwrap_err();
+    assert_eq!(error.span.line, 5);
+    assert!(error.message.ends_with("first declared at 4:5"), "{error}");
+}
+
+#[test]
+fn view_match_keeps_the_case_block_in_the_syntax_tree() {
+    use contract_syntax::{parse_cst, SyntaxKind};
+
+    for pattern in ["Ready", "some(x)"] {
+        let src = format!("component App:\n  view:\n    match s:\n      {pattern}:\n        text(\"ready\")\n      /- _:\n        text(\"off\")\n");
+        let tree = parse_cst(&src);
+        let kind = |token| tree.node_at(src.find(token).unwrap()).unwrap().kind;
+        assert_eq!(kind(pattern), SyntaxKind::IndentBlock);
+        assert_eq!(kind("/-"), SyntaxKind::SlashdashItem);
+    }
+}

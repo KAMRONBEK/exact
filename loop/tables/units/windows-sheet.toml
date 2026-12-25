@@ -1,0 +1,8 @@
+check = "cargo test -p exact-windows --features files,sheet,player,chat,local-chat --bin exact-sheet -- --test-threads=2 --skip hourly_"
+measured_ms = 1698
+budget_ms = 3400
+readings_ms = [1652, 1636, 1698, 1687, 1680]
+
+gate = true
+paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat"]
+reason = "Run the scripted Sheet window: open, calculate, edit, undo, copy, paste, sort, save and close. windows-sheet-hourly runs the tests named hourly_, which fill, page or search larger tables."

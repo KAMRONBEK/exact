@@ -9,7 +9,7 @@ use oxc_span::SourceType;
 use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::ops::Range;
 
@@ -250,7 +250,7 @@ pub fn admit_bundle_with_origins(
     inputs: &[&str],
     grants: GrantedCapabilities,
 ) -> Result<(String, bool, AdmitCounts), BuildError> {
-    let (text, intl, counts) = admit(raw, map, inputs, grants, &Default::default())?;
+    let (text, intl, counts) = admit(raw, map, inputs, grants, &Default::default(), false)?;
     Ok((text, intl.used, counts))
 }
 
@@ -274,16 +274,15 @@ fn generated_helper(prefix: &str, byte: usize) -> Option<String> {
                 && decl.init.as_ref().is_some_and(Expression::is_function)
             {
                 let name = &decl.id.get_binding_identifier()?.name;
-                return name
-                    .starts_with("__")
-                    .then(|| format!("generated helper `{name}`"));
+                return Some(format!("generated helper `{name}`"));
             }
         }
     }
     None
 }
 
-struct Intl {
+struct Analysis {
+    runtime_keys: BTreeMap<String, usize>,
     used: bool,
     native_error: Option<BuildError>,
 }
@@ -294,7 +293,8 @@ fn admit(
     immediate_inputs: &[&str],
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
-) -> Result<(String, Intl, AdmitCounts), BuildError> {
+    confined: bool,
+) -> Result<(String, Analysis, AdmitCounts), BuildError> {
     let lines: Vec<&str> = bundle_mjs.split_inclusive('\n').collect();
     let decoded = decode_line_origins_compact(sourcemap_json, &lines, immediate_inputs)?;
     let origins = &decoded.origins;
@@ -303,25 +303,17 @@ fn admit(
         ..Default::default()
     };
     let mut out = String::with_capacity(bundle_mjs.len());
-    let bundle = Bundle::new(bundle_mjs);
+    let mut runtime_keys = BTreeMap::new();
+    let bundle = if confined && origins.contains(&ModuleOrigin::NodeModules) {
+        Bundle::confined_stateless(bundle_mjs)
+            .map_err(|why| BuildError::new("contract-ts-admission", why))?
+    } else {
+        Bundle::new(bundle_mjs)
+    };
     let (mut i, mut byte_off) = (0, 0);
     let raw_fail = |origin, f: &exact_js_admit::Finding, base: usize| {
         let l = base + f.line.max(1);
         let mut loc = decoded.location(l.saturating_sub(1));
-        if let Some(src) = &mut loc {
-            if let Some((path, _)) = mounts.resolve(&src.file) {
-                src.file = path;
-            }
-        }
-        let where_str = match &loc {
-            Some(src) => format!(
-                "{}:{}:{} (bundle line {l})",
-                src.file.display(),
-                src.line,
-                src.col
-            ),
-            None => format!("bundle line {l}"),
-        };
         let helper = if base == 0 && loc.is_none() {
             let end = lines
                 .iter()
@@ -333,8 +325,34 @@ fn admit(
         } else {
             None
         };
+        if helper.is_some() {
+            if let Some(call) = bundle.unproved_input(f.byte_end) {
+                let line = bundle_mjs[..call].bytes().filter(|&b| b == b'\n').count();
+                loc = decoded.location(line);
+            }
+        }
+        if let Some(src) = &mut loc {
+            if let Some((path, _)) = mounts.resolve(&src.file) {
+                src.file = path;
+            }
+        }
+        let where_str = match &loc {
+            Some(src) if helper.is_some() => format!(
+                "bundle line {l}, called from {}:{}:{}",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            Some(src) => format!(
+                "{}:{}:{} (bundle line {l})",
+                src.file.display(),
+                src.line,
+                src.col
+            ),
+            None => format!("bundle line {l}"),
+        };
         let hint = if f.symbol == "[<dynamic>]" && helper.is_none() {
-            "; use `switch`/`if` or `Map.get(...)` instead of dynamic object key indexing (`obj[key]`), or `.at(i)` for array lookup"
+            ". Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end."
         } else {
             ""
         };
@@ -361,9 +379,17 @@ fn admit(
         }
         counts.admit_segments += 1;
         counts.admit_bytes += byte_off - start_byte;
-        let (admitted, _) = bundle
+        let (admitted, report) = bundle
             .admit_segment(start_byte..byte_off, origin, grants)
             .map_err(|rep| raw_fail(origin, &rep.findings[0], start_line))?;
+        for line in report.runtime_keys {
+            let (source, _, _) = decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
+            let package =
+                node_module_pkg(&decoded.sources[source as usize].0).ok_or_else(malformed_map)?;
+            *runtime_keys
+                .entry(format!("node_modules/{package}"))
+                .or_default() += 1;
+        }
         out.push_str(&admitted);
     }
     counts.prelude_bytes = out.len();
@@ -372,7 +398,15 @@ fn admit(
     counts.intl_bytes = bundle_mjs.len();
     let (used, required) = bundle.intl();
     let native_error = required.map(|f| raw_fail(origins[f.line - 1], f, 0));
-    Ok((out, Intl { used, native_error }, counts))
+    Ok((
+        out,
+        Analysis {
+            used,
+            native_error,
+            runtime_keys,
+        },
+        counts,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +425,7 @@ pub struct ExportClause {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundleSource {
     text: String,
+    pub(super) runtime_keys: BTreeMap<String, usize>,
     pub(super) native_error: Option<BuildError>,
     export: Option<ExportClause>,
 }
@@ -418,6 +453,7 @@ impl BundleSource {
         Ok(Self {
             text,
             export,
+            runtime_keys: BTreeMap::new(),
             native_error: None,
         })
     }
@@ -561,10 +597,12 @@ pub(crate) fn admit_and_format(
     inputs: &[&str],
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
+    confined: bool,
 ) -> Result<(BundleSource, bool, AdmitCounts), BuildError> {
-    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts)?;
+    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts, confined)?;
     let mut source = format_exports(bundle)?;
     source.native_error = intl.native_error;
+    source.runtime_keys = intl.runtime_keys;
     Ok((source, intl.used, counts))
 }
 

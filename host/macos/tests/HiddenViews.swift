@@ -163,7 +163,12 @@ private func checkInheritedState(_ host: SessionView, _ revNum: inout UInt64) {
     precondition(!top.acceptsFirstResponder && !top.isAccessibilityEnabled())
     let hit = scroller.hitTest(point)
     precondition((hit === top) != blocked && hit !== action, "click passed a disabled button")
+    let blank = NSPoint(x: 120, y: 50)
+    precondition((scroller.hitTest(blank) == nil) == blocked, "scroll hit ignored inertness")
     if !blocked {
+      scroller.axHidden = true
+      precondition(scroller.hitTest(blank) != nil, "accessibility hiding blocked scroll input")
+      scroller.axHidden = false
       top.pointerEventsNone = true
       precondition(scroller.hitTest(point) === action, "pointer opt-out blocked the lower button")
       top.pointerEventsNone = false
@@ -321,3 +326,75 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
     }
   }
 #endif
+
+enum SceneNativeEvent: UInt32 {
+  case hoverenter = 7
+  case hoverleave = 8
+}
+
+func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
+@MainActor func macScrollIsLive(_ view: NSView) -> Bool {
+  (view as? SceneScrollView)?.isLiveScrolling == true
+}
+
+@MainActor func postAppNativeEvent(
+  _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String,
+  _ scene: Snapshot
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+  let sign = kind == SceneNativeEvent.hoverenter.rawValue ? "+" : "-"
+  host.crossings += sign + String(target.node)
+  return true
+}
+
+@MainActor private func checkHoverPath() {
+  let host = SessionView(frame: NSRect(x: 0, y: 0, width: 240, height: 200))
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  var number: UInt64 = 0
+  let hover = SceneFlag.nativeHover | SceneFlag.pressable
+  func publish(_ generation: UInt32) {
+    try! host.apply(
+      makeRevision(&number, whole: true, roots: [1]) { revision, add in
+        add(1, .box, SceneFlag.nativeHover, 0, 0, 240, 200, [2])
+        add(2, .scroll, SceneFlag.scrolls | SceneFlag.nativeHover, 0, 0, 240, 200, [3, 5])
+        add(3, .pressable, hover, 0, 0, 240, 40, [4])
+        add(4, .pressable, hover, 200, 0, 40, 40, [])
+        add(5, .pressable, hover, 0, 50, 240, 40, [])
+        revision.nodes[4].generation = generation
+      })
+  }
+  publish(1)
+  func move(_ id: UInt32?, _ expected: String, line: Int = #line) {
+    host.crossings = ""
+    host.updateHover(id.flatMap { host.views[$0] })
+    precondition(host.crossings == expected, "line \(line) received \(host.crossings)")
+  }
+  move(3, "+1+2+3")
+  move(4, "+4")
+  move(4, "")
+  move(3, "-4")
+  move(4, "+4")
+  move(5, "-4-3+5")
+  publish(2)
+  move(5, "+5")
+  let list = host.views[2] as! SceneScrollView
+  list.isLiveScrolling = true
+  move(5, "-5")
+  move(4, "")
+  list.isLiveScrolling = false
+  move(5, "+5")
+  host.snapshot!.inertSet.insert(2)
+  move(5, "-5-2")
+  move(nil, "-1")
+  host.snapshot!.inertSet.remove(2)
+  move(4, "+1+2+3+4")
+  host.crossings = ""
+  try! host.apply(
+    makeRevision(&number, whole: false, roots: [1]) { rev, add in
+      rev.removals.append(.init(table: SceneTable.node.rawValue, key: 4))
+      add(3, .pressable, hover, 0, 0, 240, 40, [])
+    })
+  precondition(host.crossings == "-4")
+  move(3, "")
+  move(nil, "-3-2-1")
+}

@@ -1,8 +1,35 @@
 //! Check app.ts against this publication's Contract source signatures (LLP 1172.011).
 use super::{esm::Inputs, source_names};
-use crate::diagnostic::input_error;
+use crate::diagnostic::{input_error, tools_unavailable};
 use exact_diag::{Class, Diagnostic, Id, Range, Severity};
-use exact_js_ts_build::{check_collected, Tools};
+use exact_js_ts_build::{check_collected, BuildError, Tools};
+use std::path::Path;
+
+// Only a release without a pin may use the contributor's tools or skip a check.
+fn pinned(_app: &Path) -> Result<Option<Tools>, BuildError> {
+    #[cfg(feature = "packed-toolchain")]
+    if let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
+        use exact_toolchain::{install_core_parts, manifest, Refusal, Use};
+        let refused = |e: Refusal| {
+            let why = format!("Cannot install the pinned TypeScript tools. {e}");
+            BuildError::new(e.code, why)
+        };
+        let root = Path::new(&root);
+        let core = manifest(root).map_err(refused)?;
+        if core.parts.contains_key("typescript") {
+            let parts =
+                install_core_parts(root, &core, Use::WebTypescript, _app).map_err(refused)?;
+            return Tools::resolve_in(&parts["typescript"].directory)
+                .map(Some)
+                .map_err(|e| BuildError::new("toolchain.part-mismatch", e.message));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn required(app: &Path) -> Result<Tools, BuildError> {
+    pinned(app)?.map_or_else(Tools::resolve, Ok)
+}
 
 pub(crate) const SKIPPED: Id = Id {
     name: "web.ts-check-skipped",
@@ -23,11 +50,13 @@ pub(crate) fn signatures(
 }
 
 pub(crate) fn check(
+    app: &Path,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     inputs: &Inputs,
 ) -> Result<Option<Diagnostic>, Box<Diagnostic>> {
-    let tools = match Tools::resolve() {
+    let installed = pinned(app).map_err(tools_unavailable)?;
+    let tools = match installed.map(Ok).unwrap_or_else(Tools::resolve) {
         Ok(tools) => tools,
         Err(error) => {
             return Ok(Some(Diagnostic::new(SKIPPED, format!(
@@ -37,6 +66,9 @@ pub(crate) fn check(
     };
     let (text, names) = signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
     check_collected(&tools, inputs, &text, &names).map_err(|error| {
+        if error.code.starts_with("toolchain.") {
+            return tools_unavailable(error);
+        }
         let mut diagnostic = Diagnostic::new(
             Id {
                 name: error.code,

@@ -266,6 +266,26 @@ fn root_document_head_cases() {
     #[path = "support/core_engine.rs"]
     mod core_engine;
     let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+    let frame = |runner: &core_engine::TestRunner, url, press| {
+        let head = runner.head();
+        serde_json::json!({
+            "url": url,
+            "press": press,
+            "title": head.title,
+            "description": head.description,
+            "image": head.image,
+            "canonical": head.canonical,
+            "robots": head.robots,
+            "status": head.status,
+        })
+    };
+    let press_change = |runner: &mut core_engine::TestRunner| {
+        let key = runner.kernel().find_by_test_id("change")[0];
+        let view = runner.kernel().node_by_key(key).unwrap().id;
+        runner
+            .dispatch(view, core_engine::TestEvent::Press)
+            .unwrap();
+    };
     let mut frames = vec![];
     for (url, press) in [
         ("/", false),
@@ -276,25 +296,11 @@ fn root_document_head_cases() {
         ("/", false),
     ] {
         if press {
-            let key = runner.kernel().find_by_test_id("change")[0];
-            let view = runner.kernel().node_by_key(key).unwrap().id;
-            runner
-                .dispatch(view, core_engine::TestEvent::Press)
-                .unwrap();
+            press_change(&mut runner);
         } else {
             runner.host_go(url).unwrap();
         }
-        let head = runner.head();
-        frames.push(serde_json::json!({
-            "url": url,
-            "press": press,
-            "title": head.title,
-            "description": head.description,
-            "image": head.image,
-            "canonical": head.canonical,
-            "robots": head.robots,
-            "status": head.status,
-        }));
+        frames.push(frame(&runner, url, press));
     }
     let mut pages = serde_json::Map::new();
     for (url, file, title) in [
@@ -363,15 +369,80 @@ fn root_document_head_cases() {
             "{history:?} linked the document updater"
         );
     }
+    let source = include_str!("standalone-head.contract");
+    let routes = "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\n";
+    let routed = format!("{routes}{source}");
+    let counter = include_str!("counter-head.contract");
+    let formatted = counter.replace("`Count ${count}`", "count.toFixed(1)");
+    let derived = counter
+        .replace("  view:", "  derive label = `Count ${count}`\n  view:")
+        .replace(
+            "title=`Count ${count}`",
+            r#"title=label description=`Total ${count}` robots=(count > 1 ? "noindex" : "all")"#,
+        );
+    let derived = format!("{routes}{derived}");
+    let cases = [
+        ("release", source, false),
+        ("development", source, true),
+        ("routed", &routed, false),
+        ("counter", counter, false),
+        ("formatted", &formatted, false),
+        ("derived", &derived, false),
+    ];
+    let publish = |name: &str, development| {
+        let out = dir.path().join(name);
+        let built = exact_static_web::build_unmeasured(&exact_static_web::Build {
+            app: dir.path().into(),
+            out: out.clone(),
+            development,
+            fragment: None,
+        });
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        std::fs::read_to_string(out.join("index.html")).unwrap()
+    };
+    let entry = dir.path().join("app.contract");
+    let standalone = cases.map(|(name, source, development)| {
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
+        let mut presses = vec![frame(&runner, "/", false)];
+        for _ in 0..2 {
+            press_change(&mut runner);
+            presses.push(frame(&runner, "/", true));
+        }
+        let html = publish(name, development);
+        serde_json::json!({"name": name, "html": html, "presses": presses})
+    });
+    let editor = r#"component App:
+  state s = "ok"
+  state previous = ""
+  action edit(value: string):
+    previous = s
+    s = value
+  view:
+    main:
+      head title=escapeHtml(s)
+      input aria-label="Title" input=edit value=s
+      text previous testId="previous"
+"#;
+    let editors = [
+        ("escape", "escapeHtml(s)"),
+        ("concat", "`${s}${s}`"),
+        ("encoded", "encodeURIComponent(s)"),
+    ]
+    .map(|(name, title)| {
+        std::fs::write(&entry, editor.replace("escapeHtml(s)", title)).unwrap();
+        publish(name, false)
+    });
     if let Ok(path) = std::env::var("EXACT_ROOT_HEAD") {
-        std::fs::write(
-            path,
-            serde_json::to_vec(
-                &serde_json::json!({"pages":pages,"frames":frames,"embedded":fragment}),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let data = serde_json::json!({
+            "pages": pages,
+            "frames": frames,
+            "embedded": fragment,
+            "standalone": standalone,
+            "editors": editors,
+        });
+        std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     }
 }
 

@@ -11,6 +11,7 @@ public final class AccessibilityEvent {
     public static final int CONTENT_CHANGE_TYPE_SUBTREE = 1;
     public static final int CONTENT_CHANGE_TYPE_TEXT = 2;
     public static final int CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION = 4;
+    public static final int CONTENT_CHANGE_TYPE_STATE_DESCRIPTION = 64;
 
     private int eventType;
     private int contentChangeTypes;

@@ -4,6 +4,7 @@ import android.view.accessibility.AccessibilityNodeProvider
 import kotlin.math.cos
 import kotlin.math.sin
 
+internal const val TRANSFORM_HIT_TEST = true
 private const val AX_PAINTED_OVERLAY_SENTINEL = Int.MIN_VALUE + 2
 
 internal fun hitVirtualAtWithTransforms(
@@ -92,7 +93,7 @@ private fun hitVirtualNode(
     nativeViewsEnabled: Boolean = false,
 ): Int {
     val hostId = AccessibilityNodeProvider.HOST_VIEW_ID
-    if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) {
+    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) {
         return hostId
     }
     if (node.inert && !hasActiveModal) return hostId
@@ -133,13 +134,13 @@ private fun hitVirtualNode(
         return hostId
     }
     val clipped = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, h) || !node.isScrollable && node.clipEnabled &&
-        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
+        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
     val nextClipBottom = when {
         node.isScrollable -> minOf(localClipBottom, h) + scrollY
-        node.clipEnabled -> minOf(localClipBottom, node.clipY + node.clipH)
+        node.clipEnabled -> minOf(localClipBottom, node.clipY + node.shownClipH)
         column != null -> maxOf(h, localClipBottom)
         else -> localClipBottom
     }

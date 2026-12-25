@@ -141,7 +141,7 @@ struct ExactSceneNode { var node: UInt32; var flags: UInt32 = 0 }
 struct ExactSceneMaterial {
   var node: UInt32; var material: UInt32 = 0; var group: UInt32 = 0; var interactive: UInt32 = 0
   var tinted: UInt32 = 0; var tint_light: UInt32 = 0; var tint_dark: UInt32 = 0
-  var group_spacing: Float = 0
+  var group_spacing: Float = 0; var blur_radius: Float = 0
 }
 struct ExactSceneEffect { var node: UInt32; var disabled_styled: UInt32 = 0 }
 struct ExactSceneSlop { var top: Float = 0; var left: Float = 0; var bottom: Float = 0; var right: Float = 0 }
@@ -166,6 +166,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   func controlFace(_ id: UInt32) { buttonFace(id) }
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
   func clip(_ id: UInt32, _ view: UIView) {}
   func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }

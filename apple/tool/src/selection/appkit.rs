@@ -1,5 +1,5 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
-use super::{node_props, node_styles};
+use super::{has_prop, node_props, node_styles};
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
@@ -16,6 +16,12 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
                     .and_then(|b| b.direct_text(plan))
                     .is_none_or(str::is_empty)
         })
+}
+
+pub fn titled_links(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|n| has_prop(plan, &n, PropId::Href) && has_prop(plan, &n, PropId::Title))
 }
 
 pub fn plan_uses_form_controls(plan: &Plan) -> bool {
@@ -76,6 +82,8 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
 // include body and heading defaults, and bound the amount of work at launch.
 pub fn worker_font_weights(plan: &Plan) -> Vec<u32> {
     let mut weights = std::collections::BTreeSet::from([400, 700]);
+    // Levels 4 to 6 take 600 from the headline style, which binds no weight.
+    weights.extend(exact_core_link::plan_uses_family_headings(plan).then_some(600));
     for b in plan
         .bindings
         .iter()

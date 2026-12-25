@@ -444,3 +444,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         written
     }
 }
+
+impl State {
+    pub(super) fn mutation_context(&self, index: usize) -> Option<Context<Value>> {
+        let (_, address) = self
+            .data
+            .as_ref()?
+            .observers()?
+            .iter()
+            .find(|(i, _)| *i == index)?;
+        self.region.as_ref()?.live.mounted_context(address)
+    }
+}

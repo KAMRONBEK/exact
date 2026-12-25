@@ -566,6 +566,7 @@ fn collect_inner(
     let mut skel_arena: Vec<NonLeafKey> = Vec::new();
     let mut leaving_skels: Vec<Range<usize>> = Vec::new();
     let mut ent_skel: Vec<NonLeafKey> = Vec::new();
+    let mut outline_arena: Vec<ShapeNode> = Vec::new();
 
     for &p in candidate_parents.as_slice() {
         let Some(p_idx) = lookup_held(p) else {
@@ -808,6 +809,47 @@ fn collect_inner(
                     )
             }) {
                 pair(&mut leaving_slice[i], ent);
+                matched_count += 1;
+            }
+        }
+        if matched_count == leaving_slice.len() || matched_count == entering.len() {
+            continue;
+        }
+
+        // Pass 3: rows that differ only in how many times a group repeats, such as cards with
+        // different item counts. The host rebinds most groups both rows have. A recycled row
+        // plays no exit animation, so AppKit, which plays them for rows, leaves these alone.
+        if cfg!(exact_host_appkit) {
+            continue;
+        }
+        let size = |row: &RowSlot| row.shape_end - row.shape_start;
+        let mut open = leaving_slice.iter().chain(entering.as_slice()).filter(|r| !r.matched);
+        let first = open.next().map(size);
+        if open.all(|row| Some(size(row)) == first) {
+            continue;
+        }
+        outline_arena.clear();
+        buckets.reset(leaving_slice.len());
+        for (i, row) in leaving_slice.iter().enumerate().rev() {
+            if !row.matched && !leaving_skels[i].is_empty() {
+                let start = outline_arena.len();
+                push_outline(&arena[row.shape_range()], &mut 0, &mut outline_arena);
+                leaving_skels[i] = start..outline_arena.len();
+                buckets.prepend(hash_shape(&outline_arena[start..]), i);
+            }
+        }
+        if buckets.is_empty() {
+            continue;
+        }
+        for ent in entering.as_mut_slice().iter_mut().filter(|e| !e.matched) {
+            let start = outline_arena.len();
+            push_outline(&arena[ent.shape_range()], &mut 0, &mut outline_arena);
+            let (held, outline) = outline_arena.split_at(start);
+            let row =
+                buckets.take(hash_shape(outline), |i| &held[leaving_skels[i].clone()] == outline);
+            outline_arena.truncate(start);
+            if let Some(i) = row {
+                pair(&mut leaving_slice[i], ent);
             }
         }
     }
@@ -1045,6 +1087,25 @@ fn push_non_leaf_skeleton(shape: &[ShapeNode], out: &mut Vec<NonLeafKey>) -> Ran
     let start = out.len();
     out.extend(shape.iter().filter(|n| n.children > 0).map(|n| (n.kind, n.tier, n.shape_flags)));
     start..out.len()
+}
+
+/// Append the subtree at `at` with each run of equal adjacent groups written once.
+fn push_outline(shape: &[ShapeNode], at: &mut usize, out: &mut Vec<ShapeNode>) {
+    let node = shape[*at];
+    *at += 1;
+    let slot = out.len();
+    out.push(ShapeNode { children: 0, ..node });
+    let mut previous = slot..slot;
+    for _ in 0..node.children {
+        let start = out.len();
+        push_outline(shape, at, out);
+        if out[start].children > 0 && out[start..] == out[previous.clone()] {
+            out.truncate(start);
+        } else {
+            previous = start..out.len();
+            out[slot].children += 1;
+        }
+    }
 }
 
 /// Verify that two preorder subtrees with identical non-leaf skeletons differ only by

@@ -41,6 +41,8 @@ use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use world::World;
 
 /// The walk's bound and how it counts states.
@@ -62,9 +64,20 @@ pub struct Options {
     pub strict_lowering: bool,
     /// Qualified E12 protocol doubles for native module packages (`package_id -> (version, binding)`).
     pub modeled_protocols: BTreeMap<String, (String, exact_module_door::Binding)>,
+    /// Set by another thread to end the walk without a receipt.
+    pub cancelled: Arc<AtomicBool>,
     /// A seeded failure, for the checks that must refuse it; none outside them.
     #[doc(hidden)]
     pub seed: Option<Seed>,
+}
+
+impl Options {
+    fn wanted(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("the walk was cancelled".into());
+        }
+        Ok(())
+    }
 }
 
 impl Default for Options {
@@ -78,6 +91,7 @@ impl Default for Options {
             offline_images: false,
             strict_lowering: false,
             modeled_protocols: BTreeMap::new(),
+            cancelled: Arc::default(),
             seed: None,
         }
     }
@@ -175,8 +189,6 @@ pub enum Seed {
 pub enum Refusal {
     /// The app's source or manifest prevents verification.
     NoApp(String),
-    /// An operation reached by the walk needs a provider outside its world.
-    Unanswered(String),
     /// Neither hostless model admits the plan.
     Unsupported(String),
     /// The walk or the receipt failed.
@@ -197,6 +209,7 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
+    options.wanted()?;
     let entry = app.join("app.contract");
     let (plan, map, collection) = match contract::compile_path_for_verification(&entry) {
         Ok((plan, map)) => (plan, map, false),
@@ -242,6 +255,7 @@ fn walked(
     collection: bool,
 ) -> Result<Receipt, Refusal> {
     let tests = authored::read(app).map_err(Refusal::NoApp)?;
+    let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let plan = compiled.plan();
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {
         contract::check_app_termination_omitting_bindings(plan, app)
@@ -285,13 +299,12 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let supplied = answers.is_some();
+    options.wanted()?;
     let mut world = match (calls, answers) {
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),
         (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
-            Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
-                worker(source.to_owned(), args.to_vec())
-            }))),
+            Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
                 World::new(Some(Box::new(Process::start(starts())?)))
@@ -338,14 +351,14 @@ fn walked(
         }
         _ => walk::walk(&development, &mut world, &roots, &context, options),
     }
-    .map_err(|error| match world.unanswered {
-        Some(source) => Refusal::Unanswered(source),
-        None if compiled.verification_refused() => Refusal::Unsupported(error),
-        None => Refusal::Failed(error),
+    .map_err(|error| match compiled.verification_refused() {
+        true => Refusal::Unsupported(error),
+        false => Refusal::Failed(error),
     })?;
     let sessions =
         TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
     let replay = |path: &[walk::Input], panics| {
+        options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
@@ -354,8 +367,25 @@ fn walked(
     let mut claims =
         facts::claims(&walk, &routes, &replay, options, [urls, requests, single_results]);
     claims.push(facts::termination(termination, app, options.seed));
-    let mut props: Vec<Claim<String>> =
-        tests.iter().map(|t| authored::check(t, sessions, supplied && calls, &journal)).collect();
+    let mut props: Vec<Claim<String>> = vec![];
+    for test in &tests {
+        options.wanted()?;
+        props.push(authored::check(test, sessions, supplied && calls, &journal));
+    }
+    if !world.unanswered.is_empty() {
+        let sources = Vec::from_iter(world.unanswered).join(", ");
+        props.push(Claim::authored(
+            "native-calls".into(),
+            Outcome::Unknown {
+                obligation: format!("a build for the target platform that runs {sources}"),
+            },
+            if streams {
+                "the walk left these calls waiting. Use `answer events` for streams and `answer call` for single replies in authored tests."
+            } else {
+                "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`"
+            }.into(),
+        ));
+    }
     let engine = match options.built {
         Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
@@ -371,6 +401,9 @@ fn walked(
         },
         scene_checks::HOSTLESS_SCENE_SCOPE.into(),
     ];
+    if streams {
+        world.push("the generated walk omits stream events. Authored tests deliver the schedules in `answer events`".into());
+    }
     if collection {
         world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
     }
@@ -485,6 +518,7 @@ fn walked(
         props.push(claim);
     }
 
+    options.wanted()?;
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)

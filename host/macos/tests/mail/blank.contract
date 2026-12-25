@@ -1,0 +1,128 @@
+routes nav:
+  home "/":
+    compose "/compose" modal
+component App:
+  state rows = range(80)
+  state handing = true
+  state aims = 0
+  action compose:
+    nav = push(nav, "/compose")
+  action aim(inside: bool):
+    aims = aims + 1
+  action hand:
+    handing = false
+    focus("handed")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            Fields(place="main")
+            button press=compose testId="route" height=30:
+              text "Compose"
+            button commandfor="plain" command="show-modal" testId="ask" height=30:
+              text "Ask"
+            button commandfor="glass" command="show-modal" testId="shine" height=30:
+              text "Shine"
+            button commandfor="popover" command="toggle-popover" testId="point" height=30:
+              text "Point"
+            scroll width=320 height=30:
+              column tabindex=0 focusin=hand disabled=(!handing) background-color="#eeeeee" testId="hand" width=80 height=30
+              column height=200
+              input id="handed" aria-label="Handed" testId="handed" width=200 height=30
+            row retainFocus=true hover=aim testId="aimed" width=40 height=10
+            list virtualized=true listStyle="none" width=320 height=120 estimated-item-height=40 testId="list":
+              for i in rows key=i:
+                row height=40 testId=`row-${i}`:
+                  text `Row ${i}`
+            column id="popover" popover="auto" width=340 height=420 testId="popover":
+              Fields(place="popover")
+              button commandfor="popover" command="hide-popover" testId="popover-close":
+                text "Close"
+            dialog id="plain" aria-label="Plain" width=340 height=400 testId="plain":
+              Fields(place="plain")
+              button commandfor="plain" command="close" testId="plain-close":
+                text "Close"
+            dialog id="glass" aria-label="Glass" width=340 height=400 backgroundMaterial="glass" testId="glass":
+              Fields(place="glass")
+              button commandfor="glass" command="close" testId="glass-close":
+                text "Close"
+        if e.name == "compose":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            Fields(place="sheet")
+            button commandfor="nested" command="toggle-popover" testId="nest" height=30:
+              text "Nest"
+            column id="nested" popover="auto" width=340 height=420 testId="nested":
+              Fields(place="nested")
+              button commandfor="nested" command="hide-popover" testId="nested-close":
+                text "Close"
+component Fields(place: string):
+  state typed = ""
+  state saved = ""
+  state note = ""
+  state presses = 0
+  state visits = 0
+  state leaves = 0
+  state hold = false
+  state grips = 0
+  action edit(value: string):
+    typed = value
+  action save(value: string):
+    saved = value
+  action write(value: string):
+    note = value
+  action over(inside: bool):
+    presses = presses + 1
+  action enter:
+    visits = visits + 1
+  action leave:
+    leaves = leaves + 1
+  action toggle:
+    hold = !hold
+  action grip:
+    grips = grips + 1
+  action count:
+    presses = presses + 1
+  view:
+    column width=320 height=370 padding=8:
+      input(value=typed, input=edit, focus=enter, blur=leave, aria-label="Typed", testId=`${place}-typed`, width=200, height=30)
+      input(value=saved, change=save, aria-label="Saved", testId=`${place}-saved`, width=200, height=30)
+      textarea(value=note, change=write, aria-label="Note", testId=`${place}-note`, width=200, height=50)
+      column background-color="#c0d8f0" width=200 height=40 testId=`${place}-blank`
+      text "One            Two" white-space="pre" testId=`${place}-words` width=200 height=20
+      text "Read this" user-select="text" testId=`${place}-read` width=200 height=20
+      row height=30:
+        button press=count testId=`${place}-press` width=80 height=30:
+          text `Count ${presses}`
+        button press=toggle testId=`${place}-hold` width=80 height=30:
+          text "Hold"
+        box display="flex" role="button" press=count aria-label="Frame" testId=`${place}-frame` width=80 height=30:
+          row retainFocus=true background-color="#eeeeee" width=80 height=30
+        row disabled=true retainFocus=true pointerdown=grip testId=`${place}-off` width=40 height=30
+        box display="flex" role="button" press=count aria-label="Through" pointer-events="none" width=20 height=30:
+          row retainFocus=true pointer-events="auto" testId=`${place}-through` width=20 height=30
+      row retainFocus=true testId=`${place}-bar` background-color="#eeeeee" width=200 height=20:
+        column hover=over background-color="#dddddd" testId=`${place}-held` width=20 height=20
+      row retainFocus=hold testId=`${place}-gap` width=200 height=20
+      column hover=over background-color="#eeeeee" testId=`${place}-hover` width=200 height=20
+      row height=20:
+        column tabindex=0 testId=`${place}-focus` width=100 height=20
+        column tabindex=0 width=100 height=20:
+          scroll testId=`${place}-within` width=100 height=20:
+            row width=4 height=4
+      row glassGroup=12 pointerdown=grip testId=`${place}-grip` width=200 height=20:
+        column background-color="#eeeeee" width=200 height=20:
+          row retainFocus=true width=200 height=20
+      row pointerdown=grip testId=`${place}-listen` width=200 height=14
+      row height=14 gap=8:
+        scroll retainFocus=true testId=`${place}-port` width=90 height=14:
+          row width=4 height=4
+        column pointerdown=grip width=90 height=14:
+          scroll width=90 height=14:
+            row retainFocus=true testId=`${place}-inner` width=90 height=14
+        column overflow="clip" border-top="10px solid #888888" testId=`${place}-edge` width=30 height=4:
+          row retainFocus=true background-color="#eeeeee" margin-top=-10 width=30 height=14
+      row gap=8:
+        text(saved, testId=`${place}-kept`)
+        text `${visits} ${leaves}` testId=`${place}-visits`
+        text `${grips}` testId=`${place}-grips`

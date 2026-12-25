@@ -25,6 +25,7 @@ component App:
       text place.formatLocale testId="format"
       text place.resolvedLocale testId="resolved"
       text place.timeZone testId="zone"
+      text `${utcOffsetAt(1772944200000, place.timeZone) ?? 0} ${utcOffsetAt(1772955000000, place.timeZone) ?? 0}` testId="history"
       text `${place.seed}` testId="seed"
       text `${windowSize.width}` testId="width"
       text `${elapsed}` testId="elapsed"

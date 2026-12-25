@@ -367,6 +367,45 @@ fn polls_to_end(job: &mut LayoutJob, root: NodeKey, width: i32, units: u32) -> R
     }
 }
 
+/// A box with lines of its own before a block, polled with the smallest budgets: the search
+/// for the clamp's end goes on from the lines to the block, and the layout is the one that
+/// a single poll makes.
+#[test]
+fn a_clamp_ends_with_a_budget_of_one() {
+    for lines in [1, 3] {
+        let laid = |units| {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, block());
+            let clamped = tree.insert(Some(root), block());
+            let inline = tree.insert(Some(clamped), BoxStyle::default());
+            tree.set_text(inline, "aa".into());
+            let below = tree.insert(Some(clamped), block());
+            tree.set_text(below, WORDS.into());
+            let registry = clamp_registry(clamped, Rc::new(Cell::new(lines)), false);
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+            job.start(root, space(60), Solver::Block).unwrap();
+            for _ in 0..10_000 {
+                match job.step(&mut Budget::new(units)) {
+                    Poll::Done(done) => return canonicalize_fragment_tree(job.arena(), done.root),
+                    Poll::NeedsShaping(batch) => {
+                        for (ticket, input) in batch.requests {
+                            let shaped = DeterministicShaper::default().shape(&input.request());
+                            job.deliver_shaping(ticket, Ok(shaped)).unwrap();
+                        }
+                    }
+                    Poll::Yielded => (),
+                    Poll::Refused(error) => panic!("{error:?}"),
+                }
+            }
+            panic!("no layout with {units} units a poll");
+        };
+        let whole = laid(u32::MAX);
+        for units in [1, 2, 7] {
+            assert_eq!(laid(units), whole, "{lines} lines, {units} units");
+        }
+    }
+}
+
 /// A clamp over blocks nested 100,000 deep, laid out on a 4 MiB stack: the
 /// search keeps its own stack, and the line two levels down is refused by
 /// name, never a crash.

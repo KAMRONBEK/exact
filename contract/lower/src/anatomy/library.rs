@@ -18,10 +18,14 @@ fn knob(id: StyleId) -> bool {
             | PaddingRight
             | PaddingBottom
             | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
             | MarginTop
             | MarginRight
             | MarginBottom
             | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
             | RowGap
             | ColumnGap
             | BorderRadiusTopLeft
@@ -211,7 +215,7 @@ pub(crate) fn literal(cx: &crate::cx::LowerCx, c: &Component, file: &File) -> Ve
     let refuse = |what: String, span: Span| {
         LowerError {
         id: "lower-library-literal",
-        message: format!("{what} in library component `{comp}` is a literal: a library's spacing, corners and colours are its knobs, a param, a token, a role or a base name (`0` and `0px` excepted; LLP 1139 D1)"),
+        message: format!("{what} in library component `{comp}` is a literal: a library's spacing, corners and colours are its knobs, a param, a token, a role or a base name (`0` and `0px` excepted)"),
         span,
     }
     };
@@ -807,7 +811,7 @@ fn check_button(
     let comp = cx.comp;
     let error = |message: String| LowerError {
         id: "lower-library-control",
-        message: format!("{message} in library component `{comp}` (LLP 1139 D9)"),
+        message: format!("{message} in library component `{comp}`"),
         span,
     };
     let what = if tag == "button" {
@@ -1060,7 +1064,7 @@ fn check_control(
 ) {
     let error = |message: String| LowerError {
         id: "lower-library-control",
-        message: format!("{message} in library component `{comp}` (LLP 1139 D6)"),
+        message: format!("{message} in library component `{comp}`"),
         span,
     };
     let native = match tag {

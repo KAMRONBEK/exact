@@ -212,3 +212,118 @@ fn seeded_disabled_or_ambiguous_target_must_not_dispatch() {
         assert_eq!(host.text("selection").as_deref(), Some("small"));
     }
 }
+
+#[test]
+fn a_button_in_any_visit_opens_and_closes_a_window_menu() {
+    let source = r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state count = 0
+  action choose:
+    count = count + 1
+  view:
+    column width="100%" height="100%":
+      main navigationBack="back" width="100%" flex=1:
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            button "Open" popovertarget="shared" testId=`open-${e.name}`
+            link "Next" href="/item" testId=`next-${e.name}`
+      text `Chosen ${count}` testId="count"
+      column id="shared" popover="auto" role="menu" position="absolute":
+        button "Choose" role="menuitem" press=choose popovertarget="shared" popovertargetaction="hide" testId="choice"
+"#;
+    let mut host = menu_host(source, (390, 410));
+    for (count, page) in ["home", "item"].into_iter().enumerate() {
+        for (action, visible, count) in [
+            (format!("open-{page}"), true, count),
+            ("choice".into(), false, count + 1),
+            (format!("open-{page}"), true, count + 1),
+            ("Escape".into(), false, count + 1),
+        ] {
+            if action == "Escape" {
+                host.key(exact_linux::Key::Named("Escape")).unwrap();
+            } else {
+                host.press(host.find(&action).unwrap()).unwrap();
+            }
+            host.frame().unwrap();
+            assert_eq!(
+                host.text("count").as_deref(),
+                Some(&*format!("Chosen {count}"))
+            );
+            assert_eq!(
+                host.stage()
+                    .controls
+                    .iter()
+                    .any(|c| Some(c.node) == host.find("choice")),
+                visible,
+                "{page} {action}"
+            );
+        }
+        host.press(host.find(&format!("next-{page}")).unwrap())
+            .unwrap();
+        host.frame().unwrap();
+    }
+}
+
+#[test]
+fn a_window_submenu_closes_only_the_page_menu_that_opened_it() {
+    let source = r#"routes nav:
+  home "/"
+  item "/item"
+component App:
+  state count = 0
+  action choose:
+    count = count + 1
+  view:
+    column width="100%" height="100%":
+      main navigationBack="back" width="100%" flex=1:
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            button "Layout" popovertarget="layout" testId=`open-${e.name}`
+            link "Next" href="/item" testId=`next-${e.name}`
+            column id="layout" popover="auto" role="menu" position="absolute":
+              button "Sizes" role="menuitem" popovertarget="size" testId=`more-${e.name}`
+      text `Chosen ${count}` testId="count"
+      button "Sizes" popovertarget="size" testId="outside"
+      column id="size" popover="auto" role="menu" position="absolute":
+        button "Large" role="menuitem" press=choose popovertarget="layout" popovertargetaction="hide" testId="large"
+"#;
+    let mut host = menu_host(source, (390, 410));
+    let mut count = 0;
+    for page in ["home", "item"] {
+        let press = |host: &mut Host, id: &str| {
+            host.press(host.find(id).unwrap()).unwrap();
+            host.frame().unwrap();
+        };
+        let shown = |host: &mut Host| {
+            let stage = host.stage();
+            [format!("more-{page}"), "large".into()].map(|id| {
+                let node = host.find(&id);
+                stage.controls.iter().any(|c| Some(c.node) == node)
+            })
+        };
+        press(&mut host, &format!("open-{page}"));
+        press(&mut host, &format!("more-{page}"));
+        assert_eq!(shown(&mut host), [true, true], "{page}");
+        press(&mut host, "large");
+        count += 1;
+        assert_eq!(shown(&mut host), [false, false], "{page}");
+        assert_eq!(
+            host.text("count"),
+            Some(format!("Chosen {count}")),
+            "{page}"
+        );
+        // Opened from the window, the submenu leads to no page's menu.
+        press(&mut host, "outside");
+        assert_eq!(shown(&mut host), [false, true], "{page}");
+        press(&mut host, "large");
+        assert_eq!(
+            host.text("count"),
+            Some(format!("Chosen {count}")),
+            "{page}"
+        );
+        host.key(exact_linux::Key::Named("Escape")).unwrap();
+        press(&mut host, &format!("next-{page}"));
+    }
+}

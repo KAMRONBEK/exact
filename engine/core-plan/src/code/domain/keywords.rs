@@ -11,10 +11,9 @@ fn escapes(steps: &[Step], end: u64) -> bool {
     })
 }
 
-// The option payload is discarded in both arms. No branch in the
-// scrutinee may bypass the match and supply its own result.
-pub(super) fn matched(p: &Plan, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
-    let [ref guard @ .., (decision, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), (_, Str, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
+// A jump past the match could supply an unlisted result.
+pub(super) fn arms(steps: &[Step], ret: u64) -> Option<(&[Step], Step, Step)> {
+    let [ref guard @ .., (decision, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), yes, (_, DropLocal, _), (_, Jump, end), (none, Pop, _), no] =
         *steps
     else {
         return None;
@@ -22,7 +21,18 @@ pub(super) fn matched(p: &Plan, steps: &[Step], ret: u64) -> Option<[Value; 2]> 
     if other != none || end != ret || escapes(guard, decision) {
         return None;
     }
-    Some([literal(p, Str, yes)?, literal(p, Str, no)?])
+    Some((guard, yes, no))
+}
+
+pub(super) fn matched<'a>(
+    p: &Plan,
+    steps: &'a [Step],
+    ret: u64,
+) -> Option<(&'a [Step], [Value; 2])> {
+    let (guard, (_, Str, yes), (_, Str, no)) = arms(steps, ret)? else {
+        return None;
+    };
+    Some((guard, [literal(p, Str, yes)?, literal(p, Str, no)?]))
 }
 
 pub(super) fn stores(

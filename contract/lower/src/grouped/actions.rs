@@ -133,3 +133,53 @@ fn ends_in(node: &Node, chevron: &impl Fn(&Node) -> bool) -> bool {
         _ => chevron(node),
     }
 }
+
+/// Only a standard destination gets an implied accessory. Custom rows keep
+/// their authored layout, including any conditional disclosure.
+pub(super) fn setting_row(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Option<Node> {
+    use contract_syntax::{Attr, Expr};
+    let Node::Element {
+        tag,
+        attrs,
+        children,
+        span,
+        instance,
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let span = *span;
+    let disclosure =
+        tag == "link" && attrs.iter().any(|a| a.name == "href") && action_cell(cx, children);
+    let setting = tag == "label"
+        || (tag == "row"
+            && children
+                .iter()
+                .any(|n| matches!(n, Node::Element { tag, .. } if tag == "label")));
+    if !disclosure && !(setting && cx?.ios_target) {
+        return None;
+    }
+    let mut row = node.clone();
+    let Node::Element { children, .. } = &mut row else {
+        return None;
+    };
+    if disclosure {
+        children.push(Node::Element {
+            tag: "image".into(),
+            positional: vec![Expr::Str("symbol:forward-chevron".into(), span)],
+            attrs: vec![Attr {
+                name: "alt".into(),
+                value: Expr::Str(String::new(), span),
+                span,
+                written: false,
+            }],
+            children: Vec::new(),
+            span,
+            instance: *instance,
+        });
+    } else {
+        super::inputs::automatic_switch(children, tag == "label");
+    }
+    Some(row)
+}

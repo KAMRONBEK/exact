@@ -44,6 +44,7 @@ impl<'src> Parser<'src> {
             retired: Vec::new(),
             edits: Vec::new(),
             canonical_option_edits: None,
+            nested_optionals: Vec::new(),
             recover: false,
             recovered: Vec::new(),
             hidden: Vec::new(),

@@ -629,8 +629,14 @@ component App:
         plan.facts.covered_regions.set(covered);
         plan.facts.cache_journal.set(covered);
         let template = crate::bindings::cache_turn(&plan, &template, true, false).unwrap();
-        let runtime =
-            super::super::spent(&plan, template, true, &Default::default(), false).unwrap();
+        let runtime = super::super::spent(
+            &plan,
+            template,
+            Some("gates();"),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
         let runtime = crate::bindings::rollback(&runtime, false).unwrap();
         let runtime = crate::app_data::esm::wire(&plan, runtime, true).unwrap();
         let app = crate::app_data::esm::runtime(&plan);
@@ -675,6 +681,11 @@ refuseAgain=rejectRecovery;
 log.length=0;
 settle();
 if(log.includes('commit')===rejectRecovery)throw Error('recovery commit');
+refuseAgain=false;
+if(rejectRecovery){
+  if(wakeQueue)throw Error('a refused recovery sent the next write');
+  turn(()=>{});
+}
 if(!wakeQueue||!Number.isFinite(mutations[0].next))throw Error('stranded write, refused='+rejectRecovery);
 "#;
         let cases = format!(

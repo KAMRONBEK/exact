@@ -51,6 +51,53 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "BrowserState": {
+      "canGoBack": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "canGoForward": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "icon": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "loading": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "url": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
     "PartitionSummary": {
       "partitionId": {
         "optional": false,
@@ -63,6 +110,21 @@
     }
   },
   "slices": {
+    "browser": {
+      "adapterSources": {
+        "macos": [
+          "swift/ExactWebView.swift",
+          "swift/BrowserProvider.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_webview_browser",
+      "targetRefusals": {
+        "android": "Use the browser panel in a standalone macOS app.",
+        "ios": "Use the browser panel in a standalone macOS app.",
+        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1). Use the browser panel in a standalone macOS app."
+      }
+    },
     "embed": {
       "adapterSources": {
         "android": [
@@ -104,7 +166,7 @@
       ],
       "linkUnit": "exact_pkg_webview_partitioned",
       "targetRefusals": {
-        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1)."
+        "web": "Web sandboxed iframes expose no persistent storage partitions or partition administration (LLP 1209.003 D1). Use the browser panel in a standalone macOS app."
       }
     }
   },
@@ -116,6 +178,129 @@
   },
   "version": "0.1.0",
   "views": {
+    "Browser": {
+      "commands": [
+        {
+          "args": [],
+          "doc": "",
+          "name": "back",
+          "replay": "once"
+        },
+        {
+          "args": [],
+          "doc": "",
+          "name": "forward",
+          "replay": "once"
+        },
+        {
+          "args": [],
+          "doc": "",
+          "name": "reload",
+          "replay": "once"
+        },
+        {
+          "args": [],
+          "doc": "",
+          "name": "stop",
+          "replay": "once"
+        },
+        {
+          "args": [],
+          "doc": "",
+          "name": "focus",
+          "replay": "once"
+        },
+        {
+          "args": [
+            {
+              "doc": "",
+              "name": "factor",
+              "optional": false,
+              "type": {
+                "kind": "float",
+                "max": null,
+                "min": null
+              }
+            }
+          ],
+          "doc": "",
+          "name": "zoom",
+          "replay": "once"
+        },
+        {
+          "args": [
+            {
+              "doc": "",
+              "name": "query",
+              "optional": false,
+              "type": {
+                "kind": "string",
+                "max_bytes": null
+              }
+            },
+            {
+              "doc": "",
+              "name": "backwards",
+              "optional": false,
+              "type": {
+                "kind": "bool"
+              }
+            }
+          ],
+          "doc": "",
+          "name": "find",
+          "replay": "once"
+        }
+      ],
+      "doc": "",
+      "events": [
+        {
+          "doc": "",
+          "name": "onstate",
+          "payload": {
+            "kind": "named",
+            "name": "BrowserState"
+          }
+        },
+        {
+          "doc": "",
+          "name": "onfind",
+          "payload": {
+            "kind": "bool"
+          }
+        },
+        {
+          "doc": "",
+          "name": "onpopup",
+          "payload": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "onfailure",
+          "payload": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      ],
+      "grants": [],
+      "name": "Browser",
+      "props": [
+        {
+          "doc": "",
+          "name": "src",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      ],
+      "slice": "browser"
+    },
     "WebView": {
       "commands": [
         {

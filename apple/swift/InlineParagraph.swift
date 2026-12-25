@@ -67,7 +67,9 @@ func inlineParagraph(
   let ownerIsLink = isLink(id)
   var stack = children.reversed().map { ($0, true, ownerIsLink, UInt32?.none) }
   while let (child, include, parentIsLink, parentControl) = stack.popLast() {
-    guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue else { continue }
+    guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
+      !snapshot.displayNone(child)
+    else { continue }
     let linked = parentIsLink || isLink(child)
     let control = node.flags & SceneFlag.pressable != 0 ? child : parentControl
     var speak = include
@@ -116,6 +118,7 @@ func inlineParagraph(
         host, child, text, label, height, direction, hyphenate, spacing, attributes)
         ?? NSAttributedString(string: text, attributes: attributes))
   }
+  directAtoms(content, label)
   let final = paragraphText(content, white)
   if let owner = host.views[id], snapshot.role(id) != .none,
     exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(id)) == nil
@@ -128,3 +131,6 @@ func inlineParagraph(
 }
 
 let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func directAtoms<T>(_: T, _: UIView?) {}

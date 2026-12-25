@@ -240,6 +240,15 @@ The listener comparison measures both complete scripts, including the
 selection display, and retains per-row listeners when they cost fewer bytes.
 The repeated-handler path keeps its existing emitted bytes.
 
+The patcher removes the elements without a row before it places a row, so a
+removal moves no other element. If one element changes places, only that one
+moves, unless it holds the focus. A range in a viewport list moves with all its
+elements. A moved element loses state that no row describes: an open popover, a
+scroll position, a loaded frame. `CLAIM_ROWS` and the placements in
+`control/emission.rs` hold the rule; a form with its own claim (viewport lists,
+ordered ranges, large pages, pages with one request) must keep it.
+`web/tests/row-moves-browser.test.mjs` counts the moves in each.
+
 ## Generated resource cases
 
 The widened resource product crosses four key patterns (distinct, adjacent
@@ -359,8 +368,11 @@ title, and saving a loaded, unedited note sends the title the server returned.
 
 `web/tests/notes-refusals.json` records the build refusals encountered in order.
 `web/tests/notes-bytes/` bounds each production document in raw and Brotli
-bytes. The authored not-found document answers 404 (LLP 1172.011 E3) and opens the
-runner's state for its location, the not-found visit beneath the root.
+bytes. This check and `routes-bytes/` write the same letters for each module
+name, and zeros for the plan digest in the saved-reply key. Other letters there
+move the Brotli size of an equal page. The module with that key is listed as
+`kept`. The authored not-found document answers 404 (LLP 1172.011 E3) and opens
+the runner's state for its location, the not-found visit beneath the root.
 Hello, counter, products, draft, feed, saves and routes retain byte-identical
 production and development publications. This join adds no runtime module.
 
@@ -371,7 +383,7 @@ seeds (hourly).
 
 ## Route histories
 
-The route-history product (23 operations, words up to length four) runs against
+The route-history product (24 operations, words up to length four) runs against
 the emitted publication through the one comparison, described in
 `apps/web-fixture/routes/README.md`.
 
@@ -469,20 +481,27 @@ ceiling increase buys the refusal preflight and transaction boundaries above.
 
 ## Publication checks
 
-Published artifact hashes live in `web/tests/events-baseline/`, one file per app
-with paths sorted inside each record. After merging page changes, regenerate
-them on the merged tree with:
+`web/tests/events-baseline/` lists the files each app publishes, one record per
+app. A module's name is a digest of its bytes, so the list holds it as
+`regions/*.js`. When a change adds or drops a published file on purpose, record
+the new list on the merged tree:
 
 ```sh
 EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts
 ```
 
-The owning test builds every listed app and records the complete publication,
-including non-HTML artifacts. Without `EXACT_BLESS=1`, added, removed and changed
-artifacts fail with their page path and that command. The clock, node, route and
-source hash copies are redundant and removed. `notes-bytes/`,
-`routes-bytes/` and `sources-spent/` remain independent size ceilings;
-blessing hashes never raises them.
+The test builds every listed app and names each app whose list differs. The list
+holds no bytes: `notes-bytes/`, `routes-bytes/` and `sources-spent/` limit sizes.
+
+No record holds the bytes of whole pages, since any change of the shared runtime
+changes them all. To show that one change keeps every byte of every app, export
+the digests from the tree before it and compare on the tree with it. A failure
+names each file that differs and its two sizes:
+
+```sh
+EXACT_OMITTED_RELEASE_EXPORT=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
+EXACT_OMITTED_RELEASE_CONTROL=/tmp/before.json cargo test -p exact-static-web --test omitted release_publications
+```
 
 The mechanism records in `tests/mechanisms/` declare each selected web
 mechanism, its selection site and its smallest app. It generates every single
@@ -586,7 +605,6 @@ Mechanism files retain their order field so emitted fixture identities stay stab
 Independent Rust mechanism rows use these data files in the existing matrix test.
 The gate selects directories with the same input scope as the corresponding records.
 Changing record storage preserves every value and every published app and fixture byte.
-After merging, run `EXACT_BLESS=1 cargo test -p exact-static-web --test events events_unchanged_pages_keep_all_main_artifacts`; it writes only the keys your change touches.
 
 ## Box shadows
 

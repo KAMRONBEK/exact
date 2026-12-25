@@ -2,10 +2,24 @@ use super::*;
 
 /// Rare leaf metadata (live-time reservations, replaced natural sizes, native button chrome)
 /// boxed lazily so plain text leaves pay one null pointer instead of 32 bytes inline.
+#[derive(Default)]
 pub(super) struct LeafExtras {
     pub(super) reservation: Option<Rc<str>>,
     pub(super) natural: Option<(f32, f32)>,
     pub(super) button_chrome: Option<ButtonChrome>,
+    pub(super) authored_ratio: Option<f64>,
+}
+
+/// The ratio a replaced box falls back to while it has no natural one.
+pub(crate) fn auto_ratio(kind: LayoutKind, style: &ComputedStyle) -> Option<[f32; 2]> {
+    use LayoutKind::*;
+    let (true, ratio) = style.aspect_ratio() else {
+        return None;
+    };
+    ratio.filter(|&ratio| {
+        matches!(kind, Image | Svg | WebView | Video | NativeView)
+            && exact_core::style_ir::valid_aspect_ratio(ratio)
+    })
 }
 
 impl CoreLeaf {
@@ -22,6 +36,44 @@ impl CoreLeaf {
         self.extras.as_deref()?.button_chrome
     }
 
+    /// The natural ratio, else the one `aspect-ratio: auto <ratio>` names (CSS Sizing 4
+    /// §5.1): it holds an image's place until the image loads.
+    pub(super) fn ratio(&self) -> Option<f64> {
+        self.natural()
+            .filter(|&(w, h)| w > 0. && h > 0.)
+            .map(|(w, h)| f64::from(w) / f64::from(h))
+            .or(self.extras.as_deref()?.authored_ratio)
+    }
+    pub(super) fn set_authored_ratio(&mut self, style: &ComputedStyle) {
+        if let Some([w, h]) = auto_ratio(self.kind, style) {
+            let extras = self.extras.get_or_insert_with(Default::default);
+            extras.authored_ratio = Some(f64::from(w) / f64::from(h));
+        }
+    }
+
+    /// The other titles a native button can show.
+    pub(super) fn sizing_titles(&self) -> impl Iterator<Item = &str> {
+        titles(self.reservation().unwrap_or(""))
+    }
+
+    /// Grow a native button's title to the largest one it can show.
+    pub(super) fn fit_sizing_titles(
+        &self,
+        measurer: &TextSource,
+        font: MeasureFont<'_>,
+        [width, height]: [&mut i32; 2],
+    ) {
+        let points =
+            |p: f32| LayoutUnit::from_f64(f64::from(p), Rounding::Ceil).map_or(0, |u| u.raw());
+        for title in self.sizing_titles() {
+            if let Ok((measured, exact)) = measurer.unwrapped(title, font, i32::MAX) {
+                let [w, h] = exact.map_or([0; 2], |[w, h, _]| [w, h].map(points));
+                *width = measured.width.max(w).max(*width);
+                *height = measured.height.max(h).max(*height);
+            }
+        }
+    }
+
     pub(super) fn reservation_bounds(
         &self,
         measurer: &TextSource,
@@ -36,13 +88,7 @@ impl CoreLeaf {
             let (mut cand, pts) = measurer
                 .unwrapped(line, font, i32::MAX)
                 .map_err(|_| LeafFailure::InvalidReply)?;
-            if let Some(p) = pts {
-                if p[0] >= 0. {
-                    if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
-                        cand.width = cand.width.max(u.raw());
-                    }
-                }
-            }
+            round_unwrapped_width(&mut cand.width, pts);
             if cand.width < 0 || cand.height < 0 {
                 return Err(LeafFailure::InvalidReply);
             }
@@ -53,7 +99,26 @@ impl CoreLeaf {
     }
 }
 
+/// Whether captured metrics may miss a state of the button. The compiler then puts a blank title
+/// first.
+#[cfg(exact_button_metrics)]
+pub(crate) fn uncaptured(reservation: &str) -> bool {
+    reservation.starts_with('\n')
+}
+
+/// The titles in a native button's reservation, without the empty ones.
+pub(super) fn titles(reservation: &str) -> impl Iterator<Item = &str> {
+    let titles = reservation.lines().map(str::trim);
+    titles.filter(|title| !title.is_empty())
+}
+
 impl crate::CoreLayoutDriver {
+    /// Other reservations, such as a placeholder's, are no reason to search for a button's.
+    #[inline(always)]
+    pub(crate) fn looks_for_titles(&self) -> bool {
+        SIZING_TITLES && self.names_titles
+    }
+
     pub(crate) fn set_leaf_reservation(
         &mut self,
         id: SlotId,
@@ -63,10 +128,9 @@ impl crate::CoreLayoutDriver {
             return Ok(());
         };
         let kind = meta.kind;
-        let popup = cfg!(exact_select_control) && kind == LayoutKind::Select;
         let editor = matches!(kind, LayoutKind::TextArea | LayoutKind::Field)
             && meta.style.content_sized_field();
-        if !popup && !editor && !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
+        if !editor && !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
             return Ok(());
         }
         if self.reservations.get(&id).map(|s| s.as_ref()) == reservation {
@@ -80,7 +144,8 @@ impl crate::CoreLayoutDriver {
         if self.txn_active {
             self.undo.push(crate::DriverUndo::Reservation(id, old));
         }
-        if popup || (cfg!(exact_select_control) && meta.is_caption) {
+        if (SIZING_TITLES || cfg!(exact_select_control)) && meta.is_caption {
+            self.names_titles |= SIZING_TITLES;
             self.mark_button_dirty(id);
         } else if let Some(key) = key {
             if !self.is_tier2_text(kind, &meta.style) {

@@ -51,17 +51,28 @@ pub(crate) fn prefetch<'a>(inputs: impl IntoIterator<Item = &'a Input>) -> Resul
         inputs.into_iter().filter(|i| i.bytes.get().is_none() && seen.insert(&i.fingerprint)),
     );
     let Some(first) = pending.first() else { return Ok(()) };
+    let oids = pending.iter().map(|input| input.oid.as_str());
+    for (input, body) in pending.iter().zip(blobs(&first.root, oids, &first.work, first.deadline)?)
+    {
+        input.bytes.set(Ok(body)).map_err(|_| "duplicate blob response")?;
+        input.work.add(|c| c.file_content_reads += 1);
+    }
+    Ok(())
+}
+/// The contents of the named blobs, in their order, from one process.
+pub(crate) fn blobs<'a>(
+    root: &Path,
+    oids: impl Iterator<Item = &'a str> + Clone,
+    work: &crate::work::Work,
+    deadline: Option<Instant>,
+) -> Result<Vec<Vec<u8>>, String> {
     let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (names, output) = (temporary.path().join("names"), temporary.path().join("blobs"));
-    let mut oids = String::with_capacity(pending.len() * 41);
-    for input in &pending {
-        oids.push_str(&input.oid);
-        oids.push('\n');
-    }
-    fs::write(&names, oids).map_err(|e| e.to_string())?;
-    first.work.add(|c| c.git_subprocesses += 1);
-    first.work.capture(
-        &first.root,
+    fs::write(&names, oids.clone().flat_map(|oid| [oid, "\n"]).collect::<String>())
+        .map_err(|e| e.to_string())?;
+    work.add(|c| c.git_subprocesses += 1);
+    work.capture(
+        root,
         &[
             "sh",
             "-c",
@@ -71,26 +82,25 @@ pub(crate) fn prefetch<'a>(inputs: impl IntoIterator<Item = &'a Input>) -> Resul
             output.to_str().ok_or("non UTF-8 temporary path")?,
         ],
         &[],
-        first.deadline,
+        deadline,
     )?;
     let bytes = fs::read(output).map_err(|e| e.to_string())?;
     let mut rest = bytes.as_slice();
-    for input in pending {
+    let mut bodies = Vec::new();
+    for expected in oids {
         let end = rest.iter().position(|b| *b == b'\n').ok_or("truncated blob header")?;
         let mut h =
             std::str::from_utf8(&rest[..end]).map_err(|e| e.to_string())?.split_whitespace();
         let (oid, kind, size) = (h.next(), h.next(), h.next());
         let len: usize =
             size.ok_or("missing blob length")?.parse().map_err(|_| "invalid blob length")?;
-        if oid != Some(input.oid.as_str()) || kind != Some("blob") || rest.len() < end + 2 + len {
+        if oid != Some(expected) || kind != Some("blob") || rest.len() < end + 2 + len {
             return Err("invalid blob batch response".into());
         }
-        let body = rest[end + 1..end + 1 + len].to_vec();
-        input.bytes.set(Ok(body)).map_err(|_| "duplicate blob response")?;
-        input.work.add(|c| c.file_content_reads += 1);
+        bodies.push(rest[end + 1..end + 1 + len].to_vec());
         rest = &rest[end + 2 + len..];
     }
-    Ok(())
+    Ok(bodies)
 }
 pub(crate) type Inputs = BTreeMap<String, Input>;
 pub(crate) type LinkTargets = BTreeMap<String, Result<String, String>>;

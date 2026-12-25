@@ -1,3 +1,5 @@
+extension MacPagePopover { static let endsEdit = false }
+
 @MainActor func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] {
   id == 1 ? [host.shadowCarrier] : []
 }
@@ -54,7 +56,48 @@ final class SessionView: NSView {
 }
 
 final class SceneLinkTextView: NSView { let textView = NSView() }
-final class ExactWindow: NSWindow {
+
+// AppKit wraps the two Objective-C rectangles as optional values in Swift.
+final class CameraScreen: NSScreen {
+  var origin = CGPoint(x: -1512, y: -234)
+  override var frame: CGRect { CGRect(origin: origin, size: CGSize(width: 1512, height: 982)) }
+  override var safeAreaInsets: NSEdgeInsets { NSEdgeInsets(top: 32, left: 0, bottom: 0, right: 0) }
+  override var __auxiliaryTopLeftArea: CGRect {
+    CGRect(x: frame.minX, y: frame.maxY - 32, width: 670.5, height: 32)
+  }
+  override var __auxiliaryTopRightArea: CGRect {
+    CGRect(x: frame.maxX - 662.5, y: frame.maxY - 32, width: 662.5, height: 32)
+  }
+}
+
+class SampleWindow: NSWindow {
+  let camera = CameraScreen()
+  private var reading = false
+  override var screen: NSScreen? { reading ? camera : super.screen }
+
+  // AppKit still needs the actual display when it moves a window.
+  func onCameraScreen<T>(_ sample: () -> T) -> T {
+    reading = true
+    defer { reading = false }
+    return sample()
+  }
+}
+
+@MainActor private func checkAreas(_ sample: WindowSample, in owner: NSView) {
+  guard let window = owner.window as? SampleWindow,
+    let left = window.camera.auxiliaryTopLeftArea, let right = window.camera.auxiliaryTopRightArea,
+    let frames = sample.frames
+  else { fatalError("missing camera areas") }
+  let bounds = window.convertToScreen(owner.convert(owner.bounds, to: nil))
+  precondition(sample.screen == SIMD4<Float>(32, 0, 0, 0))
+  for (area, local) in [(left, frames.left), (right, frames.right)] {
+    precondition(local.size == area.size, "camera area size changed")
+    precondition(abs(local.minX - (area.minX - bounds.minX)) < 0.001, "camera area x")
+    precondition(abs(local.minY - (bounds.maxY - area.maxY)) < 0.001, "camera area y")
+  }
+}
+
+final class ExactWindow: SampleWindow {
   weak var sessionView: SessionView?
   var presented: [NSWindow] = []
   override var sheets: [NSWindow] { presented }
@@ -74,10 +117,13 @@ let readsWindowContent = true
 let readsScreen = true
 let readsNativeChain = true
 struct ExactWindowRect { var x, y, width, height: Float }
+let readsAuxiliary = true
 struct ExactWindowFrames {
   var session, content, display: ExactWindowRect
   var content_safe: ExactSafeAreaInsets
   let page_zoom: Double
+  let auxiliary: (ExactWindowRect, ExactWindowRect)
+  let reads_auxiliary: Bool
 }
 func reportWindowInsets(
   _ raw: UnsafeMutableRawPointer, _: Float, _: Float, _: Float, _: ExactSafeAreaInsets, _: Bool,
@@ -139,8 +185,10 @@ MainActor.assumeIsolated {
   precondition(panel.frame.size == NSMakeSize(200, 100))
   // A resize reaches the container in window points and the content in session points.
   let wrapper = controller.view
+  let shadow = NSView()
+  wrapper.addSubview(shadow, positioned: .below, relativeTo: panel)
   wrapper.setFrameSize(NSMakeSize(300, 150))
-  precondition(panel.frame.size == NSMakeSize(240, 120))
+  precondition(panel.frame.size == NSMakeSize(240, 120) && shadow.frame == .zero)
   precondition(wrapper.convert(NSMakeRect(0, 0, 240, 120), to: nil).size == NSMakeSize(300, 150))
   wrapper.frame = NSMakeRect(0, 0, 250, 125)
   precondition(panel.frame.size == NSMakeSize(200, 100))
@@ -210,26 +258,36 @@ MainActor.assumeIsolated {
     precondition(callbacks.isEmpty, "An inspector change refreshed a document sheet")
     reader.changed(pane, view)
     precondition(callbacks == ["child"], "A changed presenter must refresh its immediate child")
-    let original = reader.sample(pane, view, safe: pane.safeAreaInsets)!
+    @MainActor func readSheet() -> SheetSource.Sample {
+      sheet.onCameraScreen { reader.sample(pane, view, safe: pane.safeAreaInsets)! }
+    }
+    sheet.camera.origin = CGPoint(x: 0, y: 0)
+    let original = readSheet()
+    checkAreas(original.window, in: pane)
     let expectedFrame = CGRect(
       x: window.frame.minX - sheet.frame.minX, y: sheet.frame.maxY - window.frame.maxY,
       width: window.frame.width, height: window.frame.height)
     precondition(!original.embedded && original.session == original.parent)
     precondition(original.session == expectedFrame)
     let source = WindowSource()
-    let plain = source.sample(view, safe: view.windowInsets, view.pageZoom)
+    @MainActor func readWindow() -> WindowSample {
+      window.onCameraScreen { source.sample(view, safe: view.windowInsets, view.pageZoom) }
+    }
+    let plain = readWindow()
     precondition(plain.content!.x > 0 && plain.screen != nil)
     for factor in [1.5, 1.1, 2, 0.75, 1] {
       view.zoom(factor)
-      let zoomed = source.sample(view, safe: view.windowInsets, view.pageZoom)
+      let zoomed = readWindow()
       precondition(zoomed.content == plain.content && zoomed.screen == plain.screen)
       precondition(zoomed.frames == plain.frames)
-      let presented = reader.sample(pane, view, safe: pane.safeAreaInsets)!
+      checkAreas(zoomed, in: view)
+      let presented = readSheet()
       precondition(presented == original, "Sheet moved at \(factor) to \(presented.session)")
       let paneSafe = inspector.safeAreaInsets
       view.frameReads = 0
-      let embedded = column.sample(inspector, view, safe: paneSafe)!
+      let embedded = window.onCameraScreen { column.sample(inspector, view, safe: paneSafe)! }
       precondition(view.frameReads == 1, "Session frame read \(view.frameReads) times")
+      checkAreas(embedded.window, in: inspector)
       precondition(embedded.sessionSafe.x == Float(view.windowInsets.top))
       precondition((embedded.sessionSafe != embedded.window.frames!.safe) == nested)
       precondition(
@@ -243,5 +301,10 @@ MainActor.assumeIsolated {
         16, zoomed.edges(plain.frames?.safe))
       precondition(status == 1)
     }
+    window.setFrameOrigin(CGPoint(x: window.frame.minX + 11, y: window.frame.minY - 7))
+    let moved = readWindow()
+    checkAreas(moved, in: view)
+    precondition(moved.frames?.left == plain.frames?.left.offsetBy(dx: -11, dy: -7))
+    precondition(readSheet().window == original.window)
   }
 }

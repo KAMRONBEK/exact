@@ -29,6 +29,205 @@ fn refused(dir: &Path, host: &str, reason: &str) {
     );
 }
 
+#[cfg(windows)]
+fn windows_actor() -> TempDir {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let manifest = json!({
+        "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":{"scope":"session-reset","sources":["count"]}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    root
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_standalone_refusal_redacts_signing_inputs() {
+    let root = windows_actor();
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let out = mobile(
+        dir,
+        "build ios --sdk device --sign-identity private-id \
+         --provisioning-profile private.mobileprovision --device private-device",
+        false,
+    );
+    let json = out.to_string();
+    for value in ["private-id", "private.mobileprovision", "private-device"] {
+        assert!(!json.contains(value), "{out}");
+    }
+    let finding = &out["findings"][0];
+    assert_eq!(finding["id"], "check.finding", "{out}");
+    assert_eq!(
+        finding["fixes"][0]["action"]["argv"],
+        out["receipt"]["argv"]
+    );
+    assert_eq!(out["next"][0]["argv"], out["receipt"]["argv"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_refuses_before_compiling_typescript() {
+    let root = windows_actor();
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
+
+    for command in ["build ios", "build ios --profile Direct"] {
+        let build = mobile(dir, command, false);
+        let finding = &build["findings"][0];
+        assert_eq!(build["findings"].as_array().unwrap().len(), 1, "{build}");
+        assert_eq!(finding["id"], "build.host-unavailable", "{build}");
+        assert!(finding["message"]
+            .as_str()
+            .unwrap()
+            .contains("macOS with Xcode"));
+    }
+    let release = mobile(dir, "build ios --release", false);
+    let reason = release["findings"][0]["message"].as_str().unwrap();
+    assert!(reason.contains("physical iPhone"), "{release}");
+
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let plan = mobile(dir, "build ios --plan", false);
+    let findings = &plan["findings"];
+    assert_eq!(findings[0]["id"], "build.host-unavailable", "{plan}");
+    let host = findings[0]["message"].as_str().unwrap();
+    let tools = findings[1]["message"].as_str().unwrap();
+    assert!(host.contains("macOS with Xcode"), "{plan}");
+    assert!(tools.contains("[contract-ts-tools-missing]"), "{plan}");
+    assert!(tools.contains("EXACT_TS_TOOLS_DIR"), "{plan}");
+    assert_eq!(plan["exit_code"], 3, "{plan}");
+
+    for (options, reason) in [
+        ("--host-pack pack", "standalone development"),
+        ("--export-host-pack", "standalone development"),
+        ("--allow-unpinned-host-pack", "standalone development"),
+        ("--sdk device", "--unsigned"),
+        ("--sdk invalid", "simulator"),
+        ("--dmg", "app.json identity"),
+    ] {
+        for mode in ["--plan", "--profile Direct"] {
+            let out = mobile(dir, &format!("build ios {options} {mode}"), false);
+            assert_eq!(out["exit_code"], 1, "{options} {mode} {out}");
+            let message = out["findings"][0]["message"].as_str().unwrap();
+            assert!(message.contains(reason), "{out}");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_keeps_source_errors_without_tools() {
+    let root = windows_actor();
+    let dir = root.path();
+    let check = |command, reason: &str| {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], 1, "{out}");
+        let finding = &out["findings"][0];
+        assert_eq!(finding["id"], "check.finding", "{out}");
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{out}");
+        out
+    };
+    check("build ios", "app.ts");
+    check("build ios --plan", "app.ts");
+    let entry = dir.join("app.ts");
+    let grant = r#"export const grants = "sqlite.open app:/data/probe.db";
+export function count() { return 1 }"#;
+    fs::write(&entry, grant).unwrap();
+    for command in [
+        "build ios --dmg",
+        "build ios --plan --dmg",
+        "build ios --plan",
+    ] {
+        let out = check(command, "sqlite.open");
+        assert_eq!(out["findings"].as_array().unwrap().len(), 1, "{out}");
+    }
+    fs::write(entry, "export function count() { return 1 }").unwrap();
+
+    let path = dir.join("app.json");
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(&path, manifest.replace("session-reset", "session")).unwrap();
+    check("build ios", "/dataActor/scope");
+    let mut valid: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    valid["env"] = json!(["EXACT_TEST_ACTOR_START"]);
+    fs::write(path, valid.to_string()).unwrap();
+
+    fs::write(dir.join("app.contract"), "component").unwrap();
+    check("build ios --plan", "[syntax-expected-name]");
+    check("build ios --plan --dmg", "[syntax-expected-name]");
+    fs::write(dir.join("app.contract"), APP).unwrap();
+
+    fs::write(dir.join(".env"), [0xff]).unwrap();
+    check("build ios --plan", ".env");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_keeps_warnings_without_tools() {
+    let root = windows_actor();
+    let dir = root.path();
+    let path = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["apple"] = json!({"permissions":{"NSCameraUsageDescription":"Take a picture."}});
+    fs::write(path, manifest.to_string()).unwrap();
+    let entry = r#"export const grants = "net.fetch https://api.example.test";
+export function count() { return 1 }"#;
+    fs::write(dir.join("app.ts"), entry).unwrap();
+
+    let strict = mobile(dir, "build ios --plan --strict", false);
+    assert_eq!(strict["exit_code"], 1, "{strict}");
+    let warnings = strict["findings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2, "{strict}");
+    assert!(
+        warnings.iter().all(|d| d["id"] == "check.warning"),
+        "{strict}"
+    );
+    for (command, code, first) in [
+        ("build ios", 3, "build.host-unavailable"),
+        ("build ios --plan", 3, "build.host-unavailable"),
+        ("build ios --dmg", 1, "check.finding"),
+        ("build ios --plan --dmg", 1, "check.finding"),
+    ] {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], code, "{out}");
+        assert_eq!(out["findings"][0]["id"], first, "{out}");
+        let all = out["findings"].as_array().unwrap();
+        assert!(all.ends_with(warnings), "{out}");
+    }
+}
+
+#[test]
+fn ios_check_without_typescript_tools_warns_unless_the_app_needs_an_actor() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let check = |command, code| {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], code, "{out}");
+        let [finding] = out["findings"].as_array().unwrap().as_slice() else {
+            panic!("{out}");
+        };
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains("EXACT_TS_TOOLS_DIR"), "{message}");
+        finding.clone()
+    };
+    for warning in [check("check ios", 0), check("check ios --strict", 1)] {
+        assert_eq!(warning["id"], "check.warning");
+        assert_eq!(warning["actual"], "contract-ts-tools-missing");
+    }
+
+    let manifest = json!({
+        "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":{"scope":"session-reset","sources":["count"]}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    assert_eq!(check("check ios", 1)["id"], "check.finding");
+}
+
 #[test]
 fn seeded_data_actor_admission() {
     let root = TempDir::new().unwrap();
@@ -156,6 +355,8 @@ fn seeded_data_actor_admission() {
     }
     let default = exact_cli::run(&["build", "ios", "--plan"].map(String::from), dir);
     assert_eq!(default.result["sdk"], "simulator");
+    #[cfg(windows)]
+    assert_eq!(default.result["state"], "blocked");
     for mode in [
         &["--sdk", "device"][..],
         &["--sdk", "simulator", "--unsigned"],
@@ -170,7 +371,7 @@ fn seeded_data_actor_admission() {
         );
     }
     for mode in [
-        &["--sdk", "simulator"][..],
+        &["--sdk", "simulator", "--profile", "Direct"][..],
         &["--sdk", "device", "--unsigned"],
     ] {
         assert!(findings(dir, &[&["check", "ios"][..], mode].concat()).is_empty());

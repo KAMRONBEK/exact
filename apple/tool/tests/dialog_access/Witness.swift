@@ -11,6 +11,11 @@ func dialogAccessAudit(_ phase: String, _ labels: [String]) {
       ? try JSONDecoder().decode([[String]].self, from: Data(contentsOf: destination))
       : []
     try JSONEncoder().encode(old + [[phase] + labels]).write(to: destination, options: .atomic)
+    if phase == "close", let signal = argument("--dismissal-signal") {
+      CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(signal as CFString), nil,
+        nil, true)
+    }
   } catch { preconditionFailure("write dialog accessibility witness: \(error)") }
 }
 
@@ -41,6 +46,9 @@ func auditDialogTree(_ phase: String, _ view: UIView) {
 }
 
 func presentUnrelatedAccessory(_ presenter: UIViewController, _ session: SessionView) {
+  if argument("--dialog-access-witness") == "compact" {
+    presenter.view.window?.frame.size.width = 320
+  }
   guard argument("--dialog-access-witness")?.hasPrefix("unrelated") == true else { return }
   let accessory = UIViewController()
   let content = UIView()
