@@ -330,15 +330,12 @@ pub(crate) fn has_children_slot(c: &Component) -> bool {
     Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. }))
 }
 
-/// The components that draw their `children`, or one named slot, at more than one place.
-pub(crate) fn draw_a_fill_twice(components: &[Component]) -> BTreeSet<&str> {
+/// The components that draw their `children` at more than one place. One that draws a named
+/// slot is never shared ([`framed_candidate`]).
+pub(crate) fn draw_children_twice(components: &[Component]) -> BTreeSet<&str> {
     let repeats = |c: &&Component| {
-        let mut drawn = BTreeSet::new();
-        Node::walk(&c.view).any(|n| match n {
-            Node::Children { .. } => !drawn.insert(None),
-            Node::Slot { name, .. } => !drawn.insert(name.as_deref()),
-            _ => false,
-        })
+        let mut drawn = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
+        drawn.nth(1).is_some()
     };
     let names = components.iter().filter(repeats).map(|c| c.name.as_str());
     names.collect()

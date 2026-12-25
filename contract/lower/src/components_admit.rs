@@ -1377,7 +1377,7 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
             // A retained call holds its fill once, however many places draw it.
-            let names = crate::components_frames::draw_a_fill_twice(&file.components);
+            let names = crate::components_frames::draw_children_twice(&file.components);
             let next = without(&names);
             if let Some(cs) = census.as_deref_mut() {
                 let why = "type-projection-fallback";
