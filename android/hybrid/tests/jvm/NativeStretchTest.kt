@@ -101,6 +101,16 @@ internal object NativeStretchTest {
             return outline.right > 0 && outline.bottom > 0
         }
 
+        /** Whether the widget stays, at rest, while its list is pressed and fades. */
+        fun staysAtRest(): Boolean {
+            canvasView.pressed = mapOf(2 to GestureController.TransformState().apply { scale = 0.9f })
+            canvasView.samples = mapOf(2 to GestureController.TransformState().apply { opacityOverride = 0.5f })
+            scene.nativeViewLayoutSeq++
+            host.sync(failClosed = true)
+            val viewport = root.getChildAt(0) as NativeViewport
+            return viewport.scaleX == 1f && viewport.container.alpha == 1f && viewport.container.getChildAt(0) is Tile
+        }
+
         /** Whether the last frame asked for another. */
         var more = false
             private set
@@ -151,6 +161,8 @@ internal object NativeStretchTest {
             "a view does not draw outside its box, and one below the list does not keep it still"
         }
 
+        check(Page("surface-tile").staysAtRest()) { "a press or a fade replaced a view with a surface of its own" }
+        check(!Page("tile").staysAtRest()) { "a view that the canvas shows follows the press" }
         staysStill(Page("surface-tile"), "a view with a surface of its own")
         staysStill(Page("tile", over = 0f), "a view that shows through another above the list")
     }

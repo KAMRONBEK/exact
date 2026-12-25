@@ -622,6 +622,12 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(fading, fadingView!!.alpha, "a native view in a fading box")
     val plan = resolveNativeBackdropPlan(nvScene, 3, transformFor = tf)
     assertClose(fading, plan.containerAlpha, "the backdrop of a native view in a fading box")
+    transforms.getValue(2).opacityOverride = 0f
+    val gone = listOf(
+        ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf)?.alpha,
+        projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)?.alpha,
+    )
+    requireHybridEquals(listOf(0f, 0f), gone, "a fade from zero keeps the player and the widget")
 
     for (culledId in intArrayOf(4, 5, 6)) {
         requireHybridEquals(

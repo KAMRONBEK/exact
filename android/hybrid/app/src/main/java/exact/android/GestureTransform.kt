@@ -16,6 +16,23 @@ internal fun GestureController.TransformState?.opacityOr(authored: Float): Float
 internal fun GestureController.TransformState?.drawnOpacity(authored: Float): Float =
     opacityOr(authored) * (this?.opacity ?: 1f)
 
+/** Whether a gesture hides its box. A press or a transition that passes zero opacity only paints nothing for a while. */
+internal fun GestureController.TransformState?.hides() = this != null && opacity <= 0f
+
+/** This transform without a running fade. */
+internal fun GestureController.TransformState.unfaded(): GestureController.TransformState {
+    if (opacityOverride.isNaN()) return this
+    val from = this
+    return GestureController.TransformState().apply {
+        tx = from.tx
+        ty = from.ty
+        scale = from.scale
+        rotateDeg = from.rotateDeg
+        opacity = from.opacity
+        heightOverride = from.heightOverride
+    }
+}
+
 open class GestureTransform {
     var tx: Float = 0f
     var ty: Float = 0f

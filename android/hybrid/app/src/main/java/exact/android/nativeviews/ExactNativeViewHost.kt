@@ -514,8 +514,7 @@ internal class ExactNativeViewHost private constructor(
             )
             var projection = project(canvasView::gestureTransform) ?: continue
             val ownSurface = !projection.supportsSeparateSurface() && resolveFactory(spec.tag).requiresSeparateSurface()
-            // A separate surface can neither scale nor fade, so a press leaves it at rest.
-            if (ownSurface) projection = project(canvasView::restingTransform) ?: continue
+            if (ownSurface) projection = project(::surfaceTransform) ?: continue
             if (scene.coveredByLaterSibling(
                     id, projection.visLeft, projection.visTop, projection.visRight, projection.visBottom,
                     canvasView::gestureTransform, viewHeightDp, rootOverride = rootOverride,
@@ -571,7 +570,7 @@ internal class ExactNativeViewHost private constructor(
                 if (binding.container.visibility != View.VISIBLE) {
                     binding.container.visibility = View.VISIBLE
                 }
-                val transformFor = if (ownSurface) canvasView::restingTransform else canvasView::gestureTransform
+                val transformFor = if (ownSurface) ::surfaceTransform else canvasView::gestureTransform
                 if (syncGeometryAndClip(binding, node, projection, density, hiddenReorderRowId, transformFor)) {
                     punchInvalidationNeeded = true
                 }
@@ -956,6 +955,9 @@ internal class ExactNativeViewHost private constructor(
             }
         }
     }
+
+    /** The transform of [id] for a widget with a separate surface, which a press or a transition cannot scale or fade. */
+    private fun surfaceTransform(id: Int) = canvasView.restingTransform(id)?.unfaded()
 
     private fun syncGeometryAndClip(
         binding: NativeBinding,
