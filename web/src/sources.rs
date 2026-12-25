@@ -327,8 +327,10 @@ fn spent(
     } else {
         "forced.clear();"
     };
-    let reschedule = pick(queued(plan), "scan(false);schedule();");
-    let on_refusal = format!("{restore}{reschedule}verdict=");
+    // A refused recovery changes nothing. Its handler and the next queued send wait for the
+    // next accepted turn, which schedules them.
+    let rescan = pick(queued(plan), "scan(false);");
+    let on_refusal = format!("{restore}{rescan}verdict=");
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
     let family = keyed(plan);
     let (call, mark) = if family {

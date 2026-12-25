@@ -1272,8 +1272,9 @@ pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
         let name = quoted_css(plan.str(family.name));
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
-            let path = authored.strip_prefix('/').unwrap_or(authored);
-            if !plan.facts.asset_urls.contains_key(path) {
+            if !crate::assets::local_asset(authored)
+                .is_some_and(|(name, _)| plan.facts.asset_urls.contains_key(name))
+            {
                 return Err(format!("Place the local font {authored} under assets/"));
             }
             let source = quoted_css(&crate::assets::url_for(plan, authored));

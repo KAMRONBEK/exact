@@ -12,10 +12,12 @@ use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Uses of `keyframes` and of keyboard events that `target` accepts and does nothing with.
+/// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
     use exact_core_plan::BindingKey as _;
-    let mut uses = Vec::new();
+    let native = matches!(target, "android" | "ios" | "macos");
+    let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
+    let mut uses = Vec::from_iter(rows.flatten());
     if target != "android" {
         return uses;
     }
@@ -329,6 +331,12 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
+        if let Some(error) = sites
+            .default_focus
+            .and_then(|span| crate::module_targets::default_focus_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -366,7 +374,7 @@ impl SourceMap {
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
-                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
                     files.insert(span);
                 }
             }
@@ -476,10 +484,10 @@ impl SourceMap {
             }
         }
         let character = sites.event_fields.get("PointerEvent.characterRange");
-        if let Some(read) = character.filter(|_| target != "macos") {
+        if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {
             errors.push(refusal(
                 "character-range-target", read.first,
-                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web or macOS."),
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {

@@ -20,6 +20,7 @@ component App:
   derive sections = `${formatDay(now, now, -420, "section")} / ${formatDay(now - 86400000 * 3, now, -420, "section")} / ${formatDay(now + 86400000 * 3, now, -420, "section")} / ${formatDay(now - 86400000 * 9, now, -420, "section")} / ${formatDay(now - 86400000 * 400, now, -420, "section")}`
   derive bad = `[${formatNumber(1 / z, "decimal")}${formatNumber(1 / z, "compact")}][${formatDate(now, 1081, "medium")}${formatTime(0 / 0, 0, "short")}][${formatDay(0 / 0, now, 0, "day")}]`
   derive picked = `${formatDate("2026-09-03", 0, "weekday")} ${formatDate("2026-09-03", 0, "weekday-narrow")} / ${formatDate("2024-02-29", -1080, "medium")} / ${formatDate("2024-02-29", 1080, "month-year")} / ${formatDate("0001-01-01", -1080, "iso")} / ${formatDate("9999-12-31", 1080, "iso")}`
+  derive labels = `${formatDate("2026-12-24", -1080, "month")} ${formatDate("2026-12-24", 0, "month-short")} ${formatDate(now, 0, "weekday-short")}`
   derive badDay = `[${formatDate("1900-02-29", 0, "medium")}][${formatDate("2026-10-16", 1081, "month-year")}][${formatDate("2024-02-29\n", 0, "iso")}]`
   action grow:
     k = k * 13
@@ -38,6 +39,7 @@ component App:
       text sections testId="sections"
       text bad testId="bad"
       text picked testId="picked"
+      text labels testId="labels"
       text badDay testId="badDay"
       button "grow" press=grow testId="grow"
       button "flip" press=flip testId="flip"
@@ -53,6 +55,7 @@ test "formats":
   expect text "sections" == "Heute / Donnerstag / Mittwoch / Fr. 2. Okt. / Sa. 6. Sept. 2025"
   expect text "bad" == "[][][]"
   expect text "picked" == "Donnerstag D / 29.02.2024 / Februar 2024 / 0001-01-01 / 9999-12-31"
+  expect text "labels" == "Dezember Dez So"
   expect text "badDay" == "[][][]"
   tap "grow"
   tap "flip"

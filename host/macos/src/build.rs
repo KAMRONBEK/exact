@@ -275,6 +275,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
         (
+            s.tier2 && s.character_ranges,
+            "apple/selection/GlyphCharacter.swift",
+        ),
+        (
             s.webview,
             "modules/packages/webview/swift/ExactWebView.swift",
         ),

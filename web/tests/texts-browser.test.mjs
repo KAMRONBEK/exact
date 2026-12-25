@@ -120,6 +120,7 @@ test('a pending translation leaves the clock and text in the same locale', async
       text t("count", n="2") testId="count"
       text t("__proto__") testId="base"
       text t("constructor") testId="fallback"
+      text formatDate("2026-12-24", 0, "month") testId="month"
 `);
   const en = join(app, 'strings/en.json');
   writeFileSync(en, JSON.stringify({
@@ -143,7 +144,8 @@ test('a pending translation leaves the clock and text in the same locale', async
   const change = (...tags) => page.evaluate(speak, tags);
   const shown = async (locale, count) => {
     await page.getByText(locale, { exact: true }).waitFor();
-    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
+    const month = locale === 'en' ? 'December' : 'Dezember';
+    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build', month]);
     expect(await page.locator('html').getAttribute('lang')).toBe(locale);
   };
   try {
@@ -195,6 +197,42 @@ const speak = tags => {
   dispatchEvent(new Event('languagechange'));
   return document.documentElement.lang;
 };
+
+test('calendar labels follow the selected table and keep the day key in every time zone', async () => {
+  const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
+  const labels = oracle.rows.filter(([, fn, [key]]) => fn === 'formatDate' && typeof key === 'string');
+  const columns = labels.filter(([tag]) => tag === 'en').map(([, , [key, , style]]) => [key, style]);
+  expect(columns.length).toBe(12 * 2 + 7 * 3);
+  const tags = Object.keys(oracle.records);
+  const calls = columns.map(([key, style], i) =>
+    `      text formatDate("${key}", -1080, "${style}") testId="label${i}"`);
+  const app = localized('calendar', {}, `component App:
+  view:
+    column:
+${calls.join('\n')}
+      text formatDate("2026-02-29", 0, "month") testId="invalid"
+`, Object.fromEntries(tags.map(tag => [tag, {}])));
+  const server = publish(app, 'calendar-site');
+  try {
+    for (const timezoneId of ['America/Los_Angeles', 'Pacific/Kiritimati']) {
+      const page = await browser.newPage({ locale: 'en', timezoneId });
+      try {
+        await page.goto(server.url.href);
+        for (const tag of tags) {
+          await page.evaluate(speak, tag);
+          await page.waitForFunction(t => document.documentElement.lang === t, tag);
+          const expected = labels.filter(([l]) => l === tag).map(row => row[3]);
+          expect(await texts(page), tag).toEqual([...expected, '']);
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    server.stop(true);
+  }
+}, 60000);
+
 const spoken = page => page.getByTestId('hi').evaluate(hi => {
   const root = document.documentElement;
   return {
@@ -333,6 +371,55 @@ for (const [kind, source, flags] of [
     }
   }, 60000);
 }
+
+for (const [kind, first, tables] of [
+  ['a translation', 't("hi")', { en: { hi: 'Hello' }, de: { hi: 'Hallo' } }],
+  ['a weekday', 'formatDate("2026-12-24", 0, "weekday")', { en: {}, de: {} }],
+]) test(`a month name follows the language of a page with ${kind}`, async () => {
+  const name = 'month-after-' + kind.split(' ')[1];
+  const app = localized(name, {}, `routes nav:
+  home "/" render=build
+  detail "/detail" render=request
+
+component App:
+  state expanded = false
+  action toggle:
+    expanded = !expanded
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        text ${first} testId="first"
+        link "Detail" href=path("detail")
+        button press=toggle:
+          text "Expand"
+        if expanded:
+          text "More"
+      else:
+        text formatDate("2026-12-24", 0, "month") testId="month"
+`, tables);
+  const server = publish(app, name + '-site'), errors = [];
+  const page = await browser.newPage({ locale: 'de-DE' });
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    const { result } = JSON.parse(readFileSync(join(work, name + '-site.json')));
+    expect(result.regions.entries['index.html'].route).toBe('home');
+    await page.goto(server.url.href);
+    await page.getByText(kind === 'a weekday' ? 'Donnerstag' : 'Hallo').waitFor();
+    await page.evaluate('import(regionPress).then(() => {})');
+    await page.getByText('Expand').click();
+    await page.getByText('Detail').click();
+    await page.getByText('Dezember').waitFor();
+    // A document of its own asks for the language too.
+    await page.goto(new URL('detail', server.url).href);
+    await page.getByText('Dezember').waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
 
 test('a link that waits for its page requests the language once', async () => {
   const app = localized('waiting-link', {}, `routes nav:
@@ -993,6 +1080,33 @@ test('a language picker changes direction with the selected table and reset', as
     await page.context().close();
     server.stop(true);
   }
+}, 60000);
+
+test('a calendar retries a refused language after the next accepted action', async () => {
+  await picker('calendar-retry', `component App:
+  state allowed = false
+  derive month = formatDate("2026-12-24", 0, "month")
+  derive value = 10 / ((month == "Dezember" && !allowed) ? 0 : 1)
+  action change:
+    setLocale("de")
+  action allow:
+    allowed = true
+  view:
+    column:
+      text month testId="month"
+      text value.toString()
+      button "Switch" press=change
+      button "Allow" press=allow
+`, async (page, url, requests) => {
+    await page.goto(url.href);
+    await page.getByText('Switch').click();
+    expect(await texts(page)).toEqual(['December']);
+    expect(await page.locator('html').getAttribute('lang')).toBe('en');
+    await page.getByText('Allow').click();
+    expect(await texts(page)).toEqual(['Dezember']);
+    expect(await page.locator('html').getAttribute('lang')).toBe('de');
+    expect(requests).toEqual([]);
+  });
 }, 60000);
 
 test('the inspector reports the default writing mode without an authored declaration', async () => {

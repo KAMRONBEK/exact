@@ -978,6 +978,9 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 #[path = "native_views/browser.rs"]
 mod browser;
 #[cfg(target_os = "macos")]
+#[path = "native_views/context.rs"]
+mod context;
+#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
@@ -1129,7 +1132,7 @@ fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
 #[path = "native_views/simulator.rs"]
 mod simulator;
 #[cfg(target_os = "macos")]
-use simulator::check_native_fixture;
+use simulator::{check_fixture_on, check_native_fixture};
 
 #[cfg(target_os = "macos")]
 #[test]

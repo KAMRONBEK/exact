@@ -1373,6 +1373,14 @@
       "name": "scalar_counts", "format_extension": true,
       "_comment": "One empty row selects the CountScalars instruction.",
       "fields": []
+    },
+    {
+      "name": "date_styles", "format_extension": true,
+      "_comment": "LLP 1248 D4. One nonzero mask of standalone formatDate styles in bit order. Older readers must reject these calls even in a plan without locale tables.",
+      "styles": ["month", "month-short", "weekday-short"],
+      "fields": [
+        {"name": "mask", "codec": "u8"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

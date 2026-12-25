@@ -2700,7 +2700,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, `"month"`, `"month-short"`, `"weekday-short"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -10094,7 +10094,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web or macOS.
+`…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
 ### `event-stream-target`

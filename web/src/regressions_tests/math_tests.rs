@@ -217,7 +217,7 @@ fn published_math_matches_the_runner() {
         .with(Exp)
         .with(Log)
         .with(Pow)
-        .definitions(false, false)
+        .definitions(&crate::plan::Plan::new(&Default::default()), false, false)
         .unwrap();
     assert!(html.contains(&helpers));
     let mut child = std::process::Command::new("bun")

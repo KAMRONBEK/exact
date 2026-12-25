@@ -825,6 +825,72 @@ final class SessionView: UIView {
     func placement(_ id: UInt32) -> (UIView, CGRect)? {
         snapshot?.node(id).map { (self, $0.frame) }
     }
+    func accessibleContent(_ root: UInt32?) -> [Any] { accessibleTree(root) }
+}
+
+nonisolated(unsafe) var suggestions: [NSObject] = []
+extension UIAccessibility {
+    // Swift prefers this overload to UIKit's where the element is not optional.
+    static func post(notification: UIAccessibility.Notification, argument: Any) {
+        if notification == .screenChanged { suggestions.append(argument as! NSObject) }
+    }
+}
+
+/// A window suggests its first marked element that VoiceOver can reach, once (LLP 1172.015 E3).
+@MainActor func checkDefaultFocus(_ rootView: UIView) async -> [String] {
+    var failures: [String] = []
+    func check(_ made: [NSObject], _ message: String) async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        if !suggestions.elementsEqual(made, by: ===) { failures.append("\(message): \(suggestions)") }
+        suggestions = []
+    }
+    func scene(_ host: SessionView, _ question: String) -> UILabel {
+        let marked = SceneState.defaultFocus
+        let s = Snapshot()
+        s.add(1, parent: -1, role: .none)
+        s.add(2, parent: 1, role: .button, name: "Next", kind: .button)
+        s.add(3, parent: 1, role: .none, state: marked | SceneState.hidden)
+        s.add(4, parent: 3, role: .text, text: "Hidden", kind: .text)
+        s.add(5, parent: 1, role: .none, state: marked)
+        s.add(6, parent: 5, role: .text, text: question, kind: .text)
+        s.add(7, parent: 1, role: .text, text: "Hint", state: marked, kind: .text)
+        host.snapshot = s
+        func label(_ text: String) -> UILabel {
+            let label = UILabel()
+            (label.text, label.isAccessibilityElement) = (text, true)
+            return label
+        }
+        host.views = [2: UIButton(type: .system), 4: label("Hidden"), 6: label(question), 7: label("Hint")]
+        return host.views[6] as! UILabel
+    }
+    let active = NotificationCenter.default.notifications(named: UIScene.didActivateNotification)
+    if rootView.window?.windowScene?.activationState != .foregroundActive {
+        for await _ in active { break }
+    }
+    let first = SessionView(), second = SessionView()
+    var question = scene(first, "Question 0")
+    offerDefaultFocus(first)
+    await check([], "a session outside a window")
+    rootView.addSubview(first)
+    offerDefaultFocus(first)
+    await check([question], "the first scene")
+    question = scene(first, "Question 1")
+    offerDefaultFocus(first)
+    await check([], "the next question")
+    question = scene(second, "Question 0")
+    rootView.addSubview(second)
+    offerDefaultFocus(second)
+    await check([question], "a second window")
+    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: rootView.window?.windowScene)
+    await check([], "returning to a window")
+    let modal = SessionView()
+    _ = scene(modal, "Behind")
+    modal.openModal = 9
+    rootView.addSubview(modal)
+    offerDefaultFocus(modal)
+    await check([], "a question behind a modal")
+    [first, second, modal].forEach { $0.removeFromSuperview() }
+    return failures
 }
 
 // UIKit may return accessibilityElements in place of the assigned automation children.
@@ -1267,9 +1333,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         w.makeKeyAndVisible()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             let failures = runChecks(vc.view)
-            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let data = try! JSONSerialization.data(withJSONObject: ["failures": failures])
-            try! data.write(to: docs.appendingPathComponent("result.json"), options: .atomic)
+            Task { @MainActor in
+                let all = failures + (await checkDefaultFocus(vc.view))
+                let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                let data = try! JSONSerialization.data(withJSONObject: ["failures": all])
+                try! data.write(to: docs.appendingPathComponent("result.json"), options: .atomic)
+            }
         }
     }
 }
@@ -1334,6 +1403,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             .to_string(),
             root()
                 .join("apple/accessibility/TestIdentifiers.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/accessibility/DefaultFocus.swift")
                 .display()
                 .to_string(),
             dir.join("ProbeApp.swift").display().to_string(),

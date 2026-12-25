@@ -10,13 +10,13 @@ xs.at(i) -> T?  (-1 is last)
 atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
-calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
+calendarDiff(from, to, "years"|"months"|"days") -> number?
 cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
 cos(rad) -> number
 depth(router) -> number
-elementFromPoint(x, y) -> option<string>
+elementFromPoint(x, y) -> string?
 elementsFromPoint(x, y) -> string[]
 encodeRouteSegment(text) -> string
 encodeURIComponent(text) -> string
@@ -27,7 +27,7 @@ xs.filter(x => bool) -> T[]
 first(xs) -> T?
 xs.flat() -> T[]
 floor(n) -> number
-formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
+formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
 formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
@@ -46,8 +46,8 @@ max(a, b) -> number
 measure("id") -> Geometry  (action)
 min(a, b) -> number
 open(router, location) -> Router
-params(router, parameterName) -> string[]
-parseNumber(text) -> option<number>  (none for "12px")
+params(router, name) -> string[]
+parseNumber(text) -> number?  (none for "12px")
 performanceNow() -> number  (ms since launch)
 pow(x, y) -> number
 push(router, location) -> Router
@@ -59,12 +59,12 @@ text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
 searchParam(entry, name) -> string
-select(router, tabName) -> Router
+select(router, tab) -> Router
 sharedFiles(entry, name) -> SharedFiles
 sin(rad) -> number
 s.slice(start, end?) -> text|list
 sortBy(xs, x => key, "desc"?) -> T[]  (stable)
-text.split(separator) -> string[]
+text.split(sep) -> string[]
 sqrt(x) -> number
 stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
@@ -76,7 +76,7 @@ top(router) -> Entry
 x.toString() -> string
 text.toUpperCase() -> string
 text.trim() -> string
-utcOffsetAt(ms, timeZone) -> option<number>
+utcOffsetAt(ms, timeZone) -> number?
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)

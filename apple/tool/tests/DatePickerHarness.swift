@@ -52,6 +52,17 @@ for invalid in ["", "1:00", "24:00", "00:60", "12:30:20", "11.30"] {
   precondition(!time.valid && time.timeTitle == nil)
   precondition(PickerValue.display(time.chosen, isTime: true) == "01:15")
 }
+// An overnight range is one span that ends on the next day.
+let overnight = ExactSceneFormControl(flags: 24, min: 1380, max: 120)
+for (value, shown) in [
+  ("01:30", "01:30"), ("23:00", "23:00"), ("02:00", "02:00"), ("12:00", "23:00"), ("", nil),
+] {
+  let time = PickerValue(isTime: true, text: value, bounds: overnight)
+  precondition(shown == nil || PickerValue.display(time.chosen, isTime: true) == shown)
+  precondition(time.lower?.timeIntervalSince1970 == 82800)
+  precondition(time.upper?.timeIntervalSince1970 == 93600)
+  precondition(time.lower! <= time.chosen && time.chosen <= time.upper!)
+}
 
 // Epoch days use the Gregorian leap rule even before Apple's calendar cutover.
 let historical = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)

@@ -253,6 +253,13 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(",\"value\":");
             s.push_str(value);
         }
+        Step::StoredSecret { .. } | Step::ExpectStoredSecret { .. } => {
+            let (op, name) = step.secret_step().unwrap();
+            s.push_str(r#"{"op":"#);
+            q(op, s);
+            s.push_str(r#","name":"#);
+            q(name, s);
+        }
         Step::Epoch { value, .. } => {
             s.push_str("{\"op\":\"epoch\",\"value\":");
             q(value, s);

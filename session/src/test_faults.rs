@@ -290,6 +290,11 @@ pub(crate) struct Table {
     call_shapes: HashMap<String, Option<exact_js_value::Shape>>,
     granted: Option<bool>,
     accounts: HashMap<String, Reply>,
+    signed_in: Option<Reply>,
+    pub secrets: crate::test_driver::secrets::Secrets,
+    pub secret_headers: BTreeMap<Ticket, String>,
+    /// Requests this launch refused because the case's store lacks their secret.
+    pub unsigned: BTreeSet<Ticket>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
     /// Requests TypeScript made since the session last took them, in order.
@@ -451,6 +456,17 @@ impl Table {
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
         self.accounts = offline_account(plan)?;
+        self.secret_headers.clear();
+        self.unsigned.clear();
+        let mut sources = plan.sources.iter();
+        if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
+            if self.secrets.signed_in()? {
+                let shape = Shape::from_plan(plan, row.ty)?;
+                let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
+                let answer = exact_js_value::from_json_text(json, &shape)?;
+                self.signed_in = Some(Reply::Called(Ok(answer.to_bytes())));
+            }
+        }
         for (name, shape) in &mut self.call_shapes {
             let row = plan
                 .sources
@@ -610,6 +626,18 @@ impl Table {
                     }
                 }
                 if let Some(reply) = self.accounts.get(source) {
+                    let reply = match source {
+                        "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
+                        "exactSignOut" => {
+                            if let Err(why) = self.secrets.sign_out() {
+                                self.error(why);
+                                return true;
+                            }
+                            self.signed_in = None;
+                            reply
+                        }
+                        _ => reply,
+                    };
                     if let Err(why) = door(reply.clone(), false) {
                         self.error(why);
                     }

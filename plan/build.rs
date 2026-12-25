@@ -356,10 +356,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles"
                     )
             ),
-            "only list_maxima, page_targets, time_zones and scalar_counts extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts and date_styles extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -535,6 +535,7 @@ fn main() {
         zones,
         timeouts,
         scalars,
+        dates,
         ..
     } = product::selected(".");
     if flat {
@@ -549,6 +550,23 @@ fn main() {
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
     validate(&schema);
+    // These literals belong to the optional table's digest. The core call keeps
+    // its wire signature so a plan without the table still runs on earlier hosts.
+    let date_table = value["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "date_styles")
+        .unwrap();
+    let styles: Vec<String> = serde_json::from_value(date_table["styles"].clone()).unwrap();
+    let date = schema
+        .stdlib
+        .iter_mut()
+        .find(|f| f.name == "formatDate")
+        .unwrap();
+    for style in &styles {
+        write!(date.params[2], " | {style:?}").unwrap();
+    }
     // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
@@ -568,6 +586,12 @@ fn main() {
     }
     if !scalars {
         schema.tables.retain(|t| t.name != "scalar_counts");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
+    if dates {
+        println!("cargo:rustc-cfg=exact_date_styles");
+    } else {
+        schema.tables.retain(|t| t.name != "date_styles");
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
@@ -630,6 +654,8 @@ fn main() {
         schema.format_version
     );
     let _ = writeln!(w);
+    writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 3] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------

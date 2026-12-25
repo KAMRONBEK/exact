@@ -322,6 +322,7 @@ pub(super) struct SwiftHooks {
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
     pub hover: bool,
+    pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
     pub document_head: bool,

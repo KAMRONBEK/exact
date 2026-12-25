@@ -39,6 +39,20 @@ fn only_a_press_with_an_event_selects_the_click_count_reader() {
 }
 
 #[test]
+fn a_calendar_selects_its_session_reader() {
+    for (style, selected) in [("medium", false), ("month", true)] {
+        let dates = contract::compile(&format!(
+            "component App:\n  view:\n    text formatDate(0, 0, \"{style}\")\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            SessionArchive::for_plan(&dates, false, None).is_some(),
+            selected
+        );
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -90,6 +104,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
     for simulator in [false, true] {
         for args in crate::build::archive_recipes(simulator) {
             assert!(!args.iter().any(|arg| arg.contains("exact_key_routes")));
+            assert!(!args.iter().any(|arg| arg.contains("exact_context_events")));
             assert!(!args.iter().any(|arg| arg.contains("exact_advisory")));
             assert!(!args.iter().any(|arg| arg.contains("exact_select_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_switch_control")));
@@ -100,7 +115,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..131072 {
+    for mask in 1..262144 {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -109,6 +124,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             system_spacing: mask & 128 != 0,
             rereads: mask & 32768 != 0,
             timeouts: mask & 16384 != 0,
+            date_styles: mask & 131072 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -120,6 +136,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
+            context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
             press_detail: mask & 2048 != 0,
@@ -166,6 +183,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);
         assert_eq!(flags.contains("exact_no_timeouts"), !selected.timeouts);
+        assert_eq!(
+            flags.contains("exact_no_date_styles"),
+            !selected.date_styles
+        );
         for flag in [
             "exact_vectors",
             "exact_typography",
@@ -189,6 +210,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.markdown_runs
         );
         assert_eq!(flags.contains("exact_key_routes"), selected.key_routes);
+        assert_eq!(
+            flags.contains("exact_context_events"),
+            selected.context_events
+        );
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
@@ -518,5 +543,58 @@ fn share_handler_has_its_own_archive_and_device_size_flags() {
             .windows(2)
             .any(|w| w == ["--features", "share-handler"]));
         assert_eq!(args.iter().any(|arg| arg.contains("mergefunc")), shipping);
+    }
+}
+
+#[test]
+fn a_context_click_links_only_what_the_app_reads() {
+    use crate::build::{swift_hooks::SwiftHooks, swift_link::context_sources};
+    let link = "link \"Item\" href=\"/\" contextmenu=run contextPopover=\"menu\"\n      column id=\"menu\" popover=\"auto\" role=\"menu\":\n        button \"Save\" press=save";
+    for (event, view, expected) in [
+        (
+            "",
+            "text \"Some text\" contextmenu=run",
+            &["ContextClick"][..],
+        ),
+        ("", link, &[]),
+        ("", "text \"Some text\"", &[]),
+        (
+            "e: PointerEvent",
+            "text \"Some text\" contextmenu=run",
+            &["ContextClick", "CharacterRange", "TextSelectionLayout"],
+        ),
+        (
+            "e: PointerEvent",
+            link,
+            &["ContextClick", "CharacterRange", "TextSelectionLayout"],
+        ),
+    ] {
+        let read = if event.is_empty() {
+            "1"
+        } else {
+            "e.characterRange?.start ?? -1"
+        };
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\"\n\ncomponent App:\n  state start = 0\n  action run({event}):\n    start = {read}\n  action save:\n    start = 2\n  view:\n    column:\n      text `${{start}}`\n      {view}\n"
+        ))
+        .unwrap();
+        let events = crate::selection::context_events(&plan);
+        let archive = SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(
+            archive.is_some_and(|archive| archive.context_events),
+            events
+        );
+        let hooks = SwiftHooks {
+            context_events: events,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        assert_eq!(hooks.needs_native_hints(&plan), events);
+        context_sources(&mut sources, &hooks, plan.names_character(), false);
+        let names: Vec<_> = sources
+            .iter()
+            .map(|path| path.file_stem().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, expected, "{view}");
     }
 }

@@ -111,6 +111,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         rereads: plan.has_http_context(),
         timeouts: plan.has_timeouts(),
         scalars: plan.counts_scalars(),
+        dates: plan.has_date_styles(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -265,6 +266,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if module_development || has("table.date_styles") {
+        out.push_str(exact_plan::code_links::DATE_STYLES);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
@@ -1322,6 +1326,7 @@ fn style_entries<const EMIT: bool>(
         )
         .unwrap();
     }
+    let lines = !terminal_surface && style::math::reads_lines(&math_ops);
     if !math_roots.is_empty() {
         let ops = math_ops
             .into_iter()
@@ -1332,7 +1337,11 @@ fn style_entries<const EMIT: bool>(
     }
     let math = selected(
         box_math,
-        "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)))",
+        if lines {
+            "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)).and_then(exact_core_layout::with_lines))"
+        } else {
+            "Some(|d| exact_core_layout::with_math(d, |id, env, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, env, signed, intern)))"
+        },
     );
     let font_math = selected(
         font_math,

@@ -91,7 +91,7 @@ pub(crate) struct Census {
     pub local_turn: bool,
     pub(crate) image_sites: Vec<usize>,
     pub(crate) decorative_images: BTreeMap<usize, bool>,
-    pub(crate) unmapped_images: BTreeSet<(String, usize)>,
+    pub(crate) image_requests: BTreeSet<(String, usize)>,
     pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
     pub fragment_mode: Option<String>,
@@ -175,7 +175,7 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     decorative_images: BTreeMap<usize, bool>,
-    unmapped_images: BTreeSet<(String, usize)>,
+    image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
@@ -312,7 +312,7 @@ impl Census {
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
             decorative_images: self.decorative_images,
-            unmapped_images: self.unmapped_images,
+            image_requests: self.image_requests,
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
@@ -339,7 +339,7 @@ impl Census {
         self.editable_button_layout |= other.editable_button_layout;
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
-        self.unmapped_images.extend(other.unmapped_images);
+        self.image_requests.extend(other.image_requests);
         for (site, hidden) in other.decorative_images {
             self.record_image(site, hidden);
         }

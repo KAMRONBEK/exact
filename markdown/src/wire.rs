@@ -177,36 +177,77 @@ pub fn command(name: &str, argument: &str) -> Option<Command> {
 /// Serialize source-relative UTF-16 replacements and the resulting selection.
 /// Hosts apply the replacements in one undo transaction, from last to first.
 pub fn edit(source: &str, selection: Range, name: &str, argument: &str) -> String {
+    match edited(source, &[selection], name, argument) {
+        Ok((mut json, after)) => {
+            json.push_str("\"selection\":");
+            push_range_open(&mut json, 0, after[0]);
+            json.push_str("]}");
+            json
+        }
+        Err(refusal) => refusal.into(),
+    }
+}
+
+/// The same for a native editor that can hold several selections. The result
+/// lists them as `selections`, in source order. Only inline formats accept more than one.
+pub fn edit_ranges(source: &str, selections: &[Range], name: &str, argument: &str) -> String {
+    match edited(source, selections, name, argument) {
+        Ok((mut json, after)) => {
+            json.push_str("\"selections\":[");
+            for (n, &range) in after.iter().enumerate() {
+                push_range_open(&mut json, n, range);
+                json.push(']');
+            }
+            json.push_str("]}");
+            json
+        }
+        Err(refusal) => refusal.into(),
+    }
+}
+
+/// An open JSON object with the replacements, and the selections after them.
+fn edited(
+    source: &str,
+    selections: &[Range],
+    name: &str,
+    argument: &str,
+) -> Result<(String, Vec<Range>), &'static str> {
     let Some(command) = command(name, argument) else {
-        return r#"{"error":"unknown command or invalid argument"}"#.into();
+        return Err(r#"{"error":"unknown command or invalid argument"}"#);
+    };
+    let (replacements, after) = if let &[selection] = selections {
+        let edit = crate::edit(source, selection, command);
+        (edit.replacements, vec![edit.selection])
+    } else {
+        crate::edit_ranges(source, selections, &command)
+            .ok_or(r#"{"error":"command needs a single selection"}"#)?
     };
     if crate::has_fence_marker(source)
         && crate::selection::UNAVAILABLE_IN_CODE
             .split_whitespace()
             .any(|s| s == name)
-        && !crate::selection(source, selection).unavailable.is_empty()
+        && crate::selection_ranges(source, selections)
+            .unavailable
+            .split_whitespace()
+            .any(|s| s == name)
     {
-        return r#"{"error":"command unavailable in a code block"}"#.into();
+        return Err(r#"{"error":"command unavailable in a code block"}"#);
     }
-    let edit = crate::edit(source, selection, command);
     let cap = 48
-        + edit
-            .replacements
+        + replacements
             .iter()
             .map(|(_, t)| 24 + t.len())
             .sum::<usize>();
     let mut json = String::with_capacity(cap);
     json.push_str("{\"replacements\":[");
-    for (n, &(range, ref text)) in edit.replacements.iter().enumerate() {
+    for (n, &(range, ref text)) in replacements.iter().enumerate() {
         push_range_open(&mut json, n, range);
         json.push(',');
         json_string(&mut json, text);
         json.push(']');
     }
-    json.push_str("],\"selection\":");
-    push_range_open(&mut json, 0, edit.selection);
-    json.push_str("]}");
-    json
+    json.push_str("],");
+    Ok((json, after))
 }
 
 /// Serialize the toolbar facts carried by the `select` event.
@@ -240,6 +281,15 @@ pub fn selection_with(source: &str, range: Range, atoms: &crate::Atoms) -> Strin
             atom = a.source;
         }
     }
+    facts(&state, &atom)
+}
+
+/// The toolbar facts shared by several selections.
+pub fn selection_ranges(source: &str, ranges: &[Range]) -> String {
+    facts(&crate::selection_ranges(source, ranges), "")
+}
+
+fn facts(state: &crate::Selection, atom: &str) -> String {
     let mut json = String::with_capacity(64 + state.formats.len() + state.link.len() + atom.len());
     json.push_str("{\"formats\":");
     json_string(&mut json, &state.formats);
@@ -252,7 +302,7 @@ pub fn selection_with(source: &str, range: Range, atoms: &crate::Atoms) -> Strin
     json.push_str(",\"unavailable\":");
     json_string(&mut json, &state.unavailable);
     json.push_str(",\"atom\":");
-    json_string(&mut json, &atom);
+    json_string(&mut json, atom);
     json.push('}');
     json
 }

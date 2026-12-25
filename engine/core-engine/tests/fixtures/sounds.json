@@ -1,0 +1,91 @@
+[
+  {
+    "name": "32 sound until one ends",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a"], "times": 33},
+      {"now": 999, "command": ["playSound", "a"]},
+      {"now": 1000, "command": ["playSound", "a"]}
+    ],
+    "plays": 33, "drops": 2, "ends": []
+  },
+  {
+    "name": "256 wait and one more still sounds now",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", 2000], "times": 257, "every": 2000},
+      {"now": 0, "command": ["playSound", "a"]},
+      {"now": 2000, "command": ["playSound", "a", 600000]}
+    ],
+    "plays": 258, "drops": 1, "ends": []
+  },
+  {
+    "name": "a waiting voice replaced at its own start frees its place",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", 2000, null, "pad"], "times": 300}
+    ],
+    "plays": 300, "drops": 0
+  },
+  {
+    "name": "a full group replaces its own voice",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a"], "times": 31},
+      {"now": 0, "command": ["playSound", "a", 0, null, "pad"]},
+      {"now": 100, "command": ["playSound", "a", 100, null, "pad"]},
+      {"now": 100, "command": ["playSound", "a", 100, null, "other"]}
+    ],
+    "plays": 33, "drops": 1, "ends": [[0, 100]]
+  },
+  {
+    "name": "a dropped hit cuts nothing",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", 0, null, "pad"]},
+      {"now": 500, "command": ["playSound", "a"], "times": 31},
+      {"now": 500, "command": ["playSound", "a", 1100, null, "other"]},
+      {"now": 500, "command": ["playSound", "a", 1100, null, "pad"]}
+    ],
+    "plays": 33, "drops": 1, "ends": []
+  },
+  {
+    "name": "slowing playback fills a future slot",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a"], "times": 32},
+      {"now": 0, "command": ["playSound", "a", 1200]},
+      {"now": 500, "command": ["setSounds", null, null, 0.5]},
+      {"now": 1489, "command": ["playSound", "a"]},
+      {"now": 1491, "command": ["playSound", "a"]}
+    ],
+    "plays": 34, "drops": 2, "ends": [[1200, 500]]
+  },
+  {
+    "name": "a replaced hit cuts nothing after its replacement is dropped",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a"], "times": 32},
+      {"now": 0, "command": ["playSound", "a", 1200, null, "pad"], "times": 2},
+      {"now": 500, "command": ["setSounds", null, null, 0.5]},
+      {"now": 510, "command": ["stopSounds", ""]},
+      {"now": 510, "command": ["playSound", "a", null, null, "pad"]}
+    ],
+    "plays": 35, "drops": 1,
+    "ends": [[0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [0, 510], [1200, 500], [1200, 1200]]
+  },
+  {
+    "name": "a group plays its hits in the order of their starts",
+    "steps": [
+      {"now": 0, "command": ["playSounds", [["a", 200, 1, "pad"], ["a", 0, 1, "pad"], ["a", 100, 1, "pad"]]]},
+      {"now": 10, "command": ["playSound", "a"]},
+      {"now": 110, "command": ["stopSounds", "pad"]},
+      {"now": 120, "command": ["stopSounds"]}
+    ],
+    "plays": 4, "drops": 0, "ends": [[0, 100], [10, 120], [100, 110], [200, 110]]
+  },
+  {
+    "name": "a value that is not a finite number drops the command",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", "NaN"]},
+      {"now": 0, "command": ["playSound", "a", 0, "NaN"]},
+      {"now": 0, "command": ["playSound", "missing"]},
+      {"now": 0, "command": ["playSound", "a"]},
+      {"now": 0, "command": ["setSounds", null, null, "NaN"]}
+    ],
+    "plays": 1, "drops": 4, "ends": []
+  }
+]

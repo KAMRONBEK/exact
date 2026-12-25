@@ -8,6 +8,8 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "apps/form-check/app.json",
+  "apps/form-check/modules",
   "apps/reading-room/app.json",
   "apps/reading-room/modules",
   "modules/packages/in-app-browser/src/identity.rs",

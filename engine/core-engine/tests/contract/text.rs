@@ -4,6 +4,8 @@ use exact_plan::Plan;
 #[path = "date_time.rs"]
 mod date_time;
 
+#[path = "line_height.rs"]
+mod line_height;
 #[cfg(all(
     target_vendor = "apple",
     not(any(exact_host_appkit, exact_no_system_spacing))

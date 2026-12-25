@@ -310,7 +310,7 @@ fn navigation_helpers(
             ("/*external*/", &external),
             ("/*raw-hash*/", hash(fragments || stack_hash)),
             ("/*stack-hash*/", hash(stack_hash)),
-            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             (
                 "/*fragment*/\n",
                 pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
@@ -754,12 +754,11 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
     }
     let ordinary = crate::control::admission::outside(plan);
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .filter(|n| n.handlers.len == 1)
-        .filter(|n| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
-        .filter(|n| !cold || crate::regions::included(plan, n.parent, n.arm))
-        .map(|n| n.handlers.start as usize)
+    plan.view_nodes()
+        .filter(|(site, n)| n.handlers.len == 1 && !crate::modules::is_file_input(plan, *site, n))
+        .filter(|(_, n)| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
+        .filter(|(_, n)| !cold || crate::regions::included(plan, n.parent, n.arm))
+        .map(|(_, n)| n.handlers.start as usize)
         .filter(|&i| plan.handlers[i].event == exact_plan::EventKind::Input)
         .collect()
 }
@@ -894,9 +893,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
     }
-    if crate::route_window::enabled(plan) {
-        js.push_str(&crate::route_window::runtime(plan, census, false));
-    }
+    js.push_str(&crate::route_window::runtime(plan, census, false));
     js.push_str(&view_functions);
     js.push_str("const view=()=>");
     js.push_str(&view);
@@ -1134,7 +1131,7 @@ pub(crate) fn split_hooks(source: &str, deferred: bool) -> String {
 pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
     crate::active::departing_field(plan)
         || !plan.route_guards.is_empty() && operations(plan).reset
-        || crate::commands::selected(plan).queues_window(plan, data_module)
+        || crate::commands::selected(plan).replays_window(plan, data_module)
 }
 
 /// Whether the router keeps more than one stack, so that one can be left.
@@ -1343,6 +1340,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),
+            ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[1]),
         ],
     )
 }

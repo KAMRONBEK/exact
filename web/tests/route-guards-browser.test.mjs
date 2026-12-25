@@ -774,6 +774,42 @@ ${article === 'else' ? '' : `      else:
   await page.getByRole('button', {name: 'Count 1'}).waitFor();
 });
 
+for (const [what, name, target, render, allowed = true] of [
+  ['the first page', 'guard-document-home', 'home', 'build'],
+  ['a live page', 'guard-document-live', 'other', 'client'],
+  ['a published page', 'guard-document-built', 'other', 'build'],
+  ['at once a page', 'guard-document-opening', 'other', 'client', false],
+]) published(`a guard beside documents opens ${what} that the script does not draw`, name, `routes nav:
+  home "/" render=build
+  article "/a/:slug" render=build pages=["first", "second"]
+  other "/other" render=${render}
+  private "/private" render=client
+    when allowed else redirect ${target}
+component App:
+  state allowed = ${allowed}
+  action leave:
+    allowed = false
+  view:
+    column:
+      if top(nav).name != "article":
+        if top(nav).name == "home":
+          h1 "home"
+        if top(nav).name == "other":
+          h1 "other"
+        if top(nav).name == "private":
+          h1 "private"
+          button "Leave" press=leave
+      else:
+        text(top(nav).params.slug, markup="markdown")
+`, '/private', async page => {
+  if (allowed) {
+    await heading(page, 'private');
+    await page.getByRole('button', {name: 'Leave'}).click();
+  }
+  await heading(page, target);
+  expect(new URL(page.url()).pathname).toBe(target === 'home' ? '/' : '/other');
+});
+
 published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
   home "/" render=request
   invite "/invite" render=request

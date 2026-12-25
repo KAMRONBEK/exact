@@ -289,6 +289,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) date_fields: OnceCell<BTreeSet<&'static str>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
@@ -910,11 +911,10 @@ impl<'p> Plan<'p> {
         url: &str,
         locale: &exact_plan::LocalesRow,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
-        let slot = self
-            .locale
-            .map(|id| self.str(self.slots[id.0 as usize].name));
         let locale = exact_plan::Value::str(self.str(locale.name));
-        let slots: Vec<_> = slot.map(|name| (name, locale)).into_iter().collect();
+        let slots: Vec<_> = crate::texts::writes(self)
+            .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
+            .collect();
         self.settle(url, &slots, false)
     }
 

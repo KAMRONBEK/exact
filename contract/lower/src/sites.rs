@@ -150,6 +150,8 @@ pub struct Sites {
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// First explicit default button in a header or alert.
@@ -571,6 +573,7 @@ impl Sites {
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
+            default_focus: None,
             svg_filters: Default::default(),
             return_default: None,
             scale_pair: None,

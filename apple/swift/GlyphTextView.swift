@@ -15,7 +15,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   private var highlights: [Highlight] = []
   private var wireString: String = ""
   private var inkColor: UIColor = .label
-  private var document = ExglWire.DecodedDocument.empty
+  private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [DecodedLine] { document.lines }
   private var sourceText: String { document.sourceText }
 

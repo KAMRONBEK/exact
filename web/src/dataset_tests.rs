@@ -25,6 +25,9 @@ impl Helper {
                 "$calendarDiff",
                 r#"calendarDiff(slug, "2026-01-01", "days")"#,
             ),
+            // The localized fixture in region_tx_tests also checks the names table.
+            Helper::DateName => return None,
+            Helper::Month => ("$date", r#"formatDate(slug, 0, "month-short")"#),
             Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
             Helper::UtcOffsetAt => ("$utcOffsetAt", r#"utcOffsetAt(count, "UTC")"#),
             Helper::ZoneNames => ("$namedOffset", "utcOffsetAt(count, slug)"),

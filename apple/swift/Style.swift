@@ -178,8 +178,8 @@ private func sceneHitChild(
   let p = child.convert(point, from: view)
   if !mayHit(child, p, event) { return nil }
   guard
-    let target =
-      takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event),
+    let target = contextLabel(child, p, event)
+      ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
     cssCanReceive(target), let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
@@ -276,7 +276,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
     !(inside && !clipped && hasMenuInteraction(view))
       && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(view)
+      && !hasGestureBridge(view) && !contextBox(view, node, event)
   }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -1065,6 +1065,12 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   width
 }
 @MainActor private func hasMenuInteraction(_: some UIView) -> Bool { false }
+@inline(__always) private func contextBox(_: some UIView, _: ExactSceneNode, _: UIEvent?) -> Bool {
+  false
+}
+@inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
+  nil
+}
 @_transparent func groupedPaint(_: some UIView, _: UInt32) -> Bool { false }
 @inline(__always) private func groupPaint(
   _: some UIView, _: CALayer, _: ExactSceneNode, _: ExactScenePaint

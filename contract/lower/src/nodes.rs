@@ -254,6 +254,8 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
+        let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {

@@ -1,6 +1,16 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// A synthetic credential. Diagnostic dumps must omit the literal.
+#[derive(Clone, PartialEq)]
+pub struct SecretValue(pub String);
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<secret>")
+    }
+}
+
 /// A delivery to one subscription in an authored test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
@@ -106,6 +116,23 @@ macro_rules! steps {
 }
 
 impl Step {
+    /// The hostless step and declared name, safe to show in a refusal.
+    pub fn secret_step(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::StoredSecret { name, .. } => Some(("stored secret", name)),
+            Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            _ => None,
+        }
+    }
+
+    /// Why `host` cannot run a secret step. It never quotes the value.
+    pub fn secret_refusal(&self, host: &str) -> Option<String> {
+        let (word, _) = self.secret_step()?;
+        Some(format!(
+            "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
+        ))
+    }
+
     /// Separate the launch lines from later steps, including faults changed mid-test.
     pub fn split_launch(steps: &[Step]) -> (&[Step], &[Step]) {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
@@ -226,6 +253,22 @@ pub enum Step {
         name: String,
         /// The setting as JSON text.
         value: String,
+        /// Where.
+        span: Span,
+    },
+    /// Seed the case's secret store before launch.
+    StoredSecret {
+        /// Kept name.
+        name: String,
+        /// Synthetic credential.
+        value: SecretValue,
+        /// Where.
+        span: Span,
+    },
+    /// Check that the store no longer holds a credential.
+    ExpectStoredSecret {
+        /// Kept name.
+        name: String,
         /// Where.
         span: Span,
     },

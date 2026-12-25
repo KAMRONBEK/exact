@@ -220,6 +220,11 @@ function record(l) {
     const f = dtf({ weekday });
     return [0, 1, 2, 3, 4, 5, 6].map((i) => literal(f.format(UTC(2026, 10, 4 + i))));
   };
+  // A month beside a day can have a different grammatical case.
+  const months = (month) => {
+    const f = dtf({ month });
+    return Array.from({ length: 12 }, (_, i) => literal(f.format(UTC(2026, i + 1, 1))));
+  };
   const long = weekdays("long");
   const at = UTC(2026, 9, 5, 13, 2);
   const both = dtf({ dateStyle: "medium", timeStyle: "short" }).format(at);
@@ -279,6 +284,9 @@ function record(l) {
     time2Digit12: h12_2[0], time2Digit12Periods: h12_2[1],
     time2Digit23: h23_2[0], time2Digit23Periods: h23_2[1],
     weekdaysNarrow: weekdays("narrow"),
+    months: months("long"),
+    monthsShort: months("short"),
+    weekdaysShort: weekdays("short"),
   };
 }
 
@@ -369,15 +377,6 @@ function oracle() {
       rows.push([l, "formatDate", [ms, off, "month-year"], dtf({ month: "long", year: "numeric" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-day"], dtf({ month: "short", day: "numeric" }).format(d)]);
     }
-    if (["en", "ja", "de", "ar"].includes(l)) {
-      for (const [style, weekday] of [["weekday", "long"], ["weekday-narrow", "narrow"]]) {
-        const f = dtf({ weekday });
-        for (let d = 3; d <= 9; d++) {
-          const day = UTC(2026, 9, d);
-          rows.push([l, "formatDate", [day.toISOString().slice(0, 10), 0, style], f.format(day)]);
-        }
-      }
-    }
     const rtf = new Intl.RelativeTimeFormat(l, { numeric: "auto" });
     const word = (n) => { const [c, ...rest] = rtf.format(n, "day"); return c.toLocaleUpperCase(l) + rest.join(""); };
     const now = 1791762120000, off = -420, dayMs = 86400000;
@@ -417,10 +416,19 @@ function oracle() {
     for (const code of Object.keys(CODES)) rows.push([l, "formatNumber", [-1234.5, "currency", code], nf({ style: "currency", currency: code }).format(-1234.5)]);
     for (const n of COMPACT) rows.push([l, "formatNumber", [z(n), "compact", ""], nf({ notation: "compact", roundingMode: "trunc", signDisplay: "negative" }).format(n)]);
   }
-  // Check a regional override and a label inherited unchanged from the parent.
-  for (const l of ["en-AU", "ht", "ht-HT"]) {
-    const f = new Intl.DateTimeFormat(l, { weekday: "narrow", timeZone: "UTC" });
-    rows.push([l, "formatDate", ["2026-09-03", 0, "weekday-narrow"], f.format(UTC(2026, 9, 3))]);
+  const labels = [...LOCALES, "cs", "en-AU", "ht", "ht-HT"];
+  for (const l of labels) {
+    for (const [style, options] of [
+      ["month", { month: "long" }], ["month-short", { month: "short" }],
+      ["weekday", { weekday: "long" }], ["weekday-short", { weekday: "short" }],
+      ["weekday-narrow", { weekday: "narrow" }],
+    ]) {
+      const f = new Intl.DateTimeFormat(l, { ...options, calendar: "gregory", timeZone: "UTC" });
+      for (let i = 1; i <= (options.month ? 12 : 7); i++) {
+        const d = options.month ? UTC(2026, i, 1) : UTC(2026, 12, 20 + i);
+        rows.push([l, "formatDate", [d.toISOString().slice(0, 10), 0, style], f.format(d)]);
+      }
+    }
   }
   // Each locale's record as the compiler bakes it (contract/lower/src/formats.rs `record`), which the JS target's
   // test reads and the runner's test holds to the compiler's.
@@ -436,7 +444,7 @@ function oracle() {
   };
   const join = (v, depth) => (Array.isArray(v) ? v.map((x) => join(x, depth + 1)).join(depth ? "\u001d" : "\u001f") : v);
   const order = Object.keys(record("en"));
-  const records = Object.fromEntries(LOCALES.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
+  const records = Object.fromEntries(labels.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
   const out = resolve(dirname(OUT), "../../../engine/core-eval/tests/format_locales.json");
   writeFileSync(out, `{"_about":"Written by contract/lower/cldr/formats.mjs --oracle from Bun 1.4.2's Intl (ICU 78.1); do not edit. Each row: the format locale, the entry, its arguments, Intl's string. Each record: a table's format data as the compiler bakes it.",\n"records":${JSON.stringify(records)},\n"rows":[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
   console.error(`${rows.length} rows`);

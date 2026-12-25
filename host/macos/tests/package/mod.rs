@@ -242,6 +242,8 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[probe, "report", png], png);
     refuse(&[probe, png, "shot.png"], probe);
     refuse(&[png, "shot.png"], probe);
+    let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
+    refuse(&misspelled, "The nearest is --exact-snapshot-png.");
     let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();

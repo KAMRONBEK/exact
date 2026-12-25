@@ -577,6 +577,14 @@ grow = [
   [62, "Give a covered page of a web split no room either. In a window narrower than its split, an app shows one page at a time."],
   [136, "A declared web feed can receive typed WebSocket messages, send a subscription on open and close on silence or retirement."],
   [2, "After a link that a route guard refuses, the page writes the address of the page that shows."],
+  [11, "Build no virtual rail for a short list in the source. A virtualized list with a `max-height`, or with a height the page has to measure, built the rail and its script even when its rows are written out in the source and all fit in the first HTML."],
+  [107, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
+  [7, "A page that a route guard opens loads its document where the script of the open page has no view for it."],
+  [285, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [1, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [170, "The web publisher checks images, video posters and link previews against the files, content types and redirects a visitor receives."],
+  [21, "Keep the width of a covered page beside its scroll bar. A page that another page covers keeps its size."],
+  [31, "Web apps discard inert presses, receive file choices on each route, preserve percentage offsets during drags and honor the latest playback choice and accepted media errors."],
 ]
 
 [[piece]]
@@ -773,6 +781,7 @@ grow = [
   [3, "A web build prints the size of its largest page, as it is and compressed."],
   [1, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
 ]
 
 [[piece]]
@@ -1893,6 +1902,12 @@ grow = [
   [6, "Give a part of four files near the line limit a file of its own; the next changes to them would not fit"],
   [81, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [2, "Keep a live WebView in a floating macOS reading panel. The modules team adds app-owned controls to Reading Room on 2026-12-24."],
+  [53, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [82, "iOS apps can give each row of a list its own pull-down menu, which stays with its row when the list reorders."],
+  [60, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
+  [7, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
+  [348, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
+  [9, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
@@ -1983,6 +1998,7 @@ grow = [
   [74, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
   [257, "A hostless test answers the HTTP requests that an app's TypeScript makes from the test's own fixtures, and the verifier withholds those replies as it does for a Contract source."],
   [332, "Apps can test typed HTTP and local module streams on a virtual clock and check that leaving a page cancels pending events."],
+  [212, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
 ]
 
 [[piece]]
@@ -2914,6 +2930,14 @@ grow = [
   [16, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [279, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [57, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [34, "Calendars use standalone month and weekday names in the selected language, and apps that omit the new styles leave their reader out of native archives."],
+  [499, "An app can schedule short clips and change their gain, pitch and pan during a drag."],
+  [7, "Round the ascent, descent and line gap of shaped AppKit text to whole pixels"],
+  [2, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [1, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [9, "A long press or a secondary click reaches the contextmenu action of any element on iOS and names the character under it, with the gesture arbitration, the hit test and the text measurement that this takes."],
+  [105, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
+  [16, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]
@@ -4052,6 +4076,7 @@ grow = [
   [29, "A page that opens in an outlet stands where the page below it stood, and that page keeps its size and scroll positions for the way back."],
   [20, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
 ]
 
 [[piece]]
@@ -4668,7 +4693,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1123
+ceiling = 1208
 
 [[piece]]
 path = "host/windows/app"
@@ -4858,6 +4883,9 @@ grow = [
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
   [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
   [80, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
+  [370, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [11, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
+  [334, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
 ]
 
 [[piece]]
@@ -5174,6 +5202,8 @@ grow = [
   [8, "A list whose window shrinks back shows the rows of its old reading position at once instead of a blank area."],
   [21, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
+  [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
+  [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
 ]
 
 [[piece]]
@@ -5748,6 +5778,12 @@ grow = [
   [10, "A Control-click is the right click of a Mac without a second button, and the window has to see it before a control takes it as a press."],
   [111, "Mac key handlers can cancel an editor's own navigation, and a worker that does not answer cannot keep the keyboard."],
   [1, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
+  [16, "Name an unknown development flag and its nearest match before launch"],
+  [54, "An app can name the element that each new iOS or macOS window suggests to VoiceOver first, without moving keyboard focus."],
+  [11, "A reader who selects two separate pieces of text in a Markdown field can format both with one command and restore both with one Undo."],
+  [31, "Show and accept a time after midnight in an overnight range on the Mac. `input type=\"time\" min=\"23:00\" max=\"02:00\"` allows 23:00 through 02:00."],
+  [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
+  [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
 ]
 
 [[piece]]

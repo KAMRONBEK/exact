@@ -18,6 +18,9 @@ extension ExactMacAppDelegate {
     window.makeKeyAndOrderFront(nil)
     window.becomeKey()
     window.layoutIfNeeded()
+    // A browser gives 14 px text 14 px above the baseline and 3 below. A shorter box cuts the tails.
+    let small = host.views[find("small")]!.frame.height
+    precondition(small == 17, "14 px text is \(small) high")
     // Selectable text opens the system menu after its action.
     var titles: [String] = []
     let token = NotificationCenter.default.addObserver(

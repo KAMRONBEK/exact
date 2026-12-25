@@ -3,7 +3,10 @@
 //! These lists name what is accepted. A new style, property, event or command
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
-use exact_core_plan::{result_literals, AdmissionSite, StyleColumn};
+use exact_core_plan::{
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    StyleColumn,
+};
 use exact_kernel_style::{style::theme::typeface, StyleValue};
 use exact_plan::{
     launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
@@ -11,6 +14,7 @@ use exact_plan::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -258,6 +262,9 @@ const PROPS: &[PropId] = {
         ListStyle,
         GroupedAction,
         GroupedRowSeparator,
+        // Windows adds none of these items or keys, but an icon's menu reads `status-quit`.
+        MenuRemove,
+        MenuKeys,
         // These describe a phone's surroundings and have no effect in a window.
         ViewportFit,
         KeyboardDismissMode,
@@ -292,6 +299,18 @@ const NODES: &[NodeType] = {
 /// What only an image or a drawing reads.
 const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
 const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
+
+/// What a button outside the page and its menu read (LLP 1271.005 D7 and D8).
+const STATUS: &[PropId] = {
+    use PropId::*;
+    &[
+        MenuPlacement,
+        Title,
+        Popovertarget,
+        Popovertargetaction,
+        Popover,
+    ]
+};
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
@@ -334,12 +353,12 @@ const GRANTS: &[(&str, &str)] = &[
 
 /// Each rule for the standard program that no list above holds. A program built
 /// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated"];
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -352,6 +371,19 @@ struct Report<'a> {
     /// The page has a control that the plain program does not draw.
     controls: bool,
     head: bool,
+    /// The menus that buttons in the notification area open.
+    menus: BTreeSet<&'a str>,
+}
+
+/// The literal text of a node's property.
+fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+    let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
+    let found = bindings.find(|b| b.is_prop(prop))?;
+    found.direct_text(plan).map(str::trim)
+}
+
+fn placed(plan: &Plan, node: &NodesRow) -> bool {
+    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -427,7 +459,37 @@ impl Report<'_> {
                     self.refuse("Windows does not show `textarea` yet.".into(), Some(site));
                 }
             }
-            self.binding(kind, &binding, AdmissionSite::NodeBinding(id, index));
+            let site = AdmissionSite::NodeBinding(id, index);
+            match STATUS.iter().find(|p| binding.is_prop(**p)) {
+                Some(prop) => self.status(node, *prop, site),
+                None => self.binding(kind, &binding, site),
+            }
+        }
+    }
+
+    fn status(&mut self, node: &NodesRow, prop: PropId, site: AdmissionSite) {
+        let text = |prop| literal(self.plan, node, prop);
+        let opens = |prop| text(prop).is_some_and(|id| self.menus.contains(id));
+        let button = placed(self.plan, node);
+        let (done, message) = match prop {
+            // The compiler accepts only a literal place that a system can have.
+            PropId::MenuPlacement => return,
+            PropId::Title => (button, TITLE),
+            PropId::Popover => (
+                opens(PropId::Id)
+                    && text(prop) == Some("auto")
+                    && text(PropId::AccessibilityRole) == Some("menu"),
+                POPOVER,
+            ),
+            // A row of the menu closes it.
+            _ => (
+                opens(PropId::Popovertarget)
+                    && button != (text(PropId::Popovertargetaction) == Some("hide")),
+                POPOVER,
+            ),
+        };
+        if !done {
+            self.refuse(message.into(), Some(site));
         }
     }
 
@@ -444,6 +506,22 @@ impl Report<'_> {
                             .into(),
                         Some(site),
                     )
+                }
+                Some(PropId::AccessibilityKeyShortcuts) => {
+                    // Windows takes its own key and F10, and Alt with a letter opens a menu.
+                    let sent = |chord: &str| {
+                        !chord.contains("Meta+")
+                            && (!chord.contains("Alt+") || chord.contains("Arrow"))
+                            && !chord.ends_with("F10")
+                    };
+                    let keys = |v: &Value| {
+                        let mut chords = v.as_str().unwrap_or("").split_whitespace().peekable();
+                        chords.peek().is_none() || chords.any(sent)
+                    };
+                    let values = exact_core_plan::literal_values(self.plan, b);
+                    if values.is_some_and(|all| !all.iter().all(keys)) {
+                        self.refuse(CHORD.into(), Some(site));
+                    }
                 }
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
@@ -570,6 +648,15 @@ const FONT: &str =
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
 
+const CHORD: &str =
+    "Windows does not give an app these keys. Write `Mod` in place of `Meta` in `aria-keyshortcuts`, use `Alt` only with an arrow key and leave F10 out.";
+
+const TITLE: &str =
+    "Windows shows a `title` only for a button with `-exact-menu=\"status\"`. Use `aria-label` to name an element.";
+
+const POPOVER: &str =
+    "Windows opens a popover only as the menu of a button with `-exact-menu=\"status\"`. Give it an `id`, `popover=\"auto\"` and `role=\"menu\"`, name it in the button's `popovertarget`, and write `popovertarget` and `popovertargetaction=\"hide\"` on each row.";
+
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
 
@@ -587,11 +674,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         refusals: Vec::new(),
         controls: false,
         head: false,
+        menus: plan
+            .nodes
+            .iter()
+            .filter(|n| placed(plan, n))
+            .filter_map(|n| literal(plan, &n, PropId::Popovertarget))
+            .collect(),
     };
+    let status = plan_uses_menu_placement(plan, "status");
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node);
     }
-    for id in exact_core_plan::select_mounts(plan).collect::<std::collections::BTreeSet<_>>() {
+    for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
             Some(AdmissionSite::Node(id)),
@@ -613,7 +707,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     // The plain program answers a press only inside the page.
-    let mut outside = plan.bindings.iter().any(|b| {
+    let commands = [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts];
+    let mut bindings = plan.bindings.iter();
+    let mut outside = bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
+    outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
         let inside = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('/'));
         let all = |values: Vec<Value>| values.iter().all(inside);
@@ -627,9 +724,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 _
             ) | ("close" | "focus", 0)
         );
-        if name == "hideWindow" && !app.window.keep_running {
+        if name == "hideWindow" && !app.window.keep_running && !status {
             report.refuse(
-                "hideWindow() requires a primary window with keepRunning. Set `\"keepRunning\": true` under `host.windows.window` in app.json, so that the app can go on without its window.".into(),
+                "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
                 None,
             );
         }

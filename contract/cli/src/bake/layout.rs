@@ -154,7 +154,8 @@ fn lower_dim(
         Dimension::Env(..)
         | Dimension::Region(..)
         | Dimension::Segment(..)
-        | Dimension::Compare(_) => match d.resolve(env) {
+        // The preview's text has no measured line, so an `lh` is a terminal's row.
+        | Dimension::Compare(_) => match d.clone().in_rows().resolve(env) {
             // A percentage inside a comparison finds no basis here.
             resolved @ Dimension::Compare(_) => {
                 let v = resolved.at_basis(env, 0.0);

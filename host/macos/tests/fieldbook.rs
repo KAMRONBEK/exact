@@ -907,10 +907,14 @@ component App:
         .replace("FIELD", field)
         .replace("TYPE", ty);
         let plan = contract::compile(&source).unwrap();
-        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
         let (header, links) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_mac_window_page("), expected);
         assert_eq!(links.contains("exact_mac_window_page("), expected);
+        assert_eq!(links.contains("class MacWindowPage"), expected);
+        selected.origin = true;
+        let (header, links) = exact_macos::links::emit_links(&selected);
+        assert!(!header.contains("window_page(") && links.contains("struct MacWindowPage"));
     }
 }
 

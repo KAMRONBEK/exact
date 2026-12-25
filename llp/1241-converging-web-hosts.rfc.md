@@ -41,7 +41,9 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
 
 - **Keep `tools/browser/` permanently:** `tools/browser/` is shared Playwright, schema (`app.schema.json`), PNG, and Cargo test infrastructure with 212 external consumers (`launch.mjs` alone has 194). Only its legacy exact2 `agent-web.mjs` / `test.mjs` scripts and its imports from `host/web*` are retired in Wave 5.
 - **Keep `exact-static-web`'s byte ratchets intact (`LLP 1172.011` E1, P9):** Every capability added in Waves 2–4 MUST cost **0 B** on static pages, `apps/hello`, `apps/notes`, and `apps/web-fixture` routes that do not declare it.
-- **Do not port deferred exact2 web features (`rules/DEFERRED.md`):** Do not port `midi-glue.js`, `sound-glue.js`, `presence-glue.js`, `textflow.wasm` exclusions, or `markup-editor.wasm` into `web/` unless a shipping Beta consumer requires them under a recorded waiver.
+- **Do not port deferred exact2 web features (`rules/DEFERRED.md`):** Do not port `midi-glue.js`, `presence-glue.js`, `textflow.wasm` exclusions, or `markup-editor.wasm` into `web/` unless a shipping Beta consumer requires them under a recorded waiver.
+
+- The owner waiver of 2026-12-23 admits scheduled web sounds under LLP 1096. Only pages with sound commands load the player.
 
 ## 3. Staged Convergence Plan (D1–D5)
 

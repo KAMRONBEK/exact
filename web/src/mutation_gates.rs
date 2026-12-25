@@ -12,23 +12,18 @@ pub(crate) fn guarded(plan: &Plan, root: Option<exact_plan::Code>) -> bool {
 
 fn arithmetic(plan: &Plan) -> bool {
     let mut codes = if plan.facts.route_arms.is_some() {
-        let mut roots = crate::regions::codes(plan);
-        if !plan.mutation_failures.is_empty() {
-            roots.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
-        roots
+        crate::regions::codes(plan)
     } else {
         let mut roots: Vec<_> = plan.view_bindings().map(|b| b.expr).collect();
         roots.extend(plan.regions.iter().flat_map(|r| [r.subject, r.key]));
         for h in plan.view_handlers() {
             roots.extend(crate::active::handler_codes(plan, &h));
         }
-        crate::active::extend_async_inputs(plan, &mut roots);
         roots
     };
-    for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
-        codes.push(d.body);
-    }
+    crate::active::extend_async_inputs(plan, &mut codes);
+    let derives = plan.derives.iter().filter(|d| d.owner.is_none());
+    codes.extend(derives.map(|d| d.body));
     crate::derive::summarize(plan, codes).arithmetic
 }
 

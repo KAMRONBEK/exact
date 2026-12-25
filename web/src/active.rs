@@ -826,7 +826,7 @@ impl Active {
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()
-            + &helpers.definitions(census.development, false)?
+            + &helpers.definitions(plan, census.development, false)?
             + &js)
     }
 }
@@ -1229,9 +1229,8 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        if !plan.mutation_failures.is_empty() {
-            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
+        bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
+        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }

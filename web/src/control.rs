@@ -300,7 +300,7 @@ impl ColdControls {
 
 pub(crate) fn drain_button(button: &str, action: &str) -> String {
     admission::writer();
-    format!("const log=r._log||[];r._log=r.onclick=null;for(const [t,e] of log)if(t==={button}&&e instanceof Event&&e.isTrusted){action}(e);")
+    format!("r.onclick=null;for(const [t,e] of r._log||[])if(t==={button}&&e instanceof Event&&e.isTrusted){action}(e);r._log=null;")
 }
 
 /// Puts back what a split page's field held at a press made before its script was ready.

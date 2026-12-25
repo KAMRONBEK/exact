@@ -244,4 +244,49 @@ MainActor.assumeIsolated {
   time.resetForRecycle(newId: 4)
   tap(recycled)
   empty()
+  // An overnight range is one span that ends on the next day.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 1380, max: 120)
+  update("01:30")
+  let (night, keep) = open()
+  precondition(night.dateValue.timeIntervalSince1970 == 91800)
+  tap(keep)
+  precondition(host.events == ["input 3 01:30", "change 3 01:30"])
+  let arrows: [Character: Int] = [
+    "↑": NSUpArrowFunctionKey, "↓": NSDownArrowFunctionKey, "→": NSRightArrowFunctionKey,
+  ]
+  @MainActor func types(_ keys: String, at start: String, sends end: String, line: UInt = #line) {
+    host.events.removeAll()
+    update(start)
+    let (field, done) = open()
+    for key in keys {
+      let text = arrows[key].map { String(UnicodeScalar($0)!) } ?? String(key)
+      // The picker reads the event that AppKit dequeued last.
+      NSApp.postEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: field.window!.windowNumber,
+          context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+          keyCode: 0)!, atStart: true)
+      let event = NSApp.nextEvent(
+        matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true)
+      field.window!.sendEvent(event!)
+    }
+    tap(done)
+    let sent = host.events
+    precondition(sent == ["input 3 " + end, "change 3 " + end], sent.joined(), line: line)
+  }
+  types("01→", at: "23:30", sends: "01:30")
+  types("02→", at: "23:30", sends: "02:00")
+  types("↑↑↑↑", at: "23:30", sends: "02:00")
+  types("↓↓↓↓", at: "01:30", sends: "23:00")
+  // The field shows AM and PM only with a 12-hour clock. "11" is then the evening hour.
+  let halves = Locale.current.hourCycle == .oneToTwelve
+  types("11→", at: "01:30", sends: halves ? "23:30" : "02:00")
+  // The nearest allowed time is past the gap, but an arrow key stops at the end of the range.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 780, max: 720)
+  types("↑", at: "11:45", sends: "12:00")
+  // With a 12-hour clock, 7 is one hour before the evening's 8, like an arrow key.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 1200, max: 480)
+  types("07→", at: "20:30", sends: "07:30")
+  types("↓", at: "20:30", sends: "20:00")
 }

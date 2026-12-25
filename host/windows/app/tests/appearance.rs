@@ -153,8 +153,13 @@ component App:
     hideWindow()
   action back:
     focus()
+  action round:
+    hideWindow()
+    focus()
   view:
     column:
+      button press=round testId="round":
+        text "Round"
       button press=away testId="away":
         text "Away"
       button press=back testId="back":
@@ -187,5 +192,8 @@ component App:
     click(&mut display, "back");
     assert_eq!(display.host.take_window(), Some(true));
     assert_eq!(display.host.take_window(), None);
+    // The last command of an action decides.
+    click(&mut display, "round");
+    assert_eq!(display.host.take_window(), Some(true));
     assert_eq!(said(&mut display, false, 1), "visible false 1 4");
 }

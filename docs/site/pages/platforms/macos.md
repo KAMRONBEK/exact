@@ -112,6 +112,8 @@ Run the executable in a built app with these flags to press, type and resize wit
 | `--exact-exit-after-probe` | Quits after the report is written. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
+If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1.
+
 ### Wait for a control
 
 If a native view mounts a button after a callback, wait for its `testId` before pressing it. This example gives the `Step` button up to two seconds to appear.

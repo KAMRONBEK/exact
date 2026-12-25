@@ -165,7 +165,8 @@ fn the_document_states_the_base_tables_language() {
     }
 }
 
-/// A document that shows a translated text loads the reader's language, also if it has only links.
+/// A document that shows a translated text or a month loads the reader's language, also if it has
+/// only links.
 /// A page that gives the same component a fixed text has no script.
 #[test]
 fn a_translated_page_asks_for_the_readers_language() {
@@ -200,6 +201,7 @@ component Labels(items: string[]):
         r#"text t("add")"#,
         r#"Badge(label=t("add"))"#,
         r#"Labels(items=[t("add")])"#,
+        r#"text formatDate("2026-12-24", 0, "month")"#,
         press,
     ] {
         for mode in ["request", "build"] {

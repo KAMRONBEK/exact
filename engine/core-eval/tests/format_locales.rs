@@ -73,6 +73,7 @@ fn every_formatter_is_intl_s_in_each_locale() {
         .iter()
         .map(|r| r.0.split(' ').next().unwrap())
         .collect();
+    tags.sort_unstable();
     tags.dedup();
     let plan = plan(&tags);
     let mut wrong = Vec::new();
@@ -97,6 +98,27 @@ fn every_formatter_is_intl_s_in_each_locale() {
 }
 
 #[test]
+fn seeded_medium_months_fail_the_standalone_oracle() {
+    let rows = rows();
+    for tag in ["cs", "ru"] {
+        let mut p = plan(&[tag]);
+        let id = p.locales[0].format;
+        let mut fields: Vec<_> = p.str(id).split('\u{1e}').collect();
+        fields[39] = fields[11];
+        p.strings.set(id.0 as usize, &fields.join("\u{1e}"));
+        let (locale, f, args, expected) = rows
+            .iter()
+            .find(|(l, _, a, _)| {
+                l == tag && a[0].as_str() == Some("2026-12-01") && a[2].as_str() == Some("month")
+            })
+            .unwrap();
+        let mut args = args.clone();
+        args.push(Value::str(locale));
+        assert_ne!(call(&p, *f, &args).unwrap(), Value::str(expected), "{tag}");
+    }
+}
+
+#[test]
 fn day_keys_use_the_table_s_date_formats() {
     let tags = ["de", "fr", "ar-EG"];
     let plan = plan(&tags);
@@ -106,7 +128,16 @@ fn day_keys_use_the_table_s_date_formats() {
         ("9999-12-31", 253_402_214_400_000.0),
     ] {
         for tag in tags {
-            for style in ["medium", "month-year", "iso", "weekday", "weekday-narrow"] {
+            for style in [
+                "medium",
+                "month-year",
+                "iso",
+                "weekday",
+                "weekday-narrow",
+                "month",
+                "month-short",
+                "weekday-short",
+            ] {
                 let want = formatting(
                     Stdlib::FormatDate,
                     &[

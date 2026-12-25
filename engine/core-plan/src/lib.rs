@@ -429,6 +429,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether an element asks to be a window's first accessibility target.
+pub fn default_focus(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()

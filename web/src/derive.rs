@@ -1,9 +1,11 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::control_emission::optional;
 use crate::events::Template;
+use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
-    instructions, page_derive, page_projection, Instruction, PageProjection,
+    instructions, page_derive, page_projection, stdlib_checks_string_extent, Instruction,
+    PageProjection,
 };
 use exact_plan::{Code, Opcode, Stdlib};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -301,7 +303,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
                         && !candidate(plan, id) =>
                 {
                     // An initializer can divide by a restored zero before any checked write.
-                    if crate::visit_writes::finite_writes::derive_checked(plan, d)
+                    if finite_writes::derive_checked(plan, d)
                         && !crate::resource::sources::constant(plan, &plan.slots[i])
                     {
                         break;
@@ -427,14 +429,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             } else {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
-            if !thunk && crate::resource::guarded(plan, None) {
-                plan.facts.expr_finite.set(true);
-                let name = crate::resource::quote(plan.str(d.name));
-                body = format!("finite({body},{name})");
-            }
-            if plan.facts.development {
-                body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
-            }
+            finite_writes::finish_derive(plan, id, &mut body, true);
             // Read each visit's slot once. The body can use it for every row of a list.
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
                 if plan.instance_value(slot) {
@@ -680,7 +675,8 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
 }
 
 pub(crate) fn may_be_nonfinite(f: Stdlib) -> bool {
-    matches!(f, Stdlib::Sqrt | Stdlib::Exp | Stdlib::Log | Stdlib::Pow)
+    use Stdlib::*;
+    matches!(f, Sqrt | Exp | Log | Pow | Sum)
 }
 
 pub(crate) fn arithmetic(i: &Instruction) -> bool {
@@ -703,6 +699,8 @@ pub(crate) struct Effects {
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
+    /// A call whose text can be longer than its operands.
+    pub lengthens: bool,
     pub range: bool,
     pub to_fixed: bool,
 }
@@ -717,16 +715,19 @@ pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
 pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
     let mut e = Effects::default();
     for i in crate::active::walk(plan, roots) {
-        use Opcode::*;
         if literal_op(i.op) {
             continue;
         }
         e.nonliteral = true;
         match i.op {
             _ if arithmetic(&i) => e.arithmetic = true,
-            Concat => e.concat = true,
-            Call if i.args[0] == exact_plan::Stdlib::Range as u64 => e.range = true,
-            Call if i.args[0] == exact_plan::Stdlib::ToFixed as u64 => e.to_fixed = true,
+            Opcode::Concat => e.concat = true,
+            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::Range) => e.range = true,
+                Some(Stdlib::ToFixed) => e.to_fixed = true,
+                Some(f) => e.lengthens |= stdlib_checks_string_extent(f),
+                None => (),
+            },
             op => e.resource |= crate::active::uses_resource(op),
         }
     }
@@ -734,8 +735,10 @@ pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
 }
 
 pub(crate) fn string_checks(plan: &Plan, body: Code) -> bool {
-    effects(plan, body).concat
-        && crate::lowering::lower(plan, body).map_or(true, |body| !body.checks.is_empty())
+    let e = effects(plan, body);
+    e.lengthens
+        || e.concat
+            && crate::lowering::lower(plan, body).map_or(true, |body| !body.checks.is_empty())
 }
 
 pub(crate) fn validation_candidate(plan: &Plan, body: Code) -> bool {
@@ -748,7 +751,9 @@ pub(crate) fn scalar_may_refuse(
     body: Code,
     actions: impl Iterator<Item = Code>,
 ) -> bool {
-    crate::resource::guarded(plan, Some(body)) || range_may_refuse(plan, body, actions)
+    string_checks(plan, body)
+        || crate::resource::guarded(plan, Some(body))
+        || range_may_refuse(plan, body, actions)
 }
 
 fn range_may_refuse(plan: &Plan, body: Code, actions: impl Iterator<Item = Code>) -> bool {

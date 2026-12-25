@@ -277,14 +277,21 @@ fn route_selections<'a>(
     })
 }
 
-/// The start of a page's link code: the browser follows a link to a route whose view is left out.
-pub(crate) fn skip_undrawn(plan: &Plan) -> String {
+/// What a page does about a route whose view is left out: its links leave the route to the browser, and
+/// after a guard has opened it, the commit loads its document.
+pub(crate) fn skip_undrawn(plan: &Plan) -> [String; 2] {
     let names = &plan.facts.undrawn_routes;
     if names.is_empty() {
-        return String::new();
+        return Default::default();
     }
     let names = serde_json::json!(names);
-    format!("if({names}.includes(routeURL(destination).row.name))return;")
+    let link = format!("if({names}.includes(routeURL(destination).row.name))return;");
+    let commit = if plan.route_guards.is_empty() {
+        String::new()
+    } else {
+        format!("if({names}.includes(top[1]))location.reload();")
+    };
+    [link, commit]
 }
 
 /// The arms of a guarded live page beside documents whose Markdown differs, which no live view can

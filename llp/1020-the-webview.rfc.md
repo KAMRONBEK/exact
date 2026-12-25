@@ -104,3 +104,34 @@ provider order. On a Mac with an unlocked screen, run
 `cargo test -p exact-apple-tool --test native_views reading_desk -- --ignored`
 for provider composition, focused shortcuts in both windows, snapshots,
 inspection, file sheets and redirect cancellation.
+
+### An app-owned form check
+
+LLP 1172.008.000 §3.1 reserves page automation for a separate provider
+with `browser.automation`. The Form Check app exercises that boundary
+with `local/webview-automation`. Only the selected provider links the
+action code. It requires the grant in its interface and the app's manifest.
+A normal `Browser` accepts no automation commands.
+
+Each check owns a tab through `makeBrowser`. It accepts one HTTP loopback
+form at the origin root. The app targets a field by ID on that mount. A
+fixed script in an isolated content world receives the ID, operation and
+text as WebKit arguments. It can click an enabled plain button, edit a
+writable text input with autocomplete off or read up to 4,096 UTF-16 code
+units of rendered text. It accepts no script from the page or the app.
+WebKit can give the script call transient user activation. Dispatch input
+and click events in a separate task and refuse the action if activation
+is still present. One action runs at a time. Navigation and destruction
+cancel pending replies.
+
+An isolated listener forwards main-frame messages from that document.
+It accepts at most eight strings in any one-second interval and at most
+512 UTF-8 bytes per string.
+Teardown removes the provider's handler from its own world. This example
+covers three form actions. It provides no cross-tab lookup, remote endpoint
+or general BiDi session.
+
+Run `cargo test -p exact-module-schema --lib form_check_requires`
+to check the grant. Run
+`cargo test -p exact-apple-tool --test native_views form_check -- --ignored`
+for field actions, message size and rate, tab isolation and teardown.

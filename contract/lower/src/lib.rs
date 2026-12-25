@@ -336,7 +336,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    narrow_weekdays: bool,
+    date_fields: formats::DateFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -560,7 +560,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        narrow_weekdays: false,
+        date_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -942,6 +942,7 @@ fn lower_body<'a>(
             }
         }
     }
+    l.unsettle_late_properties();
     for (i, m) in root.mutations.iter().enumerate() {
         if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
             let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
@@ -1092,8 +1093,14 @@ impl<'a> Lowerer<'a> {
         parent_tag: Option<&str>,
         svg_limit: Option<keyframes::Limit>,
     ) -> Result<(), LowerError> {
-        if matches!(n, Node::Element { .. }) {
-            return self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+        if let Node::Element { tag, attrs, .. } = n {
+            let inner = self.property_scope(tag, attrs, scope, arm, locals)?;
+            let scope = inner.as_deref().unwrap_or(scope);
+            let result = self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+            if inner.is_some() {
+                self.pop_properties();
+            }
+            return result;
         }
         self.lower_other_node(n, parent, arm, order, scope, locals, parent_tag, svg_limit)
     }

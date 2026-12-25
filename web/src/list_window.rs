@@ -42,8 +42,7 @@ pub(crate) struct Window {
 impl Window {
     // Both the viewport and the snapshot limit the number of rows in the HTML.
     pub fn cold_count(self, list: &SsrCollection) -> usize {
-        let visible = (self.port.unwrap_or(960.0) / self.pitch).ceil() as usize;
-        list.rows.len().min(visible.saturating_add(1))
+        list.rows.len().min(cold_rows(self.port, self.pitch))
     }
 
     pub fn complete(self, list: Option<&SsrCollection>) -> bool {
@@ -117,6 +116,11 @@ pub(crate) fn single_row(
         && plan.uses_at(None, Some(arm)).next().is_none()
         && plan.slots_at(None, Some(arm)).next().is_none())
     .then_some((arm, root, row))
+}
+
+/// The rows that the HTML holds before the page knows the height of the list.
+fn cold_rows(port: Option<f64>, pitch: f64) -> usize {
+    ((port.unwrap_or(960.0) / pitch).ceil() as usize).saturating_add(1)
 }
 
 fn positive(value: Value) -> Option<f64> {
@@ -271,6 +275,16 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             }
         }
     };
+    // The HTML already holds every row of a short list that is written out in the source.
+    if bounded
+        && !flex_port
+        && port.is_none()
+        && estimate.is_none()
+        && crate::list_hint::literal_list_count(plan, region.subject)
+            .is_some_and(|count| count <= cold_rows(port, pitch))
+    {
+        return None;
+    }
     let start = plan
         .events(node)
         .any(|event| event == EventKind::Reachstart);

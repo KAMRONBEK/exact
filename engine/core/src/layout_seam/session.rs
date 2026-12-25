@@ -720,10 +720,13 @@ impl CoreSession {
     /// layout so subsequent scene publication sees the updated glyph lines even at
     /// an unchanged viewport (`LLP 1236.000` D4).
     pub fn set_layout_env_revision(&mut self, rev: u64) {
-        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
-            driver.set_env_revision(rev);
+        if self.layout_links.driver.is_some() {
             let _ = self.turn(|turn| {
-                turn.session.layout.needs_flush = true;
+                let session = &mut *turn.session;
+                if let Some(driver) = session.layout_links.driver.as_deref_mut() {
+                    driver.set_env_revision(rev);
+                }
+                session.layout.needs_flush = true;
                 Ok(())
             });
         }

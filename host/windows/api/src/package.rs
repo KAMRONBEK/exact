@@ -1,6 +1,7 @@
 //! `app.exact`: a SHA-256 of the rest, one line of JSON, the plan, its functions, then
 //! its pictures and drawings (LLP 1271.000 D2).
 use crate::{admit, art, protocol, Art, Refusal};
+use exact_core_plan::native_tables::plan_uses_menu_placement;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -195,6 +196,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     #[cfg(not(feature = "modules"))]
     let modules = false;
     app.window.keep_running
+        || plan_uses_menu_placement(plan, "status")
         || app.local.is_some()
         || modules
         || plan.root_settings_required()

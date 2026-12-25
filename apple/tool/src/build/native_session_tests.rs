@@ -223,10 +223,10 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
         (Host::default().field_keys(), &["native_hints"]),
         (Host::default().growing_textarea(), &["field", "textarea"]),
         (Host::default().padded_fields(), &["field", "native_hints"]),
-        (Host::default().gestures(), &["native_hints"]),
+        (Host::default().gestures(), &["appearance", "native_hints"]),
         (
             Host::default().gesture_commits(),
-            &["native_hints", "gestures"],
+            &["appearance", "native_hints", "gestures"],
         ),
         (
             Host::default().layout_pan(),
@@ -327,6 +327,7 @@ fn seeded_editor_commands_bring_their_sources() {
 #[test]
 fn seeded_gesture_commits_link_a_bridge_even_before_the_first_handler() {
     let linked = Host::default()
+        .appearance()
         .native_hints()
         .gestures()
         .gesture_commits()

@@ -437,8 +437,10 @@ fn a_hidden_page_stops_asking_and_asks_on_return() {
     let back = app.wait(0.);
     assert_eq!(back.len(), 1);
     // An ask that went out before the page was hidden may never be answered.
-    app.engine.set_window_visibility(false, true).unwrap();
-    app.engine.set_window_visibility(true, false).unwrap();
+    for hidden in [true, false] {
+        let shown = app.engine.set_window_page(!hidden, hidden, false, 0);
+        assert_eq!(shown, Verdict::Accepted);
+    }
     assert_eq!(app.wait(0.).len(), 1);
     assert_eq!(app.engine.cancelled_work(), [back[0].capability.ticket()]);
 }

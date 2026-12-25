@@ -402,6 +402,8 @@ where
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            // Keep its place among the commands that show the window.
+            "hideWindow" if cfg!(feature = "kept-window") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();

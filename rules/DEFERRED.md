@@ -254,11 +254,15 @@ than the beta still needs that reason answered.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
+- **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
+  2026-12-23 covers month and weekday names in the selected format locale
+  for calendar menus and column headings.
+
 - **Live number styles on the web** (LLP 1172.011 E1 and E10). The owner
   waiver of 2026-12-23 covers live `formatNumber` calls in the default
   `en-US` locale with currency, compact, decimal and percent styles.
   Decimal and percent accept a literal fraction digit count.
-  Other format locales remain deferred. The contributor reports a shipping
+  Other number format locales remain deferred. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
@@ -273,8 +277,9 @@ than the beta still needs that reason answered.
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may count HTTP requests by URL
   prefix and optional method from its first launch and check for a header
-  name on the last match. The waiver covers only these assertions in the
-  test syntax and driver. Header values remain inaccessible.
+  name on the last match. The owner waiver of 2026-12-23 also covers
+  seeding declared secrets before launch and checking for their removal.
+  Request diagnostics identify the secret by name and omit header values.
 
 - **Fixed card insets in inset-grouped lists** (LLP 1245.000 S3 and LLP 1263.004 D6),
   granted 2026-12-18 under the owner's delegation, pending ratification.

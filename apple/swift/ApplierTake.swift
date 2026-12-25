@@ -1,6 +1,7 @@
 import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
+private func offerDefaultFocus(_: some UIView) {}
 private func consumeSheetLayout(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
@@ -339,6 +340,7 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
+      if accepted { offerDefaultFocus(self) }
       let tookOwnerLayout = (takePushLayout || takeSheetLayout) && accepted
       if tookOwnerLayout { self.take() }
       #if IMAGES

@@ -145,9 +145,19 @@ fn paginated_opcodes_negotiate_with_their_table() {
 }
 
 #[test]
+fn origin_archives_select_the_date_reader_by_use() {
+    let plan = exact_plan::Plan::default();
+    let linked = plan.section_counts().contains(&("table.date_styles", 0));
+    assert_eq!(linked, cfg!(exact_date_styles));
+    if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
+        assert_eq!(linked, code.contains("+dates"));
+    }
+}
+
+#[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     use exact_plan::code_links::Archive;
-    for bits in 0..256 {
+    for bits in 0..512 {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -157,6 +167,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             shared_derives: bits & 32 != 0,
             timeouts: bits & 64 != 0,
             scalars: bits & 128 != 0,
+            dates: bits & 256 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }
@@ -436,8 +447,9 @@ fn scalar_counts_require_their_extension_and_leave_unused_digests_alone() {
         format_digest::core_abi_digest(before.clone()),
         exact_plan::FORMAT_DIGEST
     );
-    for (i, row) in before["tables"].as_array().unwrap().iter().enumerate() {
-        if table_id::ALL_MASK & (1 << i) != 0 {
+    // A table's position is its wire ID, so the others keep theirs.
+    for (i, row) in table()["tables"].as_array().unwrap().iter().enumerate() {
+        if row["name"] != "scalar_counts" && table_id::ALL_MASK & (1 << i) != 0 {
             assert_eq!(
                 format_digest::table_digest(row, &before["opcodes"]),
                 table_id::table_digest(i as u8)

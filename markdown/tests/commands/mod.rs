@@ -656,3 +656,164 @@ fn block_moves_target_original_gaps_and_preserve_unaffected_joins() {
         None
     );
 }
+
+/// Run a command on the selections written `[like this]`, and write them back.
+fn run_ranges(marked: &str, command: &Command) -> String {
+    let (mut source, mut ranges, mut start) = (String::new(), Vec::new(), 0);
+    for c in marked.chars() {
+        let at = source.encode_utf16().count() as u32;
+        match c {
+            '[' => start = at,
+            ']' => ranges.push(Range::new(start, at)),
+            _ => source.push(c),
+        }
+    }
+    let (replacements, selections) = edit_ranges(&source, &ranges, command).unwrap();
+    let edit = Edit {
+        replacements,
+        selection: Range::default(),
+    };
+    let mut units: Vec<u16> = edit.apply(&source).encode_utf16().collect();
+    for range in selections.iter().rev() {
+        units.insert(range.end as usize, u16::from(b']'));
+        units.insert(range.start as usize, u16::from(b'['));
+    }
+    String::from_utf16(&units).unwrap()
+}
+
+#[test]
+fn inline_formats_toggle_every_selection_and_leave_the_gap() {
+    for (before, after) in [
+        ("[one] two [three]", "**[one]** two **[three]**"),
+        ("**[one]** two **[three]**", "[one] two [three]"),
+        // Add the format where it is missing before removing it anywhere.
+        ("**[one]** two [three]", "**[one]** two **[three]**"),
+        (
+            "של[ום] one [tw]o 😀[é]",
+            "של**[ום]** one **[tw]**o 😀**[é]**",
+        ),
+        // Blank text and block prefixes neither take nor decide the format.
+        ("**[one]**[ ]two", "[one][ ]two"),
+        ("[- ]one [two]", "[- ]one **[two]**"),
+        ("[- ]one **[two]**", "[- ]one [two]"),
+        (
+            "- [one]\n- two\n- [three]",
+            "- **[one]**\n- two\n- **[three]**",
+        ),
+        // Selections that share or join a format cannot nest its delimiters.
+        ("**[one] two [three]**", "[one] two [three]"),
+        ("[a **b]c[d** e]", "**[a b]c[d e]**"),
+        ("[one][two]", "**[one][two]**"),
+        // A selection grows over the format it joins, but not over another selection.
+        ("[a]**b** [c]", "**[ab]** **[c]**"),
+        ("[a]**[b]**", "**[a][b]**"),
+        ("[a **b] [c]** d", "**[a b] [c]** d"),
+        ("**[one] gap**[two]", "**[one] gap[two]**"),
+        // Spaces do not decide whether the format is removed.
+        ("**one[ ]two** **[three]**", "**one[ ]two** [three]"),
+    ] {
+        assert_eq!(run_ranges(before, &Command::Bold), after, "{before}");
+        for (command, marker) in [(Command::Italic, "*"), (Command::Strike, "~~")] {
+            let [before, after] = [before, after].map(|s| s.replace("**", marker));
+            assert_eq!(run_ranges(&before, &command), after, "{before}");
+        }
+    }
+    assert_eq!(
+        run_ranges("[a`b] c [d]", &Command::Code),
+        "``[a`b]`` c ``[d]``"
+    );
+    let pair = [Range::new(0, 1), Range::new(2, 3)];
+    assert!(edit_ranges("a b", &pair, &Command::Quote).is_none());
+}
+
+#[test]
+fn facts_of_several_selections_match_what_a_toggle_does() {
+    for source in [
+        "ab **cd** ef",
+        "- a **b** *c*\n- `d` e",
+        "**a *b* c** ~~d~~",
+    ] {
+        let visible = plain(source);
+        let len = source.len() as u32;
+        // Leave out ranges of delimiters alone, and those that cut a delimiter
+        // so that even a single edit shows it.
+        let ranges = || {
+            (0..len)
+                .flat_map(move |a| (a + 1..=len).map(move |b| Range::new(a, b)))
+                .filter(|r| source[r.start as usize..r.end as usize].contains(char::is_alphabetic))
+                .filter(|&r| plain(&edit(source, r, Command::Bold).apply(source)) == visible)
+        };
+        for first in ranges() {
+            for second in ranges().filter(|r| r.start > first.end) {
+                let pair = [first, second];
+                let before = selection_ranges(source, &pair);
+                let bold = |s: &Selection| s.formats.split(' ').any(|f| f == "bold");
+                let (replacements, after) = edit_ranges(source, &pair, &Command::Bold).unwrap();
+                if replacements.is_empty() {
+                    continue;
+                }
+                let edited = Edit {
+                    replacements,
+                    selection: first,
+                }
+                .apply(source);
+                assert_eq!(plain(&edited), visible, "{source:?} {pair:?} {edited:?}");
+                assert_ne!(
+                    bold(&selection_ranges(&edited, &after)),
+                    bold(&before),
+                    "{source:?} {pair:?} {edited:?} {after:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn several_selections_stay_apart_and_inside_the_new_text() {
+    const PARTS: [&str; 16] = [
+        "a", "é", "😀", "of", " ", "\n", "\n\n", "**", "*", "_", "~~", "`", "- ", "> ", "[b](c)",
+        "```\n",
+    ];
+    let mut state = 10190u32;
+    let mut random = |below: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) as usize % below
+    };
+    for _ in 0..4_000 {
+        let source: String = (0..1 + random(12)).map(|_| PARTS[random(16)]).collect();
+        let mut ends: Vec<_> = source.char_indices().map(|(at, _)| at).collect();
+        ends.push(source.len());
+        let mut cuts: Vec<_> = (0..2 * (2 + random(2)))
+            .map(|_| random(ends.len()))
+            .collect();
+        cuts.sort_unstable();
+        let units = |at: usize| source[..ends[at]].encode_utf16().count() as u32;
+        let ranges: Vec<_> = cuts
+            .chunks(2)
+            .map(|pair| Range::new(units(pair[0]), units(pair[1])))
+            .collect();
+        for command in [
+            Command::Bold,
+            Command::Italic,
+            Command::Strike,
+            Command::Code,
+        ] {
+            let (replacements, after) = edit_ranges(&source, &ranges, &command).unwrap();
+            let edited = Edit {
+                replacements,
+                selection: Range::default(),
+            }
+            .apply(&source);
+            let mut at = 0;
+            for range in &after {
+                assert!(
+                    at <= range.start && range.start <= range.end,
+                    "{command:?} {source:?} {ranges:?} {after:?}"
+                );
+                at = range.end;
+            }
+            assert_eq!(after.len(), ranges.len());
+            assert!(at as usize <= edited.encode_utf16().count());
+        }
+    }
+}

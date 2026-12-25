@@ -1235,7 +1235,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
-    if standalone && !census.unmapped_images.is_empty() {
+    if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {

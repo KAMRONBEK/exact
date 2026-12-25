@@ -810,7 +810,9 @@ fn standalone_action_updates_state_from_a_constant_expression() {
 fn standalone_action_updates_timestamp_bindings_with_and_without_a_route() {
     compare_routes(
         crate::expr_tests::days::TIMESTAMP_BUTTON,
-        &["time", "date", "weekday", "narrow"],
+        &[
+            "time", "date", "weekday", "short", "month", "brief", "narrow",
+        ],
     );
 }
 
@@ -1007,8 +1009,8 @@ fn standalone_action_keeps_the_existing_numeric_argument_script() {
             "const n3=r.querySelector('[data-x=\"3\"]');",
             "n1.onclick=e=>{e.stopPropagation();const v0=(s0+1);",
             "if(!isFinite(v0))return;s0=v0;",
-            "n3.firstChild.data=String(s0);};const log=r._log||[];",
-            "r._log=r.onclick=null;for(const [t,e] of log)if(t===n1&&e instanceof Event&&e.isTrusted)n1.onclick(e);})();"
+            "n3.firstChild.data=String(s0);};r.onclick=null;",
+            "for(const [t,e] of r._log||[])if(t===n1&&e instanceof Event&&e.isTrusted)n1.onclick(e);r._log=null;})();"
         )
     );
 }

@@ -379,6 +379,10 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         self.read(|e, tree| match id {
             UIA_ControlTypePropertyId => control(e.kind).0.into(),
             UIA_NamePropertyId => BSTR::from(e.name.as_str()).into(),
+            UIA_AcceleratorKeyPropertyId => match &e.keys {
+                Some(keys) => BSTR::from(keys.as_str()).into(),
+                None => VARIANT::default(),
+            },
             UIA_IsControlElementPropertyId => true.into(),
             UIA_IsContentElementPropertyId => true.into(),
             UIA_IsEnabledPropertyId => e.enabled.into(),

@@ -217,12 +217,7 @@ pub(crate) fn resolve(plan: &Plan, site: usize, tag: &str) -> Option<ImgPolicy> 
     let node = plan.node(NodesId(site as u32));
     let src_binding = crate::plan::first_prop(plan, &node, PropId::ImageSource)?;
     let source = crate::lowering::text(plan, src_binding.expr).ok()??;
-    (!source.starts_with("//")).then_some(())?;
-    let name = source
-        .trim_start_matches('/')
-        .split(['?', '#'])
-        .next()
-        .unwrap();
+    let (name, _) = crate::assets::local_asset(&source)?;
     let dims = *plan.facts.asset_dims.get(name)?;
 
     use StyleId::*;

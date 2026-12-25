@@ -598,6 +598,10 @@ fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Res
             "flat+scalars",
         ),
         (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
+        (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
         ),
@@ -1146,6 +1150,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archive,
             origin: &selected,
             press_detail: false,
+            context_events: true,
             popover_side: false,
             button_hints: false,
             live_options: false,
@@ -1158,6 +1163,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
+        assert!(account.iter().any(|s| s.contains("exact_context_events")));
         for args in [origin, account] {
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.

@@ -23,6 +23,8 @@ pub const TAG_PRESENT: f64 = 2.0;
 pub const TAG_HAPTIC: f64 = 3.0;
 /// Event stream tag for `GestureProgramEvent::Commit` (9 floats: `[tag, node, wire_id, v0..v5]`).
 pub const TAG_COMMIT: f64 = 4.0;
+/// A live translation with percentages after the pixel offsets (8 floats).
+pub const TAG_RELATIVE: f64 = 5.0;
 
 /// Status bitmask returned by `m_gp_pointer` / `m_gp_advance` / `m_gp_cancel_node`.
 pub const STATUS_ACCEPTED: u32 = 1 << 0;
@@ -140,6 +142,7 @@ pub fn touch_action_to_u32(ta: TouchAction) -> u32 {
 fn event_wire_len(ev: &GestureProgramEvent) -> usize {
     match ev {
         GestureProgramEvent::Lifecycle { .. } => 10,
+        GestureProgramEvent::Present { value, .. } if value.z != 0.0 || value.w != 0.0 => 8,
         GestureProgramEvent::Present { .. } => 6,
         GestureProgramEvent::Haptic(_) => 3,
         GestureProgramEvent::Commit(_) => 9,
@@ -198,14 +201,18 @@ pub fn encode_program_events_with_status(
                 property,
                 value,
             } => {
+                let relative = event_wire_len(ev) == 8;
                 out.extend_from_slice(&[
-                    TAG_PRESENT,
+                    if relative { TAG_RELATIVE } else { TAG_PRESENT },
                     f64::from(program_id.0),
                     *node as f64,
                     property_to_f64(*property),
                     value.x,
                     value.y,
                 ]);
+                if relative {
+                    out.extend_from_slice(&[value.z, value.w]);
+                }
             }
             GestureProgramEvent::Haptic(cue) => {
                 out.extend_from_slice(&[TAG_HAPTIC, cue.node as f64, haptic_kind_to_f64(cue.kind)]);

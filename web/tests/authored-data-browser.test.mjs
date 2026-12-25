@@ -824,3 +824,47 @@ for (const name of ['recycle', 'surface-recycle', 'surface-plain']) test(`${name
   expect(await page.evaluate(`[...firstRows].filter(n=>n.isConnected).every(n=>
     !n.style.getPropertyValue('--a') && ${next})`)).toBe(true);
 });
+
+test('scoped style reads match CSS through slots, shadowed loop names and removal', async () => {
+  const engine = await Bun.file(join(root, 'engine.json')).json();
+  const {evaluate} = await propertyPage('scoped', '[data-testid=slot]');
+  for (const active of [true, false]) {
+    const {css, rows, counts} = await evaluate(`(() => {
+      const work = document.body.turnWork;
+      if (!${active}) {
+        work.derives = {};
+        document.querySelector('[data-testid=toggle]').click();
+      }
+      const root = document.createElement('div');
+      root.style = 'position:absolute;top:0;left:0;--size:14px;--ink:#446688';
+      const box = w => '<div style="width:'+w+';height:4px;background:var(--ink)"></div>';
+      root.innerHTML = '<div style="${active ? '--size:22px' : ''}"><div style="--ink:#ff8800">' +
+        box('var(--size)') + '</div>' + box('var(--size)').repeat(2) + '</div>' +
+        [16,24].map(x => '<div style="--local:'+x+'">'+box('calc(var(--local) * 1px + 2px)')+'</div>').join('') +
+        box('var(--local, 10px)') + box('${active ? "20px" : "var(--size)"}') + box('var(--size)');
+      document.body.append(root);
+      const read = els => [...els].map(el => {
+        const {x,y,width,height} = el.getBoundingClientRect();
+        return [x,y,width,height,...getComputedStyle(el).backgroundColor.match(/\\d+/g).map(Number)];
+      });
+      const css = read(root.querySelectorAll('div:empty'));
+      root.remove();
+      const rows = read(document.querySelectorAll('[data-testid]:not([data-testid=toggle])'));
+      return {css, rows, counts:work.derives};
+    })()`);
+    expect(engine[active ? 0 : 1]).toEqual(css);
+    expect(rows).toEqual(css);
+    if (!active) expect(counts[0]).toBe(1);
+  }
+});
+
+test('scoped reads of child state change per instance and leave displayed references alone', async () => {
+  const {evaluate} = await propertyPage('scoped-child', '[data-testid=badge]');
+  const widths = `[...document.querySelectorAll('[data-testid=row]')].map(n => n.getBoundingClientRect().width)`;
+  expect(await evaluate(widths)).toEqual([3, 3, 3, 3]);
+  await evaluate(`document.querySelectorAll('[data-testid=toggle]')[1].click()`);
+  expect(await evaluate(widths)).toEqual([3, 3, 1, 1]);
+  expect(await evaluate(`[document.querySelector('[data-testid=hint]').textContent,
+    getComputedStyle(document.querySelector('[data-testid=badge]')).getPropertyValue('--badge')]`))
+    .toEqual(['var(--ink)', '#334455']);
+});

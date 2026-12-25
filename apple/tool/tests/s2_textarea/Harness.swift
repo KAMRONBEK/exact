@@ -24,29 +24,6 @@ extension ExactSceneNode {
 
 typealias MarkdownTextAreaBase = GrowingTextArea
 
-// The Rust bridge has a separate UTF-16 wire test. This double makes the
-// delegate boundary observable without linking an engine into the probe.
-func exact_mac_markdown(
-  _: UnsafePointer<CChar>, _: Int, _ start: UInt32, _ end: UInt32, _ command: String, _: String
-) -> UnsafeMutablePointer<CChar>? {
-  switch (command, start, end) {
-  case ("selection", 2, 5), ("selection", 1, 5):
-    return strdup("{\"formats\":\"\",\"unavailable\":\"code\"}")
-  case ("selection", 4, 7), ("selection", 3, 7):
-    return strdup("{\"formats\":\"bold\",\"unavailable\":\"\"}")
-  case ("bold", 2, 5):
-    return strdup("{\"replacements\":[[2,2,\"**\"],[5,5,\"**\"]],\"selection\":[4,7]}")
-  case ("bold", 1, 5):
-    return strdup("{\"replacements\":[[1,1,\"**\"],[5,5,\"**\"]],\"selection\":[3,7]}")
-  case ("newline", 4, 6):
-    return strdup("{\"selection\":[3,3],\"replacements\":[[2,8,\"\\n\"]]}")
-  case ("paragraph", 7, 7):
-    return strdup("{\"selection\":[9,9],\"replacements\":[[7,7,\"\\n\\n\"]]}")
-  default: return nil
-  }
-}
-func exact_mac_markdown_free(_ result: UnsafeMutablePointer<CChar>) { free(result) }
-
 final class ShownAuthority {
   let raw = OpaquePointer(bitPattern: 0x100)!
 }
@@ -224,6 +201,7 @@ final class SessionView: UIView {
     return UInt32(commands.words.count)
   }
 
+  var refusesEdits = false
   var pending: (ExactSceneTarget, String, FieldPost)?
   var posts: [(ExactSceneTarget, String, FieldPost)] = []
   var focus: [(UInt32, SceneNativeEvent)] = []
@@ -1014,7 +992,7 @@ struct TextAreaProbeMain {
       NSRange(location: NSNotFound, length: 1), NSRange(location: 3, length: -1),
       NSRange(location: Int(UInt32.max) - 1, length: 2),
     ] {
-      check(runMarkdown("text", range, "selection") == nil, "invalid Markdown range")
+      check(runMarkdown("text", [range], "selection") == nil, "invalid Markdown range")
     }
     check(!formats.contains { $0.title == "Inline Code" }, "unavailable command was offered")
     let command = bold(actions)
@@ -1030,7 +1008,6 @@ struct TextAreaProbeMain {
       check(
         sourceEditor.selectedRanges == split && sourceEditor.selectedRange == word,
         "selection did not split")
-      check(menu() == nil, "multiple selections gained a format menu")
       s.hints[4]!.markdown = 2
       check(shiftReturn() == nil, "a split selection claimed Shift-Return")
       s.hints[4]!.markdown = 1
@@ -1076,6 +1053,7 @@ struct TextAreaProbeMain {
     sourceEditor.text = "ab🌊cd"
     sourceEditor.selectedRange = NSRange(1..<5)
     applyBold(bold(menu()!.children), "a**b🌊c**d", NSRange(3..<7))
+    if #available(iOS 26.0, *) { checkSplitFormatting(host, sourceEditor) }
     sourceEditor.text = originalSource
     sourceEditor.selectedRange = word
     sourceEditor.setMarkedText("apt", selectedRange: NSRange(0..<3))
