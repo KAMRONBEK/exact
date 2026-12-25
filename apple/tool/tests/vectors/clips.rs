@@ -5,6 +5,23 @@ use exact_engine_api::{Engine, Viewport};
 
 const DRAWING: &str = include_str!("../../../../vector/tests/clips/app.contract");
 
+pub(super) fn open(plan: exact_plan::Plan) -> CoreEngine {
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 320.,
+            height: 640.,
+            font: 17.,
+        },
+        platform: Box::new(super::arguments::Text),
+        column: StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic_images(inputs.column);
+    links.native = Some(&NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::selected(plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    engine
+}
+
 #[test]
 fn a_press_changes_only_the_clipped_fill() {
     let plan = contract::compile(DRAWING).unwrap();
@@ -21,19 +38,7 @@ fn a_press_changes_only_the_clipped_fill() {
     let (records, errors) = exact_vector::lower::lower_plan(&plan, None);
     assert!(errors.is_empty());
     let site = records[0].record.rows[0].site;
-    let inputs = HostInputs {
-        viewport: Viewport {
-            width: 320.,
-            height: 640.,
-            font: 17.,
-        },
-        platform: Box::new(super::arguments::Text),
-        column: StyleColumn::Ios,
-    };
-    let mut links = exact_core_link::dynamic_images(inputs.column);
-    links.native = Some(&NativeTables::UIKIT_TEST);
-    let mut engine = CoreEngine::selected(plan, 1, inputs, links).unwrap();
-    engine.open("/").unwrap();
+    let mut engine = open(plan);
     let mut before = engine.image_and_vector_rows().unwrap().1;
     let fill = &mut before.iter_mut().find(|v| v.site == site).unwrap().fill;
     let initial = fill.1;
@@ -52,13 +57,15 @@ fn a_press_changes_only_the_clipped_fill() {
 
 #[test]
 #[cfg(target_os = "macos")]
-fn only_clipped_apps_link_the_swift_clip_reader() {
+fn an_app_links_the_clip_or_gradient_reader_only_when_it_draws_one() {
     use exact_apple_tool::build::{self, Options};
     let dir = tempfile::tempdir().unwrap();
     let plain = "component App:\n  view:\n    svg width=24 height=24:\n      circle r=4\n";
-    for (app, source, clips) in [
-        ("vector-clips", DRAWING, true),
-        ("vector-plain", plain, false),
+    let gradient = "component App:\n  view:\n    svg width=24 height=24:\n      linearGradient id=\"g\":\n        stop stop-color=\"red\"\n        stop offset=1 stop-color=\"blue\"\n      circle r=4 fill=\"url(#g)\"\n";
+    for (app, source, clips, gradients) in [
+        ("vector-clips", DRAWING, true, false),
+        ("vector-gradient", gradient, false, true),
+        ("vector-plain", plain, false, false),
     ] {
         let path = dir.path().join("app.contract");
         std::fs::write(&path, source).unwrap();
@@ -77,8 +84,14 @@ fn only_clipped_apps_link_the_swift_clip_reader() {
             .unwrap();
         assert!(nm.status.success());
         // `CGPath.union` as CoreGraphics exports it: only the clip reader joins outlines.
-        let joins = String::from_utf8_lossy(&nm.stdout).contains("CGPathRefa12CoreGraphicsE5union");
+        let symbols = String::from_utf8_lossy(&nm.stdout);
+        let joins = symbols.contains("CGPathRefa12CoreGraphicsE5union");
         assert_eq!(joins, clips, "{app}");
+        assert_eq!(
+            symbols.contains("CGGradientCreateWithColors"),
+            gradients,
+            "{app}"
+        );
     }
 }
 

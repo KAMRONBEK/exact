@@ -533,6 +533,7 @@ pub(super) fn split_drafts(
                 map,
                 url_module.as_deref(),
                 press.map(|(_, module)| module),
+                census.map_in_head,
             );
             outcome.scripted.push(file);
         }

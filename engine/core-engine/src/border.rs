@@ -349,6 +349,25 @@ pub(super) fn project_vector_paint(
     Ok(())
 }
 
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+pub(super) fn resolved_tint(
+    row: &exact_core::scene_delta::TextNode,
+    tint: exact_core_plan::paint::Tint,
+) -> exact_core_plan::paint::Tint {
+    use exact_core_plan::paint::Tint;
+    if tint != Tint::Current {
+        return tint;
+    }
+    match row.layout {
+        Some(l) if l.text.role_ink() => Tint::Role(l.color as u8),
+        Some(l) if l.text.colour() => Tint::Pair(l.text.ink(l.color, l.dark)),
+        #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+        _ => Tint::Role(exact_scene::ColourRole::CanvasText as u8),
+        #[cfg(any(target_os = "ios", exact_no_scene_colours))]
+        _ => Tint::Current,
+    }
+}
+
 #[cfg(exact_canvas_images)]
 pub(super) fn image_tint(
     sides: &mut exact_scene::Sides,
@@ -357,25 +376,10 @@ pub(super) fn image_tint(
     tint: exact_core_plan::paint::Tint,
 ) -> Result<[u32; 2], String> {
     use exact_core_plan::paint::Tint;
-    let role = match tint {
+    let role = match resolved_tint(row, tint) {
         Tint::Pair(pair) => return Ok(pair),
         Tint::Role(id) => id,
-        Tint::Current => match row.layout {
-            Some(layout) if layout.text.role_ink() => layout.color as u8,
-            Some(layout) if layout.text.colour() => {
-                return Ok(layout.text.ink(layout.color, layout.dark));
-            }
-            _ => {
-                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-                {
-                    exact_scene::ColourRole::CanvasText as u8
-                }
-                #[cfg(any(target_os = "ios", exact_no_scene_colours))]
-                {
-                    return Err("raster tint needs a scene colour role".into());
-                }
-            }
-        },
+        Tint::Current => return Err("raster tint needs a scene colour role".into()),
     };
     #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     {

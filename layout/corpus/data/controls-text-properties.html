@@ -29,6 +29,13 @@ for (const tab of ["0", "1", "2", "3.5", "8", "13px", "28.5px", "30px"]) {
     paragraph.style.tabSize = tab;
     rows.push(["tab", tab, space, x("\tx", 1), x("\t\tx", 2), x("xxx\tx", 4)]);
 }
+paragraph.style.tabSize = "";
+for (const spacing of ["16px", "-3px"]) {
+    paragraph.style.wordSpacing = spacing;
+    const text = "aa\u00a0bb cc";
+    rows.push(["words", spacing, space, x(text, 3), x(text, 6), x("\u00a0x", 1)]);
+}
+paragraph.style.wordSpacing = "";
 for (const value of ["1.5", "150%", "calc(50% + 5px)", "13px"]) {
     outer.style.fontSize = "20px";
     outer.style.lineHeight = value;

@@ -20,7 +20,7 @@ export function historyTests({test,tab,afterAll}){
   temp=mkdtempSync(join(tmpdir(),'exact-history-'));
   const child=Bun.spawn(['cargo','test','-q','-p','exact-web-routes-check','publish_history_fixture','--','--ignored'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_HISTORY_CASES:temp},stdout:'inherit',stderr:'inherit'});
   assert.equal(await child.exited,0);
-  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release'].map(mode=>[mode,join(temp,mode)]));
+  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release','paned-dev','paned-release'].map(mode=>[mode,join(temp,mode)]));
  }
  async function run(check,mutate,mode='dev',cache=false){
   const directories=await (sites??=publish());
@@ -334,6 +334,8 @@ export function historyTests({test,tab,afterAll}){
   assert.deepEqual(await p.evaluate('({id:document.activeElement.dataset.testid,text:document.activeElement.textContent})'),{id:'heading',text:'search'},'missing opener falls back to route heading');
  }
  acceptance('focus',focus);
+ acceptance('focus in panes',focus,'paned-dev');
+ acceptance('focus in panes release',focus,'paned-release');
  async function globalFocus(p){
   await click(p,'push-product');
   const id=await p.evaluate(`(()=>{
@@ -353,7 +355,8 @@ export function historyTests({test,tab,afterAll}){
   const opener=cases['browser entry keeps the opener across reload'];
   for(const fault of [
    "if(row.key.includes('['))node.dataset.k=row.key;",
-   "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
+   // Whether the page reads its address decides the condition.
+   /if\(!aw(?:&&\([^;]+\))?\)wake\(\);/,
   ]){
    await assert.rejects(()=>run(opener,s=>once(s,fault,''),'release'),
     e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('Back after reload restores the opener'));
@@ -367,6 +370,11 @@ export function historyTests({test,tab,afterAll}){
   await assert.rejects(()=>run(frame,s=>once(s,
    "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",''),'release'),
    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+  for(const mode of ['paned-dev','paned-release']){
+   await run(frame,undefined,mode);
+   await assert.rejects(()=>run(frame,s=>once(s,'node.dataset.k.match(/\\[.*/)?.[0]',"''"),mode),
+    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+  }
  },120000);
  test('routed history focus refuses missing restoration and hidden targets',async()=>{
   await assert.rejects(()=>run(focus,s=>once(s,'node?.focus({preventScroll:true});','void node;')),
@@ -493,7 +501,7 @@ export function historyTests({test,tab,afterAll}){
     const query = Element.prototype.querySelectorAll;
     Element.prototype.querySelectorAll = function (selector) {
       const nodes = query.call(this, selector);
-      if (new Error().stack.includes('routeScrollers')) {
+      if (/routeScrollers|routeHeading/.test(new Error().stack)) {
         body.historyVisits += 1 + nodes.length;
         if (${scan}) {
           for (const row of query.call(body, '[data-testid=retained]')) {
@@ -504,11 +512,6 @@ export function historyTests({test,tab,afterAll}){
       }
       return nodes;
     };
-    const inert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert');
-    Object.defineProperty(HTMLElement.prototype, 'inert', {...inert, get() {
-      if (new Error().stack.includes('routeHeading')) body.historyVisits++;
-      return inert.get.call(this);
-    }});
   })()`);
   assert.equal(await p.evaluate(`document.body.historyVisits=0;document.querySelector('[data-testid=expand]').click();document.body.historyVisits`),0,'an unrelated action never captures route scrollers');
   await p.evaluate(`(()=>{globalThis.historyDOM=0;new MutationObserver(rows=>historyDOM+=rows.length).observe(document.body,{subtree:true,attributes:true,childList:true,characterData:true});for(const key of ['scrollTop','scrollLeft']){const d=Object.getOwnPropertyDescriptor(Element.prototype,key);Object.defineProperty(Element.prototype,key,{...d,set(v){historyDOM++;d.set.call(this,v)}})}const elementScroll=Element.prototype.scrollTo;Element.prototype.scrollTo=function(...args){historyDOM++;elementScroll.apply(this,args)};const scroll=scrollTo;globalThis.scrollTo=(...args)=>{historyDOM++;scroll(...args)};})()`);

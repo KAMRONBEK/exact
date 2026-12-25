@@ -939,6 +939,9 @@ check_private_config() {
   profile.*=*) profile_assignment "$1";;
   build.build-dir=*)
    directory=$(literal_config_path "$1") && owns_build_output "$directory";;
+  resolver.lockfile-path=*)
+   lockfile=$(literal_config_path "$1") && [ "${lockfile##*/}" = Cargo.lock ] &&
+    [ ! -L "$lockfile" ] && owns_output "${lockfile%/*}";;
   build.rustc-wrapper=*) can_read_device_recipe;;
   env.EXACT_CORE_LINKS.value=*)
    links=$(literal_config_path "$1") && [ "${links##*/}" = core-links.rs ] &&

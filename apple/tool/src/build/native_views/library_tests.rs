@@ -661,7 +661,7 @@ fn locked(name: &str) -> String {
     format!("[[package]]\nname = {name:?}\nversion = \"1.0.0\"\n")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn write(app: &Path, files: &[(&str, &str)]) {
     for (path, text) in files {
         let path = app.join(path);

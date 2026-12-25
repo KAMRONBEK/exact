@@ -2,6 +2,7 @@
 
 use super::{err, infer, Ref, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
+use exact_plan::i18n::{compile_message, ArmKey, Message, PLURAL_CATEGORIES};
 use std::collections::BTreeMap;
 
 /// The app's strings tables (LLP 1060 D1), as the driver read them.
@@ -81,7 +82,7 @@ pub(crate) fn check_call(
             args.first().map_or(span, Expr::span),
         );
     };
-    let mut given: BTreeMap<&str, Span> = BTreeMap::new();
+    let mut given: BTreeMap<&str, (Span, bool)> = BTreeMap::new();
     for arg in &args[1..] {
         let Expr::NamedArg(name, value, at) = arg else {
             return err(
@@ -90,14 +91,14 @@ pub(crate) fn check_call(
                 arg.span(),
             );
         };
-        if given.insert(name, *at).is_some() {
+        let t = infer(value, scope, shapes)?;
+        if given.insert(name, (*at, t == Ty::Number)).is_some() {
             return err(
                 "type-strings-argument",
                 format!("`{name}` is given twice"),
                 *at,
             );
         }
-        let t = infer(value, scope, shapes)?;
         if !t.is_string() && !matches!(t, Ty::Number | Ty::Bool) {
             return crate::err_for_type(
                 &t,
@@ -126,7 +127,8 @@ pub(crate) fn check_call(
             *key_span,
         );
     };
-    let wanted: Vec<&str> = exact_plan::strings::placeholders(text).collect();
+    // The loader refused every message that does not compile.
+    let wanted = compile_message(text).map_or_else(|_| Vec::new(), |m| m.placeholders());
     if let Some(missing) = wanted.iter().find(|name| !given.contains_key(*name)) {
         return err(
             "type-strings-placeholder",
@@ -134,10 +136,37 @@ pub(crate) fn check_call(
             span,
         );
     }
-    if let Some((unused, at)) = given.iter().find(|(name, _)| !wanted.contains(name)) {
+    if let Some((unused, (at, _))) = given.iter().find(|(name, _)| !wanted.contains(name)) {
         return err(
             "type-strings-argument",
             format!("\"{key}\" has no `{{{unused}}}` in strings/{base}.json"),
+            *at,
+        );
+    }
+    for (locale, table) in &strings.tables {
+        let message = table.get(key).map(|text| compile_message(text));
+        let Some(Ok(Message::Match {
+            selector,
+            number,
+            arms,
+        })) = message
+        else {
+            continue;
+        };
+        let Some((at, is_number)) = given.get(selector) else {
+            continue;
+        };
+        let plural = |(key, _): &(ArmKey<'_>, _)| matches!(key, ArmKey::Text(name) if PLURAL_CATEGORIES.contains(name));
+        let says = match (number, is_number) {
+            (true, false) => format!("by the number `{selector}`: give it a number"),
+            (false, true) if arms.iter().any(plural) => format!(
+                "by the text of `{selector}`, which is never a plural category: begin the message with `.input {{${selector} :number}}`"
+            ),
+            _ => continue,
+        };
+        return err(
+            "type-strings-argument",
+            format!("strings/{locale}.json chooses \"{key}\" {says}"),
             *at,
         );
     }

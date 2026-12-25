@@ -67,10 +67,14 @@ test "home links to the current versions of all three tabs":
   expect text "tab-learn" == "/docs/learn/contract-for-humans"
   expect text "tab-reference" == "/docs/reference/cli"
 
-test "the home sidebar offers the getting started guides and agent resources":
+test "the home sidebar offers getting started, modules, collapsible recipes, examples and agent resources":
   at "/docs"
   expect tree has "nav-startHere"
   expect tree has "nav-startHereSite"
+  expect tree has "nav-packages"
+  expect tree has "nav-recipes"
+  expect tree missing "overview-recipes"
+  expect tree has "nav-notes"
   expect tree has "nav-agents"
   expect tree missing "nav-contractForHumans"
   expect tree missing "nav-exact2RecipeAfterAWrite"
@@ -84,7 +88,7 @@ test "the first guide starts the home tab":
 test "the website guide links to the adjacent guides and its Markdown":
   at "/startHereSite"
   expect state page.prev.href == "/docs/start"
-  expect state page.next.href == "/docs/migrate"
+  expect state page.next.href == "/docs/editors"
   expect state page.markdownPath == "/docs/start-site.md"
 
 test "the Contract lookup card ends the Home tab":
@@ -100,10 +104,12 @@ test "the Learn tab opens with the guide overview":
   expect state page.next.href == "/docs/learn/contract-for-humans/your-first-component"
   expect text "overview-contractForHumans" == "/docs/learn/contract-for-humans"
 
-test "the Learn sidebar and breadcrumb place the Contract guide in Core":
+test "the Learn sidebar and breadcrumb place the Contract guide in Language & design":
   at "/contractForHumans"
-  expect text "heading-Core" == "Core"
-  expect tree has "crumb-Core"
+  expect text "heading-Language & design" == "Language & design"
+  expect text "heading-Data & backends" == "Data & backends"
+  expect text "heading-UI, navigation & testing" == "UI, navigation & testing"
+  expect tree has "crumb-Language & design"
   expect text "nav-contractForHumans" == "A guide for humans"
   expect text "heading-Platforms" == "Platforms"
 
@@ -215,7 +221,7 @@ test "an archived section returns to its matching Latest page":
 
 test "Agent resources links to its neighbours and falls back to the archived start guide":
   at "/agents"
-  expect state page.prev.href == "/docs/learn/porting-from-mobile"
+  expect state page.prev.href == "/docs/examples/caltrain"
   expect state page.next.href == "/docs/agents/contract-card"
   expect text "version-exact2" == "/docs/exact2/start"
 
@@ -233,20 +239,22 @@ test "an unknown route in a split archive group stays missing":
   expect state page.path == ""
   expect state activeVersion == "latest"
 
-test "the recipes index sits in the Learn tab before the first recipe":
+test "the recipes index sits in the Home tab as a collapsible group before the first recipe":
   at "/recipes"
-  expect state tab == "learn"
+  expect state tab == "home"
   expect state page.path == "/docs/recipes"
   expect text "heading-Recipes" == "Recipes"
+  expect text "overview-recipes" == "/docs/recipes"
   expect state nextIsFirstRecipe == true
 
-test "a Latest recipe resolves by slug and switches to its Exact 2 copy":
+test "a Latest recipe resolves by slug, opens the Recipes group in Home and switches to its Exact 2 copy":
   at "/recipes/tabs"
   expect state missing == false
-  expect state tab == "learn"
+  expect state tab == "home"
   expect state page.path == "/docs/recipes/tabs"
   expect state page.slug == "recipeTabs"
   expect text "nav-recipeTabs" == "Tabs"
+  expect text "overview-recipes" == "/docs/recipes"
   expect text "version-exact2" == "/docs/exact2/recipes/tabs"
 
 test "an unknown recipe slug stays missing":

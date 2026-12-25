@@ -188,15 +188,9 @@ pub const SOURCES: DataLink = lower::<true, true, false, false, 0, 0, 0>;
 pub const READS: DataLink = lower::<false, false, false, false, 0, 0, 0>;
 pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0, 0, 0>;
 
-/// Dynamic hosts choose once at mount. Generated products link a single book.
-pub const DYNAMIC: DataLink = |plan, code, fetch, readers, joins, viewport, terminal, host| {
-    let link: DataLink = if plan.mutation_failures.is_empty() {
-        lower::<true, true, true, true, 0, 1, 1>
-    } else {
-        lower::<true, true, true, true, 1, 1, 1>
-    };
-    link(plan, code, fetch, readers, joins, viewport, terminal, host)
-};
+/// The book of a host that opens any plan. A second one for plans without failure handlers would
+/// save 32 bytes a mutation and link the whole book again.
+pub const DYNAMIC: DataLink = lower::<true, true, true, true, 1, 1, 1>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Members {

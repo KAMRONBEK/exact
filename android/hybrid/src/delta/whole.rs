@@ -1,4 +1,4 @@
-//! A whole scene: its entries, inert nodes and frame documents.
+//! A whole scene: its entries and inert nodes.
 use super::*;
 
 #[inline]
@@ -23,52 +23,6 @@ pub(super) fn update_inert(sent: &mut BTreeSet<u32>, id: u32, inert: bool) -> bo
 }
 
 impl Session {
-    #[cfg(all(exact_native, exact_android_frames))]
-    pub(super) fn encode_frames(&mut self, buf: &mut Vec<u8>, entries: &[(u32, u8)]) {
-        use exact_core_engine::HostCommand::ReloadFrame;
-        use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
-        use exact_scene::{Target, WebViewSource};
-
-        let plan = self.engine.plan();
-        let header = &self.snapshot.header;
-        for &(id, mask) in entries {
-            if mask & MASK_META_STR == 0 {
-                continue;
-            }
-            let Some((_, source)) = self.snapshot.row::<WebViewSource>(id) else {
-                continue;
-            };
-            let target = Target::new(
-                header.revision,
-                id,
-                self.snapshot.item(id).unwrap().node.generation,
-            );
-            let Some(site) = self.engine.webview_policy(header.session, target) else {
-                continue;
-            };
-            let node = plan.node(exact_plan::NodesId(site - 1));
-            let scripts = node_bindings(plan, &node).any(|b| {
-                b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts")
-            });
-            buf.extend_from_slice(b"EXWF");
-            push_u32(buf, id);
-            let load = node
-                .handlers
-                .iter()
-                .any(|id| plan.handler(id).event == exact_plan::EventKind::Load);
-            buf.push(u8::from(scripts) | (u8::from(load) << 1));
-            push_str(buf, source);
-        }
-        self.host_commands.retain(|command| {
-            if let ReloadFrame(id) = command {
-                buf.extend_from_slice(b"EXWR");
-                push_u32(buf, *id);
-                return false;
-            }
-            true
-        });
-    }
-
     fn rebuild_sent_inert(&mut self) {
         self.sent_inert.clear();
         self.sent_entry_nodes.clear();

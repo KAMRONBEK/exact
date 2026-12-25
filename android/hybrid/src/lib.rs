@@ -35,6 +35,8 @@ pub mod dynamic_colours;
 pub mod entries_delta;
 pub mod fields;
 pub mod flight;
+#[cfg(all(exact_native, exact_android_frames))]
+mod frames;
 pub mod gestures;
 #[cfg(all(exact_native, exact_gradients))]
 mod gradients;

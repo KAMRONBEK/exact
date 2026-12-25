@@ -86,7 +86,7 @@ pub use win32::place as system_place;
 #[cfg(all(windows, feature = "resident"))]
 pub use win32::resident::raise;
 #[cfg(all(windows, feature = "shell"))]
-pub use win32::shell::{alert, Shell, Window};
+pub use win32::shell::{alert, Shell, Window, WindowKind};
 #[cfg(windows)]
 pub use win32::*;
 
@@ -109,6 +109,8 @@ mod preview;
 pub mod tree;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
+#[cfg(feature = "own-pictures")]
+mod own_pictures;
 mod reads;
 mod sources;
 pub use reads::Host;

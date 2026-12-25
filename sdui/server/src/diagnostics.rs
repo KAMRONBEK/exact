@@ -351,13 +351,21 @@ pub fn suggest_closest<'a>(
     needle: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
-    let lower = needle.to_ascii_lowercase();
-    let distance = |cand: &str| match () {
-        _ if cand == needle => Some(0),
-        _ if is_within_one_edit(needle, cand) => Some(1),
-        _ if cand.eq_ignore_ascii_case(needle) => Some(2),
-        _ if is_within_one_edit(&lower, &cand.to_ascii_lowercase()) => Some(3),
-        _ => None,
+    let mapper = icu_casemap::CaseMapper::new();
+    let folded = mapper.fold_string(needle);
+    let distance = |cand: &str| {
+        if cand == needle {
+            return Some(0);
+        }
+        if is_within_one_edit(needle, cand) {
+            return Some(1);
+        }
+        let other = mapper.fold_string(cand);
+        if other == folded {
+            Some(2)
+        } else {
+            is_within_one_edit(&folded, &other).then_some(3)
+        }
     };
     let near = candidates
         .into_iter()

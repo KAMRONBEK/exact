@@ -1,8 +1,9 @@
-use read, hold, unit, turns, beats, Reading from "local/meter"
+use read, hold, save, unit, turns, beats, Reading from "local/meter"
 
 component App:
   mutation reading as shape Reading then show
   mutation held as shape bool
+  mutation saved as shape string then place
   state shown = "Nothing read"
   state count = 1
   state spinning = false
@@ -10,6 +11,8 @@ component App:
   state last = 9
   state beating = false
   state heard = ""
+  state shot = ""
+  state stills = 0
   resource turn = turns(step=count) when spinning as shape Reading else empty()
   task follow key=turn.label:
     change(count_stops)
@@ -21,6 +24,16 @@ component App:
     send reading = read(label="Process")
   action wait:
     send held = hold()
+  action keep:
+    send saved = save()
+  action place:
+    match saved:
+      some(value):
+        shot = value
+      none:
+        shot = ""
+  action loaded:
+    stills = stills + 1
   action skip:
     send held = hold()
     held = none
@@ -59,3 +72,7 @@ component App:
       text (turn.label == "" ? "Still" : "Turning")
       text label testId="label"
       text (failed(reading) ? "Failed" : shown) testId="shown"
+      button "Save" press=keep testId="save"
+      text (failed(saved) ? "Not saved" : `${stills} shown`) testId="stills"
+      if shot != "":
+        image shot load=loaded testId="shot"

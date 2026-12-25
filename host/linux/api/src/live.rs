@@ -316,7 +316,7 @@ pub fn decode(bytes: &[u8], file: &Path, presenter: Provider) -> Result<(App, Pl
         return Err("expected Linux query presenter".into());
     }
     let (r, body) = Receipt::read(body, file, presenter)?;
-    let p = Plan::decode(body).map_err(|e| format!("{e:?}"))?;
+    let p = Plan::decode_runtime(body).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Queries(r));
     Ok((validate_header::<false, true>(header, &p)?, p))
 }

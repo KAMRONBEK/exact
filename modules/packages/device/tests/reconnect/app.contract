@@ -1,0 +1,23 @@
+use networkChanges, NetworkState from "@exact/device"
+
+type Receipt = { saved: bool }
+
+source receipt() -> Receipt:
+  url "https://notes.example/edits/42"
+  timeout 20000
+
+component App:
+  resource link = networkChanges() as shape NetworkState
+  resource edit = receipt()
+  state asked = 0
+  derive reachable = current(link) && link.connection != "none"
+  task wake when failed(edit) && reachable && link.revision != asked:
+    after(1, ask)
+  action ask:
+    asked = link.revision
+    refresh edit
+  view:
+    column:
+      text link.connection testId="connection"
+      text `${link.revision}` testId="revision"
+      text (failed(edit) ? "Not confirmed" : pending(edit) ? "Checking" : edit.saved ? "Saved" : "Not saved") testId="edit"

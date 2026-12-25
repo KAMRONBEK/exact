@@ -83,7 +83,7 @@ pub fn decode_window<const MOTION: bool>(
         (None, payload)
     };
     let (bytes, module) = split_module(payload)?;
-    let plan = Plan::decode(bytes).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode_runtime(bytes).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(match binding {
         Some(binding) => Payload::Documents(binding, module.to_owned()),
         None => Payload::Script(module.to_owned()),

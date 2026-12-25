@@ -29,10 +29,16 @@ class Element {
   insertBefore(n,cursor){n.remove();n.parentElement=this;const i=cursor?this.childNodes.indexOf(cursor):-1;if(i<0)this.childNodes.push(n);else this.childNodes.splice(i,0,n);}
   remove(){if(this.parentElement){const a=this.parentElement.childNodes;a.splice(a.indexOf(this),1);this.parentElement=null;}}
   contains(n){return n===this||this.childNodes.some(c=>c.contains(n));}
+  within(selector){let n=this.parentElement;while(n&&!n.matches(selector))n=n.parentElement;return!!n;}
   matches(selector){
     if(selector==='input:not([type=file]),select,textarea'){
       return this.tagName==='SELECT'||this.tagName==='TEXTAREA'||
         (this.tagName==='INPUT'&&this.getAttribute('type')?.toLowerCase()!=='file');
+    }
+    const heading=/^(\[[\w-]+\])? :is\(h1,h2,h3,h4,h5,h6,\[role=heading\]\)(:not\(\[data-route-top=false\] \*\))?$/.exec(selector);
+    if(heading){
+      const [,frame,top]=heading;
+      return(/^H[1-6]$/.test(this.tagName)||this.attrs.role==='heading')&&(!frame||this.within(frame))&&!(top&&this.within('[data-route-top=false]'));
     }
     const m=/^\[([\w-]+)(\^?=)?["']?([^\]"']*)["']?\]$/.exec(selector);
     if(!m)throw Error(`unsupported selector ${selector}`);

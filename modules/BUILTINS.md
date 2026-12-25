@@ -13,24 +13,24 @@ package](PACKAGES.md) or [build an app-owned module](AUTHORING.md).
 support. "Accepted" means that `exact check` passes, but the target does
 nothing.
 
-| Built-in | Web | iOS | Android | macOS | Linux |
-|---|---|---|---|---|---|
-| `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes |
-| `openURL` | Yes | Yes | Standalone only | Yes | No |
-| `share` | Yes | Yes | Standalone only | Yes | No |
-| `copyText` | Yes | Yes | Yes | Yes | Yes |
-| `openWindow` | Yes | Yes | Yes | Yes | Yes |
-| `saveFile` | With an app module | No | No | Text only | No |
-| `setScheme` | Yes | Yes | Yes | Yes | Yes |
-| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
-| `haptic` | Yes | Yes | Yes | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | Yes | No |
-| `orientationlock` attribute | No | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | No |
-| `audio` element | Yes | Standalone only | Yes | No | No |
-| Live activities | No | Accepted | Accepted | Accepted | Yes |
-| Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes |
+| Built-in | Web | iOS | Android | macOS | Linux | Windows |
+|---|---|---|---|---|---|---|
+| `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
+| `share` | Yes | Yes | Standalone only | Yes | No | No |
+| `copyText` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
+| `saveFile` | With an app module | No | No | Text only | No | Text only |
+| `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No | No |
+| `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
+| `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| `orientationlock` attribute | No | Yes | No | No | No | No |
+| `video` element | Yes | Yes | Yes | Yes | No | No |
+| `audio` element | Yes | Standalone only | Yes | No | No | No |
+| Live activities | No | Accepted | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
+| Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
 
@@ -63,10 +63,10 @@ component App:
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
 
-`exact check` accepts every field below on iOS, Android, macOS and Linux,
-but a host returns a fixed value for a field it does not measure. The
-tables name the hosts that measure each field. The web refuses a field it
-does not provide. For browser behavior, see [Read the browser clock and
+`exact check` accepts every field below on iOS, Android, macOS, Linux and
+Windows, but a host returns a fixed value for a field it does not measure.
+The tables name the hosts that measure each field. The web refuses a field
+it does not provide. For browser behavior, see [Read the browser clock and
 color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
@@ -81,7 +81,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
-| `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
+| `seed` | `number` | Random whole number for each launch on the web, Linux and Windows. Always 0 on iOS, Android and macOS |
 
 ### Viewport fields
 
@@ -99,9 +99,9 @@ Every host accepts all seven fields of `exactTime()`.
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | iOS, Android | Empty. The web refuses it |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
-| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS and Linux |
+| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS, Linux and Windows |
 | `pointer` | `string` | Web | `"fine"` |
 | `hover` | `string` | None | `"hover"`. The web refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
@@ -114,20 +114,55 @@ Every host accepts all seven fields of `exactTime()`.
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
-| `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
+| `visibilityState` | `string` | Web, Android, macOS, Windows | `"visible"` |
+| `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
-| `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
-| `persisted` | `bool` | macOS | `false`. The web refuses it |
-| `restores` | `number` | macOS | 0. The web refuses it |
+| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
+| `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
+| `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
 | `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it.
+
+On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
+cases:
+
+- The app is hidden. This applies to all its windows.
+- The window is minimized.
+- The window has appeared on screen and is now completely covered.
+- The main window is closed, or hidden with `hideWindow()`, and the app keeps
+  running.
+
+A window that only loses focus stays `"visible"`. In a Mac app that declares
+an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
+stays `true`.
+
+On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
+window is minimized, or while the app [keeps running without
+it](../docs/site/pages/platforms/windows.md#keep-running-without-a-window). A
+window that other windows cover stays `"visible"`.
+
+To pause work while nobody can see the window, read `visibilityState` in a
+task's `when`:
+
+```contract
+type Page = { visibilityState: string }
+
+component App:
+  state seconds = 0
+  resource page = exactPage() as shape Page
+  action advance:
+    seconds = seconds + 1
+  task tick when page.visibilityState == "visible":
+    every(1000, advance)
+  view:
+    text `Seconds in view: ${seconds}`
+```
 
 ## Read the app's release
 
@@ -387,8 +422,9 @@ component App:
 `saveFile` has two forms.
 
 - **Text.** `saveFile("export", text=draft, suggestedName="Note.md")` shows
-  a save sheet in a standalone macOS app with the `"fs.write doc:/"` grant.
-  See [Export a text file](../docs/site/pages/platforms/macos.md#export-a-text-file).
+  a save sheet in a standalone macOS app, or a save dialog on Windows. Both
+  need the `"fs.write doc:/"` grant. See [Export a text
+  file](../docs/site/pages/platforms/macos.md#export-a-text-file).
 - **An existing file.** On the web, enable [trusted browser
   sources](../web/DATA.md#trusted-browser-sources). For a file input or
   drop target, provide `pickFiles` and `saveFile` in the app module.
@@ -525,6 +561,26 @@ component App:
 `volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
+
+On the web and in a standalone iOS app, a `video` reports `play`, `pause`,
+`ended`, `error`, `timeupdate` and `durationchange`. They also fire when
+the viewer uses the playback controls:
+
+```contract
+component App:
+  state paused = true
+  state seconds = 0
+  action ran:
+    paused = false
+  action halted:
+    paused = true
+  action tick(t: number):
+    seconds = floor(t)
+  view:
+    column:
+      video src="https://example.com/movie.mp4" controls=true paused=paused play=ran pause=halted ended=halted timeupdate=tick
+      text `${seconds} s`
+```
 
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and

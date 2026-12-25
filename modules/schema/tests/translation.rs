@@ -39,6 +39,7 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                         || unreachable!(),
                         || unreachable!(),
                         || unreachable!(),
+                        || unreachable!(),
                     ),
                 )
             };

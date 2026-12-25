@@ -5,11 +5,17 @@ import java.util.Base64
 
 internal data class FrameDocument(val source: String, private val flags: Int) {
     val scripts = flags and 1 != 0
-    val listens = flags and 2 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)
     val address = if (inline) source else source.trim { it <= ' ' }
     val canLoad = inline || address.startsWith("https://", ignoreCase = true)
-    private var pending = false
+    private var asked = false
+    private var committed = false
+    private var ended = false
+    private var failure: String? = null
+    private var failed = ""
+    private var unreachable = false
+    var loading = false
+        private set
     var gone = false
         private set
 
@@ -27,24 +33,83 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
         return StringBuilder(html).insert(end, "<script>$LINK_POLICY</script>").toString().toByteArray()
     }
 
-    fun start() {
-        pending = !gone
+    fun listens(event: Int) = flags and (2 shl event) != 0
+
+    private fun settle() {
+        asked = false
+        loading = false
+        ended = false
+        failure = null
     }
 
-    fun finish(): Boolean {
-        if (!pending) return false
-        pending = false
-        return true
+    // A navigation leaves the shown document. Its unfinished load reports nothing more.
+    fun ask() {
+        settle()
+        asked = !gone
+    }
+
+    fun start() {
+        committed = false
+        loading = !gone
+        if (failure == null) unreachable = false
+    }
+
+    fun fail(url: String, reason: String, answered: Boolean) {
+        if (gone) return
+        unreachable = !answered
+        failed = url.substringBefore('#')
+        failure = reason
+    }
+
+    // An HTTP error comes before its page starts, and a network error ends before its page is
+    // shown. The failure is due once the page has both ended and been shown.
+    private fun due() = failure.takeIf { ended && committed }?.also { settle() }
+
+    fun commit(): String? {
+        asked = false
+        committed = true
+        return due()
+    }
+
+    /** The outcome that is due: an error, or an empty string for a document that has loaded. */
+    fun finish(url: String, shown: String?): String? {
+        if (failure != null && url.substringBefore('#') == failed) {
+            loading = false
+            ended = true
+            return due()
+        }
+        if (!loading || url != shown) return null
+        settle()
+        return ""
+    }
+
+    fun stop(): Boolean {
+        val stopped = loading || asked || failure != null
+        settle()
+        return stopped
+    }
+
+    // WebView titles an untitled page with its address, and its own error page with a message.
+    fun title(title: String?, url: String): String {
+        val bare = url.substringAfter("://").trimEnd('/')
+        return if (title == null || unreachable || title.trimEnd('/') == bare) "" else title.replace('\n', ' ')
     }
 
     fun rendererGone(dispose: () -> Unit): Boolean {
         gone = true
-        pending = false
+        stop()
         dispose()
         return true
     }
 
     companion object {
+        // The rows of FRAME_EVENTS.
+        const val LOAD = 0
+        const val NAVIGATE = 1
+        const val CHANGED = 2
+        const val SUCCEEDED = 3
+        const val FAILED = 4
+
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }
 }

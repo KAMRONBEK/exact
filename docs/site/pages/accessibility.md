@@ -41,6 +41,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". The button stays a separate stop.
 - Use a literal `true` or `false` for `a11y-merge`. Keep it inside the `for` and omit `aria-label` on the same element.
+- A child stays out of the label while its own `display` or `aria-hidden` attribute, or one on an element around it inside the group, hides it. With `text "Answer" display=(shown ? "flex" : "none")`, a screen reader reads the answer only while `shown` is true. `aria-hidden=(!shown)` does the same for the label but leaves the text on screen.
+- Write that `display` as an attribute (or in a `style` with parameters). Text hidden by `visibility`, `opacity`, `@media` or a `style` without parameters stays in the label.
+- A `label` around a field also leaves out a title that a `display` or `aria-hidden` attribute hides. If the whole title can be hidden, add an `aria-label` to the field. Without one, the field has no name while the title is hidden.
 - Each Archive button names its message. Six buttons called "Archive" are hard to tell apart.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.

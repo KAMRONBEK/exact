@@ -38,7 +38,7 @@ pub mod exgl {
     include!(concat!(env!("OUT_DIR"), "/exgl.rs"));
 }
 
-#[cfg(any(exact_native, feature = "native_headers", test))]
+#[cfg(any(not(exact_core_no_std), exact_native, feature = "native_headers", test))]
 pub mod shadow {
     include!(concat!(env!("OUT_DIR"), "/shadow.rs"));
 }

@@ -27,6 +27,8 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_fetch_tests.rs"]
+mod defer_fetch_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
@@ -759,11 +761,7 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
             "components/Card.contract",
             "`Card` takes props (`id`)",
         ),
-        (
-            broken.as_str(),
-            "components/Card.contract",
-            "components/Card.contract: ",
-        ),
+        (broken.as_str(), "components/Card.contract", "[syntax-"),
         (
             CARD,
             "components/Gone.contract",
@@ -775,11 +773,12 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
         let outcome = exact_test(&dir.0, file);
         assert!(outcome.result.is_null(), "{file}: {:?}", outcome.result);
         let finding = &outcome.findings[0];
-        assert_eq!(
-            finding.id,
-            exact_diag::ids::SESSION_REFUSED.name,
-            "{says}: {finding:?}"
-        );
+        if card == broken {
+            assert_eq!(finding.id, "check.finding");
+            assert_eq!(finding.range.as_ref().unwrap().file, file);
+        } else {
+            assert_eq!(finding.id, "session.refused");
+        }
         assert!(
             finding.message.contains(says),
             "{says:?}: {}",

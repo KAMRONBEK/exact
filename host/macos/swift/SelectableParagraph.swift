@@ -22,7 +22,9 @@ import AppKit
     // Editing the empty buffer makes AppKit discover keyboard input sources.
     if storage.length == 0, text.length > 0, let content = reader.textContentStorage {
       content.textStorage = NSTextStorage(attributedString: text)
-    } else if let range = replaceParagraph(text, in: storage, keeping: reader.selectedRange()) {
+    } else if let range = replaceParagraph(
+      text, in: storage, keeping: reader.selectedRange(), keepOnAppend: true)
+    {
       reader.setSelectedRange(range)
     }
   }

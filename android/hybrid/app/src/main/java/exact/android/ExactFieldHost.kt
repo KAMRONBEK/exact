@@ -6,7 +6,6 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -27,6 +26,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
+
+private val KeyEvent.isEnter get() = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 
 internal fun interface FieldSettlement {
     operator fun invoke(generation: Int, accepted: Boolean, engineQueued: Boolean)
@@ -158,17 +159,30 @@ internal class ExactFieldHost(
         }
 
         private var connection: FieldConnection? = null
-        private var focusedAt = 0L
+        private var enterDown = false
+        private var earlyRelease = -1L
 
         override fun onFocusChanged(focused: Boolean, direction: Int, previous: Rect?) {
-            if (focused) focusedAt = SystemClock.uptimeMillis() else connection?.undoBatch()
+            enterDown = false
+            if (!focused) connection?.undoBatch()
             super.onFocusChanged(focused, direction, previous)
         }
 
-        // Enter's release would move the focus. Submit owns it, and a press in another field is not ours.
+        // A keyboard can hold the press back while it edits, and let the release through.
+        override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+            if (event.isEnter && event.repeatCount == 0) enterDown = true
+            val handled = super.onKeyDown(keyCode, event)
+            if (enterDown && event.downTime == earlyRelease) onKeyUp(keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+            return handled
+        }
+
+        // Enter's release moves the focus. It waits for its press, and submit moves the focus itself.
         override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-            val enter = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            return enter && (binding?.acceptsSubmit == true || event.downTime < focusedAt) || super.onKeyUp(keyCode, event)
+            if (!event.isEnter) return super.onKeyUp(keyCode, event)
+            if (!enterDown) earlyRelease = event.downTime
+            val moves = enterDown && binding?.acceptsSubmit != true
+            enterDown = false
+            return !moves || super.onKeyUp(keyCode, event)
         }
 
         internal val inImeBatchEdit: Boolean get() = (connection?.depth ?: 0) > 0
@@ -805,10 +819,7 @@ internal class ExactFieldHost(
                 return@setOnEditorActionListener false
             }
             if (event != null) {
-                val key = event.keyCode
-                if (key != KeyEvent.KEYCODE_ENTER && key != KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                    return@setOnEditorActionListener false
-                }
+                if (!event.isEnter) return@setOnEditorActionListener false
                 // TextView.doKeyDown() returns early without tracking ACTION_UP once
                 // onEditorAction consumes ACTION_DOWN, so submit once on initial ACTION_DOWN.
                 if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {

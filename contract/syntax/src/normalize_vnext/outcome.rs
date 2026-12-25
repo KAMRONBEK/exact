@@ -442,6 +442,9 @@ fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
 fn rewrite_outcome_stmts(stmts: &mut [Stmt], ctx: &mut OutcomeCtx) {
     let mut block_added = Vec::new();
     for s in stmts {
+        if let Stmt::Send { key: Some(key), .. } = s {
+            rewrite_outcome_expr(key, ctx);
+        }
         match s {
             Stmt::Let { name, expr, .. } => {
                 rewrite_outcome_expr(expr, ctx);

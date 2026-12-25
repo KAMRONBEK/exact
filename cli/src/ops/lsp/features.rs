@@ -1,3 +1,4 @@
+mod completion;
 use super::*;
 use contract_syntax::{lex_raw, Span};
 use serde::Deserialize;
@@ -17,6 +18,9 @@ struct Symbol {
     col: u32,
     end_col: u32,
     to: Option<usize>,
+    owner: Option<String>,
+    #[serde(rename = "type")]
+    ty: Option<String>,
 }
 
 impl Symbol {
@@ -61,6 +65,12 @@ impl Server {
         file: &Path,
         cwd: &Path,
     ) -> Option<Value> {
+        if method == "textDocument/completion" {
+            let result = self.complete(file, &p["position"]);
+            self.compiler
+                .set_contract_overlay(file, self.docs.get(file)?.text.clone());
+            return result;
+        }
         let doc = self.docs.get(file)?;
         if method == "textDocument/codeAction" {
             let requested = &p["range"];

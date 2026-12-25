@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(unix)]
+mod live_return;
 pub(crate) struct Measured;
 impl Platform for Measured {
     fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {

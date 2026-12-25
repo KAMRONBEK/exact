@@ -300,7 +300,8 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
         || group == "streams"
             && matches!(
                 (package, name),
-                (local::media::PACKAGE_ID, local::media::LEVEL)
+                (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::media::PACKAGE_ID, local::media::LEVEL)
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }

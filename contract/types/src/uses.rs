@@ -146,6 +146,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
             .map(|r| crate::each::visible(r, resolve(&r.shape)))
             .collect(),
         mutations: c.mutations.iter().map(|m| resolve(&m.shape)).collect(),
+        send_keys: types.components[0].send_keys.clone(),
         actions: c
             .actions
             .iter()

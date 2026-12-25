@@ -460,6 +460,133 @@ fn a_return_to_the_page_starts_the_backoff_again() {
     app.asks_after(1000.);
 }
 
+/// A live read beside one that is not, on the same server and on another.
+const PAIR: &str = r#"type Note = { title: string }
+
+source loadRoom() -> Note:
+  url "https://rooms.example/a"
+  live
+
+source near() -> Note:
+  url "https://rooms.example/near"
+
+source far() -> Note:
+  url "https://far.example/far"
+
+component App:
+  state asks = ""
+  resource feed = loadRoom() as shape Note else empty(title="loading")
+  resource one = near() when asks == "near" as shape Note else empty(title="")
+  resource two = far() when asks == "far" as shape Note else empty(title="")
+  action near_():
+    asks = "near"
+  action far_():
+    asks = "far"
+  view:
+    view:
+      text feed.title
+      text pending(feed) ? "pending" : "ready"
+      text failed(feed) ? "failed" : "fine"
+      text current(feed) ? "current" : "stale"
+      text `${one.title}${two.title}`
+      button "near" press=near_ testId="near"
+      button "far" press=far_ testId="far"
+"#;
+
+impl App {
+    /// Fail the asks of the live read until the next wait is 16 s.
+    fn lose_the_connection(&mut self) {
+        for wait in [1000., 1000., 2000., 4000., 8000.] {
+            let ask = self.asks_after(wait);
+            self.deliver(&ask, offline());
+        }
+        self.sees(["one", "ready", "failed", "current"]);
+    }
+}
+
+#[test]
+fn an_answer_from_the_same_server_ends_the_wait_after_a_failure() {
+    for (id, status, wakes) in [
+        ("near", 200, true),
+        ("near", 503, false),
+        ("far", 200, false),
+    ] {
+        let mut app = App::shown(PAIR);
+        app.lose_the_connection();
+        app.press(id);
+        let other = app.engine.take_work().remove(0);
+        let reply = response(status, r#"{"title":"other"}"#);
+        assert_eq!(app.deliver(&other, reply), Verdict::Accepted);
+        if !wakes {
+            app.asks_after(16_000.);
+            continue;
+        }
+        let back = app.wait(0.).remove(0);
+        app.deliver(&back, offline());
+        let again = app.asks_after(1000.);
+        app.answer(&again, "two");
+        app.sees(["two", "ready", "fine", "current"]);
+    }
+}
+
+#[test]
+fn a_healthy_live_read_leaves_the_backoff_of_its_neighbour_alone() {
+    let source = PAIR
+        .replace("/near\"\n", "/near\"\n  live\n")
+        .replace("asks == \"near\"", "asks != \"far\"");
+    let plan = contract::compile(&source).unwrap();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut app = App {
+        engine: CoreEngine::new(&plan, 1, test_host(viewport)).unwrap(),
+        scene: Default::default(),
+    };
+    app.engine.open("/").unwrap();
+    let mut asked = [0, 0];
+    let mut work = app.engine.take_work();
+    for _ in 0..31 {
+        for ask in work {
+            let broken = ask.url.ends_with("/a");
+            asked[usize::from(broken)] += 1;
+            if broken {
+                app.refuse(&ask, 503);
+            } else {
+                app.answer(&ask, "near");
+            }
+        }
+        work = app.wait(1000.);
+    }
+    assert_eq!(
+        asked,
+        [31, 5],
+        "one ask a second, and at 0, 1, 3, 7 and 15 s"
+    );
+}
+
+#[test]
+fn a_window_that_gets_the_focus_ends_the_wait_after_a_failure() {
+    let mut app = App::shown(ROOM);
+    app.lose_the_connection();
+    assert_eq!(app.engine.set_window_visibility(false, false), Ok(false));
+    assert_eq!(app.engine.set_window_visibility(true, false), Ok(true));
+    let back = app.wait(0.).remove(0);
+    app.deliver(&back, offline());
+    let again = app.asks_after(1000.);
+    app.answer(&again, "two");
+    app.sees(["two", "ready", "fine", "current"]);
+}
+
+#[test]
+fn focus_alone_asks_for_nothing_while_the_server_answers() {
+    let mut app = App::shown(ROOM);
+    assert_eq!(app.engine.set_window_visibility(false, false), Ok(false));
+    assert_eq!(app.engine.set_window_visibility(true, false), Ok(false));
+    app.asks_after(1000.);
+}
+
 /// The app has no timer and reads no clock, so the read itself must supply the deadline.
 #[test]
 fn a_live_read_alone_gives_the_host_a_deadline() {

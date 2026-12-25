@@ -1,0 +1,22 @@
+test "The network returns within one frame":
+  answer events "link" with [at 0 {"connection":"wifi","isInternetReachable":true,"saveData":false,"revision":1}, at 100 {"connection":"wifi","isInternetReachable":true,"saveData":false,"revision":3}]
+  fail fetch "https://notes.example/edits/42"
+  clock +50
+  expect text "connection" == "wifi"
+  expect text "edit" == "Not confirmed"
+  expect fetch "https://notes.example/edits/42" times == 2
+  answer fetch "https://notes.example/edits/42" with 200 {"saved":true}
+  clock +100
+  expect text "revision" == "3"
+  expect text "edit" == "Saved"
+  expect fetch "https://notes.example/edits/42" times == 3
+
+test "The app waits for a route":
+  answer events "link" with [at 0 {"connection":"none","isInternetReachable":false,"saveData":false,"revision":1}, at 100 {"connection":"cellular","isInternetReachable":true,"saveData":false,"revision":2}]
+  fail fetch "https://notes.example/edits/42"
+  clock +99
+  expect text "edit" == "Not confirmed"
+  expect fetch "https://notes.example/edits/42" times == 1
+  answer fetch "https://notes.example/edits/42" with 200 {"saved":true}
+  clock +50
+  expect text "edit" == "Saved"

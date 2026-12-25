@@ -92,23 +92,6 @@ fn seeded_shared_route_hooks_refuse_missing_and_duplicate_anchors() {
 }
 
 #[test]
-fn seeded_plain_heading_hooks_refuse_missing_and_duplicate_anchors() {
-    let plan =
-        contract::compile(include_str!("../../apps/web-fixture/routes/app.contract")).unwrap();
-    let plan = Plan::new(&plan);
-    let retained = crate::route_scroll::enabled(&plan);
-    let kinds = scroll_kinds(&plan);
-    let source =
-        scroll_session(&plan, &kinds, retained, true, false, false, (false, false)).unwrap();
-    let emitted = session(&plan, Default::default()).unwrap();
-    assert!(emitted.contains("function routeHeading(node)"));
-    for &(anchor, _) in PLAIN_HEADING {
-        assert_route_hook_seeds(&source, anchor, PLAIN_HEADING);
-    }
-    assert_route_hook_seeds(&source, HEADING_CHILD, &[(HEADING_CHILD, "")]);
-}
-
-#[test]
 fn a_box_in_the_slot_of_a_shared_component_is_found_by_its_use() {
     let lines = "      text \"Line\"\n".repeat(80);
     let source = format!(
@@ -349,7 +332,42 @@ fn visit_mount_emits_one_route_frame() {
 }
 
 #[test]
-fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_walk() {
+fn a_pane_mark_stands_for_the_frame_of_its_visit() {
+    let stack = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  action open
+    nav = push(nav, "/detail")
+  view
+    column navigationKey=`${top(nav).id}` navigationBack="open"
+      for visit in stack(nav) key=visit.id
+        column navigationKey=`${visit.id}`
+          h1 "Page"
+          button "Open" press=open
+"#;
+    // A document marks no page that takes no room.
+    let page = "column navigationKey=`${visit.id}`";
+    let absolute = stack.replace(page, &format!("{page} position=\"absolute\" inset=0"));
+    let tabs = include_str!("../tests/routes/tab-outlet.contract");
+    for (source, marked) in [(stack, true), (&absolute, false), (tabs, false)] {
+        let plan = contract::compile(source).unwrap();
+        let plan = Plan::new(&plan);
+        assert!(plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
+        assert_eq!(pane_frames(&plan), marked, "{source}");
+        let script = session(&plan, Default::default()).unwrap();
+        let [pane, frame] = ["pane", "frame"].map(|mark| {
+            script.contains(&format!(
+                "routeHeading('[data-route-{mark}]')||routeHeading('')"
+            ))
+        });
+        assert_eq!([pane, frame], [marked, !marked]);
+        assert_eq!(script.contains("getAttribute('data-route-frame')"), !marked);
+    }
+}
+
+#[test]
+fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_search() {
     let plan = contract::compile(
         r#"routes nav
   home "/"
@@ -375,8 +393,8 @@ component App
     assert!(!plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
     let script = session(&plan, Default::default()).unwrap();
     assert!(
-        script.contains("function routeHeading(node)"),
-        "plain heading walk"
+        !script.contains("function routeHeading("),
+        "one heading search"
     );
     assert!(
         script.contains("r.querySelector(`[data-k$="),

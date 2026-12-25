@@ -199,6 +199,22 @@ pub fn font_stretch(text: &str) -> Option<f32> {
         .map(|(_, v)| *v)
 }
 
+/// `text-fit` (CSS Text 5) as the smallest size it draws a line at, in percent of the
+/// font size: `none` is 100. A line that shrinks names its limit.
+fn text_fit(text: &str) -> Option<f32> {
+    let mut words = text.split_ascii_whitespace();
+    let limit = match (words.next()?, words.next(), words.next()) {
+        (none, None, None) if none.eq_ignore_ascii_case("none") => return Some(100.0),
+        (shrink, Some(limit), None) if shrink.eq_ignore_ascii_case("shrink") => limit,
+        _ => return None,
+    };
+    let limit = limit.strip_suffix('%')?;
+    super::parse_css_number(limit)
+        .filter(|n| *n > 0.0 && *n <= 100.0)
+        .and_then(|_| exact_num::parse_f32(limit).ok())
+        .filter(|n| *n > 0.0)
+}
+
 /// The `f32` rows that take CSS text or a range of their own (LLP 1077):
 /// `rotate`'s angle, `translate`'s z and `perspective` (D8), a symbol's
 /// value (D11), `-webkit-text-stroke`'s width (D7) and `font-stretch`
@@ -266,6 +282,16 @@ pub fn f32_row(
         (StyleId::FontStretch, _) => {
             wrong("a nonnegative percentage or a keyword such as `condensed`")
         }
+        (StyleId::Fit, _) => {
+            let limit = match value {
+                StyleValue::Text(css) => text_fit(css),
+                _ => None,
+            };
+            limit.map_or_else(
+                || wrong("`none`, or `shrink` with the smallest size to draw at, such as `shrink 90%`"),
+                Ok,
+            )
+        }
         _ => return None,
     })
 }
@@ -281,6 +307,32 @@ mod tests {
         assert!(super::velocity("-.5 +1e2").is_ok());
         assert!(RotateAxis::parse("1. 0 0").is_none());
         assert!(RotateAxis::parse(".5 0 0").is_some());
+    }
+
+    #[test]
+    fn a_line_that_shrinks_names_its_limit() {
+        for (css, limit) in [
+            ("none", 100.0),
+            ("shrink 90%", 90.0),
+            (" SHRINK  62.5% ", 62.5),
+        ] {
+            assert_eq!(text_fit(css), Some(limit), "{css}");
+        }
+        for css in [
+            "shrink",
+            "shrink 0%",
+            "shrink 101%",
+            "shrink 100.000001%",
+            "shrink -5%",
+            "shrink 0.9",
+            "90%",
+            "grow 200%",
+            "shrink per-line 90%",
+            "none 90%",
+            "",
+        ] {
+            assert_eq!(text_fit(css), None, "{css}");
+        }
     }
 
     #[test]

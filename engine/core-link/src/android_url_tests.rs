@@ -30,7 +30,7 @@ fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
 }
 
 #[test]
-fn android_canvas_links_select_reload_and_refuse_open_url_and_share_without_the_bridge() {
+fn android_canvas_links_select_frame_commands_and_refuse_open_url_and_share_without_the_bridge() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
@@ -54,7 +54,14 @@ fn android_canvas_links_select_reload_and_refuse_open_url_and_share_without_the_
         mask & exact_core_plan::HOST_COMMANDS != 0
     };
     assert!(!drain(&emit("n = n + 1").unwrap()));
-    assert!(drain(&emit(r#"reload("tab")"#).unwrap()));
+    for command in [
+        r#"reload("tab")"#,
+        r#"navigate("tab", "https://example.com/")"#,
+        r#"traverseHistory("tab", -1)"#,
+        r#"stopLoading("tab")"#,
+    ] {
+        assert!(drain(&emit(command).unwrap()), "{command}");
+    }
     for command in ["openURL(\"https://example.com\")", "share(text=\"Hi\")"] {
         let links = emit(command);
         if exact_core_plan::ANDROID_URL_BRIDGE {

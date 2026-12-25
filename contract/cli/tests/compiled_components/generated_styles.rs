@@ -120,6 +120,7 @@ fn examples(property: &str) -> Option<(&'static str, &'static str)> {
             "path('M 0 0 L 20 0 L 20 20 Z')",
         ),
         "font-stretch" => ("75%", "125%"),
+        "text-fit" => ("shrink 80%", "shrink 90%"),
         "-exact-drag-timeline" => ("--first x", "--second y"),
         "-exact-safe-area" => ("top", "bottom"),
         "-exact-safe-area-padding" => ("20px", "2px 1px"),

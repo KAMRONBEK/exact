@@ -17,6 +17,7 @@ fn device_monitor_coalesces_signals_without_idle_ticks_and_cleans_up_on_destroy(
             is_internet_reachable: Some(true),
             save_data: true,
             expensive: true,
+            revision: 0,
         },
     );
     mon.push_network(
@@ -26,6 +27,7 @@ fn device_monitor_coalesces_signals_without_idle_ticks_and_cleans_up_on_destroy(
             is_internet_reachable: Some(true),
             save_data: false,
             expensive: false,
+            revision: 0,
         },
     );
     assert_eq!(mon.network_armed_deadline(), Some(26));
@@ -43,6 +45,7 @@ fn device_monitor_coalesces_signals_without_idle_ticks_and_cleans_up_on_destroy(
             is_internet_reachable: Some(false),
             save_data: false,
             expensive: false,
+            revision: 0,
         },
     );
     assert_eq!(mon.network_armed_deadline(), None);
@@ -162,6 +165,7 @@ fn native_device_host_matches_l1_door_trace_parity_and_isolates_two_sessions() {
             is_internet_reachable: Some(true),
             save_data: true,
             expensive: true,
+            revision: 0,
         },
     );
     host_b.observe_network(
@@ -171,19 +175,20 @@ fn native_device_host_matches_l1_door_trace_parity_and_isolates_two_sessions() {
             is_internet_reachable: Some(true),
             save_data: false,
             expensive: false,
+            revision: 0,
         },
     );
 
     assert_eq!(
         host_a.get_network(&mut door_a, &mut coords_a, 1).unwrap(),
         HostReply::Done(serde_json::json!({
-            "connection": "cellular", "isInternetReachable": true, "saveData": true
+            "connection": "cellular", "isInternetReachable": true, "saveData": true, "revision": 1
         }))
     );
     assert_eq!(
         host_b.get_network(&mut door_b, &mut coords_b, 1).unwrap(),
         HostReply::Done(serde_json::json!({
-            "connection": "ethernet", "isInternetReachable": true, "saveData": false
+            "connection": "ethernet", "isInternetReachable": true, "saveData": false, "revision": 1
         }))
     );
 
@@ -237,6 +242,7 @@ fn snapshot(connection: ConnectionKind, reachable: Option<bool>) -> NetworkSnaps
         is_internet_reachable: reachable,
         save_data: false,
         expensive: false,
+        revision: 0,
     }
 }
 
@@ -285,7 +291,7 @@ fn check_settle<E: crate::native::DeviceEdge>(make: impl Fn() -> E) -> Result<()
     }
     host.observe_network(10, snapshot(ConnectionKind::Wifi, Some(true)));
     let replies = host.settle_pending(&mut door, &mut coords);
-    let wifi = json!({"connection": "wifi", "isInternetReachable": true, "saveData": false});
+    let wifi = json!({"connection": "wifi", "isInternetReachable": true, "saveData": false, "revision": 1});
     if replies.len() != 1 || replies[0].0 != request_id || replies[0].1 != Ok(wifi) {
         return Err(format!("the first callback answered {replies:?}"));
     }
@@ -306,7 +312,7 @@ fn check_settle<E: crate::native::DeviceEdge>(make: impl Fn() -> E) -> Result<()
         return Err("an unsettled read was answered before the bound".into());
     }
     host.advance_clock(NETWORK_SETTLE_BOUND_MS);
-    let unknown = json!({"connection": "unknown", "isInternetReachable": null, "saveData": false});
+    let unknown = json!({"connection": "unknown", "isInternetReachable": null, "saveData": false, "revision": 0});
     let replies = host.settle_pending(&mut door, &mut coords);
     if replies.len() != 1 || replies[0].1 != Ok(unknown) {
         return Err(format!(
@@ -318,7 +324,7 @@ fn check_settle<E: crate::native::DeviceEdge>(make: impl Fn() -> E) -> Result<()
     let mut host = DeviceNativeHost::new(make(), 0);
     host.observe_network(10, snapshot(ConnectionKind::Unknown, Some(true)));
     host.advance_clock(NETWORK_SETTLE_BOUND_MS + 100);
-    let vpn = json!({"connection": "unknown", "isInternetReachable": true, "saveData": false});
+    let vpn = json!({"connection": "unknown", "isInternetReachable": true, "saveData": false, "revision": 1});
     let answered = host.get_network(&mut door, &mut coords, 1).unwrap();
     if answered != HostReply::Done(vpn) {
         return Err(format!(
@@ -377,7 +383,9 @@ impl native::DeviceEdge for TransportSettleEdge {
     }
     fn settled_network(&self, now_ms: u64) -> Option<NetworkSnapshot> {
         match &self.last {
-            Some(s) if s.connection != ConnectionKind::Unknown => Some(s.clone()),
+            Some(s) if s.connection != ConnectionKind::Unknown => {
+                self.inner.settled_network(now_ms)
+            }
             _ if now_ms >= NETWORK_SETTLE_BOUND_MS => Some(snapshot(ConnectionKind::Unknown, None)),
             _ => None,
         }
@@ -420,7 +428,7 @@ fn check_queued_read(early: bool) -> Result<(), String> {
     let mut door = real_door(70);
     let mut host = DeviceNativeHost::new_real(HostClockMode::HeadlessSessionClock, 0);
     host.observe_network(1, snapshot(ConnectionKind::Wifi, Some(true)));
-    let wifi = json!({"connection": "wifi", "isInternetReachable": true, "saveData": false});
+    let wifi = json!({"connection": "wifi", "isInternetReachable": true, "saveData": false, "revision": 1});
     let admit = |door: &mut exact_module_door::ModuleDoor, coords: &mut HostCoordinatorRegistry| {
         door.admit_call(
             coords,
@@ -542,6 +550,27 @@ fn check_network_law<E: native::DeviceEdge>(make: impl Fn() -> E) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Wi-Fi, no route and Wi-Fi inside one window leave one item that reads as the last did.
+#[test]
+fn a_reconnect_inside_one_window_is_a_new_value() {
+    use crate::native::DeviceNativeHost;
+    let mut host = DeviceNativeHost::new_real(HostClockMode::HeadlessSessionClock, 0);
+    let wifi = snapshot(ConnectionKind::Wifi, Some(true));
+    host.observe_network(0, wifi.clone());
+    host.advance_clock(16);
+    host.observe_network(20, snapshot(ConnectionKind::None, Some(false)));
+    host.observe_network(25, wifi);
+    host.advance_clock(36);
+    let [first, last] = host.emitted_network_changes() else {
+        panic!("{:?}", host.emitted_network_changes());
+    };
+    assert_eq!(first["connection"], last["connection"]);
+    assert_eq!(
+        (&first["revision"], &last["revision"]),
+        (&1.into(), &3.into())
+    );
 }
 
 #[test]

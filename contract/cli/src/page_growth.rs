@@ -5,7 +5,10 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::bytecode::{instructions_of, Instruction};
 use exact_plan::{Code, NodesRow, Opcode, Plan, RegionKind, Stdlib};
 
-const MESSAGE: &str = "This box repeats rows and nothing around it scrolls. A browser scrolls a page that is taller than its window, but this host does not, so the last rows can be out of reach. Put the page in `scroll width=\"100%\" height=\"100%\":`.";
+/// Rows that fit any window.
+const FEW: f64 = 5.0;
+
+const MESSAGE: &str = "This box repeats rows and nothing around it scrolls. A browser scrolls a page that is taller than its window, but this host does not, so the last rows can be out of reach. Put the page in `scroll width=\"100%\" height=\"100%\":`. Ignore this if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, is not reported.";
 
 /// The box of the first `for` that can grow past the window. Later ones share its repair.
 pub(crate) fn unscrolled_rows(plan: &Plan) -> Option<(AdmissionSite, String)> {
@@ -34,18 +37,25 @@ fn layers(plan: &Plan, region: usize) -> bool {
     })
 }
 
-/// A loop over constants or a written list has the height its author saw. One over a navigation stack shows a
-/// screen for each entry, not rows.
+/// A loop over constants, a written list or a slice of at most `FEW` rows has the height its author saw. One
+/// over a navigation stack shows a screen for each entry, not rows.
 fn varies(plan: &Plan, code: Code) -> bool {
-    use Opcode::{Call, LoadDerive, LoadParam, LoadResource, LoadSlot};
+    use Opcode::{Call, LoadDerive, LoadParam, LoadResource, LoadSlot, Number};
     let steps: Vec<_> = instructions_of(plan.code_at(code)).flatten().collect();
     let written = steps
         .iter()
         .rev()
         .nth(1)
         .is_some_and(|step| step.op == Opcode::List);
+    let few = match &steps[..] {
+        [.., start, end, call, _] if [start.op, end.op, call.op] == [Number, Number, Call] => {
+            call.args[0] == Stdlib::Slice as u64 && end.number - start.number <= FEW
+        }
+        _ => false,
+    };
     let screens = |step: &Instruction| step.op == Call && step.args[0] == Stdlib::Stack as u64;
     !written
+        && !few
         && !steps.iter().any(screens)
         && steps.iter().any(|step| match step.op {
             LoadParam | LoadResource | LoadSlot => true,

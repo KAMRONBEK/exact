@@ -9,7 +9,6 @@ const ACTION: &str = "an action's parameter or effect, lowered into the page's t
 const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
 const INTL: &str =
     "the runner's format tables; the page's Intl output is not yet compared with them";
-const NATIVE: &str = "a native host's command or attributes, with no web carrier";
 
 pub(crate) fn scalar_math(f: Stdlib) -> bool {
     use Stdlib::*;
@@ -65,7 +64,8 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
-        O::NativeProps => Refused(NATIVE),
+        O::SendKey | O::PendingKey => Refused("Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
+        O::NativeProps => Refused("a native host's command or attributes, with no web carrier"),
     }
 }
 

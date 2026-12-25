@@ -60,7 +60,14 @@ required-features = ["koma"]
 
 [features]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
-shell = ["display/pointing", "display/sized-buttons", "display/dialogs", "windows-sys/Win32_UI_Controls"]
+shell = [
+    "display/clear-ground",
+    "display/dialogs",
+    "display/pointing",
+    "display/sized-buttons",
+    "windows-sys/Win32_Graphics_Dwm",
+    "windows-sys/Win32_UI_Controls",
+]
 screen-capture = ["dep:exact-pkg-screen-capture"]
 hello = ["baked"]
 baked = ["dep:contract", "dep:exact-plan"]
@@ -119,6 +126,8 @@ modules = [
     "windows-sys/Win32_UI_Input",
     "windows-sys/Win32_UI_Shell",
 ]
+# Pictures that an app's own module saved (LLP 1271.003 D1).
+own-pictures = ["artwork", "dep:exact-fs", "dep:exact-grants"]
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.

@@ -1468,3 +1468,18 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
         }
     }
 }
+
+#[test]
+fn fmt_reports_character_columns_in_both_places() {
+    for label in ["éé", "🪴"] {
+        let source = format!("component App:\n  view:\n    text \"{label}\" @\n");
+        let (out, _) = run("exact fmt", &[("app.contract", source.as_bytes())]);
+        let range = out.findings[0].range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "@");
+        assert_eq!(range.column, 13 + label.chars().count());
+        assert!(
+            out.text.starts_with(&format!("3:{} ", range.column)),
+            "{out:?}"
+        );
+    }
+}

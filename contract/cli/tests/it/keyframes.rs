@@ -762,3 +762,34 @@ fn a_keyframes_declaration_reads_in_any_ascii_case() {
         .values
         .contains(&(Property::Rotate, Value::scalar(45.0))));
 }
+
+#[test]
+fn a_snapshot_preserves_exit_colour() {
+    check_exit("color=tone()", "linear");
+}
+
+#[test]
+fn a_snapshot_preserves_exit_steps() {
+    check_exit("opacity=0", "steps(3)");
+}
+
+fn check_exit(property: &str, easing: &str) {
+    let r = booted(&format!(
+        r##"fn tone() -> string = "#123456"
+keyframes leave
+  to {property}
+component App
+  state n = 1
+  view
+    text "a" testId="a" -exact-exit-animation=`leave ${{n}}s {easing}`
+"##
+    ));
+    let k = r.kernel();
+    let style = k.node_by_key(k.find_by_test_id("a")[0]).unwrap().style;
+    let exit = &style.rare.exit_animation.0[0];
+    assert!(!exit.keyframes.0[0].values.is_empty());
+    assert_eq!(
+        matches!(exit.easing, Easing::Steps { .. }),
+        easing == "steps(3)"
+    );
+}

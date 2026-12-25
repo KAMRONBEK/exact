@@ -47,9 +47,12 @@ final class Seen: @unchecked Sendable {
 struct Probe {
   static func main() async {
     let checks = Checks()
-    let wifi = NetworkState(connection: .wifi, isInternetReachable: true, saveData: false)
-    let offline = NetworkState(connection: .none, isInternetReachable: false, saveData: true)
-    let unsettled = NetworkState(connection: .unknown, isInternetReachable: nil, saveData: false)
+    let wifi = NetworkState(
+      connection: .wifi, isInternetReachable: true, saveData: false, revision: 1)
+    let offline = NetworkState(
+      connection: .none, isInternetReachable: false, saveData: true, revision: 2)
+    let unsettled = NetworkState(
+      connection: .unknown, isInternetReachable: nil, saveData: false, revision: 0)
 
     let live = ExactDeviceSession(sessionId: 1)
     let info = try? await live.getInfo(context: context(), args: .init())
@@ -92,11 +95,12 @@ struct Probe {
     let seen = Seen()
     let id = try? early.subscribeNetworkChanges { s in seen.lock.withLock { seen.states.append(s) }
     }
+    checks.that(seen.states == [offline], "a new observer did not get the settled network")
     early.recordNetworkUpdate(wifi)
-    checks.that(seen.count == 1, "a network observer was not notified")
+    checks.that(seen.count == 2, "a network observer was not notified")
     if let id { early.unsubscribeNetworkChanges(id: id) }
     early.recordNetworkUpdate(offline)
-    checks.that(seen.count == 1, "an unsubscribed network observer was notified")
+    checks.that(seen.count == 2, "an unsubscribed network observer was notified")
 
     // destroy ends a read still waiting for the first callback.
     await other.destroy(sessionId: 4)
@@ -110,7 +114,7 @@ struct Probe {
     _ = try? early.subscribeNetworkChanges { s in seen.lock.withLock { seen.states.append(s) } }
     await early.destroy(sessionId: 3)
     early.recordNetworkUpdate(wifi)
-    checks.that(seen.count == 1, "a destroyed session notified an observer")
+    checks.that(seen.count == 3, "a destroyed session notified an observer")
     checks.that(
       (try? await early.getInfo(context: context(), args: .init())) == nil,
       "getInfo after destroy was not refused")

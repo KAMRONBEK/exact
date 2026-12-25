@@ -588,16 +588,20 @@ test("sitemap.md gives each page its section's type and names what to read first
   ]) {
     expect([path, entry(path)?.split(' | Prerequisites: ')[1]]).toEqual([path, expect.stringContaining(`](${siteConfig.origin}${before}.md)`)]);
   }
-  expect(() => checkSitemapSectionTypes(['Core', 'Modules', 'Games', 'CLI & config', 'Language & UI', 'Web & games'])).not.toThrow();
+  expect(() => checkSitemapSectionTypes(['Language & design', 'Data & backends', 'UI, navigation & testing', 'Modules', 'Recipes', 'Examples', 'Games', 'CLI & config', 'Language & UI', 'Web & games'])).not.toThrow();
   expect([
-    SITEMAP_SECTION_TYPES.Core,
+    SITEMAP_SECTION_TYPES['Language & design'],
+    SITEMAP_SECTION_TYPES['Data & backends'],
+    SITEMAP_SECTION_TYPES['UI, navigation & testing'],
     SITEMAP_SECTION_TYPES.Modules,
+    SITEMAP_SECTION_TYPES.Recipes,
+    SITEMAP_SECTION_TYPES.Examples,
     SITEMAP_SECTION_TYPES.Games,
     SITEMAP_SECTION_TYPES['CLI & config'],
     SITEMAP_SECTION_TYPES['Language & UI'],
     SITEMAP_SECTION_TYPES['Web & games'],
-  ]).toEqual(['Guide', 'Guide', 'Guide', 'Reference', 'Reference', 'Reference']);
-  expect(() => checkSitemapSectionTypes(['Core', 'Learn', 'Reference'])).toThrow('Learn, Reference');
+  ]).toEqual(['Guide', 'Guide', 'Guide', 'Guide', 'How-to', 'Example', 'Guide', 'Reference', 'Reference', 'Reference']);
+  expect(() => checkSitemapSectionTypes(['Language & design', 'Learn', 'Reference'])).toThrow('Learn, Reference');
   const missingHtml = await (await fetch(`${origin}/nope`)).text();
   expect(missingHtml).toContain('Build a website');
   expect(missingHtml).not.toContain('Website recipe');

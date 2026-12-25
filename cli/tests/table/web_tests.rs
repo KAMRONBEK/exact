@@ -238,6 +238,8 @@ answer call "op" with 1
 fail call "op" as unavailable times 1
 defer send saved
 release send saved
+defer fetch "/a" method GET
+release fetch "/a" method GET times 1
 pass fetch "/a"
 request POST "/a" {}
 fresh
@@ -327,9 +329,14 @@ tap "id" mediasession "play"
         }
         if matches!(
             case.steps[0],
-            Step::DeferSend { .. } | Step::ReleaseSend { .. }
+            Step::DeferSend { .. }
+                | Step::ReleaseSend { .. }
+                | Step::DeferFetch { .. }
+                | Step::ReleaseFetch { .. }
         ) {
-            assert!(finding.message.contains("send saved"));
+            assert!(["send saved", "fetch \"/a\" method GET"]
+                .iter()
+                .any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(
@@ -667,4 +674,35 @@ fn stored_secrets_check_names_and_require_the_hostless_driver() {
         }
         assert!(!format!("{out:?}").contains("fixture-canary"));
     }
+}
+
+#[test]
+fn check_accepts_a_test_file_beside_its_app() {
+    let check = |suite: &[u8]| {
+        run(
+            "exact check app.test.contract",
+            &[
+                (
+                    "app.contract",
+                    b"component App\n  view\n    text \"Ready\" testId=\"status\"\n",
+                ),
+                ("app.test.contract", suite),
+            ],
+        )
+        .0
+    };
+    let out = check(b"test \"ready\"\n  expect text \"status\" == \"Ready\"\n");
+    assert_eq!(out.exit_code, 0, "{out:?}");
+    assert_eq!(out.result["ok"], true);
+    let property = check(b"always \"whole\":\n  expect state count whole\n");
+    assert_eq!(property.exit_code, 0, "{property:?}");
+    for empty in [&b""[..], b"// No tests yet.\n"] {
+        let out = check(empty);
+        assert_eq!(out.exit_code, 1, "{out:?}");
+        assert!(out.findings[0].message.contains("a test or a property"));
+    }
+    let broken = check(b"test \"ready\"\n  tapp \"status\"\n");
+    assert_eq!(broken.exit_code, 1);
+    assert_eq!(broken.findings.len(), 1);
+    assert!(broken.findings[0].message.contains("syntax-expected-step"));
 }

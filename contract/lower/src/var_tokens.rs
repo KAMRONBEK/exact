@@ -25,7 +25,7 @@ pub(crate) use scoped::{placed, Properties};
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
-use contract_types::Checked;
+use contract_types::{Checked, Ty};
 use exact_forma as forma;
 
 /// The tokens an app declares, as a `var()` may name them.
@@ -126,6 +126,47 @@ impl Tokens {
             theme,
             None,
         )
+    }
+
+    /// Names of the kinds that `attr` takes, by its own check of a literal of each kind.
+    pub fn for_attribute(&self, attr: &Attr) -> Vec<&str> {
+        use exact_kernel_style::style::theme::{admits, Kind as K};
+        let rows = tags::rows(attr);
+        let span = attr.span;
+        let mut kinds = kinds(attr);
+        kinds.retain(|kind| {
+            let (row, value, ty) = match kind {
+                forma::Kind::Color => (K::Color, Expr::Str("#000000".into(), span), Ty::String),
+                forma::Kind::Length => (K::Length, Expr::Str("1px".into(), span), Ty::String),
+                forma::Kind::Number => (K::Number, Expr::Number(1.0, span), Ty::Number),
+                _ => return true,
+            };
+            let literal = Attr {
+                value,
+                ..attr.clone()
+            };
+            let (cx, scope, shapes) = Default::default();
+            rows.iter().all(|r| admits(row, *r))
+                && crate::values::check_style_value(&cx, &literal, &rows, &ty, &[], &scope, &shapes)
+                    .is_ok()
+        });
+        // These two read lengths and no token.
+        let literal_only = matches!(
+            attr.name.as_str(),
+            "-exact-additional-safe-area" | "-exact-safe-area-padding"
+        );
+        if literal_only || kinds.is_empty() {
+            return Vec::new();
+        }
+        self.matching(&kinds)
+    }
+
+    fn matching(&self, kinds: &[forma::Kind]) -> Vec<&str> {
+        self.names
+            .iter()
+            .filter(|(_, k)| k.is_none_or(|k| kinds.contains(&k)))
+            .map(|(n, _)| n.as_str())
+            .collect()
     }
 
     fn declares(&self, name: &str) -> bool {
@@ -900,12 +941,7 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
                 .map(|k| kind_words(*k))
                 .collect::<Vec<_>>()
                 .join(" or ");
-            let declared: Vec<&str> = tokens
-                .names
-                .iter()
-                .filter(|(_, k)| k.is_none_or(|k| kinds.contains(&k)))
-                .map(|(n, _)| n.as_str())
-                .collect();
+            let declared = tokens.matching(&kinds);
             let listed = match declared.len() {
                 0 if !tokens.designed => "this app has no design. Declare the token in `app.forma` or run `contract forma import css <stylesheet>`".to_string(),
                 0 => format!("the design declares no {said} token"),

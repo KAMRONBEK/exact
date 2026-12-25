@@ -192,7 +192,7 @@ mod desktop {
                     .owned(key)
                     .map_err(|e| format!("option value: {e:?}"))
             };
-            let value = prop(StringProperty::Label)?.or(prop(StringProperty::Value)?);
+            let value = prop(StringProperty::Value)?;
             let transform = (self.session.as_ref().unwrap().core())
                 .computed_style(slot)
                 .map_or(0, |style| style.text_transform());

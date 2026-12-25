@@ -508,9 +508,8 @@ fn apart(
                 bind(name, tag, fresh, &mut env);
             }
             Stmt::Assign { expr, .. } => apply(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                args.iter_mut().for_each(apply);
-            }
+            Stmt::Command { args, .. } => args.iter_mut().for_each(apply),
+            Stmt::Send { args, key, .. } => args.iter_mut().chain(key).for_each(apply),
             Stmt::Refresh { target, .. }
             | Stmt::More { target, .. }
             | Stmt::Retry { target, .. } => {

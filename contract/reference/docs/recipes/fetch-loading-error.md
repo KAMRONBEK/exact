@@ -52,9 +52,6 @@ refresh keeps the current account’s rows visible alongside Retry. A valid
 reply with an empty list clears them. A missing field or the wrong field type
 puts the feed in its failure state.
 
-Android does not draw the `progress` spinner yet. Show a line of text beside it if the
-app ships there.
-
 For private data, gate retained answers by the authorized principal and
 authentication generation. That distinction matters when a reader signs out
 and back into the same account while a request is in flight.

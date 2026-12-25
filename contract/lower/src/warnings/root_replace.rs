@@ -358,7 +358,7 @@ fn pushed_block<'a>(body: &'a [Stmt], nav: &str, scope: &mut Bound<'a>, out: &mu
             }
             Stmt::Assign { expr, .. } => selects(expr, nav, scope, out),
             Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                for a in args {
+                for a in args.iter().chain(s.send_key()) {
                     selects(a, nav, scope, out);
                 }
             }

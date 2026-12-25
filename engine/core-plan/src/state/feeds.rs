@@ -73,11 +73,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// Stop asking while the page is hidden, and ask at once on its return. Answers whether
-    /// the next deadline moved.
-    pub fn hide_feeds(&mut self, hidden: bool) -> bool {
+    /// Stop asking while the page is hidden, and ask at once when it or its focus returns.
+    /// Answers whether the next deadline moved.
+    pub fn show_feeds(&mut self, hidden: bool, focused: bool) -> bool {
         let now = self.now_ms;
         self.data_mut()
-            .is_some_and(|data| data.hide_feeds(hidden, now))
+            .is_some_and(|data| data.show_feeds(hidden, focused, now))
     }
 }

@@ -1,18 +1,30 @@
 # Recipe: read device and network details
 
-On the **web**, add `@exact/device` to `packages` in `app.json`. Neither
-operation needs a grant. Import the operation and its result type from
-Contract, then send the request from an action.
+On **iOS, Android, macOS and the web**, add `@exact/device` to `packages`
+in `app.json`. No operation needs a grant. On Android, the package needs
+`permissions["android.permission.ACCESS_NETWORK_STATE"]`.
 
-- `getInfo()` returns `DeviceInfo` with `os` set to `"web"`, an architecture
-  name and a logical CPU count.
-- `getNetwork()` returns `NetworkState`. Allow for `"unknown"` as the
+- `getInfo()` returns `DeviceInfo` with `os`, an architecture name and a
+  logical CPU count. On the web, `os` is `"web"`.
+- `getNetwork()` returns `NetworkState` once. Allow for `"unknown"` as the
   connection type and a missing `isInternetReachable` value.
+- `networkChanges()` is a resource that holds the current `NetworkState` and
+  follows its changes. `revision` grows with each change, so a reconnect
+  shows even when every other field reads the same.
 
-See the [Contract example](../../../../modules/PACKAGES.md#call-an-operation).
+```contract
+use networkChanges, NetworkState from "@exact/device"
+component App:
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text link.connection
+```
+
+A path to the network says nothing about your server. See how to
+[send again after a reconnect](../../../../modules/PACKAGES.md#send-again-after-a-reconnect)
+and how to [call an operation](../../../../modules/PACKAGES.md#call-an-operation).
 The package has no `getBattery`, `connection` or `powerState` operation.
 
-**iOS, Android, macOS and Linux** refuse both package calls. Mobile
-device information is planned in LLP 1209.003 D1. For the platform
-alone, all five targets support the built-in
+**Linux and Windows** refuse the package. For the platform alone, all five
+targets support the built-in
 [`exactPage()`](../../../../modules/BUILTINS.md#read-the-time-the-screen-and-the-page).

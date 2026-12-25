@@ -1,10 +1,7 @@
-//! Build-time MF2 plural/select compilation, catalog auditing, and
-//! pseudo-localization (`LLP 1060`, `LLP 1209.006` D2).
-//!
-//! All plural rules and match tables evaluate in Rust with zero JavaScript
-//! before first pixel (`LLP 1206` Value 1a).
+//! MF2 plural and select messages, catalog auditing, and pseudo-localization
+//! (`LLP 1060`, `LLP 1209.006` D2). The compiler lowers each arm of a message to a plain text.
 
-use crate::strings::{fill, placeholders, validate_message};
+use crate::strings::{is_name, placeholders, validate_message};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -12,409 +9,168 @@ use alloc::{
     vec::Vec,
 };
 
-/// CLDR cardinal plural categories compiled at build time (`LLP 1060`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PluralCategory {
-    /// Zero form (e.g., Arabic `n == 0`).
-    Zero,
-    /// Singular form (`one`).
-    One,
-    /// Dual form (e.g., Arabic `n == 2`).
-    Two,
-    /// Few form (e.g., Arabic `3..=10`, Slavic `2..=4`).
-    Few,
-    /// Many form (e.g., Arabic `11..=99`, Slavic `5..=9`).
-    Many,
-    /// Catch-all plural form (`other`).
-    Other,
+/// CLDR's plural categories.
+pub const PLURAL_CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
+
+/// What the value of one arm in a `.match` message is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmKey<'a> {
+    /// This whole number.
+    Number(i64),
+    /// A number of this category in the table's language, one of [`PLURAL_CATEGORIES`].
+    Category(&'a str),
+    /// A value that prints as this text.
+    Text(&'a str),
+    /// `*`: every value that no other arm takes.
+    Any,
 }
 
-impl PluralCategory {
-    /// Canonical lowercase CLDR category keyword.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Zero => "zero",
-            Self::One => "one",
-            Self::Two => "two",
-            Self::Few => "few",
-            Self::Many => "many",
-            Self::Other => "other",
-        }
-    }
-
-    /// Parse a lowercase CLDR category keyword.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "zero" => Some(Self::Zero),
-            "one" => Some(Self::One),
-            "two" => Some(Self::Two),
-            "few" => Some(Self::Few),
-            "many" => Some(Self::Many),
-            "other" => Some(Self::Other),
-            _ => None,
-        }
-    }
-}
-
-/// Deterministic CLDR cardinal integer plural category for `locale` and `count`
-/// (zero runtime JS, `LLP 1209.006` D2).
-pub fn plural_category(locale: &str, count: i64) -> PluralCategory {
-    let lang = locale.split(['-', '_']).next().unwrap_or("");
-    let mut code = <[u8; 2]>::try_from(lang.as_bytes()).unwrap_or_default();
-    code.make_ascii_lowercase();
-    let n = count.unsigned_abs();
-    match &code {
-        // Arabic: full 6-category CLDR cardinal rule.
-        b"ar" => match n {
-            0 => PluralCategory::Zero,
-            1 => PluralCategory::One,
-            2 => PluralCategory::Two,
-            _ => match n % 100 {
-                3..=10 => PluralCategory::Few,
-                11..=99 => PluralCategory::Many,
-                _ => PluralCategory::Other,
-            },
-        },
-        // Japanese, Chinese, Korean, Vietnamese, Thai, Indonesian, Malay: single category.
-        b"ja" | b"zh" | b"ko" | b"vi" | b"th" | b"id" | b"ms" => PluralCategory::Other,
-        // French: 0 and 1 are `one`.
-        b"fr" => {
-            if n <= 1 {
-                PluralCategory::One
-            } else {
-                PluralCategory::Other
-            }
-        }
-        // Russian / Ukrainian: 1->one, 2..4->few, 0/5..9/11..14->many.
-        b"ru" | b"uk" => {
-            let mod10 = n % 10;
-            let mod100 = n % 100;
-            if mod10 == 1 && mod100 != 11 {
-                PluralCategory::One
-            } else if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
-                PluralCategory::Few
-            } else {
-                PluralCategory::Many
-            }
-        }
-        // English, German, Spanish, Italian, Dutch, Swedish, and default.
-        _ => {
-            if n == 1 {
-                PluralCategory::One
-            } else {
-                PluralCategory::Other
-            }
-        }
-    }
-}
-
-/// One selector match key in a compiled MF2 `.match` table.
+/// A catalog entry (`LLP 1060` §3).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MatchKey {
-    /// Exact string or numeric literal (`"admin"`, `"0"`, `"1"`).
-    Exact(String),
-    /// CLDR plural category (`one`, `few`, `many`, `other`, etc.).
-    Plural(PluralCategory),
-    /// Required wildcard fallback (`*`).
-    Wildcard,
-}
-
-/// One compiled variant arm in an MF2 `.match` message.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompiledVariant {
-    /// Selector match key or wildcard.
-    pub key: MatchKey,
-    /// Validated simple-message pattern emitted when this arm matches.
-    pub pattern: String,
-}
-
-/// Build-time compiled MF2 message: either a simple message or a `.match`
-/// plural/select table (`LLP 1060`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CompiledMessage {
-    /// Simple interpolation message without `.match` branching.
-    Simple(String),
-    /// Compiled `.match` plural or select table.
-    Match {
-        /// Selector variable name (without `$`).
-        selector: String,
-        /// Whether `.input {$selector :number}` enables CLDR plural matching.
-        numeric_plural: bool,
-        /// Ordered compiled variant arms including the required `*` fallback.
-        variants: Vec<CompiledVariant>,
-    },
-}
-
-enum ParsedKey<'a> {
-    Exact(&'a str),
-    Plural(PluralCategory),
-    Wildcard,
-}
-
-enum ParsedMessage<'a> {
+pub enum Message<'a> {
+    /// One text.
     Simple(&'a str),
+    /// One text of several.
     Match {
+        /// The argument that chooses, without `$`.
         selector: &'a str,
-        numeric_plural: bool,
+        /// `.input {$selector :number}`: the arms are numbers and plural categories.
+        number: bool,
+        /// Each arm's key and its validated text, in source order.
+        arms: Vec<(ArmKey<'a>, &'a str)>,
     },
 }
 
-fn parse_message<'a>(
-    text: &'a str,
-    mut on_variant: impl FnMut(ParsedKey<'a>, &'a str),
-) -> Result<ParsedMessage<'a>, String> {
-    let trimmed = text.trim();
-    if !trimmed.starts_with('.') {
+/// Compile a catalog entry: a text accepted by [`validate_message`], or
+///
+/// ```text
+/// .input {$name :number} .match $name <key> {{<text>}} … * {{<text>}}
+/// ```
+///
+/// Without `.input` the message chooses by the printed value. Any white space separates the parts.
+pub fn compile_message(text: &str) -> Result<Message<'_>, String> {
+    let mut rest = text.trim();
+    if !rest.starts_with('.') {
         validate_message(text)?;
-        return Ok(ParsedMessage::Simple(text));
+        return Ok(Message::Simple(text));
     }
-    let mut lines = trimmed
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .peekable();
-    let mut numeric_selector: Option<&'a str> = None;
-    if let Some(first) = lines.peek().copied() {
-        if let Some(rest) = first.strip_prefix(".input") {
-            lines.next();
-            let rest = rest.trim();
-            let inner = rest
-                .strip_prefix('{')
-                .and_then(|s| s.strip_suffix('}'))
-                .ok_or_else(|| "MF2 `.input` must wrap `{$name :number}` in braces".to_string())?
-                .trim();
-            let mut parts = inner.split_whitespace();
-            let var = parts
-                .next()
-                .and_then(|v| v.strip_prefix('$'))
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| "MF2 `.input` requires a `$name` selector".to_string())?;
-            let func = parts.next().unwrap_or("");
-            if func != ":number" || parts.next().is_some() {
-                return Err(format!(
-                    "MF2 `.input` supports only `:number` for pre-pixel plurals, got `{inner}`"
-                ));
-            }
-            numeric_selector = Some(var);
-        }
+    let mut input = None;
+    if let Some(declaration) = rest.strip_prefix(".input") {
+        let inner = declaration.trim_start().strip_prefix('{');
+        let (inner, after) = inner
+            .and_then(|inner| inner.split_once('}'))
+            .ok_or("write `.input {$name :number}`")?;
+        let name = inner.trim().strip_suffix(":number").map(str::trim_end);
+        input = Some(
+            name.and_then(|name| name.strip_prefix('$'))
+                .filter(|name| is_name(name))
+                .ok_or_else(|| format!("write `.input {{$name :number}}`, not `{{{inner}}}`"))?,
+        );
+        rest = after.trim_start();
     }
-    let match_line = lines
-        .next()
-        .ok_or_else(|| "MF2 message with `.input` must be followed by `.match`".to_string())?;
-    let selector_raw = match_line
+    let word = |text: &str| {
+        text.split_whitespace()
+            .next()
+            .unwrap_or("nothing")
+            .to_string()
+    };
+    let matched = rest
         .strip_prefix(".match")
-        .ok_or_else(|| format!("expected `.match`, found `{match_line}`"))?
-        .trim();
-    let selector = selector_raw
+        .ok_or_else(|| format!("expected `.match $name`, found `{}`", word(rest)))?;
+    let selected = matched.trim_start();
+    let end = selected.find(char::is_whitespace).unwrap_or(selected.len());
+    let selector = selected[..end]
         .strip_prefix('$')
-        .filter(|s| !s.is_empty() && !s.contains(char::is_whitespace))
-        .ok_or_else(|| format!("MF2 `.match` requires one `$selector`, got `{selector_raw}`"))?;
-    let numeric_plural = numeric_selector == Some(selector);
-    if let Some(input_var) = numeric_selector {
-        if input_var != selector {
-            return Err(format!(
-                "MF2 `.input` variable `${input_var}` does not match `.match ${selector}`"
-            ));
-        }
+        .filter(|name| is_name(name));
+    let selector = selector
+        .ok_or_else(|| format!("`.match` needs one `$name`, found `{}`", word(selected)))?;
+    if let Some(input) = input.filter(|input| *input != selector) {
+        return Err(format!(
+            "`.input` declares `${input}` and `.match` reads `${selector}`"
+        ));
     }
-
-    let mut small_keys = [""; 8];
-    let mut small_len = 0usize;
-    let mut overflow_keys: Option<BTreeSet<&'a str>> = None;
-    let mut has_wildcard = false;
-    for arm in lines {
-        let open = arm.find("{{").ok_or_else(|| {
-            format!("MF2 variant `{arm}` must quote its pattern with `{{{{...}}}}`")
-        })?;
-        let key_str = arm[..open].trim();
-        let pattern_part = arm[open + 2..].trim_end();
-        let pattern = pattern_part
-            .strip_suffix("}}")
-            .ok_or_else(|| format!("MF2 variant `{arm}` is missing closing `}}}}`"))?;
-        if key_str.is_empty() || key_str.contains(char::is_whitespace) {
-            return Err(format!("invalid MF2 variant key `{key_str}`"));
-        }
-        let duplicate = if let Some(set) = overflow_keys.as_mut() {
-            !set.insert(key_str)
-        } else if small_keys[..small_len].contains(&key_str) {
-            true
-        } else if small_len < small_keys.len() {
-            small_keys[small_len] = key_str;
-            small_len += 1;
-            false
-        } else {
-            let mut set: BTreeSet<&'a str> = small_keys.into_iter().collect();
-            let inserted = set.insert(key_str);
-            overflow_keys = Some(set);
-            !inserted
-        };
-        if duplicate {
-            return Err(format!("duplicate MF2 variant key `{key_str}`"));
-        }
-        validate_message(pattern)?;
-        let key = if key_str == "*" {
-            has_wildcard = true;
-            ParsedKey::Wildcard
-        } else if numeric_plural {
-            if let Some(cat) = PluralCategory::parse(key_str) {
-                ParsedKey::Plural(cat)
-            } else if key_str.parse::<i64>().is_ok() {
-                ParsedKey::Exact(key_str)
-            } else {
-                return Err(format!(
-                    "numeric `.match` key `{key_str}` must be a CLDR plural category, integer, or `*`"
-                ));
+    rest = &selected[end..];
+    let mut arms = Vec::new();
+    while !rest.trim_start().is_empty() {
+        let (name, after) = rest
+            .split_once("{{")
+            .ok_or_else(|| format!("write the text of `{}` as `{{{{…}}}}`", word(rest)))?;
+        let name = name.trim();
+        let end = closing(after).ok_or_else(|| format!("the text of `{name}` has no `}}}}`"))?;
+        let text = &after[..end];
+        rest = &after[end + 2..];
+        let key = match name {
+            "*" => ArmKey::Any,
+            _ if name.is_empty()
+                || name.contains(|c: char| c.is_whitespace() || "{}|$".contains(c)) =>
+            {
+                return Err(format!("`{name}` is not one arm; write `<key> {{{{…}}}}`"));
             }
-        } else {
-            ParsedKey::Exact(key_str)
+            _ if input.is_none() => ArmKey::Text(name),
+            _ if PLURAL_CATEGORIES.contains(&name) => ArmKey::Category(name),
+            _ => ArmKey::Number(name.parse().map_err(|_| {
+                format!(
+                    "`{name}` is not a plural category ({}), a whole number or `*`",
+                    PLURAL_CATEGORIES.join(", ")
+                )
+            })?),
         };
-        on_variant(key, pattern);
+        if arms.iter().any(|(seen, _)| *seen == key) {
+            return Err(format!("`{name}` has two texts"));
+        }
+        validate_message(text)?;
+        arms.push((key, text));
     }
-    if !has_wildcard {
-        return Err("MF2 `.match` requires a `* {{...}}` wildcard fallback variant".into());
+    if !arms.iter().any(|(key, _)| *key == ArmKey::Any) {
+        return Err("`.match` needs an arm `* {{…}}` for every other value".into());
     }
-    Ok(ParsedMessage::Match {
+    Ok(Message::Match {
         selector,
-        numeric_plural,
+        number: input.is_some(),
+        arms,
     })
 }
 
-/// Compile and validate an MF2 simple or `.match` (plural/select) message at
-/// build time (`LLP 1060`).
-///
-/// Supported syntax:
-/// - Simple messages accepted by [`validate_message`].
-/// - Plural/select messages starting with optional `.input {$name :number}`
-///   followed by `.match $name` and one or more `<key> {{<pattern>}}` arms,
-///   including a required `* {{<fallback>}}` arm.
-pub fn compile_message(text: &str) -> Result<CompiledMessage, String> {
-    let mut variants = Vec::new();
-    match parse_message(text, |key, pattern| {
-        variants.push(CompiledVariant {
-            key: match key {
-                ParsedKey::Exact(k) => MatchKey::Exact(k.to_string()),
-                ParsedKey::Plural(cat) => MatchKey::Plural(cat),
-                ParsedKey::Wildcard => MatchKey::Wildcard,
-            },
-            pattern: pattern.to_string(),
-        });
-    })? {
-        ParsedMessage::Simple(pat) => Ok(CompiledMessage::Simple(pat.to_string())),
-        ParsedMessage::Match {
-            selector,
-            numeric_plural,
-        } => Ok(CompiledMessage::Match {
-            selector: selector.to_string(),
-            numeric_plural,
-            variants,
-        }),
-    }
-}
-
-enum SmallPlaceholders<'a> {
-    Inline([&'a str; 4], u8),
-    Heap(Vec<&'a str>),
-}
-
-impl<'a> SmallPlaceholders<'a> {
-    fn from_sorted(items: &[&'a str]) -> Self {
-        if items.len() <= 4 {
-            let mut buf = [""; 4];
-            buf[..items.len()].copy_from_slice(items);
-            Self::Inline(buf, items.len() as u8)
-        } else {
-            Self::Heap(items.to_vec())
-        }
-    }
-
-    fn as_slice(&self) -> &[&'a str] {
-        match self {
-            Self::Inline(buf, len) => &buf[..*len as usize],
-            Self::Heap(v) => v,
+/// Where the `}}` of an arm's text starts, past escapes and placeholders.
+fn closing(text: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        match text.as_bytes().get(at)? {
+            b'\\' => at += 2,
+            b'{' => at += text[at..].find('}')? + 1,
+            b'}' if text[at..].starts_with("}}") => return Some(at),
+            _ => at += 1,
         }
     }
 }
 
-fn collect_placeholders_into<'a>(text: &'a str, out: &mut Vec<&'a str>) -> Result<(), String> {
-    out.clear();
-    match parse_message(text, |_, pattern| out.extend(placeholders(pattern)))? {
-        ParsedMessage::Simple(pat) => out.extend(placeholders(pat)),
-        ParsedMessage::Match { selector, .. } => out.push(selector),
-    }
-    if out.len() > 1 {
-        out.sort_unstable();
-        out.dedup();
-    }
-    Ok(())
-}
-
-impl CompiledMessage {
-    /// All distinct placeholder variable names referenced by this message
-    /// (including `.match` selectors).
-    pub fn referenced_placeholders(&self) -> BTreeSet<String> {
-        let mut names = BTreeSet::new();
-        match self {
-            Self::Simple(pat) => {
-                for p in placeholders(pat) {
-                    names.insert(p.to_string());
-                }
-            }
-            Self::Match {
-                selector, variants, ..
-            } => {
-                names.insert(selector.clone());
-                for v in variants {
-                    for p in placeholders(&v.pattern) {
-                        names.insert(p.to_string());
-                    }
-                }
-            }
-        }
+impl<'a> Message<'a> {
+    /// The arguments the message reads: the one that chooses first, then the placeholders of
+    /// every text.
+    pub fn placeholders(&self) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        self.add_placeholders(&mut names);
         names
     }
 
-    /// Evaluate the compiled message deterministically for `locale` with zero
-    /// JavaScript execution (`LLP 1209.006` D2).
-    pub fn evaluate<'v>(
-        &self,
-        locale: &str,
-        value: impl Fn(&str) -> Option<&'v str>,
-        limit: usize,
-    ) -> Option<String> {
+    fn add_placeholders(&self, names: &mut Vec<&'a str>) {
         match self {
-            Self::Simple(pat) => fill(pat, value, limit),
-            Self::Match {
-                selector,
-                numeric_plural,
-                variants,
-            } => {
-                let raw = value(selector).unwrap_or("");
-                let key = if *numeric_plural { raw.trim() } else { raw };
-                let mut category = None;
-                let mut plural = None;
-                let mut wildcard = None;
-                for variant in variants {
-                    match &variant.key {
-                        MatchKey::Exact(k) if k == key => {
-                            return fill(&variant.pattern, value, limit)
-                        }
-                        MatchKey::Plural(cat) if *numeric_plural && plural.is_none() => {
-                            let target = category.get_or_insert_with(|| {
-                                key.parse::<i64>().ok().map(|n| plural_category(locale, n))
-                            });
-                            if *target == Some(*cat) {
-                                plural = Some(variant);
-                            }
-                        }
-                        MatchKey::Wildcard if wildcard.is_none() => wildcard = Some(variant),
-                        _ => {}
-                    }
-                }
-                let chosen = plural.or(wildcard)?;
-                fill(&chosen.pattern, value, limit)
+            Self::Simple(text) => names.extend(placeholders(text)),
+            Self::Match { selector, arms, .. } => {
+                names.push(selector);
+                names.extend(arms.iter().flat_map(|(_, text)| placeholders(text)));
             }
         }
     }
+}
+
+/// Replace `names` by the arguments of `text`, each once and in order.
+fn argument_names<'a>(text: &'a str, names: &mut Vec<&'a str>) -> Result<(), String> {
+    names.clear();
+    compile_message(text)?.add_placeholders(names);
+    names.sort_unstable();
+    names.dedup();
+    Ok(())
 }
 
 /// Compile-time catalog diagnostic (`LLP 1060`, `LLP 1209.006` D2).
@@ -483,8 +239,8 @@ pub fn audit_locale_catalogs(
         return issues;
     };
 
-    let mut base_placeholders: BTreeMap<&str, SmallPlaceholders<'_>> = BTreeMap::new();
-    let mut scratch: Vec<&str> = Vec::new();
+    let mut base_placeholders: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut names = Vec::new();
     for (key, msg) in base {
         if !referenced_keys.contains(key) {
             issues.push(CatalogIssue::UnusedKey {
@@ -492,9 +248,9 @@ pub fn audit_locale_catalogs(
                 key: key.clone(),
             });
         }
-        match collect_placeholders_into(msg, &mut scratch) {
+        match argument_names(msg, &mut names) {
             Ok(()) => {
-                base_placeholders.insert(key.as_str(), SmallPlaceholders::from_sorted(&scratch));
+                base_placeholders.insert(key.as_str(), names.clone());
             }
             Err(error) => issues.push(CatalogIssue::InvalidMessage {
                 locale: base_locale.to_string(),
@@ -523,19 +279,15 @@ pub fn audit_locale_catalogs(
                     key: key.clone(),
                 }),
                 Some(translated) => {
-                    match collect_placeholders_into(translated, &mut scratch) {
+                    match argument_names(translated, &mut names) {
                         Ok(()) => {
                             if let Some(expected) = base_placeholders.get(key.as_str()) {
-                                if scratch.as_slice() != expected.as_slice() {
+                                if names != *expected {
                                     issues.push(CatalogIssue::PlaceholderMismatch {
                                         locale: locale.clone(),
                                         key: key.clone(),
-                                        expected: expected
-                                            .as_slice()
-                                            .iter()
-                                            .map(|s| (*s).to_string())
-                                            .collect(),
-                                        found: scratch.iter().map(|s| (*s).to_string()).collect(),
+                                        expected: expected.iter().map(|s| s.to_string()).collect(),
+                                        found: names.iter().map(|s| s.to_string()).collect(),
                                     });
                                 }
                             }
@@ -622,100 +374,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mf2_match_plural_compiles_and_evaluates_english_japanese_and_arabic() {
-        let ar_msg = "\
-.input {$count :number}
-.match $count
-zero {{لا توجد عناصر}}
-one {{عنصر واحد}}
-two {{عنصران}}
-few {{{$count} عناصر}}
-many {{{$count} عنصرًا}}
-* {{{$count} عنصر}}";
-        let compiled = compile_message(ar_msg).expect("Arabic 6-form plural compiles");
+    fn a_plural_message_compiles_on_one_line_or_many() {
+        let lines = ".input {$count :number}\n.match $count\n0 {{None}}\none {{1 card \\}}}\n* {{Due: {$count}}}";
+        let message = compile_message(lines).unwrap();
         assert_eq!(
-            compiled.evaluate("ar", |_| Some("0"), 256).as_deref(),
-            Some("لا توجد عناصر")
+            message,
+            Message::Match {
+                selector: "count",
+                number: true,
+                arms: [
+                    (ArmKey::Number(0), "None"),
+                    (ArmKey::Category("one"), "1 card \\}"),
+                    (ArmKey::Any, "Due: {$count}"),
+                ]
+                .into(),
+            }
         );
-        assert_eq!(
-            compiled.evaluate("ar", |_| Some("1"), 256).as_deref(),
-            Some("عنصر واحد")
-        );
-        assert_eq!(
-            compiled.evaluate("ar", |_| Some("2"), 256).as_deref(),
-            Some("عنصران")
-        );
-        assert_eq!(
-            compiled.evaluate("ar", |_| Some("5"), 256).as_deref(),
-            Some("5 عناصر")
-        );
-        assert_eq!(
-            compiled.evaluate("ar", |_| Some("15"), 256).as_deref(),
-            Some("15 عنصرًا")
-        );
-        assert_eq!(
-            compiled.evaluate("ar", |_| Some("100"), 256).as_deref(),
-            Some("100 عنصر")
-        );
-
-        let en_msg = "\
-.input {$count :number}
-.match $count
-one {{1 item}}
-* {{{count} items}}";
-        let en = compile_message(en_msg).expect("English plural compiles");
-        assert_eq!(
-            en.evaluate("en-US", |_| Some("1"), 64).as_deref(),
-            Some("1 item")
-        );
-        assert_eq!(
-            en.evaluate("en-US", |_| Some("4"), 64).as_deref(),
-            Some("4 items")
-        );
-        // Japanese uses single `other` category, falling straight to `*`.
-        assert_eq!(
-            en.evaluate("ja", |_| Some("1"), 64).as_deref(),
-            Some("1 items")
-        );
+        assert_eq!(message.placeholders(), ["count", "count"]);
+        assert_eq!(compile_message(&lines.replace('\n', " ")).unwrap(), message);
+        let select = compile_message(".match $role admin {{Hello {name}}} * {{Hi}}").unwrap();
+        assert_eq!(select.placeholders(), ["role", "name"]);
     }
 
     #[test]
-    fn mf2_match_select_and_seeded_invalid_match_refusals() {
-        let select = "\
-.match $role
-admin {{Administrator {name}}}
-* {{Member {name}}}";
-        let compiled = compile_message(select).expect("select compiles");
-        assert_eq!(
-            compiled
-                .evaluate(
-                    "en",
-                    |k| match k {
-                        "role" => Some("admin"),
-                        "name" => Some("Ada"),
-                        _ => None,
-                    },
-                    64
-                )
-                .as_deref(),
-            Some("Administrator Ada")
-        );
-
-        // Seeded: missing wildcard `*` arm is refused.
-        let missing_wildcard = ".match $role\nadmin {{Admin}}";
-        assert!(compile_message(missing_wildcard).is_err());
-
-        // Seeded: invalid plural category on numeric match is refused.
-        let bad_cat = ".input {$n :number}\n.match $n\nseveral {{Nope}}\n* {{Other}}";
-        assert!(compile_message(bad_cat).is_err());
-
-        // Seeded: duplicate key is refused (both within and past inline stack cap).
-        let dup = ".match $role\nadmin {{A}}\nadmin {{B}}\n* {{C}}";
-        assert!(compile_message(dup).is_err());
-        let dup_many = ".match $role\nk0 {{0}}\nk1 {{1}}\nk2 {{2}}\nk3 {{3}}\nk4 {{4}}\nk5 {{5}}\nk6 {{6}}\nk7 {{7}}\nk8 {{8}}\nk0 {{dup}}\n* {{*}}";
-        assert!(compile_message(dup_many).is_err());
-        let ok_many = ".match $role\nk0 {{0}}\nk1 {{1}}\nk2 {{2}}\nk3 {{3}}\nk4 {{4}}\nk5 {{5}}\nk6 {{6}}\nk7 {{7}}\nk8 {{8}}\n* {{*}}";
-        assert!(compile_message(ok_many).is_ok());
+    fn a_message_that_cannot_choose_is_refused_by_name() {
+        let plural = |arms: &str| format!(".input {{$n :number}} .match $n {arms}");
+        for (text, says) in [
+            (plural("one {{1}}"), "needs an arm `* {{…}}`"),
+            (
+                plural("several {{1}} * {{2}}"),
+                "`several` is not a plural category (zero, one,",
+            ),
+            (
+                plural("1.5 {{1}} * {{2}}"),
+                "`1.5` is not a plural category",
+            ),
+            (plural("one {{1}} one {{2}} * {{3}}"), "`one` has two texts"),
+            (plural("1 {{1}} 01 {{2}} * {{3}}"), "`01` has two texts"),
+            (plural("one {{1} * {{3}}"), "the text of `one` has no `}}`"),
+            (plural("one 1 * {{3}}"), "`one 1 *` is not one arm"),
+            (
+                plural("one {{1}} other"),
+                "write the text of `other` as `{{…}}`",
+            ),
+            (plural("one {{1}} * {{2"), "the text of `*` has no `}}`"),
+            (
+                ".input {$n :string} .match $n * {{1}}".into(),
+                "not `{$n :string}`",
+            ),
+            (
+                ".input {$n :number} .match $m * {{1}}".into(),
+                "declares `$n` and `.match` reads `$m`",
+            ),
+            (".match $a $b * * {{1}}".into(), "`$b * *` is not one arm"),
+            (
+                ".local $n = {1} {{1}}".into(),
+                "expected `.match $name`, found `.local`",
+            ),
+        ] {
+            let error = compile_message(&text).unwrap_err();
+            assert!(error.contains(says), "{text}: {error}");
+        }
     }
 
     #[test]
@@ -772,55 +491,5 @@ admin {{Administrator {name}}}
         assert!(out.starts_with('[') && out.ends_with(']'));
         assert!(out.contains("{count}"));
         assert!(out.chars().count() >= "Save {count} items".chars().count() + 4);
-    }
-
-    #[test]
-    fn plural_category_and_single_pass_match_preserve_exact_precedence() {
-        let cases = [
-            ("AR-sa", 0, PluralCategory::Zero),
-            ("Ar_EG", 2, PluralCategory::Two),
-            ("ar", 7, PluralCategory::Few),
-            ("ar", 50, PluralCategory::Many),
-            ("ar", 101, PluralCategory::Other),
-            ("FR-CA", 0, PluralCategory::One),
-            ("fr", 2, PluralCategory::Other),
-            ("RU_ru", 21, PluralCategory::One),
-            ("uk", 12, PluralCategory::Many),
-            ("uk", 24, PluralCategory::Few),
-            ("JA-JP", 1, PluralCategory::Other),
-            ("ZH_Hans", 1, PluralCategory::Other),
-            ("EN-US", -1, PluralCategory::One),
-            ("eng", 1, PluralCategory::One),
-            ("", 2, PluralCategory::Other),
-        ];
-        for (loc, n, expected) in cases {
-            assert_eq!(plural_category(loc, n), expected, "locale={loc} n={n}");
-        }
-        let msg = compile_message(
-            ".input {$n :number}\n.match $n\none {{plural-one}}\n* {{fallback}}\n1 {{exact-one}}",
-        )
-        .unwrap();
-        assert_eq!(
-            msg.evaluate("en-US", |_| Some(" 1 "), 64).as_deref(),
-            Some("exact-one")
-        );
-        assert_eq!(
-            msg.evaluate("fr", |_| Some("0"), 64).as_deref(),
-            Some("plural-one")
-        );
-        assert_eq!(
-            msg.evaluate("en-US", |_| Some("not-a-number"), 64)
-                .as_deref(),
-            Some("fallback")
-        );
-        let select = compile_message(".match $n\n* {{fallback}}\n1 {{exact}}").unwrap();
-        assert_eq!(
-            select.evaluate("en", |_| Some("1"), 64).as_deref(),
-            Some("exact")
-        );
-        assert_eq!(
-            select.evaluate("en", |_| Some(" 1 "), 64).as_deref(),
-            Some("fallback")
-        );
     }
 }

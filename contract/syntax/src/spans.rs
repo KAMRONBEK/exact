@@ -329,6 +329,7 @@ record_variants! {
         AnswerEvents { resource, events, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
+        DeferFetch { prefix, method, span }, ReleaseFetch { prefix, method, times, span },
         AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
@@ -362,7 +363,7 @@ impl VisitSpans for crate::MidiStep {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, span }, Refresh { target, span },
+        Send { target, source, args, key, span }, Refresh { target, span },
         More { target, span }, Retry { target, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
@@ -634,6 +635,8 @@ impl Step {
             | Step::FailCall { span, .. }
             | Step::DeferSend { span, .. }
             | Step::ReleaseSend { span, .. }
+            | Step::DeferFetch { span, .. }
+            | Step::ReleaseFetch { span, .. }
             | Step::PassFetch { span, .. }
             | Step::Request { span, .. }
             | Step::Type { span, .. }

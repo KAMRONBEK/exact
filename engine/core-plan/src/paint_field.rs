@@ -55,7 +55,7 @@ paint_fields! {
     "symbol_rendering" => SymbolRendering(closed),
     "symbol_palette" => SymbolPalette(closed),
     "tint_color" => Tint(open),
-    "box_shadow" => Shadows(open),
+    "box_shadow" | "text_shadow" => Shadows(open),
     "background_image" => Gradient(closed),
     "z_index" => ZIndex(open),
     "opacity" => Opacity(open),
@@ -88,6 +88,7 @@ paint_fields! {
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
+    "cursor" => Cursor(open),
 }
 
 impl PaintField {

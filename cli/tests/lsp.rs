@@ -43,6 +43,7 @@ impl Editor {
             "initializationOptions":options, "capabilities":{"general":{"positionEncodings":encodings}}
         }));
         assert_eq!(caps["capabilities"]["textDocumentSync"], 1);
+        assert!(caps["capabilities"]["completionProvider"].is_object());
         editor
     }
 
@@ -90,11 +91,33 @@ impl Editor {
             "params":{"textDocument":doc,"contentChanges":[{"text":text}]}}));
     }
 
+    /// Send `marked` without its `|` and ask for completion there.
+    fn complete(&mut self, uri: &str, version: i32, utf8: bool, marked: &str) -> Value {
+        let (before, after) = marked.split_once('|').unwrap();
+        self.edit(uri, version, &format!("{before}{after}"));
+        let row = before.rsplit('\n').next().unwrap();
+        self.send(
+            json!({"method":"textDocument/completion","id":"query","params":{
+                "textDocument":{"uri":uri},
+                "position":{"line":before.matches('\n').count(),"character":units(row, utf8)}
+            }}),
+        );
+        self.response()
+    }
+
     fn diagnostics(&self, uri: &str) -> Value {
         let msg = self.1.recv_timeout(TIMEOUT).unwrap();
         assert_eq!(msg["method"], "textDocument/publishDiagnostics");
         assert_eq!(msg["params"]["uri"], uri, "{msg}");
         msg["params"].clone()
+    }
+
+    /// Exit whatever diagnostics are still on their way.
+    fn quit(mut self) {
+        self.send(json!({"method":"shutdown","id":"last"}));
+        self.send(json!({"method":"exit"}));
+        self.2.join().unwrap();
+        assert!(self.0.wait().unwrap().success());
     }
 
     fn finish(mut self) {
@@ -106,6 +129,19 @@ impl Editor {
         self.2.join().unwrap();
         assert!(self.0.wait().unwrap().success());
     }
+}
+
+fn units(text: &str, utf8: bool) -> usize {
+    if utf8 {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
+}
+
+fn labels(items: &Value) -> Vec<String> {
+    let label = |item: &Value| item["label"].as_str().unwrap().to_string();
+    items.as_array().unwrap().iter().map(label).collect()
 }
 
 #[test]
@@ -535,10 +571,7 @@ fn files_the_app_does_not_use_are_checked_on_their_own() {
     };
     assert_eq!(rename(3, 4), Value::Null);
     assert_eq!(rename(1, 10)["changes"].as_object().unwrap().len(), 1);
-    editor.send(json!({"method":"shutdown","id":"last"}));
-    editor.send(json!({"method":"exit"}));
-    editor.2.join().unwrap();
-    assert!(editor.0.wait().unwrap().success());
+    editor.quit();
 }
 
 #[test]
@@ -547,4 +580,175 @@ fn exit_without_shutdown_reports_an_error() {
     editor.send(json!({"method":"exit"}));
     editor.2.join().unwrap();
     assert_eq!(editor.0.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn completions_follow_the_unsaved_view_and_expression_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    let row = uri(&dir.path().join("row.contract"));
+    editor.edit(&row, 1, "component Row:\n  view:\n    text \"row\"\n");
+    editor.diagnostics(&row);
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma palette\ntheme\n  tone.brand = #123456\n  size.step = 4px\n",
+    )
+    .unwrap();
+    let mut version = 0;
+    let mut complete = |marked: &str| {
+        version += 1;
+        let items = editor.complete(&app, version, false, marked);
+        labels(&items)
+    };
+    let view = "use Row as Tile from \"./row.contract\"\ncomponent App:\n  view:\n    ";
+    let heads = complete(&format!("{view}|\n"));
+    assert!(heads.contains(&"button".into()) && heads.contains(&"Tile".into()));
+    assert!(!heads.contains(&"Row".into()));
+    assert_eq!(complete(&format!("{view}but|")), ["button"]);
+    assert_eq!(complete(&format!("{view}select:\n      |")), ["option"]);
+    let bare = complete(&format!("{view}button | "));
+    assert!(bare.contains(&"press".into()) && !bare.contains(&"href".into()));
+    assert_eq!(complete(&format!("{view}input type=\"em|\"")), ["email"]);
+    assert_eq!(complete(&format!("{view}button \"🪴\" pr|=act")), ["press"]);
+    let attrs = complete(&format!("{view}button \"🪴\" | disabled=true\n"));
+    assert!(attrs.contains(&"press".into()));
+    for refused in ["href", "disabled", "alt", "onPress", "rows", "src"] {
+        assert!(!attrs.contains(&refused.into()), "{refused}");
+    }
+    assert_eq!(complete(&format!("{view}button disabled=f|")), ["false"]);
+    assert!(complete("style Card:\n  padding=8 border-r|").contains(&"border-radius".into()));
+    assert!(complete("style Card:\n  display=\"fl|\"").contains(&"flex".into()));
+    assert_eq!(complete("style Card:\n  color=\"|\""), ["tone.brand"]);
+    let data = "type User = { name: string, age: number }\ncomponent App:\n  state username = \"Sam\"\n  state user = User(name=\"Sam\", age=3)\n  view:\n    text ";
+    assert_eq!(complete(&format!("{data}user.|")), ["name", "age"]);
+    assert!(complete(&format!("{data}ua|")).is_empty());
+    assert!(complete(&format!("{data}`Hi ${{us|}}`")).contains(&"username".into()));
+    assert!(complete(&format!("{data}\"user.|\"")).is_empty());
+    editor.quit();
+}
+
+#[test]
+fn completion_edits_replace_the_word_in_either_encoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma palette\ntheme\n  tone.brand = #123456\n",
+    )
+    .unwrap();
+    let view = "component App:\n  state username = \"Sam\"\n  view:\n    ";
+    for utf8 in [true, false] {
+        let encodings = if utf8 { json!(["utf-8"]) } else { json!([]) };
+        let mut editor = Editor::start(json!({}), encodings);
+        for (i, (marked, label, expected)) in [
+            ("button \"🪴\" pr|=act", "press", "button \"🪴\" press=act"),
+            (
+                "button \"🪴\" color=\"tone.b|",
+                "tone.brand",
+                "button \"🪴\" color=\"tone.brand\"",
+            ),
+            (
+                "button \"🪴\" color=\"to|ne.old\"",
+                "tone.brand",
+                "button \"🪴\" color=\"tone.brand\"",
+            ),
+            (
+                "button \"🪴\" display=fl|",
+                "flex",
+                "button \"🪴\" display=\"flex\"",
+            ),
+            ("text `🪴 ${us|}`", "username", "text `🪴 ${username}`"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let items = editor.complete(&app, i as i32 + 1, utf8, &format!("{view}{marked}"));
+            let list = items.as_array().unwrap();
+            let edit = &list.iter().find(|item| item["label"] == label).unwrap()["textEdit"];
+            let row = format!("    {}", marked.replace('|', ""));
+            let at = |end: &str| {
+                assert_eq!(edit["range"][end]["line"], 3);
+                let col = edit["range"][end]["character"].as_u64().unwrap() as usize;
+                let ends = row.char_indices().map(|(n, _)| n).chain([row.len()]);
+                ends.into_iter()
+                    .find(|n| units(&row[..*n], utf8) == col)
+                    .unwrap()
+            };
+            let mut edited = row.clone();
+            edited.replace_range(at("start")..at("end"), edit["newText"].as_str().unwrap());
+            assert_eq!(edited.trim_start(), expected, "utf8 {utf8}");
+        }
+        editor.quit();
+    }
+}
+
+#[test]
+fn completions_reach_wrapped_nested_broken_and_unused_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma palette\ntheme\n  tone.brand = #123456\n",
+    )
+    .unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    let mut version = 0;
+    let mut complete = |marked: &str| {
+        version += 1;
+        labels(&editor.complete(&app, version, false, marked))
+    };
+    let view = "component App:\n  state username = \"Sam\"\n  view:\n    ";
+    // Arguments on the lines after the element's name.
+    let wrapped = format!("{view}button(\n      press=retry,\n      ");
+    assert_eq!(
+        complete(&format!("{wrapped}appearance=\"n|\"\n    )")),
+        ["none"]
+    );
+    assert_eq!(complete(&format!("{wrapped}disabled=f|\n    )")), ["false"]);
+    assert_eq!(
+        complete(&format!("{wrapped}color=\"|\"\n    )")),
+        ["tone.brand"]
+    );
+    assert_eq!(
+        complete(&format!("{view}button(\"Save\",\n      disa|\n    )")),
+        ["disabled"]
+    );
+    assert_eq!(
+        complete(&format!("{view}text(\n      usern|\n    )")),
+        ["username"]
+    );
+    // Control flow and wrapped arguments keep the element that holds the line.
+    for block in [
+        "if username == \"Sam\":\n        ",
+        "for n in [1] key=n:\n        ",
+        "match username:\n        case \"Sam\":\n          ",
+        "with style(color=\"red\"):\n        view:\n          ",
+    ] {
+        assert_eq!(
+            complete(&format!("{view}select:\n      {block}|")),
+            ["option"],
+            "{block}"
+        );
+    }
+    let svg = format!("{view}svg(\n      viewBox=\"0 0 1 1\"\n    ):\n      ");
+    assert_eq!(complete(&format!("{svg}pat|")), ["path", "pattern"]);
+    // A syntax error in another member or declaration.
+    let broken = "component App:\n  state n =\n  view:\n    ";
+    assert_eq!(
+        complete(&format!("{broken}button \"Save\" disa|")),
+        ["disabled"]
+    );
+    let tile = "\ncomponent Tile:\n  view:\n    text \"tile\"\n";
+    assert_eq!(complete(&format!("{broken}Ti|{tile}")), ["Tile"]);
+
+    // A component that the app does not use yet.
+    editor.edit(&app, version + 1, &format!("{view}text username\n"));
+    let row = uri(&dir.path().join("row.contract"));
+    let part = "type User = { name: string, age: number }\ncomponent Row(user: User, title: string):\n  view:\n    text ";
+    let names = labels(&editor.complete(&row, 1, false, &format!("{part}titl|")));
+    assert_eq!(names, ["title"]);
+    let fields = labels(&editor.complete(&row, 2, false, &format!("{part}user.|")));
+    assert_eq!(fields, ["name", "age"]);
+    editor.quit();
 }

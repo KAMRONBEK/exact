@@ -99,6 +99,29 @@ A hidden window has no taskbar button. Opening the app again shows it, and so do
 
 The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
 
+## Cover every display
+
+For a tool that marks or measures the screen, open the window over all displays. It has no frame, stays above other windows and has no taskbar button:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "host": { "windows": { "window": { "kind": "overlay", "keepRunning": true } } }
+}
+```
+
+The person sees the desktop wherever the page paints nothing. The window still takes every click, also there. Give the root a `background-color` to cover the desktop.
+
+Nothing on the window closes it, so write a way out:
+
+```text
+button "Done" aria-keyshortcuts="Escape" press=leave
+```
+
+Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app. Opening the app again, or `focus()` without an argument, shows the window over the displays that are connected then.
+
+One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar.
+
 ## Add a menu bar
 
 Write `-exact-menu` on a button to repeat it in the window's menu bar:
@@ -125,7 +148,9 @@ The values are `file`, `app`, `edit`, `view`, `go`, `window`, `help`, `about` an
 
 In an app with a text field, Edit also has Undo, Redo, Cut, Copy, Paste and Select All for the focused field. Alt and F10 move to the bar, and Windows underlines a letter of each row to choose it by.
 
-`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key, and Alt with a letter opens a menu.
+`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key and F10, and Alt with a letter opens a menu.
+
+The check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, such as `Mod+S`. Alt with an arrow key, as in `aria-keyshortcuts="Alt+ArrowLeft"`, works while no text field has the focus.
 
 The titles of the standard menus and the field's commands are in English. The bar is light in a dark window too.
 
@@ -261,6 +286,8 @@ impl Operations for Provider {
 In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
 
 Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take and return text, numbers and booleans, or return a record of them. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+
+A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
 
 A function declared as a `stream` reports values at any time, for example `stream presses: number latest-value`. It also receives a `Sender` and returns at once, and a thread of its own calls `send`. The page opens the stream as a resource, and a `task` with `change` acts on its values. `send` fails after the page has closed the stream, and `on_close` can wake a thread that waits for something else. In a `lossless(n)` stream, `send` waits while the page has `n` values to take. A `latest-value` stream keeps only the newest one for it. The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 

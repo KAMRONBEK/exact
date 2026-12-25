@@ -1186,7 +1186,9 @@ pub(crate) fn stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
     for s in body {
         match s {
             Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => f(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().for_each(&mut *f),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                args.iter().chain(s.send_key()).for_each(&mut *f)
+            }
             Stmt::If {
                 cond,
                 then,

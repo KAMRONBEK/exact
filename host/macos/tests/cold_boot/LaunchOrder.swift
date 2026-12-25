@@ -16,6 +16,7 @@ let readsScreenReader = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
+let macosHasInlinePills = false
 
 private enum FirstSave: ExactQuitDelay {
   static func launch() -> () -> Void { {} }
@@ -67,9 +68,16 @@ struct ExactSceneMeasureParagraph {
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
+  var hasPills: Bool { false }
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? {
     nil
   }
+}
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
 }
 struct MacInlineToolTips {
   func textChanged(_ view: SceneTextView) {}
@@ -113,7 +121,7 @@ class MacTextBox: SceneBitmapView {
   static func trim(
     _ m: inout ExactSceneMetrics, _ f: CTFrame, _ h: CGFloat, _ lh: CGFloat?, _ c: Int
   ) {}
-  func sizeTrimInk(_ lines: [CTLine], _ limit: Int) {}
+  func sizeTrimInk(_ lines: [CTLine], _ limit: Int, pills: Bool) {}
 }
 func macTextDecoration(_ decoration: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 func macPaintMatches(_ a: ExactScenePaint, _ b: ExactScenePaint) -> Bool { true }

@@ -1,0 +1,21 @@
+use keep from "local/session"
+
+routes nav:
+  home "/"
+  share "/share"
+component App:
+  state session = "Signed out"
+  mutation kept as shape string then show
+  action show:
+    match kept:
+      some(value):
+        session = value
+      none:
+        session = "Not kept"
+  action signIn:
+    send kept = keep(token="token-1")
+  view:
+    main:
+      text (top(nav).name == "share" ? searchParam(top(nav), "text") : "Home")
+      button "Sign in" press=signIn
+      text session

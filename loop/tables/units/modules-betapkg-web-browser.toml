@@ -14,6 +14,7 @@ paths = [
   "modules/packages/background/web",
   "modules/packages/clipboard/web",
   "modules/packages/device/web",
+  "modules/packages/device/tests/reconnect",
   "modules/packages/in-app-browser/web",
   "modules/packages/keyboard/web",
   "modules/packages/local-auth/web",

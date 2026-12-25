@@ -32,7 +32,8 @@ parent = 1064251282
 # across 14 files. This count excludes the five-line local module schema.
 # The November input took 1,048,850,228 instructions (1,608,666 per line).
 # With device facts collected once, the larger input took 2,497,495,475
-# (725,805 per line) at the minimum of five warm compiles. Add 5% to
-# that measurement and round up (LLP 1243.000 D3).
-ceiling = 2622370249
+# (725,805 per line) at the minimum of five warm compiles. Two days of
+# compiler features, none of them above 30 million, brought it to
+# 2,650,303,515. Add 5% to that measurement and round up (LLP 1243.000 D3).
+ceiling = 2782818691
 outcome = "accepted"

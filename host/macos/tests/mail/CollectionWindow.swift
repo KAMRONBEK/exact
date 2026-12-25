@@ -384,6 +384,9 @@ extension ExactMacAppDelegate {
         root.beginTime = base
         root.timeOffset = paused + 0.25
       }
+      // Only a card in view slides to its new place. The tray above it fits in the window too.
+      _ = park.scrollToVisible(park.bounds)
+      precondition(!park.visibleRect.isEmpty && !view("tray")!.visibleRect.isEmpty)
       let layoutKey = "exact.layout.position.x"
       precondition(start.minX < target.minX && card.animation(forKey: layoutKey) == nil)
       let dim = view("dim")!.layer!

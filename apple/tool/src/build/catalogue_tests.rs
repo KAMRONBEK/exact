@@ -348,7 +348,8 @@ fn catalogue_keys_select_the_changed_archive_inputs() {
         assert_eq!(changed, expected, "Cargo.lock {what}");
         eprintln!("Cargo.lock {what}: {changed} misses, {} hits", 51 - changed);
     };
-    for (name, expected) in [("adler2", 0), ("itoa", 50)] {
+    // Only the Linux desktop host uses `wayland-client`; no archive's graph reaches it.
+    for (name, expected) in [("wayland-client", 0), ("itoa", 50)] {
         check_lock(
             &|lock| {
                 let record = lock["package"]

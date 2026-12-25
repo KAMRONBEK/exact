@@ -67,6 +67,26 @@ pub struct GestureDsl {
 }
 
 impl GestureDsl {
+    /// A photo transform measures all its contacts in the same coordinate system.
+    pub fn has_photo_transform(&self) -> bool {
+        self.clauses
+            .iter()
+            .any(|c| matches!(c, GestureClause::Program(GestureProgram::TransformPair(_))))
+    }
+
+    /// Only taps and holds can leave motion entirely to a containing photo.
+    pub fn press_only(&self) -> bool {
+        self.clauses.iter().all(|c| {
+            matches!(
+                c,
+                GestureClause::Recognizer {
+                    spec: GestureSpec::Tap { .. } | GestureSpec::LongPress { .. },
+                    ..
+                }
+            )
+        })
+    }
+
     pub(super) fn shares_transform(&self, i: usize) -> bool {
         self.relations.iter().any(|rel| {
             let other = match *rel {

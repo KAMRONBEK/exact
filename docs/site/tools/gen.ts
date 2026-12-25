@@ -475,17 +475,37 @@ for (const declared of versionInputs) {
   }
 
   const firstPage = (section: NavSection) => section.pages.find(p => !p.hidden && !p.landing);
-  const groups = input.sections.filter(section => section.pages.some(p => !p.hidden && !p.landing)).map((section, g) => ({
-    id: `${g}`,
-    title: section.title,
-    tab: section.tab,
-    card: { id: `${g}`, title: section.card?.title ?? '', href: section.card ? firstPage(section)!.path : '', route: firstPage(section)!.route, depth: 0, parent: '', children: 0 },
-    items: section.pages.filter(p => !p.hidden && !p.landing).flatMap(p => {
+  const groups = input.sections.filter(section => section.pages.some(p => !p.hidden && !p.landing)).map((section, g) => {
+    const visible = section.pages.filter(p => !p.hidden && !p.landing);
+    const parent = section.collapsible && visible.length > 1 ? visible[0] : undefined;
+    const rawItems = visible.flatMap(p => {
       const doc = bySource.get(p.source)!;
       const own = pages.filter(x => x.source === p.source);
-      return own.map(x => ({ id: x.route, title: x.route === p.route ? doc.title : x.title, href: x.path, route: x.route, depth: x.route === p.route ? 0 : 1, parent: x.route === p.route ? '' : p.route, children: x.route === p.route ? own.length - 1 : 0 }));
-    }),
-  }));
+      return own.map(x => ({
+        id: x.route,
+        title: x.route === p.route ? doc.title : x.title,
+        href: x.path,
+        route: x.route,
+        depth: x.route === p.route ? 0 : 1,
+        parent: x.route === p.route ? '' : p.route,
+        children: x.route === p.route ? own.length - 1 : 0,
+      }));
+    });
+    const items = parent
+      ? rawItems.map(item =>
+          item.route === parent.route
+            ? { ...item, depth: 0, parent: '', children: rawItems.length - 1 }
+            : { ...item, depth: 1, parent: parent.route, children: 0 },
+        )
+      : rawItems;
+    return {
+      id: `${g}`,
+      title: section.title,
+      tab: section.tab,
+      card: { id: `${g}`, title: section.card?.title ?? '', href: section.card ? firstPage(section)!.path : '', route: firstPage(section)!.route, depth: 0, parent: '', children: 0 },
+      items,
+    };
+  });
 
   const sidebar = input.tabs.map(tab => groups.filter(group => group.tab === tab.id).flatMap(group => group.items));
   const neighbours = (route: string) => {

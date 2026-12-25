@@ -931,6 +931,10 @@ fn native_check_warns_when_nothing_scrolls_a_page_of_repeated_rows() {
     let named = page("      column:\n        for dish in NAMES key=dish:\n          text dish");
     let named = format!("data NAMES: string[] = [\"Soup\", \"Pie\"]\n{named}");
     assert_eq!(warned("macos", &named), None);
+    let first =
+        |count: u32| rows("column").replace("in dishes", &format!("in dishes.slice(0, {count})"));
+    assert_eq!(warned("macos", &first(5)), None);
+    assert_eq!(warned("macos", &first(50)), Some(8));
     let layers = "      column:\n        for dish in dishes key=dish:\n          column position=\"absolute\" inset=0:\n            text dish";
     assert_eq!(warned("macos", &page(layers)), None);
     // A row that a component draws is in the page of its caller.
@@ -958,34 +962,43 @@ fn native_checks_and_builds_refuse_an_icon_that_cannot_be_decoded() {
         drop(writer);
         file
     };
-    let findings = |command: &str, png: &[u8]| {
+    let icons = r#""icons":[{"src":"assets/icon.png"}]"#;
+    let findings = |command: &str, icons: &str, png: &[u8]| {
+        let manifest = format!(r#"{{"app":{{"id":"org.example.kiln","name":"Kiln"}},{icons}}}"#);
         let files: Files = &[
-            ("app.contract", b"component App\n  view\n    text \"Kiln\"\n"),
             (
-                "app.json",
-                br#"{"app":{"id":"org.example.kiln","name":"Kiln"},"icons":[{"src":"assets/icon.png"}]}"#,
+                "app.contract",
+                b"component App\n  view\n    text \"Kiln\"\n",
             ),
+            ("app.json", manifest.as_bytes()),
             ("assets/icon.png", png),
         ];
         run(command, files).0.findings
     };
-    for host in ["android", "ios", "macos"] {
+    for host in ["android", "ios", "macos", "web"] {
         for command in [
             format!("exact check {host}"),
             format!("exact build {host} --plan"),
         ] {
             let refused = |png: &[u8]| {
-                let mut found = findings(&command, png);
+                let mut found = findings(&command, icons, png);
                 found.retain(|f| f.message.contains("icon"));
                 found
             };
             assert!(refused(&icon(0)).is_empty(), "{command}");
             let found = refused(&icon(253));
             assert_eq!(found.len(), 1, "{command}: {found:?}");
-            assert_eq!(found[0].id, "check.finding");
+            let id = match command.as_str() {
+                "exact check web" => "web.input-invalid",
+                _ => "check.finding",
+            };
+            assert_eq!(found[0].id, id);
             for word in ["app.json", "assets/icon.png", "filter method"] {
                 assert!(found[0].message.contains(word), "{command}: {found:?}");
             }
         }
     }
+    let alternate = format!(r#""alternate_icons":[{{"name":"Alt",{icons}}}]"#);
+    let found = findings("exact build ios --plan", &alternate, &icon(253));
+    assert!(found[0].message.contains("filter method"), "{found:?}");
 }

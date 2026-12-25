@@ -633,3 +633,26 @@ fn migration_reports_placement_and_frame_errors_together() {
     assert!(warnings.iter().any(|w| w.contains("`task pause`")));
     assert!(warnings.iter().any(|w| w.contains("`task bell`")));
 }
+
+#[test]
+fn migration_task_warnings_count_characters_in_the_authored_line() {
+    let app = App::new("migrate-task-column");
+    for name in ["éé", "🪴"] {
+        let after = include_str!("../compiled_components/bells.contract")
+            .replace("    text ", "    scroll:\n      text ")
+            .replace(
+                "  task bell",
+                &format!("  state name = \"{name}\"\n  task bell"),
+            );
+        let before = after.replace("\"\n  task bell", "\"; task bell");
+        let path = app.write("app.contract", &before);
+        let edit = (path.clone(), before, after);
+        let warnings = contract::CompileSession::new().migration_task_warnings(&path, [edit]);
+        let col = 20 + name.chars().count();
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].starts_with(&format!("app.contract:10:{col}: ")),
+            "{warnings:?}"
+        );
+    }
+}

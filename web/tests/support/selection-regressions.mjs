@@ -1,6 +1,5 @@
 import {fixtureReady} from './browser.mjs';
 import {expect, test} from 'bun:test';
-import {createHash} from 'node:crypto';
 
 async function fullscreenChange(p, action) {
   await p.evaluate(`window.changed = new Promise(done => document.addEventListener(
@@ -242,11 +241,8 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
     expect(product.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
   });
 
-  if (mode === 'release') test('focusout keeps the same bytes without a within read', async () => {
-    for (const [value, digest] of [
-      ['"left"', '6cd06ddfa22a91d2fdd9b2d9ee02e450b07d8b138cafcbd4148e1466b207021a'],
-      ['e.target', '0f316421231897484d2af921fdac587005826efa9d2f38f6b576ae51ad6d2ab5'],
-    ]) {
+  if (mode === 'release') test('focusout asks whether focus stays inside only for a within read', async () => {
+    for (const [value, asks] of [['"left"', 0], ['e.target', 0], ['e.within ? "in" : "out"', 1]]) {
       const {html} = await publish(mode, `component App
   state label = ""
   action left(e: FocusEvent)
@@ -258,7 +254,7 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
       button "Outside"
       text label
 `);
-      expect(createHash('sha256').update(html).digest('hex')).toBe(digest);
+      expect(html.split('currentTarget.contains(e.relatedTarget)').length - 1).toBe(asks);
     }
   });
 
@@ -578,10 +574,109 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
     test(`${mode} a textarea keeps the visible caret line when it resizes`, async () => {
       expect(await page(mode, source, run)).toEqual(all);
     }, 30000);
+    const resizeProbe = body => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      ${body}
+    })()`));
+    test(`${mode} a textarea measures through the active line and skips later paragraphs`, async () => {
+      const measured = await resizeProbe(`
+        const copies = [];
+        new MutationObserver(records => {
+          for (const record of records) for (const node of record.addedNodes) {
+            if (node.style?.visibility === 'hidden') copies.push(node.textContent.length);
+          }
+        }).observe(document.body, {childList:true, subtree:true});
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;white-space:pre-wrap';
+        entry.setSelectionRange(${caret}, entry.value.length, 'backward');
+        entry.scrollTop = 120;
+        entry.focus();
+        entry.style.width = '16ch';
+        await frame();
+        // The active end is now offscreen on the final line. Only the old width needs measuring.
+        entry.setSelectionRange(${caret}, entry.value.length, 'forward');
+        entry.scrollTop = 0;
+        await frame();
+        entry.style.width = '32ch';
+        await frame();
+        return copies;
+      `);
+      // Each copy ends with a line break and the zero-width marker.
+      const throughLine = 9 * row.length + 1;
+      expect(measured).toEqual([throughLine, throughLine, text.length + 2]);
+    });
+    test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
+      const lines = 2048;
+      const scroll = await resizeProbe(`
+        document.body.style.zoom = '0.9';
+        entry.value = ${JSON.stringify(row)}.repeat(${lines + 50});
+        entry.dispatchEvent(new Event('input', {bubbles:true}));
+        entry.focus();
+        entry.style.cssText = 'width:320px;height:48px;padding:0;border:0;font:16px/20px monospace;overflow-wrap:anywhere';
+        entry.setSelectionRange(${lines * row.length + 1}, ${lines * row.length + 1});
+        await frame();
+        entry.scrollTop = ${lines * 20 - 28};
+        await frame();
+        entry.style.width = '160px';
+        await frame();
+        return entry.scrollTop;
+      `);
+      expect(scroll).toBeGreaterThanOrEqual(lines * 40 + 18 - 48);
+      expect(scroll).toBeLessThanOrEqual(lines * 40);
+    });
+    // Each caret line starts at the bottom of the field. Narrowing it moves the line down.
+    const places = {
+      word: ['aaaaaaaaaa bbbbbbbb\n' + row.repeat(9), 13],
+      rtl: ['שלום עולם שלום עולם שלום עולם שלום עולם\n' + row.repeat(9), 27],
+      end: ['end', 3],
+      empty: ['', 0],
+    };
+    const keepsPlaces = seed => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      // Lay out the whole text and read the character at the caret.
+      const top = at => {
+        const copy = document.createElement('div');
+        copy.style.cssText = entry.style.cssText + ';height:auto;white-space:pre-wrap';
+        copy.style.width = entry.clientWidth + 'px';
+        copy.textContent = entry.value + '\\u200b';
+        document.body.append(copy);
+        const range = document.createRange();
+        range.setStart(copy.firstChild, at);
+        range.setEnd(copy.firstChild, at + 1);
+        const y = range.getClientRects()[0].top - copy.getBoundingClientRect().top;
+        copy.remove();
+        return y;
+      };
+      const kept = {};
+      for (const [name, [tail, offset]] of Object.entries(${JSON.stringify(places)})) {
+        const before = ${JSON.stringify(row)}.repeat(10), at = before.length + offset;
+        entry.value = before + tail;
+        entry.dispatchEvent(new Event('input', {bubbles:true}));
+        // Development writes the style again with the text.
+        await frame();
+        entry.style.cssText = 'width:32ch;height:100px;font:16px/20px monospace;padding:0;border:0;overflow-wrap:anywhere;direction:' + (name === 'rtl' ? 'rtl' : 'ltr');
+        entry.focus();
+        entry.setSelectionRange(at, at);
+        entry.scrollTop = top(at) - 80;
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        const y = top(at);
+        kept[name] = entry.scrollTop <= y + 1 && y + 17 <= entry.scrollTop + 100
+          && entry.selectionStart === at && entry.selectionEnd === at;
+        entry.blur();
+      }
+      return kept;
+    })()`), seed && {seed});
+    test(`${mode} a resized textarea keeps the caret in a wrapped word, in right-to-left text and at the end`, async () => {
+      expect(await keepsPlaces()).toEqual({word:true, rtl:true, end:true, empty:true});
+    });
+    test(`${mode} seed: a caret line measured without the rest of its paragraph`, async () => {
+      expect(await keepsPlaces(patch("n.value.slice(at).split('\\n',1)[0]", "''"))).toMatchObject({word:false, end:true, empty:true});
+    });
     for (const [name, anchor, change, lost] of [
       ['without the watcher', "if(n.localName==='textarea')watchCaret(n);", '',
         ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
-      ['that ignores the viewport', 'if(line&&middle>=0&&middle<seen.height){', '{', ['away','sliver']],
+      ['that ignores the viewport', 'middle>=0&&middle<seen.height&&', '', ['away','sliver']],
       ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
         'if(seen)', ['moved']],
       ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],

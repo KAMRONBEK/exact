@@ -647,8 +647,15 @@ impl Lowerer<'_> {
                         }
                         _ => values::style_binding(&a.value),
                     };
-                    let (code, ty) =
-                        self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
+                    let motion = syntax == StyleSyntax::Motion;
+                    let value = match value {
+                        Expr::Ternary(_, yes, no, _) if motion => match (&**yes, &**no) {
+                            (Expr::Str(a, _), Expr::Str(b, _)) if a == b => yes.as_ref(),
+                            _ => value,
+                        },
+                        _ => value,
+                    };
+                    let (code, ty) = self.typed_value(value, scope, locals, motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };

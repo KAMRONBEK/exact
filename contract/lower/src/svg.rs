@@ -103,7 +103,7 @@ pub(crate) fn in_svg(inside: bool, parent_tag: Option<&str>) -> bool {
 
 /// What an SVG container may hold (LLP 1055.000 D7): a gradient holds
 /// `stop`s only, and a `stop` only sits in a gradient.
-fn holds(parent: &str, child: &str) -> bool {
+pub(crate) fn holds(parent: &str, child: &str) -> bool {
     match parent {
         // SVG text holds its runs.
         "text" | "tspan" => child == "tspan",
@@ -219,7 +219,7 @@ pub(crate) fn svg_only_prop(attr: &str) -> bool {
 }
 
 /// The elements an SVG-specific attribute belongs to.
-fn owners(attr: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn owners(attr: &str) -> Option<&'static [&'static str]> {
     Some(match attr {
         "viewBox" | "preserveAspectRatio" => &["svg", "symbol", "marker", "pattern"],
         "markerWidth" | "markerHeight" | "refX" | "refY" | "orient" | "markerUnits" => &["marker"],

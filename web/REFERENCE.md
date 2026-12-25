@@ -24,7 +24,7 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
-build refuse, and so can a removed one. The build also needs the hidden
+build refuse and name it. Move the file elsewhere and build again. The build also needs the hidden
 `.exact-build-*.json` record left beside the directory by that build. It names
 the source files and the published files with their SHA-256, and holds no source
 text and no absolute path. The text is kept in the app's `.exact/web-sources`,

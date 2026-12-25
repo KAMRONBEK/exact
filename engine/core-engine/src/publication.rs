@@ -7,6 +7,32 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 mod structure;
 mod update;
 
+/// An authored placeholder belongs to its enclosing visit. An outlet's
+/// generated `empty=` box is a sibling of the visits and already selected.
+fn pane_matches(
+    reader: &exact_core::scene_delta::ReaderProjection,
+    slot: SlotId,
+    pane: &Entry,
+    entries: &exact_scene::Rows<Entry>,
+) -> bool {
+    let mut parent = reader.get(slot).and_then(|row| row.layout?.parent);
+    while let Some(row) = parent.and_then(|id| reader.get(id)) {
+        if helpers::has_back_action(&row) {
+            break;
+        }
+        if let Some(key) = row.properties.string(StringProperty::NavigationKey) {
+            return key
+                .with_str(|s| s.parse().ok())
+                .and_then(|id| entries.get(&id))
+                .is_some_and(|(owner, _)| {
+                    owner.route == pane.route && owner.stack() == pane.stack()
+                });
+        }
+        parent = row.layout.and_then(|l| l.parent);
+    }
+    true
+}
+
 #[cfg(any(
     exact_native,
     exact_host_appkit,
@@ -400,7 +426,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some((outlet, key)) = host.outlet.zip(row_key) {
                 if key == exact_route::PLACEHOLDER_VISIT_BIT {
                     for (&visit, (entry, _)) in tables.sides.entries.iter_mut() {
-                        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 && entry.node == 0 {
+                        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0
+                            && entry.node == 0
+                            && pane_matches(&reader, host.row.id, entry, &entries.rows)
+                        {
                             (entry.node, entry.outlet) = (host.node, outlet);
                         }
                     }
@@ -1162,7 +1191,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if self.pointer {
-            crate::carried::pointer_target(&self.plan, site, node, sides);
+            let cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
+            crate::carried::pointer_target(&self.plan, site, node, cursor, sides);
         }
         #[cfg(exact_inline_atoms)]
         let labelled = fields.label.is_some();

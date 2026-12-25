@@ -6380,6 +6380,7 @@
     "scroll_snap_stop": "snap",
     "glass_tint": "material",
     "box_shadow": "shadows",
+    "text_shadow": "shadows",
     "background_image": "gradients",
     "translate": "transforms",
     "translate_percent": "transforms",

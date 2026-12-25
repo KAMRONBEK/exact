@@ -17,6 +17,7 @@ export type NavTab = 'home' | 'learn' | 'reference';
 export type NavSection = {
   title: string;
   tab: NavTab;
+  collapsible?: boolean;
   card?: { title: string; description: string };
   pages: NavPage[];
 };
@@ -79,7 +80,132 @@ export const sections: NavSection[] = [
     ],
   },
   {
-    title: 'Core',
+    title: 'Modules',
+    tab: 'home',
+    pages: [
+      {
+        route: 'packages',
+        path: '/docs/packages',
+        source: '@main/modules/PACKAGES.md',
+        description: 'Add a standard @exact package to an app and call its operations from Contract.',
+      },
+      {
+        route: 'builtins',
+        path: '/docs/builtins',
+        source: '@main/modules/BUILTINS.md',
+        description: 'Read the time and screen size, open links, copy text and keep the screen on without a package.',
+      },
+      {
+        route: 'modules',
+        path: '/docs/modules',
+        source: '@main/modules/AUTHORING.md',
+        description: 'Define an interface in Contract and implement it on each host.',
+        split: true,
+        sectionDescriptions: {
+          'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
+          'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
+          'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
+          'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
+          'send-a-batch-to-supabase-on-android': 'Use a guest login across app launches without passing either Supabase token to TypeScript.',
+          'tell-a-refresh-from-a-relaunch': 'Compare a process identifier with a saved marker, so a reload of the app runtime does not look like a crash.',
+          'choose-the-public-interface': 'Declare operations, records, events and views in module.contract, share a type between packages and carry 64-bit IDs as strings.',
+          'read-a-page-from-a-local-module': 'Call a local module from a Contract resource, page through search results and refresh the current query.',
+          'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
+          'implement-the-same-member-on-each-host': 'Find the entry file, libraries and resources each host reads, and link an Apple framework or an Android AAR.',
+          'pin-swift-dependencies': 'Resolve the remote Swift packages of every module together, and commit the one Package.resolved file that iOS and macOS builds read.',
+          'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
+          'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',
+          'build-a-widget': 'Give each host a native view with the same props and events, show a hosted page on iOS and fit an HTML note to its pane.',
+          'ask-for-access': 'Declare a capability, approve its grant, request permission from a foreground action and record a route on iOS.',
+          'open-a-link-in-the-app': 'Give a custom URL scheme a route in app.json, and read the original link when that route opens.',
+          'rebuild-after-a-native-edit': 'See which Swift, Kotlin and provider edits can reuse the built host, and which changes need a fresh build.',
+          'check-an-update': 'List the packages a later update may select, and compare an updated app with the native release it must run on.',
+        },
+      },
+    ],
+  },
+  {
+    title: 'Recipes',
+    tab: 'home',
+    collapsible: true,
+    pages: [
+      {
+        route: 'recipes',
+        path: '/docs/recipes',
+        source: 'site/pages/recipes.md',
+        description: 'Copy an example for a common task, such as a form, a chat thread, a sheet or a timer.',
+      },
+      ...recipePages,
+    ],
+  },
+  {
+    title: 'Examples',
+    tab: 'home',
+    pages: [
+      {
+        route: 'notes',
+        path: '/docs/examples/notes',
+        source: 'site/pages/notes.md',
+        description: 'Explore account-specific local storage and offline edits in the Notes app.',
+      },
+      {
+        route: 'stocktake',
+        path: '/docs/examples/stocktake',
+        source: '@main/apps/stocktake/README.md',
+        description: 'Run an inventory app that counts products using a camera or a product code.',
+      },
+      {
+        route: 'sentry',
+        path: '/docs/examples/sentry',
+        source: '@main/apps/sentry/GUIDE.md',
+        description: 'Report errors, logs, metrics and feedback on web, iOS, Android and macOS with Sentry Local.',
+      },
+      {
+        route: 'sentryDiagnostics',
+        path: '/docs/examples/sentry/diagnostics',
+        source: '@main/apps/sentry/DIAGNOSTICS.md',
+        description: 'Trace a checkout across screens and requests, investigate hangs and replay a masked screen in Sentry.',
+      },
+      {
+        route: 'shop',
+        path: '/docs/examples/shop',
+        source: 'site/pages/shop.md',
+        description: 'Browse a shop app with collections, search, products and a cart, and answer its requests from files.',
+      },
+      {
+        route: 'sdui',
+        path: '/docs/examples/sdui',
+        source: 'site/pages/sdui.md',
+        description: 'Run the server-driven UI demo: screens and widgets a server streams, and a sandboxed web artifact.',
+      },
+      {
+        route: 'terminalHarness',
+        path: '/docs/examples/terminal-harness',
+        source: 'site/pages/terminal-harness.md',
+        description: 'Run a terminal app that reloads its Contract layout and TypeScript while it keeps its scrollback.',
+      },
+      {
+        route: 'frame',
+        path: '/docs/examples/frame',
+        source: 'site/pages/frame.md',
+        description: 'Run a camera app that copies the color you tap, built on a native view for iOS, Android and Linux.',
+      },
+      {
+        route: 'badge',
+        path: '/docs/examples/badge',
+        source: 'site/pages/badge.md',
+        description: 'Crop an avatar with a native editor, and see how an app wraps a third-party iOS library.',
+      },
+      {
+        route: 'caltrain',
+        path: '/docs/examples/caltrain',
+        source: 'site/pages/caltrain.md',
+        description: 'Explore a train schedule app with Rust data, a widget, a watch screen and Live Activities.',
+      },
+    ],
+  },
+  {
+    title: 'Language & design',
     tab: 'learn',
     pages: [
       {
@@ -131,6 +257,12 @@ export const sections: NavSection[] = [
         source: 'site/pages/studio.md',
         description: 'Declare app states in a scenarios file, open them side by side and change a design token on all of them.',
       },
+    ],
+  },
+  {
+    title: 'Data & backends',
+    tab: 'learn',
+    pages: [
       {
         route: 'data',
         path: '/docs/learn/data',
@@ -162,6 +294,12 @@ export const sections: NavSection[] = [
         source: 'site/pages/sign-in.md',
         description: 'Sign in with OAuth on iOS or a cookie session on the web, and send a token with a request.',
       },
+    ],
+  },
+  {
+    title: 'UI, navigation & testing',
+    tab: 'learn',
+    pages: [
       {
         route: 'interactions',
         path: '/docs/learn/interactions',
@@ -268,51 +406,6 @@ export const sections: NavSection[] = [
     ],
   },
   {
-    title: 'Modules',
-    tab: 'learn',
-    pages: [
-      {
-        route: 'packages',
-        path: '/docs/packages',
-        source: '@main/modules/PACKAGES.md',
-        description: 'Add a standard @exact package to an app and call its operations from Contract.',
-      },
-      {
-        route: 'builtins',
-        path: '/docs/builtins',
-        source: '@main/modules/BUILTINS.md',
-        description: 'Read the time and screen size, open links, copy text and keep the screen on without a package.',
-      },
-      {
-        route: 'modules',
-        path: '/docs/modules',
-        source: '@main/modules/AUTHORING.md',
-        description: 'Define an interface in Contract and implement it on each host.',
-        split: true,
-        sectionDescriptions: {
-          'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
-          'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
-          'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
-          'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
-          'send-a-batch-to-supabase-on-android': 'Use a guest login across app launches without passing either Supabase token to TypeScript.',
-          'tell-a-refresh-from-a-relaunch': 'Compare a process identifier with a saved marker, so a reload of the app runtime does not look like a crash.',
-          'choose-the-public-interface': 'Declare operations, records, events and views in module.contract, share a type between packages and carry 64-bit IDs as strings.',
-          'read-a-page-from-a-local-module': 'Call a local module from a Contract resource, page through search results and refresh the current query.',
-          'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
-          'implement-the-same-member-on-each-host': 'Find the entry file, libraries and resources each host reads, and link an Apple framework or an Android AAR.',
-          'pin-swift-dependencies': 'Resolve the remote Swift packages of every module together, and commit the one Package.resolved file that iOS and macOS builds read.',
-          'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
-          'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',
-          'build-a-widget': 'Give each host a native view with the same props and events, show a hosted page on iOS and fit an HTML note to its pane.',
-          'ask-for-access': 'Declare a capability, approve its grant, request permission from a foreground action and record a route on iOS.',
-          'open-a-link-in-the-app': 'Give a custom URL scheme a route in app.json, and read the original link when that route opens.',
-          'rebuild-after-a-native-edit': 'See which Swift, Kotlin and provider edits can reuse the built host, and which changes need a fresh build.',
-          'check-an-update': 'List the packages a later update may select, and compare an updated app with the native release it must run on.',
-        },
-      },
-    ],
-  },
-  {
     title: 'Games',
     tab: 'learn',
     pages: [
@@ -405,85 +498,6 @@ export const sections: NavSection[] = [
         source: '@main/game/guide/APPKIT.md',
         description: 'Run one or more game sessions inside an NSView of your own Mac app.',
       },
-    ],
-  },
-  {
-    title: 'Examples',
-    tab: 'learn',
-    pages: [
-      {
-        route: 'notes',
-        path: '/docs/examples/notes',
-        source: 'site/pages/notes.md',
-        description: 'Explore account-specific local storage and offline edits in the Notes app.',
-      },
-      {
-        route: 'stocktake',
-        path: '/docs/examples/stocktake',
-        source: '@main/apps/stocktake/README.md',
-        description: 'Run an inventory app that counts products using a camera or a product code.',
-      },
-      {
-        route: 'sentry',
-        path: '/docs/examples/sentry',
-        source: '@main/apps/sentry/GUIDE.md',
-        description: 'Report errors, logs, metrics and feedback on web, iOS, Android and macOS with Sentry Local.',
-      },
-      {
-        route: 'sentryDiagnostics',
-        path: '/docs/examples/sentry/diagnostics',
-        source: '@main/apps/sentry/DIAGNOSTICS.md',
-        description: 'Trace a checkout across screens and requests, investigate hangs and replay a masked screen in Sentry.',
-      },
-      {
-        route: 'shop',
-        path: '/docs/examples/shop',
-        source: 'site/pages/shop.md',
-        description: 'Browse a shop app with collections, search, products and a cart, and answer its requests from files.',
-      },
-      {
-        route: 'sdui',
-        path: '/docs/examples/sdui',
-        source: 'site/pages/sdui.md',
-        description: 'Run the server-driven UI demo: screens and widgets a server streams, and a sandboxed web artifact.',
-      },
-      {
-        route: 'terminalHarness',
-        path: '/docs/examples/terminal-harness',
-        source: 'site/pages/terminal-harness.md',
-        description: 'Run a terminal app that reloads its Contract layout and TypeScript while it keeps its scrollback.',
-      },
-      {
-        route: 'frame',
-        path: '/docs/examples/frame',
-        source: 'site/pages/frame.md',
-        description: 'Run a camera app that copies the color you tap, built on a native view for iOS, Android and Linux.',
-      },
-      {
-        route: 'badge',
-        path: '/docs/examples/badge',
-        source: 'site/pages/badge.md',
-        description: 'Crop an avatar with a native editor, and see how an app wraps a third-party iOS library.',
-      },
-      {
-        route: 'caltrain',
-        path: '/docs/examples/caltrain',
-        source: 'site/pages/caltrain.md',
-        description: 'Explore a train schedule app with Rust data, a widget, a watch screen and Live Activities.',
-      },
-    ],
-  },
-  {
-    title: 'Recipes',
-    tab: 'learn',
-    pages: [
-      {
-        route: 'recipes',
-        path: '/docs/recipes',
-        source: 'site/pages/recipes.md',
-        description: 'Copy an example for a common task, such as a form, a chat thread, a sheet or a timer.',
-      },
-      ...recipePages,
     ],
   },
   {
@@ -744,8 +758,9 @@ export const sections: NavSection[] = [
 ];
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
-  { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration', 'porting'] },
-  { title: 'Learn', routes: ['contractForHumans', 'packages', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
+  { title: 'Get started', routes: ['startHere', 'startHereSite', 'editors', 'migration', 'porting'] },
+  { title: 'Modules & recipes', routes: ['packages', 'modules', 'recipes'] },
+  { title: 'Learn', routes: ['contractForHumans', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion'] },
   { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'pitfalls', 'contractFunctions', 'elements', 'controls', 'webBuild', 'gamePitfalls', 'diagnostics', 'compilerDiagnostics', 'security'] },
   { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];

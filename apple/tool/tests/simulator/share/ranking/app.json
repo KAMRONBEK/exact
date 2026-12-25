@@ -1,0 +1,15 @@
+{
+  "app": {
+    "id": "com.example.ranking",
+    "name": "Ranking"
+  },
+  "packages": ["local/session"],
+  "share_target": {
+    "action": "/share",
+    "handle": "submitShared",
+    "method": "GET",
+    "params": {
+      "text": "text"
+    }
+  }
+}

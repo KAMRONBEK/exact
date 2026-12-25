@@ -35,6 +35,7 @@ pub enum Hearing {
 
 /// The outstanding ask is the resource's `held.active`. With `due` also set, a newer ask
 /// replaces it, and its answer is dropped.
+#[derive(Default)]
 struct Feed {
     resource: usize,
     due: Option<f64>,
@@ -49,16 +50,14 @@ struct Feed {
 pub(super) struct Feeds {
     rows: Vec<Feed>,
     hidden: bool,
+    focused: bool,
 }
 
 impl Feeds {
     pub fn register(&mut self, resource: usize) {
         self.rows.push(Feed {
             resource,
-            due: None,
-            open: false,
-            body: None,
-            failures: 0,
+            ..Default::default()
         });
     }
 
@@ -111,11 +110,7 @@ impl Feeds {
     /// first failure in a row.
     pub fn hides(&self, resource: usize, same: bool) -> bool {
         (self.rows.iter()).any(|row| {
-            let unseen = if same {
-                row.body.is_some()
-            } else {
-                row.failures == 0
-            };
+            let unseen = same && row.body.is_some() || !same && row.failures == 0;
             row.resource == resource && !row.open && unseen
         })
     }
@@ -171,12 +166,37 @@ impl Feeds {
         if self.rows.is_empty() || core::mem::replace(&mut self.hidden, hidden) == hidden {
             return false;
         }
-        for row in self.rows.iter_mut().filter(|_| !hidden) {
-            if row.due.is_some() || !row.open && active(row.resource) {
-                row.due = Some(now);
-                row.failures = 0;
-            }
-        }
+        self.wake(
+            |row| !hidden && (row.due.is_some() || !row.open && active(row.resource)),
+            now,
+        );
         true
+    }
+
+    /// Ask at once for what waits longer than after a first failure when the window gets the
+    /// focus. Answers whether the next deadline moved.
+    pub fn set_focused(&mut self, focused: bool, now: f64) -> bool {
+        let back = !core::mem::replace(&mut self.focused, focused) && focused;
+        back && self.wake(|row| row.failures > 1 && row.due.is_some(), now)
+    }
+
+    /// A resource, live or not, was answered. What waits as in `set_focused` for the same
+    /// `server` asks at once. A quiet ask that follows an answer comes every second, so it
+    /// says nothing new about a neighbour that fails.
+    pub fn answered(&mut self, resource: usize, server: impl Fn(usize) -> bool, now: f64) {
+        if (self.row(resource)).is_none_or(|row| row.open || row.failures > 0) {
+            let waits = |row: &Feed| row.failures > 1 && row.due.is_some();
+            self.wake(|row| waits(row) && server(row.resource), now);
+        }
+    }
+
+    /// Ask at once for the rows `which` picks, and start their waits again.
+    fn wake(&mut self, which: impl Fn(&Feed) -> bool, now: f64) -> bool {
+        let mut woke = false;
+        for row in self.rows.iter_mut().filter(|row| which(row)) {
+            (row.due, row.failures) = (Some(now), 0);
+            woke = true;
+        }
+        woke
     }
 }

@@ -29,7 +29,7 @@ mod place;
 mod placement;
 pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
-#[cfg(any(not(exact_core_product), exact_list_selection))]
+#[cfg(exact_list_selection)]
 mod selection;
 mod tall;
 
@@ -557,7 +557,7 @@ impl List {
         let window = list.children()?;
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         let initial = core::cell::OnceCell::new();
         for child in window {
             let left = limit.saturating_sub(list.bytes);
@@ -570,7 +570,7 @@ impl List {
                 writes,
                 live,
                 left,
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 Some(&initial),
             )?;
             Rc::make_mut(&mut list.body_reads).extend(r.facts.reads());
@@ -1222,7 +1222,7 @@ impl List {
                     writes,
                     &mut live,
                     left,
-                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    #[cfg(exact_list_selection)]
                     None,
                 )?)
             } else {

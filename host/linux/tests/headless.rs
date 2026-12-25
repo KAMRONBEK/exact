@@ -95,14 +95,6 @@ fn seeded_unpainted_nodes_and_unsupported_styles_fail_at_compile_time() {
     for (element, reason) in [
         ("dialog\n      text \"Open\"", "dialog"),
         ("button \"OK\"", "Control"),
-        (
-            "column display=\"none\"\n      image \"missing\"",
-            "display",
-        ),
-        (
-            "text \"Hi\" display=(active ? \"flex\" : \"none\")",
-            "display",
-        ),
         ("text \"A B C D E\" text-align=\"justify\"", "text-align"),
         ("column overflow-y=\"scroll\"", "overflow-y"),
         ("column overflow-x=\"auto\"", "overflow-x"),
@@ -252,4 +244,30 @@ fn seeded_templates_cannot_read_unavailable_geometry_or_time() {
         "component App\n  view\n    text performanceNow().toString()\n",
         "performanceNow",
     );
+}
+
+#[test]
+fn hidden_text_and_descendants_leave_the_frame_blank() {
+    let source = r#"component App
+  state visible = false
+  action seek(n: number)
+    visible = n == 1
+  view
+    column
+      text "Hidden" display="none"
+      column display="none"
+        image "unused" width=8 height=8
+        text "Café"
+      column display=(visible ? "flex" : "none")
+        text "Child"
+"#;
+    let mut movie = Session::compile(source, (80, 48)).unwrap();
+    for index in [0, 1, 2] {
+        let frame = movie.render_frame("seek", index).unwrap();
+        assert_eq!(frame.pixels.iter().any(|&p| p != 0xffffffff), index == 1);
+        assert_eq!(
+            frame.tree().unwrap()[0].children.len(),
+            usize::from(index == 1)
+        );
+    }
 }

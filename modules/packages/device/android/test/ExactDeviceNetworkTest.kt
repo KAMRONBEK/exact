@@ -1,7 +1,7 @@
 // JVM unit test for the Android `@exact/device` adapter: a session that starts with no
 // default network, or with one whose capabilities are not yet readable, is unsettled. A
 // read waits, never answering offline early, and is answered by the first callback or at
-// the 500 ms bound. `ConnectivityManager` is an Android framework class, so the test runs
+// the 500 ms bound: offline if there is still no default network, and unknown otherwise. `ConnectivityManager` is an Android framework class, so the test runs
 // under Robolectric.
 package exact.modules.exact_device
 
@@ -39,7 +39,9 @@ class ExactDeviceNetworkTest {
         userActivation = false,
         foreground = true,
     )
-    private val unsettled = NetworkState(ConnectionKind.UNKNOWN, isInternetReachable = null, saveData = false)
+    private val unsettled = NetworkState(ConnectionKind.UNKNOWN, isInternetReachable = null, saveData = false, revision = 0)
+
+    private val offline = NetworkState(ConnectionKind.NONE, isInternetReachable = false, saveData = false, revision = 1)
 
     /** A startup with no default network at all. */
     private fun noDefaultNetwork() {
@@ -80,19 +82,19 @@ class ExactDeviceNetworkTest {
         assertNull("a read answered before any observation", answer())
         val callback = shadowOf(cm).networkCallbacks.single()
         callback.onCapabilitiesChanged(ShadowNetwork.newInstance(7), wifi())
-        assertEquals(NetworkState(ConnectionKind.WIFI, isInternetReachable = true, saveData = false), answer())
+        assertEquals(NetworkState(ConnectionKind.WIFI, isInternetReachable = true, saveData = false, revision = 1), answer())
         session.destroy(1)
     }
 
-    /** The check: with no callback, a read waits through 499 ms and is answered unknown at 500. */
-    private fun answeredAtTheBound(startup: () -> Unit) {
+    /** The check: with no callback, a read waits through 499 ms and is answered [expected] at 500. */
+    private fun answeredAtTheBound(expected: NetworkState, startup: () -> Unit) {
         startup()
         val session = ExactDeviceSession(context)
         val answer = readLater(session)
         idleFor(499)
         assertNull("a read answered before the bound", answer())
         idleFor(1)
-        assertEquals(unsettled, answer())
+        assertEquals(expected, answer())
         session.destroy(1)
     }
 
@@ -100,13 +102,13 @@ class ExactDeviceNetworkTest {
     fun noDefaultNetworkWaitsForTheFirstCallback() = answeredByTheFirstCallback(::noDefaultNetwork)
 
     @Test
-    fun noDefaultNetworkIsAnsweredUnknownAtTheBound() = answeredAtTheBound(::noDefaultNetwork)
+    fun noDefaultNetworkIsAnsweredOfflineAtTheBound() = answeredAtTheBound(offline, ::noDefaultNetwork)
 
     @Test
     fun unreadableCapabilitiesWaitForTheFirstCallback() = answeredByTheFirstCallback(::unreadableCapabilities)
 
     @Test
-    fun unreadableCapabilitiesAreAnsweredUnknownAtTheBound() = answeredAtTheBound(::unreadableCapabilities)
+    fun unreadableCapabilitiesAreAnsweredUnknownAtTheBound() = answeredAtTheBound(unsettled, ::unreadableCapabilities)
 
     @Test
     fun aFirstLossIsAnsweredOffline() {
@@ -115,7 +117,7 @@ class ExactDeviceNetworkTest {
         val answer = readLater(session)
         assertNull(answer())
         shadowOf(cm).networkCallbacks.single().onLost(ShadowNetwork.newInstance(7))
-        assertEquals(NetworkState(ConnectionKind.NONE, isInternetReachable = false, saveData = false), answer())
+        assertEquals(offline, answer())
         session.destroy(1)
     }
 }

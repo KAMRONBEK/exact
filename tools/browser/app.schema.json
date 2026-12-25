@@ -1793,33 +1793,19 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "head": {
-              "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",
+              "description": "Extra script, style, link and meta tags in every web document, in order after Exact's tags. Use text for script and style content.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/webHeadEntry"
               }
             },
             "csp": {
-              "description": "The app's part of the Content-Security-Policy the render server sends with each page; a static host and `exact serve` send none. Exact's policy already admits each inline script in `head` by its hash and each script `src` by its origin. Each key is a directive in lower case. A list adds its sources after Exact's for that directive (for a directive Exact does not write, after what CSP falls back to: `'self'` from `default-src`). A string replaces Exact's value, and in it the word `exact` stands for Exact's sources. false sends no policy. Beside Exact's hashes the browser ignores `'unsafe-inline'`, and `'strict-dynamic'` makes it ignore `'self'`, so Exact's app.js stops loading: either keyword goes in a string without `exact`. For example {\"script-src\": [\"https://www.googletagmanager.com\"], \"connect-src\": [\"https://*.google-analytics.com\"]}.",
-              "anyOf": [
-                {
-                  "const": false
-                },
-                {
-                  "$ref": "#/$defs/webCsp"
-                }
-              ]
+              "description": "Add exact origins to the web publication's Content-Security-Policy. Each directive takes a list.",
+              "$ref": "#/$defs/webCsp"
             },
             "cspReportOnly": {
-              "description": "A policy sent as Content-Security-Policy-Report-Only by the render server, to try one before it is enforced: the same shape as `csp`, over a copy of Exact's policy. Absent or false, none is sent.",
-              "anyOf": [
-                {
-                  "const": false
-                },
-                {
-                  "$ref": "#/$defs/webCsp"
-                }
-              ]
+              "not": {},
+              "x-hint": "Use host.web.csp, where the web build takes a list of origins per directive."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -2641,21 +2627,19 @@
     },
     "sameOriginPath": { "type": "string", "pattern": "^(?!//)(?!(?:[^?]*/)?\\.{1,2}(?:[/?]|(?![\\s\\S])))/[^#%\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a path on the account origin, such as /auth/session, without a scheme, host, percent escape, dot segment or fragment" },
     "webCsp": {
-      "description": "Directives by name in lower case, each a list of sources to add to Exact's, or a string that replaces Exact's value (the word `exact` standing for Exact's sources).",
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
       "type": "object",
-      "additionalProperties": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        ]
+      "additionalProperties": false,
+      "properties": {
+        "script-src": { "$ref": "#/$defs/webOrigins" },
+        "connect-src": { "$ref": "#/$defs/webOrigins" },
+        "img-src": { "$ref": "#/$defs/webOrigins" }
       }
+    },
+    "webOrigins": {
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
+      "type": "array",
+      "items": { "type": "string" }
     },
     "icon": {
       "type": "object",
@@ -2701,12 +2685,24 @@
                     "object",
                     "array"
                   ],
-                  "description": "The script's content; an object or list is written as JSON (application/ld+json, importmap, speculationrules). In JSON, `<!--`, and `</script` before whitespace, `/` or `>`, are written as `\\u003C…`, which JSON reads alike. A string is written as it is, and one holding either is refused: write `\\x3C!--` or '<' + '!--' inside a string, or a space after `<` in code."
+                  "description": "Inline script text or JSON. Exact escapes < in JSON objects and arrays. Strings must omit <!-- and </script."
                 }
               },
               "additionalProperties": {
                 "$ref": "#/$defs/webHeadAttribute"
               }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["style"],
+          "additionalProperties": false,
+          "properties": {
+            "style": {
+              "type": "object",
+              "properties": { "text": { "type": "string" } },
+              "additionalProperties": { "$ref": "#/$defs/webHeadAttribute" }
             }
           }
         },

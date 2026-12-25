@@ -31,6 +31,7 @@ mod navigation_back;
 mod nested_header;
 mod parts;
 mod plain_field;
+mod required_header;
 mod roles;
 mod root_replace;
 mod routeless_header;
@@ -54,10 +55,12 @@ pub(crate) use width::horizontal_flex;
 pub const MAX_WARNINGS: usize = 20;
 
 /// What V11 refuses over the expanded root: a control with no name, and `press` on an
-/// element that is no control (LLP 1172.024 V11). Lowering runs it whether or not it
-/// collects warnings.
-pub(crate) fn refusals_view(view: &[Node]) -> Vec<LowerError> {
-    names::refusals(view)
+/// element that is no control (LLP 1172.024 V11). And a header that is not the navigation
+/// bar that it requires. Lowering runs it whether or not it collects warnings.
+pub(crate) fn refusals_view(view: &[Node], file: &contract_syntax::File) -> Vec<LowerError> {
+    let mut refused = names::refusals(view);
+    refused.extend(required_header::refusals(view, file));
+    refused
 }
 
 /// Every warning the checked file earns, in source order of its checks.

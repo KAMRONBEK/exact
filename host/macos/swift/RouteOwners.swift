@@ -65,7 +65,10 @@ struct AppRouteOwners {
   // Before the first sheet sample the scene still carries document coordinates.
   func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint {
     guard let (owner, sample) = admitted[id], owner == generation else { return .zero }
-    return mounts[id]?.pane?.room == nil ? origin : CGPoint(x: origin.x, y: max(0, sample.safe.top))
+    let room = mounts[id]?.pane?.room ?? .zero
+    return CGPoint(
+      x: room.width > 0 ? max(0, sample.safe.left) : origin.x,
+      y: room.height > 0 ? max(0, sample.safe.top) : origin.y)
   }
 
   private var admitted: [UInt32: (generation: UInt32, allocation: Allocation)] = [:]
@@ -95,8 +98,10 @@ struct AppRouteOwners {
       var bounds = content.bounds
       guard !bounds.intersection(content.safeAreaRect).isEmpty else { return nil }
       let safe = content.safeAreaInsets
-      if let room = content.room {
-        bounds.size.height = room + max(0, safe.top) + max(0, safe.bottom)
+      let room = content.room
+      if room.width > 0 { bounds.size.width = room.width }
+      if room.height > 0 {
+        bounds.size.height = room.height + max(0, safe.top) + max(0, safe.bottom)
       }
       let cover =
         content.dialog
@@ -158,9 +163,9 @@ final class AppRoutePane: NSView {
   var onLayout: (() -> Void)?
 
   var dialog = false
-  // The height to report for a sheet that follows its content. A percentage of the
-  // sheet's own height would shrink on every pass.
-  var room: CGFloat?
+  // The size to report for a dialog, where it follows its content. A percentage of the
+  // sheet's own size would shrink on every pass. Zero reports the sheet's own.
+  var room = CGSize.zero
   var splitOwner: ExactContentOwnerId?
   weak var split: NSSplitView?
 

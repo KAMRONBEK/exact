@@ -126,6 +126,7 @@ impl ColdScript {
         map: &Map,
         shared_url: Option<&str>,
         press: Option<&str>,
+        map_in_head: bool,
     ) {
         let press = press.map_or_else(String::new, |path| {
             format!("const {PRESS}={};", resource::quote(path))
@@ -143,7 +144,8 @@ impl ColdScript {
                     .chain(press.bytes())
                     .chain(VERIFY.bytes())
                     .chain(load.bytes())
-                    .chain("const regionScript=document.querySelector('body > script[data-exact-region-boot]');regionScript.previousElementSibling.remove();".bytes())
+                    .chain("const regionScript=document.querySelector('body > script[data-exact-region-boot]');".bytes())
+                    .chain(pick(!map_in_head, "regionScript.previousElementSibling.remove();").bytes())
                     .chain(self.code.bytes())
                     .chain(close.bytes()),
             );

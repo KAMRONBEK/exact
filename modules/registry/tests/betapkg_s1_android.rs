@@ -582,8 +582,8 @@ fn seeded_premature_offline_fails_the_unsettled_startup_tests() {
     let verdict = run_kotlin_tests(&out, &|dir, source| match dir {
         "device" => mutated(
             source,
-            "if (active != null) publishNetwork(classify(active))",
-            "publishNetwork(active?.let { classify(it) } ?: offline())",
+            "active?.let(cm::getNetworkCapabilities)?.let { report(active, classify(it)) }",
+            "report(active, active?.let(cm::getNetworkCapabilities)?.let(::classify) ?: offline())",
         ),
         _ => source,
     });
@@ -598,7 +598,7 @@ fn seeded_premature_offline_fails_the_unsettled_startup_tests() {
     );
     for test in [
         "noDefaultNetworkWaitsForTheFirstCallback",
-        "noDefaultNetworkIsAnsweredUnknownAtTheBound",
+        "noDefaultNetworkIsAnsweredOfflineAtTheBound",
         "unreadableCapabilitiesWaitForTheFirstCallback",
         "unreadableCapabilitiesAreAnsweredUnknownAtTheBound",
     ] {

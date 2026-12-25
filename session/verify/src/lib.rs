@@ -189,6 +189,8 @@ pub enum Seed {
 pub enum Refusal {
     /// The app's source or manifest prevents verification.
     NoApp(String),
+    /// The test file did not parse.
+    Syntax(Box<exact_diag::Diagnostic>),
     /// Neither hostless model admits the plan.
     Unsupported(String),
     /// The walk or the receipt failed.
@@ -254,7 +256,7 @@ fn walked(
     suite: &SuitePlan,
     collection: bool,
 ) -> Result<Receipt, Refusal> {
-    let tests = authored::read(app).map_err(Refusal::NoApp)?;
+    let tests = authored::read(app)?;
     let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let plan = compiled.plan();
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {

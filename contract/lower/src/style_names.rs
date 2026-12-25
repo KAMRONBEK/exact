@@ -83,6 +83,7 @@ define_style_names! {
     ("writing-mode", "css CSS Writing Modes 4", AttrTarget::Styles(&[StyleId::WritingMode])),
     ("text-wrap-style", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
     ("text-wrap", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
+    ("text-fit", "css CSS Text 5", AttrTarget::Styles(&[StyleId::Fit])),
     // @ref LLP 1104 D3 — `::placeholder`'s `color`, the part block's
     // declaration (contract_syntax::PLACEHOLDER_COLOR); never written as one name.
     ("::placeholder color", "css CSS Pseudo-Elements 4", AttrTarget::Styles(&[StyleId::PlaceholderColor])),
@@ -346,8 +347,6 @@ define_style_names! {
     // @ref LLP 1053.000 — the tint of a box's glass material (`UIGlassEffect.tintColor`).
     ("-exact-glass-tint", "exact LLP 1053.000", AttrTarget::Styles(&[StyleId::GlassTint])),
     ("-exact-smart-invert", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SmartInvert])),
-    // @ref LLP 1116.001 D1.4 — a text shrinks to fit its line, down to half.
-    ("-exact-fit", "exact LLP 1116.001 D1.4", AttrTarget::Styles(&[StyleId::Fit])),
     ("dynamic-range-limit", "css CSS Color HDR 1", AttrTarget::Styles(&[StyleId::DynamicRangeLimit])),
     // @ref LLP 1034 §8 — a subtree's colour scheme.
     ("color-scheme", "css CSS Color Adjustment 1", AttrTarget::Styles(&[StyleId::ColorScheme])),

@@ -1021,7 +1021,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             built.fresh_rows = None;
         }
         built.numbers = staged;
-        self.entries(core, last, numbers, &mut built)?;
+        self.entries(core, last, numbers, &mut built, entries)?;
         Ok(Some(built))
     }
 
@@ -1197,6 +1197,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         numbers: &NodeNumbers,
         built: &mut Built,
+        declared: &Rows<Entry>,
     ) -> Result<(), String> {
         if built.entries.is_empty() && last.tables.sides.entries.is_empty() {
             return Ok(());
@@ -1248,6 +1249,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             let mut first: Option<((usize, usize, usize), u32, u32)> = None;
             for (node, outlet) in staying.map(|&n| (n, last.keyed.nodes[&n].1)).chain(changed) {
                 inspected += 1;
+                if lookup_key == exact_route::PLACEHOLDER_VISIT_BIT {
+                    let slot = fresh
+                        .get(&node)
+                        .map(|&(_, id)| id)
+                        .or_else(|| numbers.id(node))
+                        .ok_or("a pane names no node")?;
+                    if !pane_matches(&core.reader(), slot, row, declared) {
+                        continue;
+                    }
+                }
                 let p = place(node)?;
                 if first.is_none_or(|(q, ..)| p < q) {
                     first = Some((p, node, outlet));

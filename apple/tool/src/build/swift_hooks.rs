@@ -310,6 +310,7 @@ pub(super) struct SwiftHooks {
     pub material: bool,
     pub progressive_blur: bool,
     pub box_shadow: bool,
+    pub alpha_shadow: bool,
     pub keyframe_shadows: bool,
     pub transform: bool,
     pub uses_transform: bool,
@@ -995,6 +996,11 @@ struct HistoryPop {
                  @MainActor @inline(__always) func closeMaterialHost(_ view: SessionView) { view.detachMaterialHost() }\n"];
             self.progressive_blur => ["@MainActor @inline(__always) func progressiveBlurHook(_ view: UIVisualEffectView, _ radius: Float?) { ProgressiveBlur.set(view, radius) }\n\
                  @MainActor @inline(__always) func layoutProgressiveBlurHook(_ view: UIVisualEffectView) { ProgressiveBlur.layout(view) }\n"];
+            self.box_shadow && !self.alpha_shadow => ["struct AlphaShadow {\n\
+                 func update(_: [ShadowLayer]) {}\n\
+                 func mount(_: UIView?) -> Bool { false }\n\
+                 func paint(_: (CALayer, ShadowLayer) -> Void) {}\n\
+                 }\n"];
             self.box_shadow => ["@MainActor @inline(__always) func boxShadowFaceHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }\n\
                  @MainActor @inline(__always) func mountBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }\n\
                  @MainActor @inline(__always) func retireBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.retireBoxShadow(id) }\n\

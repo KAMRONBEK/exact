@@ -6,7 +6,7 @@ use super::nested_header::WRAPPERS;
 use super::width::{last, rows};
 use super::{computed, has, literal};
 use crate::{routes::NavPlace, LowerError};
-use contract_syntax::{Attr, Expr, Node};
+use contract_syntax::{Attr, Expr, Node, StyleDecl};
 use contract_types::Checked;
 
 pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
@@ -35,7 +35,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             return;
         }
         if tag == "header" {
-            if !none_or_computed(&rows, "appearance") && headings(children) == Some(1) {
+            if !none_or_computed(&rows, "appearance") && headings(children, &[]) == Some(1) {
                 out.push(LowerError {
                     id: "lower-header-routeless",
                     message: "this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance=\"none\"` on the header to keep it drawn as written (docs/recipes/navigation-stack.md)".into(),
@@ -75,7 +75,7 @@ fn has_route(nodes: &[Node], place: &NavPlace, first_root: bool) -> bool {
     })
 }
 
-fn none_or_computed(rows: &[&Attr], name: &str) -> bool {
+pub(super) fn none_or_computed(rows: &[&Attr], name: &str) -> bool {
     match last(rows, name).map(|a| &a.value) {
         Some(Expr::Str(value, _)) => value == "none",
         Some(_) => true,
@@ -84,9 +84,9 @@ fn none_or_computed(rows: &[&Attr], name: &str) -> bool {
 }
 
 // A branch with differing counts or a computed display or role can make
-// the heading count uncertain. Classes do not change the bar's heading count.
+// the heading count uncertain. A class that hides a heading counts only with `styles`.
 // Dialogs and popovers belong to the top layer, not to the bar.
-fn headings(nodes: &[Node]) -> Option<usize> {
+pub(super) fn headings(nodes: &[Node], styles: &[StyleDecl]) -> Option<usize> {
     let mut count = 0;
     for node in nodes {
         let (tag, attrs, children) = match node {
@@ -96,19 +96,26 @@ fn headings(nodes: &[Node]) -> Option<usize> {
                 children,
                 ..
             } => (tag, attrs, children),
-            Node::When {
-                then, otherwise, ..
-            } => {
-                count += branch_headings(then, otherwise)?;
+            Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                let mut arms = node.child_lists().map(|arm| headings(arm, styles));
+                let first = arms.next()??;
+                if arms.any(|arm| arm != Some(first)) {
+                    return None;
+                }
+                count += first;
                 continue;
             }
-            Node::Match { some, none, .. } => {
-                count += branch_headings(&some.1, none)?;
+            Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                count += headings(body, styles)?;
                 continue;
             }
-            Node::Each { body, .. } if headings(body) == Some(0) => continue,
+            Node::Each { body, .. } if headings(body, styles) == Some(0) => continue,
             _ => return None,
         };
+        let styled = has(attrs, "class")
+            .then(|| super::styled_attrs(tag, attrs, styles))
+            .flatten();
+        let attrs = styled.as_ref().unwrap_or(attrs);
         if literal(attrs, "display") == Some("none") || tag == "dialog" || has(attrs, "popover") {
             continue;
         }
@@ -119,7 +126,7 @@ fn headings(nodes: &[Node]) -> Option<usize> {
         } else if literal(attrs, "role") == Some("tablist") {
             Some(0)
         } else {
-            headings(children)
+            headings(children, styles)
         };
         // Styles cannot supply a role. Unknown presentation cannot change
         // the heading count of a subtree that cannot contain a heading.
@@ -132,9 +139,4 @@ fn headings(nodes: &[Node]) -> Option<usize> {
         count += found?;
     }
     Some(count)
-}
-
-fn branch_headings(a: &[Node], b: &[Node]) -> Option<usize> {
-    let a = headings(a)?;
-    (headings(b)? == a).then_some(a)
 }

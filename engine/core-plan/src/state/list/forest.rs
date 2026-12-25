@@ -22,7 +22,7 @@ pub(in crate::state) struct Sites<'a> {
     wanted: BTreeSet<SlotId>,
     earlier: Option<VecDeque<(Vec<u32>, SlotId)>>,
     preserved: Option<BTreeMap<String, Pending>>,
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     pub(super) selection_sites: Option<Vec<SoleSite>>,
 }
 
@@ -102,7 +102,7 @@ impl Sole for Sites<'_> {
     }
 
     fn begin(&mut self) {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if let Some(sites) = &mut self.selection_sites {
             sites.clear();
         }
@@ -191,7 +191,7 @@ impl Sole for Sites<'_> {
         writes: &LocalWrites<Value>,
         _: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap> {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if let Some(sites) = &mut self.selection_sites {
             sites.push(site);
             return Ok((Vec::new(), 0));
@@ -540,7 +540,7 @@ impl<'a> Sites<'a> {
                                 &inside,
                                 &mut live,
                                 MAX_STRING,
-                                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                                #[cfg(exact_list_selection)]
                                 None,
                             )?
                             .node
@@ -1117,12 +1117,12 @@ impl Windows {
             wanted: BTreeSet::new(),
             earlier: None,
             preserved: None,
-            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            #[cfg(exact_list_selection)]
             selection_sites: None,
         }
     }
 
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     pub(super) fn at_site(&self, site: &SoleSite) -> Option<&List> {
         Some(&self.get(self.registry.find(&site.node)?)?.list)
     }

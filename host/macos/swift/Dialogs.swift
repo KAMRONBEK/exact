@@ -320,28 +320,28 @@ final class MacDialogHost {
       {
         let height = opening.height.resolve(
           content: CGFloat(node.height), available: availableHeight(in: surface))
-        let frame = sheetCardFrame(scrim.bounds, card.frame.width, height)
+        let frame = sheetCardFrame(scrim.bounds, sheetWidth(CGFloat(node.width)), height)
         guard card.frame != frame else { continue }
         card.frame = frame
         content.frame = card.bounds
         card.layer?.shadowPath = sheetShadow(card.bounds)
       } else {
-        resizeSheet(sheet, opening, content: CGFloat(node.height))
+        resizeSheet(sheet, opening, content: node.frame.size)
       }
     }
   }
 
-  func resizeSheet(_ sheet: NSWindow, _ opening: MacDialogOpening, content: CGFloat) {
+  func resizeSheet(_ sheet: NSWindow, _ opening: MacDialogOpening, content: CGSize) {
     guard let surface = opening.surface, let pane = sheet.contentView else { return }
     let insets = pane.safeAreaInsets
     let height = opening.height.resolve(
-      content: content, available: availableHeight(in: surface),
+      content: content.height, available: availableHeight(in: surface),
       clearance: max(0, insets.top) + max(0, insets.bottom))
+    let width = sheetWidth(content.width) + max(0, insets.left) + max(0, insets.right)
     // AppKit aligns window frames to backing pixels.
-    let target = PixelGrid(scale: sheet.backingScaleFactor).snap(height)
-    if pane.bounds.height != target {
-      sheet.setContentSize(NSSize(width: pane.bounds.width, height: target))
-    }
+    let grid = PixelGrid(scale: sheet.backingScaleFactor)
+    let target = NSSize(width: grid.snap(width), height: grid.snap(height))
+    if pane.bounds.size != target { sheet.setContentSize(target) }
   }
 
   /// Handle pressing an invoker (`commandfor` / `command`) or a dialog action part (`part == 4`).
@@ -530,7 +530,7 @@ final class MacDialogHost {
     }
 
     guard let parentWin = presenter, let content = host.views[dialogId] else { return }
-    let w = max(240, spec.size.width > 0 ? spec.size.width : 360)
+    let w = sheetWidth(spec.size.width)
     guard let height = MacSheetHeight(spec.detents) else {
       host.presentRefusal("Invalid sheet height. Publish the admitted navigationDetent.")
       return
@@ -717,6 +717,7 @@ private func dialogPane<T: NSView>(_ host: T, _ opening: MacDialogOpening, _ fra
   -> NSView
 { MacSheetContainerView(frame: frame) }
 final class MacSheetContainerView: NSView { override var isFlipped: Bool { true } }
+private func sheetWidth(_ content: CGFloat) -> CGFloat { max(240, content > 0 ? content : 360) }
 private func sheetCardFrame(_ bounds: NSRect, _ width: CGFloat, _ height: CGFloat) -> NSRect {
   NSRect(
     x: floor(max(0, (bounds.width - width) * 0.5)),

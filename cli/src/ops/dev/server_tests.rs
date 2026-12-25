@@ -149,3 +149,35 @@ fn dev_server_streams_html_with_reload() {
     assert!(headers.contains(&format!("Content-Length: {}\r\n", size + added as u64)));
     assert!(body.is_empty());
 }
+
+#[test]
+fn an_image_outlives_a_build_that_changed_nothing() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(app.path().join(path), text).unwrap();
+    let view = |text: &str| {
+        format!("component App:\n  view:\n    column:\n      image \"assets/a.svg\" alt=\"A\" width=9 height=9\n      text \"{text}\"\n")
+    };
+    fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"com.example.image","name":"Image"}}"#,
+    );
+    write(
+        "assets/a.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>"#,
+    );
+    write("app.contract", &view("One"));
+    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    for _ in 0..2 {
+        assert_eq!(server.refresh().revision, first.revision);
+    }
+    write("app.contract", "component App:\n  view:\n    nothing\n");
+    assert!(!server.refresh().passed);
+    write("app.contract", &view("Two"));
+    let edited = server.refresh();
+    assert!(edited.passed, "{}", edited.summary);
+    // The first site, for a page that still shows it, and the edited one.
+    assert_eq!(fs::read_dir(&server.run_root).unwrap().count(), 2);
+}

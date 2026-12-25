@@ -33,6 +33,16 @@ fn a_drag_takes_the_press_under_it() -> Result<()> {
     drag_test("gestures/drag-press", "drag-press", "testDragTakesThePress")
 }
 
+#[test]
+#[ignore = "pinches across nested buttons with real touches on an owned iOS simulator"]
+fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
+    drag_test(
+        "gestures/photo-contacts",
+        "photo-contacts",
+        "testPhotoContacts",
+    )
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     let source = root()
         .join("apple/tool/tests")

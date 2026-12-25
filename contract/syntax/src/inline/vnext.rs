@@ -83,6 +83,7 @@ pub(super) fn inline_non_compiled_body_uses(
     let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
+    let folds = !flags.1.owning();
     let needs_expansion = |view: &[Node]| {
         let mut expand = false;
         let mut pending = vec![(view, false)];
@@ -94,6 +95,10 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
                             || sites.is_some_and(|keep| !keep(name, *span, popover));
+                        popover
+                    }
+                    Node::When { cond, .. } => {
+                        expand |= folds && super::arms::settled(cond).is_some();
                         popover
                     }
                     _ => popover,
@@ -242,7 +247,10 @@ pub(super) fn inline_element(
             }]
         })
     } else {
-        inline_nodes(children, subst, ctx)
+        let in_element = std::mem::replace(&mut ctx.in_element, true);
+        let children = inline_nodes(children, subst, ctx);
+        ctx.in_element = in_element;
+        children
     };
     let mut children = children?;
     // The list measures one flow element. A retained component call has no element
@@ -300,6 +308,7 @@ pub(super) fn inline_compiled_use(
     ctx.instances.push(Instance {
         component: name.to_owned(),
         parent: Some(ctx.instance),
+        call: span,
         span: ctx.capture_callers.then_some(span),
     });
     let mut args: Vec<Attr> = args

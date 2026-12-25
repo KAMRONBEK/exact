@@ -524,7 +524,12 @@ impl<'a> HoleWalker<'a, '_> {
                 } => {
                     self.check_action_or_cmd_args(name, args, &scope, Some(c));
                 }
-                Stmt::Send { source, args, .. } => {
+                Stmt::Send {
+                    source, args, key, ..
+                } => {
+                    if let Some(key) = key {
+                        self.check_expr(key, &Expected::Any, "send key", &scope, Some(c));
+                    }
                     let src_params: Vec<Ty> = self
                         .file
                         .sources

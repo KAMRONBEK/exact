@@ -72,6 +72,15 @@ fn sidecar(out: &Path, (device, inode, seconds, nanos): Directory) -> PathBuf {
     ))
 }
 
+/// The newest record of a build that made this directory. A record's name ends in the time of the
+/// directory's last change, so one from before a file was added or removed has an older name.
+fn latest(out: &Path, (device, inode, ..): Directory) -> Option<PathBuf> {
+    let made = format!(".exact-build-{device:x}-{inode:x}-");
+    let beside = fs::read_dir(out.parent()?).ok()?.flatten();
+    let own = beside.filter(|entry| entry.file_name().to_string_lossy().starts_with(&made));
+    own.map(|entry| entry.path()).max()
+}
+
 fn directory(path: &Path) -> io::Result<Directory> {
     let stamp = crate::assets::Stamp::read(path, true)?;
     if !stamp.is_dir {
@@ -96,10 +105,16 @@ fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Recei
         .canonicalize()
         .map_err(|_| "The output has no build record")?;
     let actual = directory(&out).map_err(|_| "The output has no build record")?;
-    let bytes = fs::read(sidecar(&out, actual)).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => {
-            "The output has no build record, or files were added or removed since the build".into()
-        }
+    // Only a build that replaces the output compares each file with the record.
+    let replacing = toolchain.is_none();
+    let earlier = replacing.then(|| latest(&out, actual)).flatten();
+    let record = earlier.unwrap_or_else(|| sidecar(&out, actual));
+    let bytes = fs::read(&record).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => match unpublished(&out, "", &BTreeMap::new()) {
+            Ok(Some(name)) if replacing => format!("The output holds {name} but has no record"),
+            _ => "The output has no build record, or files were added or removed since the build"
+                .into(),
+        },
         _ => format!("Cannot read the build record: {error}"),
     })?;
     let mut receipt: Receipt =
@@ -115,7 +130,7 @@ fn read(out: &Path, app: Option<&Path>, toolchain: Option<&str>) -> Result<Recei
             return Err("The build record belongs to a different app".into());
         }
     }
-    if receipt.directory != actual
+    if sidecar(&out, receipt.directory) != record
         || Path::new(&receipt.build.target).file_name() != out.file_name()
     {
         return Err("The build record belongs to a different output directory".into());
@@ -273,7 +288,9 @@ impl Receipt {
         let before = read(out, Some(&self.root), None)?;
         match unpublished(out, "", &before.files) {
             Ok(None) => Ok(sidecar(Path::new(&before.build.target), before.directory)),
-            Ok(Some(name)) => Err(format!("The last build did not write {name} as it is now")),
+            Ok(Some(name)) => Err(format!(
+                "The last build did not write {name} as it is now. Move that file elsewhere and build again"
+            )),
             Err(error) => Err(format!("Cannot read the output: {error}")),
         }
     }

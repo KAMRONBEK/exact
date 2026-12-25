@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
 exact-pkg-location = { path = "../../modules/packages/location" }
 exact-toolchain-api = { path = "../../toolchain/api" }

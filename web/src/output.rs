@@ -50,6 +50,13 @@ pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
+/// Whether a document without a split marks this page where it shows it. A covered page always
+/// has the mark.
+pub(crate) fn marks_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::routes::joined(plan)
+        && (plan_has_tabpanel(plan) || page_in_flow(plan) && is_page(plan, node))
+}
+
 /// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
 /// absolute or fixed box takes no room there. A page that is a part of a table collapses in it.
 pub(crate) fn page_in_flow(plan: &Plan) -> bool {

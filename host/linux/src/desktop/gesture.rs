@@ -169,6 +169,10 @@ pub(super) fn native_control(widget: &Widget, x: f64, y: f64) -> bool {
     false
 }
 
+pub(super) fn button_around(widget: &Widget) -> Option<Button> {
+    widget.ancestor(Button::static_type()).and_downcast()
+}
+
 fn row(gesture: &GestureDrag) -> Option<(Fixed, Widget)> {
     let widget = gesture.widget()?;
     Some((widget.parent()?.downcast().ok()?, widget))
@@ -192,6 +196,18 @@ pub(super) fn attach(
         return Err("Linux gesture needs a container".into());
     }
     let target = c.target;
+    // A button's contents take no pointer unless one of them has a gesture. The gesture then
+    // comes before the button's click, which would otherwise keep each release to itself.
+    // GTK ends the press when the gesture claims the contact.
+    widget.connect_map(|widget| {
+        let Some(button) = button_around(widget) else {
+            return;
+        };
+        if let (Some(content), Some(click)) = (button.child(), native::aim::click(&button)) {
+            content.set_can_target(true);
+            click.set_propagation_phase(gtk4::PropagationPhase::Bubble);
+        }
+    });
     if kind == api::Gesture::Photo {
         photo::attach(widget, spec, target, tx, receipt, rest_position);
         return Ok(rest);

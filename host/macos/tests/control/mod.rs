@@ -240,7 +240,10 @@ fn a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page() {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(app.path().join("app.json"), include_str!("app.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(include_str!("app.json")).unwrap();
+    manifest["host"]["macos"]["window"]["background"] =
+        json!({"light": "#304050", "dark": "#000000"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     std::fs::write(
         app.path().join("app.contract"),
         include_str!("toolbar.contract")
@@ -327,8 +330,21 @@ fn a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page() {
     assert!(!red(-3.0, 3.0) && !red(203.0, 37.0), "{memo}");
     window.close();
 
+    // This page has no background of its own, so a trace shows the window's.
+    let window = Control::start(&host.executable, &["--exact-appearance", "light"]);
+    let dir = app.path().join("trace");
+    let start = json!({"op": "trace", "action": "start", "dir": dir, "width": 90});
+    assert_eq!(window.send(&start.to_string())["width"], 90);
+    let stop = r#"{"op":"trace","action":"stop"}"#;
+    assert_eq!(window.send(stop)["ok"], true);
+    let gray = std::fs::read(dir.join("frames.gray")).unwrap();
+    assert!(
+        (55..=70).contains(&gray[89]),
+        "the window's background is {}",
+        gray[89]
+    );
+
     // Page zoom scales the window and leaves every number as the page sees it.
-    let window = Control::start(&host.executable, &[]);
     press(&window, "zoom");
     assert_eq!(
         window.send(r#"{"op":"resize","width":450,"height":320}"#),
@@ -338,4 +354,196 @@ fn a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page() {
     assert_eq!(window.send(&request.to_string()), reply(false));
     assert_eq!(Picture::read(&png).width as f64, 900.0 * scale);
     window.close();
+}
+
+#[test]
+#[ignore = "traces the commits of a hidden development window through its control socket"]
+fn a_control_socket_traces_each_commit() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/control");
+    let cache = workspace_root().join("target/macos-control");
+    let host = exact_macos::build::build_or_stamp_dev_host(&app, &cache).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("trace");
+    let window = Control::start(&host.executable, &["--exact-appearance", "light"]);
+    let send = |request: Value| window.send(&request.to_string());
+    send(json!({"op": "resize", "width": 640, "height": 440}));
+    let start = |dir: &Path| json!({"op": "trace", "action": "start", "dir": dir, "width": 320});
+    let stop = json!({"op": "trace", "action": "stop"});
+    let press = || assert_eq!(send(json!({"op": "press", "testId": "add"}))["ok"], true);
+    for (action, dir, width, reason) in [
+        ("stop", "/", 320.0, "no trace is running"),
+        ("pause", "/", 320.0, "action must be start or stop"),
+        ("start", "trace", 320.0, "dir must be absolute"),
+        (
+            "start",
+            "/",
+            0.5,
+            "width must be a whole number from 16 to 3840",
+        ),
+        (
+            "start",
+            "/dev/null",
+            320.0,
+            "cannot write a trace to /dev/null",
+        ),
+    ] {
+        let request = json!({"op": "trace", "action": action, "dir": dir, "width": width});
+        assert_eq!(send(request), json!({"ok": false, "error": reason}));
+    }
+    // A refused trace leaves what is there, also while another app writes to the same files.
+    for case in ["index", "pixels", "link", "busy"] {
+        let taken = tempfile::tempdir().unwrap();
+        let (pixels, index) = (
+            taken.path().join("frames.gray"),
+            taken.path().join("frames.json"),
+        );
+        let other = taken.path().join("other");
+        std::fs::write(&other, "mine").unwrap();
+        match case {
+            "index" => std::fs::create_dir(&index).unwrap(),
+            _ => std::fs::write(&index, "mine").unwrap(),
+        }
+        match case {
+            "pixels" => std::fs::create_dir(&pixels).unwrap(),
+            "link" => std::os::unix::fs::symlink(&other, &pixels).unwrap(),
+            _ => std::fs::write(&pixels, "mine").unwrap(),
+        }
+        let busy = std::fs::File::open(&pixels).unwrap();
+        if case == "busy" {
+            busy.lock().unwrap();
+        }
+        assert_eq!(send(start(taken.path()))["ok"], false, "{case}");
+        assert!(index.exists(), "{case}");
+        assert!(
+            pixels.is_dir() || std::fs::read(&pixels).unwrap() == b"mine",
+            "{case}"
+        );
+    }
+    // One picture of this shape would take more than a gigabyte.
+    let shape = |width: u32, height: u32| {
+        assert_eq!(
+            send(json!({"op": "resize", "width": width, "height": height}))["ok"],
+            true
+        );
+    };
+    shape(100, 16_384);
+    let huge = json!({"op": "trace", "action": "start", "dir": dir, "width": 3_840});
+    assert_eq!(send(huge)["ok"], true);
+    assert_eq!(
+        send(stop.clone()),
+        json!({"ok": true, "frames": 0, "dropped": 1})
+    );
+    shape(640, 440);
+
+    // The queue holds four pictures, so let each one reach the disk.
+    let drawn = |count: u64| {
+        let limit = Instant::now() + Duration::from_secs(20);
+        while std::fs::metadata(dir.join("frames.gray")).unwrap().len() < count * 320 * 220 {
+            assert!(Instant::now() < limit, "picture {count} is missing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let now = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.unwrap().as_secs_f64() * 1000.0
+    };
+    let size = json!({"ok": true, "width": 320, "height": 220});
+    let before = now();
+    assert_eq!(send(start(&dir)), size);
+    let after = now();
+    assert_eq!(send(start(&dir))["error"], "a trace is running");
+    // Each press also moves the list, which mounts its rows in a second update of the same turn.
+    let mut spans = vec![(before, after)];
+    for count in 1..=3 {
+        drawn(count);
+        let before = now();
+        press();
+        spans.push((before, now()));
+    }
+    drawn(4);
+    // This scroll updates nothing, but the window shows another picture.
+    let scroll = |name: &str, by: u32| {
+        send(json!({"op": "scroll", "testId": name, "deltaY": by}))["ok"] == true
+    };
+    assert!(!scroll("add", 100));
+    assert!(scroll("rows", 100));
+    drawn(5);
+    // This one mounts other rows.
+    assert!(scroll("lines", 800));
+    let reply = send(stop.clone());
+    let count = reply["frames"].as_u64().unwrap() as usize;
+    assert_eq!((count, &reply["dropped"]), (6, &json!(0)));
+
+    let index = |dir: &Path| -> Value {
+        serde_json::from_slice(&std::fs::read(dir.join("frames.json")).unwrap()).unwrap()
+    };
+    let first = index(&dir);
+    for (key, value) in [
+        ("width", 320),
+        ("height", 220),
+        ("frames", 6),
+        ("dropped", 0),
+    ] {
+        assert_eq!(first[key], value, "{key}");
+    }
+    let began = first["startWallMs"].as_f64().unwrap();
+    let times: Vec<f64> = serde_json::from_value(first["times"].clone()).unwrap();
+    assert!(times.len() == count && times.is_sorted());
+    for (time, (before, after)) in times.iter().zip(spans) {
+        // The two clocks of the app drift by less than this.
+        assert!((before - 5.0..=after + 5.0).contains(&(began + time)));
+    }
+    let gray = std::fs::read(dir.join("frames.gray")).unwrap();
+    let frames: Vec<&[u8]> = gray.chunks(320 * 220).collect();
+    assert_eq!((gray.len(), frames.len()), (count * 320 * 220, count));
+    for (i, pair) in frames.windows(2).enumerate() {
+        assert!(pair[0] != pair[1], "picture {} repeats", i + 2);
+    }
+    // One point of a picture is two of the window, whose rows start at 40.
+    let dark = |frame: &[u8], x: usize, y: usize| {
+        (0..10).any(|down| (0..10).any(|right| frame[(y + down) * 320 + x + right] < 100))
+    };
+    for (i, frame) in frames[..4].iter().enumerate() {
+        assert_eq!(dark(frame, 30, 75), i % 2 == 0, "the box in picture {i}");
+        assert_eq!(dark(frame, 30, 105), i % 2 == 0, "the text in picture {i}");
+        assert_eq!(frame[219 * 320], 255, "the page is white");
+    }
+
+    // Nobody reads this pipe, so one picture stays in the writer and three wait behind it.
+    let held = out.path().join("held");
+    std::fs::create_dir(&held).unwrap();
+    let pipe = held.join("frames.gray");
+    let made = std::process::Command::new("/usr/bin/mkfifo")
+        .arg(&pipe)
+        .status();
+    assert!(made.unwrap().success());
+    let mut pipe = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(pipe)
+        .unwrap();
+    assert_eq!(send(start(&held)), size);
+    for _ in 0..5 {
+        press();
+    }
+    let reader = std::thread::spawn(move || {
+        std::io::Read::read_exact(&mut pipe, &mut vec![0; 4 * 320 * 220]).unwrap();
+    });
+    assert_eq!(send(stop), json!({"ok": true, "frames": 4, "dropped": 2}));
+    reader.join().unwrap();
+
+    // Closing the app finishes a trace that still runs. Its pictures keep their scale. The box has
+    // scrolled up by 100.
+    assert_eq!(send(start(&dir)), size);
+    assert!(!dir.join("frames.json").exists());
+    drawn(1);
+    send(json!({"op": "resize", "width": 320, "height": 220}));
+    drawn(2);
+    window.close();
+    let count = index(&dir)["frames"].as_u64().unwrap() as usize;
+    let gray = std::fs::read(dir.join("frames.gray")).unwrap();
+    assert_eq!(gray.len(), count * 320 * 220);
+    for frame in gray.chunks(320 * 220) {
+        assert!(dark(frame, 30, 25) && !dark(frame, 90, 25) && !dark(frame, 30, 40));
+    }
 }

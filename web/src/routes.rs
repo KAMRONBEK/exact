@@ -1,6 +1,6 @@
 //! Pattern documents and their URL projection (LLP 1172.011).
-use crate::control_emission::pick;
 pub(crate) use crate::control_emission::select_template;
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::resource::sources;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
@@ -1033,17 +1033,6 @@ pub(crate) fn declared_ancestors(plan: &RawPlan, index: usize) -> impl Iterator<
     .skip(1)
 }
 
-// These hooks apply to the fixed focus template before authored code enters.
-const HEADING_CHILD: &str = "const heading=routeHeading(child,within);if(heading)return heading;";
-const PLAIN_HEADING: &[(&str, &str)] = &[
-    ("function routeHeading(node=r,within=false)", "function routeHeading(node)"),
-    (
-        "node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))",
-        "node.hidden||node.inert)return;if(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading')",
-    ),
-    ("routeHeading()||routeHeading(r,true)", "routeHeading(r)"),
-];
-
 // A top-level destination opens above the first tab, implicit when none is declared. A tab starts a
 // stack, also when it is declared under a page.
 pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> + Copy {
@@ -1196,18 +1185,17 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     )?;
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
-    if !framed {
-        source.patch_all(PLAIN_HEADING)?;
-        // Preserve the shorter Brotli spelling for each existing pane selection.
-        let recurse = if frames.is_empty() {
-            "const first=routeHeading(child);if(first)return first;"
-        } else if !plan.facts.development && place_scroll_in_task && !kinds.is_empty() {
-            "const h=routeHeading(child);if(h)return h;"
-        } else {
-            "const heading=routeHeading(child);if(heading)return heading;"
-        };
-        source.patch(HEADING_CHILD, recurse)?;
-    }
+    // The page on top can have no heading. A list beside its detail is not on top.
+    let headings = if split::selected(plan) {
+        "' :is(h1,h2,h3,h4,h5,h6,[role=heading]):not([data-route-top=false] *)'"
+    } else {
+        "' :is(h1,h2,h3,h4,h5,h6,[role=heading])'"
+    };
+    source = source.replace("/*headings*/", headings);
+    let pane_frames = pane_frames(plan);
+    let frame = choose(pane_frames, "data-route-pane", "data-route-frame");
+    source = source.replace("/*frame*/", frame);
+    source = select_template(&source, "pane-frame", pane_frames);
     let embed = plan.facts.embed_non_doc.get();
     // The fragment of the page around an embedded app must not decide a guard.
     let guarded = !plan.route_guards.is_empty();
@@ -1364,6 +1352,23 @@ pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     // The last pair in the frame key must belong to the visit itself.
     let nearest = |row| plan.repeat_regions(node.arm).next() == Some(row);
     single_visit(plan, node) || joined(plan) && visit_row(plan, node).is_some_and(nearest)
+}
+
+/// Whether the elements with a pane mark are the visits' frames, in the document as in the live
+/// rows. The mark then stands for the frame, whose key the key of the element ends with.
+pub(crate) fn pane_frames(plan: &Plan) -> bool {
+    *plan.facts.pane_frames.get_or_init(|| {
+        joined(plan)
+            && !split::selected(plan)
+            && crate::resource::outlet_key(plan).is_some()
+            && plan.nodes.iter().enumerate().all(|(site, node)| {
+                let pane = split::pane(plan, site);
+                let view = node.node_type == exact_kernel_style::NodeType::View as u8;
+                pane == entry_frame(plan, &node)
+                    && (!pane || view && crate::output::marks_page(plan, &node))
+                    && !crate::resource::navigation_shell(plan, exact_plan::NodesId(site as u32))
+            })
+    })
 }
 
 pub(crate) fn commit_body(plan: &Plan, routed: bool) -> &'static str {

@@ -295,12 +295,19 @@ where
     Self: DataPath,
 {
     /// Pair the wall sample with the session's elapsed reading without advancing
-    /// the session clock or spending its armed deadline.
+    /// the session clock or spending its armed deadline. iOS calls this when the app returns
+    /// and sends no page then, so the call also counts as the focus coming back.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
-        let Some(session) = &self.session else {
+        #[cfg(exact_live_reads)]
+        let page = self.window_page();
+        let Some(session) = &mut self.session else {
             return Ok(());
         };
+        #[cfg(exact_live_reads)]
+        for focused in [false, page.has_focus] {
+            session.show_feeds(page.hidden, focused);
+        }
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);
@@ -420,7 +427,7 @@ where
     fn publish_window_page(&mut self, page: Page) -> Result<bool, ActionError> {
         #[cfg(exact_live_reads)]
         let woke = match self.session.as_mut() {
-            Some(session) => session.hide_feeds(page.hidden),
+            Some(session) => session.show_feeds(page.hidden, page.has_focus),
             None => page.hidden && self.plan.has_live_sources(),
         };
         #[cfg(not(exact_live_reads))]
@@ -1186,6 +1193,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_live_reads)]
         if let Some(reading) = reading {
             reading.settled(session, committed.is_some());
+        } else if http && committed.is_some() {
+            session.heard(target, exact_core_plan::Heard::Answer(None, false));
         }
         if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
             if forbids_keep {

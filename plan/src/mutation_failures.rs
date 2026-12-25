@@ -41,6 +41,51 @@ impl Plan {
                 })
     }
 
+    /// The scalar type shared by sends, pending reads and the optional failure parameter.
+    pub fn send_key_type(&self, mutation: MutationsId) -> Option<TypesId> {
+        #[cfg(exact_send_keys)]
+        return self
+            .send_keys
+            .binary_search_by_key(&mutation, |row| row.mutation)
+            .ok()
+            .map(|i| self.send_keys[i].ty);
+        #[cfg(not(exact_send_keys))]
+        {
+            let _ = mutation;
+            None
+        }
+    }
+
+    #[cfg(exact_send_keys)]
+    pub(crate) fn validate_send_keys(&self) -> Result<(), PlanError> {
+        let mut previous = None;
+        for (i, row) in self.send_keys.iter().enumerate() {
+            let bad = |field| PlanError::BadReference {
+                table: "send_keys",
+                row: i as u32,
+                field,
+            };
+            let mutation = self.mutation(row.mutation);
+            if previous >= Some(row.mutation)
+                || mutation.mode != MutationMode::Parallel
+                || mutation.then.is_some()
+            {
+                return Err(bad("mutation"));
+            }
+            let ty = self.type_(row.ty);
+            if !matches!(
+                ty.kind,
+                TypeKind::Bool | TypeKind::Number | TypeKind::String
+            ) || ty.elem.is_some()
+                || !ty.fields.is_empty()
+            {
+                return Err(bad("ty"));
+            }
+            previous = Some(row.mutation);
+        }
+        Ok(())
+    }
+
     /// The private action for an accepted failure (LLP 1172.013 E11).
     pub fn failure_action(&self, index: usize) -> Option<ActionsId> {
         self.mutation_failures
@@ -49,7 +94,7 @@ impl Plan {
             .map(|i| self.mutation_failures[i].action)
     }
 
-    pub(crate) fn validate_mutation_failures(&self) -> Result<(), PlanError> {
+    pub(crate) fn validate_mutation_failures<const ADMITTED: u128>(&self) -> Result<(), PlanError> {
         let mut previous = None;
         for (i, row) in self.mutation_failures.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
@@ -62,7 +107,12 @@ impl Plan {
             }
             previous = Some(row.mutation.0);
             let params = self.action(row.action).params;
-            if params.len != 1 {
+            if params.len != 1
+                && !(ADMITTED & table_id::SEND_KEY_MASK != 0
+                    && params.len == 2
+                    && self.send_key_type(row.mutation)
+                        == Some(self.param(ParamsId(params.start + 1)).ty))
+            {
                 return Err(bad("action"));
             }
             let ty = self.type_(self.param(ParamsId(params.start)).ty);

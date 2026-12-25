@@ -120,7 +120,7 @@ pub fn decode_live(bytes: &[u8]) -> Result<(App, Plan), String> {
         .position(|c| *c == b'\n')
         .ok_or("missing live GTK state contract")?;
     let contract = serde_json::from_slice(&body[..split]).map_err(|e| e.to_string())?;
-    let plan = Plan::decode(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode_runtime(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Live(contract));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
 }

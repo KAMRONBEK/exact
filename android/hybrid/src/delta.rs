@@ -1047,7 +1047,7 @@ impl Session {
                     let layers =
                         exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
                     if let [layer] = layers.as_slice() {
-                        if !layer.inset {
+                        if !layer.inset && !layer.drop {
                             let rgba = shade(layer.light_rgba, layer.dark_rgba);
                             buf.push(0x80);
                             push_floats(
@@ -1292,7 +1292,7 @@ fn push_u16(buf: &mut Vec<u8>, v: u16) {
 }
 
 #[inline]
-fn push_u32(buf: &mut Vec<u8>, v: u32) {
+pub(crate) fn push_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 

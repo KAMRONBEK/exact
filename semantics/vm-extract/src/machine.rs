@@ -792,6 +792,12 @@ pub fn exec<V: Val, H: Host<V>>(
                 capability: "framed component action props",
             })
         }
+        Opcode::SendKey | Opcode::PendingKey => {
+            return Err(Trap::MissingCapability {
+                pc,
+                capability: "keyed parallel sends",
+            })
+        }
         Opcode::CallFn => {
             return Err(Trap::MissingCapability {
                 pc,

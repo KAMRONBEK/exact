@@ -309,6 +309,11 @@ impl Snapshot {
         roots
     }
 
+    /// Whether an uncovered sheet, full screen or page inside one starts at `node`.
+    pub fn modal_root(&self, node: u32) -> bool {
+        self.modals.contains(&node)
+    }
+
     /// Authored inertness, including inheritance across the tree up to a sheet boundary.
     pub fn authored_inert(&self, node: u32) -> bool {
         self.inert_reading_skipping(node, None, self.has_authored_inert(), false, None)

@@ -123,15 +123,23 @@ fn navigation(row: &TextNode) -> Option<Box<NavigationFacts>> {
     Some(Box::new(NavigationFacts { bar, scroll }))
 }
 
-fn tint(row: &TextNode, paint: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[u32; 2]> {
+fn tint(
+    row: &TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    source: Option<&str>,
+) -> (Option<[u32; 2]>, Option<u8>) {
     use exact_core_plan::paint::Tint;
-    match paint.tint? {
-        Tint::Pair(pair) => Some(pair),
-        Tint::Current => {
-            let l = row.layout?;
-            (l.text.colour() && !l.text.role_ink()).then(|| l.text.ink(l.color, l.dark))
+    match paint
+        .and_then(|p| p.tint)
+        .map(|t| crate::border::resolved_tint(row, t))
+    {
+        Some(Tint::Pair(pair)) => (Some(pair), None),
+        // A symbol takes its ink from its artwork row, which a colour change repaints alone.
+        Some(Tint::Role(id)) => {
+            let picture = source.is_some_and(|source| !source.starts_with("symbol:"));
+            (None, picture.then_some(id))
         }
-        Tint::Role(_) => None,
+        Some(Tint::Current) | None => (None, None),
     }
 }
 
@@ -208,6 +216,7 @@ pub struct TerminalNodeMeta {
     pub background_material: Option<String>,
     pub glass_tint: Option<[u32; 2]>,
     pub tint: Option<[u32; 2]>,
+    pub tint_role: Option<u8>,
     pub placeholder: Option<String>,
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
@@ -736,7 +745,8 @@ where
                 || paint.as_ref().map_or(0, |p| p.object_fit) != prev.object_fit
                 || carried_str(row, PropId::BackgroundMaterial) != prev.background_material
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
-                || paint.as_ref().and_then(|p| tint(row, p)) != prev.tint
+                || tint(row, paint.as_ref(), prev.image_source.as_deref())
+                    != (prev.tint, prev.tint_role)
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
@@ -782,7 +792,7 @@ where
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, exact_android_frames))]
-                    ReloadFrame(_) => continue,
+                    Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
                     SeekMedia(..) => continue,
                     // The terminal collects its own scroll commands.
@@ -1323,7 +1333,7 @@ where
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
-            meta.tint = paint.as_ref().and_then(|p| tint(row, p));
+            (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
                 meta.preferences = preferences(row, colour);

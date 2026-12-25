@@ -1,5 +1,6 @@
-//! Constant SVG conditions retain the regions that own expanded child state.
+//! A constant SVG condition leaves its taken arm in its place.
 use contract_syntax::{inline::Owner, Node};
+use exact_plan::RegionKind;
 
 fn source(body: &str) -> String {
     format!(
@@ -7,25 +8,24 @@ fn source(body: &str) -> String {
     )
 }
 
-/// Each body, its plan's regions, the child states the checker owns, and
-/// those the plan keeps: an arm the use's `name` decides is not lowered.
-fn cases() -> [(&'static str, usize, usize, usize); 8] {
+/// Each body, the child states that the checker finds in an arm, and those the plan keeps.
+fn cases() -> [(&'static str, usize, usize); 8] {
     [
-        ("      if true\n        Dot()\n      else\n        Dot()\n", 1, 2, 2),
-        ("      if true\n        Dot()\n", 1, 1, 1),
-        ("      if name == \"cart\"\n        Dot()\n", 1, 1, 1),
-        ("      if name == \"search\"\n        Dot()\n", 0, 1, 0),
-        ("      if name == \"cart\"\n        Dot()\n      if name == \"search\"\n        Dot()\n", 1, 2, 1),
-        ("      if true\n        if true\n          Dot()\n", 2, 1, 1),
-        ("      if false\n        circle r=1\n      else\n        Dot()\n", 1, 1, 1),
-        ("      if true\n        circle r=1\n      else\n        g\n          if false\n            Dot()\n", 2, 1, 1),
+        ("      if true\n        Dot()\n      else\n        Dot()\n", 2, 1),
+        ("      if true\n        Dot()\n", 1, 1),
+        ("      if name == \"cart\"\n        Dot()\n", 1, 1),
+        ("      if name == \"search\"\n        Dot()\n", 1, 0),
+        ("      if name == \"cart\"\n        Dot()\n      if name == \"search\"\n        Dot()\n", 2, 1),
+        ("      if true\n        if true\n          Dot()\n", 1, 1),
+        ("      if false\n        circle r=1\n      else\n        Dot()\n", 1, 1),
+        ("      if true\n        circle r=1\n      else\n        g\n          if false\n            Dot()\n", 1, 0),
     ]
 }
 
 #[test]
-fn constant_svg_conditions_keep_state_owners_in_every_arm() {
+fn constant_svg_conditions_leave_the_state_of_their_taken_arm() {
     let mut failures = Vec::new();
-    for (body, regions, owned, slots) in cases() {
+    for (body, owned, slots) in cases() {
         let file = contract_syntax::parse(&source(body)).unwrap();
         for mapped in [false, true] {
             let checked =
@@ -41,21 +41,12 @@ fn constant_svg_conditions_keep_state_owners_in_every_arm() {
                 None,
             ) {
                 Ok((plan, _)) => {
-                    assert_eq!(plan.regions.len(), regions, "{body}");
+                    assert_eq!(plan.regions.len(), 0, "{body}");
                     assert_eq!(plan.slots.len(), slots, "{body}");
-                    for slot in &plan.slots {
-                        let arm = slot.owner.expect("child state keeps its arm");
-                        assert!((arm.0 as usize) < plan.arms.len());
-                    }
-                    assert_eq!(
-                        checked
-                            .expanded
-                            .owners
-                            .iter()
-                            .filter(|o| matches!(o, Owner::Arm { .. }))
-                            .count(),
-                        owned
-                    );
+                    assert!(plan.slots.iter().all(|slot| slot.owner.is_none()), "{body}");
+                    let owners = checked.expanded.owners.iter();
+                    let arms = owners.filter(|o| matches!(o, Owner::Arm { .. }));
+                    assert_eq!(arms.count(), owned, "{body}");
                 }
                 Err(errors) => failures.push(format!("{body}{errors:?}")),
             }
@@ -64,9 +55,39 @@ fn constant_svg_conditions_keep_state_owners_in_every_arm() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A row keeps a condition that is its whole content, so only one copy of the fill loses its child.
+#[test]
+fn a_fill_that_loses_a_child_in_one_copy_leaves_other_arms_out() {
+    let source = "component App\n  view\n    column\n      Twice()\n        if false\n          Box()\n      Icon(name=\"cart\")\n\ncomponent Twice\n  slot\n  view\n    column\n      children\n      for x in [1] key=x\n        children\n\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if name == \"search\"\n        Dot()\n\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n";
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let plan = contract_lower::lower(&checked, &analysis, None).unwrap();
+    let kinds: Vec<_> = plan.regions.iter().map(|region| region.kind).collect();
+    assert_eq!(kinds, [RegionKind::Each, RegionKind::When]);
+    assert_eq!(plan.slots.len(), 1);
+}
+
+/// An arm that never shows is checked like any other, also when a component in it has state.
+#[test]
+fn an_excluded_svg_arm_is_checked() {
+    for body in [
+        "      if false\n        Dot()\n",
+        "      if true\n        circle r=1\n      else\n        Dot()\n",
+    ] {
+        let source = source(body).replace("fill=ink", "fill=ink padding=4");
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let refused = contract_lower::lower(&checked, &analysis, None).unwrap_err();
+        assert_eq!(refused.id, "lower-svg-attr", "{body}");
+    }
+}
+
 #[test]
 fn removing_the_owner_region_is_refused_for_missing_child_state_region() {
-    let file = contract_syntax::parse(&source(cases()[1].0)).unwrap();
+    let live = "      if name.length > 2\n        Dot()\n";
+    let file = contract_syntax::parse(&source(live)).unwrap();
     let mut checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let Node::Element { children, .. } = &mut checked.expanded.root.view[0] else {
@@ -86,18 +107,22 @@ fn removing_the_owner_region_is_refused_for_missing_child_state_region() {
     );
 }
 
-// Each syntax kind generates its arm and records why its region may disappear.
+// Each syntax kind generates its arm and records the regions that a constant condition leaves.
 // No wildcard: a new kind needs an explicit folding decision here.
 fn arm_for(kind: &Node) -> (&'static str, usize, &'static str) {
     match kind {
         Node::Element { .. } => ("circle r=1", 0, "folded: a plain shape has no arm scope"),
-        Node::Use { .. } => ("Dot()", 1, "kept: expansion lifts the component's state"),
+        Node::Use { .. } => ("Dot()", 0, "folded: state in the arm belongs to the page"),
         Node::Children { .. } => (
             "Wrap()\n  Dot()",
-            1,
-            "kept: slot expansion lifts its fill's state",
+            0,
+            "folded: a fill's state belongs to the page",
         ),
-        Node::When { .. } => ("if true\n  Dot()", 2, "kept: a descendant arm owns state"),
+        Node::When { .. } => (
+            "if true\n  Dot()",
+            0,
+            "folded: both conditions are constant",
+        ),
         Node::Each { .. } => (
             "for x in [1] key=x\n  circle r=x",
             2,
@@ -163,11 +188,11 @@ fn syntax_node_kinds_generate_folded_and_kept_svg_arms() {
 }
 
 #[test]
-fn a_literal_condition_in_the_root_keeps_its_child_state_region() {
+fn a_literal_condition_in_the_root_leaves_its_childs_state_to_the_page() {
     let file = contract_syntax::parse("component App\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if true\n        Dot()\n\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n").unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let plan = contract_lower::lower(&checked, &analysis, None).unwrap();
-    assert_eq!(plan.regions.len(), 1);
-    assert!(plan.slots[0].owner.is_some());
+    assert_eq!((plan.regions.len(), plan.slots.len()), (0, 1));
+    assert!(plan.slots[0].owner.is_none());
 }

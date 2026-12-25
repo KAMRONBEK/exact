@@ -271,6 +271,12 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
 
     let real_test_ids = repo_root().join("apple/accessibility/TestIdentifiers.swift");
     let real_applier_take = repo_root().join("apple/swift/ApplierTake.swift");
+    let row_recycle = temp.path().join("RowRecycle.swift");
+    fs::copy(
+        repo_root().join("apple/swift/RowRecycle.swift"),
+        &row_recycle,
+    )
+    .unwrap();
     let compile_probe = |providers_swift: &Path,
                          hatch_host_swift: &Path,
                          test_ids_swift: &Path,
@@ -318,7 +324,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(hatch_host_swift)
             .arg(test_ids_swift)
             .arg(applier_take_swift)
-            .arg(repo_root().join("apple/swift/RowRecycle.swift"))
+            .arg(&row_recycle)
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
             .arg(links_swift)
             .arg(&harness)
@@ -530,6 +536,12 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "    syncTestIdentifiers(session)\n",
             "revision take must not synchronously register acknowledgement observer",
         ),
+        (
+            "take_whole_frame",
+            "      CATransaction.setDisableActions(CATransaction.disableActions())\n",
+            "",
+            "a part of the frame was shown before the rest",
+        ),
     ] {
         assert!(
             take_src.contains(needle),
@@ -560,6 +572,39 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             String::from_utf8_lossy(&strun.stderr)
         );
     }
+
+    // Seeded check: a pooled view that clears its paint before it leaves the screen must fail.
+    let recycle_src = fs::read_to_string(&row_recycle).unwrap();
+    let detach = "    view.removeFromSuperview()\n    resetRecycledCommon(id, view)\n";
+    assert!(
+        recycle_src.contains(detach),
+        "missing seeded anchor in RowRecycle.swift"
+    );
+    let late = "    resetRecycledCommon(id, view)\n    view.removeFromSuperview()\n";
+    fs::write(&row_recycle, recycle_src.replacen(detach, late, 1)).unwrap();
+    let late_bin = temp.path().join("hatch_probe_seeded_late_detach");
+    let built = compile_probe(
+        &real_providers,
+        &real_hatch_host,
+        &real_test_ids,
+        &real_applier_take,
+        &links,
+        &late_bin,
+    );
+    assert!(
+        built.status.success(),
+        "seeded RowRecycle compile failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    fs::write(&row_recycle, recycle_src).unwrap();
+    let late = Command::new(&late_bin).output().unwrap();
+    assert!(
+        !late.status.success()
+            && String::from_utf8_lossy(&late.stderr)
+                .contains("a pooled view must leave the screen before its paint is cleared"),
+        "a late detach must fail the pool check: {}",
+        String::from_utf8_lossy(&late.stderr)
+    );
 
     // Seeded failure checks for scoped (Applier.swift) and prompt accessibility regressions.
     let sched_needle = "      scheduleHatchAppearanceRefresh(self)\n";

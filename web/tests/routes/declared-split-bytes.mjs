@@ -46,7 +46,7 @@ export function scriptText(html) {
   return blocks(html, 'script');
 }
 
-function blocks(html, kind) {
+export function blocks(html, kind) {
   return [...html.matchAll(new RegExp('<' + kind + '\\b[^>]*>([\\s\\S]*?)</' + kind + '>', 'g'))]
     .map(([, text]) => text).join('');
 }

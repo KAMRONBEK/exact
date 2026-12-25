@@ -300,6 +300,33 @@ test('a connection that is back wakes neither a hidden page nor a refused read',
   await app.quiet(60000);
 }),30000);
 
+// `peek` is live on the same server. Its first answer is news, and each later one is not.
+test('an answer from the same server ends the wait after a failure',()=>open(async app=>{
+  await app.answer(0,'one');
+  for(const [n,ms] of [1000,1000,2000,4000].entries()){
+    await app.wait(ms);
+    await app.cut(n+1);
+  }
+  await app.click('Toggle');
+  expect((await app.next(5)).path).toBe('/peek');
+  await app.answer(5,'near');
+  await app.page.clock.runFor(0);
+  expect((await app.next(6)).path).toBe('/room');
+  await app.answer(6,'',503);
+  // The waits of `room` start again at one second, beside an ask of `peek` each second.
+  const paths=[];
+  for(let second=0;second<8;second++){
+    await app.page.clock.runFor(1000);
+    await settle(app.page);
+    for(const ask of app.asked.slice(7+paths.length)){
+      paths.push(ask.path);
+      await app.answer(6+paths.length,'near',ask.path==='/room'?503:200);
+    }
+  }
+  expect(paths.filter(path=>path==='/peek').length).toBe(8);
+  expect(paths.filter(path=>path==='/room').length).toBe(3);
+}),30000);
+
 // The page keeps an ask that is out while it hides, and reads its answer as any other.
 test('an answer that arrives on a hidden page counts',()=>open(async app=>{
   await app.answer(0,'one');

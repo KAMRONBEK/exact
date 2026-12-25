@@ -38,7 +38,8 @@ final class SceneVideoView: UIView {
   /// A looper can supply its first item later. Once issued, a seek belongs to that pass alone.
   private var pendingSeek: (time: CMTime, item: AVPlayerItem?)?
   private var seekID: UInt64 = 0
-  private var resumeAt: CMTime? {
+  /// Where a seek that still runs will arrive.
+  var resumeAt: CMTime? {
     guard let pendingSeek, pendingSeek.item == nil || pendingSeek.item === player?.currentItem
     else { return nil }
     return pendingSeek.time
@@ -291,6 +292,11 @@ final class SceneVideoView: UIView {
   }
 
   func stop(keepingDisplay: Bool = false) {
+    unwatchVideo(self)
+    unload(keepingDisplay: keepingDisplay)
+  }
+
+  private func unload(keepingDisplay: Bool = false) {
     story.follow(nil)
     transportObservers = []
     if let obs = foregroundObserver {
@@ -446,8 +452,8 @@ final class SceneVideoView: UIView {
   }
 
   private func rebuildPlayer(seekTo: CMTime?) {
-    stop()
-    guard let url = resolveURL() else { return }
+    unload()
+    guard let url = resolveURL() else { return watchVideo(self, nil, source, nil) }
     installPlayer(url, seekTo: seekTo)
   }
 
@@ -461,6 +467,7 @@ final class SceneVideoView: UIView {
     seekID &+= 1
     let item = player.currentItem
     pendingSeek = (time, item)
+    videoMoves(self, arrived: false)
     guard let item else { return }
     guard item.status == .readyToPlay else {
       // It reports the new time at once, and AVFoundation takes no completion handler yet.
@@ -474,6 +481,7 @@ final class SceneVideoView: UIView {
         // Clearing currentTime lets the app ask for the same time again.
         guard let self, self.seekID == seekID else { return }
         self.pendingSeek = nil
+        videoMoves(self, arrived: true)
         guard self.playsAfterSeek, !self.isPaused else { return }
         self.playsAfterSeek = false
         self.player?.play()
@@ -497,6 +505,7 @@ final class SceneVideoView: UIView {
       queuePlayer.insert(item, after: nil)
     }
     player = queuePlayer
+    watchVideo(self, queuePlayer, source, looper)
     updatePlayback(queuePlayer, layoutChanged: true)
     currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] player, _ in
@@ -534,7 +543,15 @@ private func presentVideoControls<T: UIView>(
   _ host: T, _ current: UIViewController?, _ player: AVPlayer?, _ picture: AVPlayerLayer
 ) -> UIViewController? { nil }
 
+// VideoReports.swift replaces these in an app that handles a playback event of a video.
+@MainActor
+private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLooper?) {}
+@MainActor private func unwatchVideo<T: UIView>(_: T) {}
+@MainActor private func videoMoves<T: UIView>(_: T, arrived: Bool) {}
+
 extension SessionView {
+  @inline(__always) private func reportVideo<T>(_: T, _: UInt32) {}
+
   func syncVideoFace(_ id: UInt32) {
     guard let snapshot = snapshot,
       let view = views[id] as? SceneVideoView
@@ -546,6 +563,7 @@ extension SessionView {
       : stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
       }
+    reportVideo(view, id)
     view.configure(
       source: source,
       flags: row?.flags ?? 1,

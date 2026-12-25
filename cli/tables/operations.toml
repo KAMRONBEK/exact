@@ -2093,7 +2093,7 @@ without_host = "runs hostless"
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["check.finding", "session.no-app", "session.refused", "verify.false", "verify.incomplete"]
 output = """
 {"type":"object","required":["tests"],"additionalProperties":false,"properties":{
   "tests":{"type":"array","items":{"type":"object","additionalProperties":false,
@@ -2130,7 +2130,7 @@ args = [
 side_effects = ["writes-files", "spawns"]
 progress = "events"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["check.finding", "session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output_defs = "verification"
 output = '''

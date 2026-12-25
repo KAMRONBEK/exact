@@ -99,3 +99,41 @@ fn check_test_and_verify_take_the_apps_folder() {
     assert_eq!(refusal["id"], "session.no-app");
     assert_eq!(refusal["message"], "no app.contract in `absent`");
 }
+
+#[test]
+fn misspelt_test_steps_point_to_the_test_source() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App\n  view\n    text \"ok\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.test.contract"),
+        "test \"typo\"\n  tapp \"send\"\n",
+    )
+    .unwrap();
+    let parent = dir.path().parent().unwrap();
+    let folder = dir.path().file_name().unwrap().to_str().unwrap();
+    let within = format!("{folder}/app.test.contract:2:3");
+    let exact = |cwd: &std::path::Path, args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command.current_dir(cwd).args(args).output().unwrap()
+    };
+    let runs: [(&std::path::Path, &[&str], &str); 4] = [
+        (dir.path(), &["test"], "app.test.contract:2:3"),
+        (dir.path(), &["verify"], "app.test.contract:2:3"),
+        (parent, &["test", folder], &within),
+        (parent, &["verify", folder], &within),
+    ];
+    let ended = runs.map(|(cwd, args, at)| (exact(cwd, args), at));
+    exact(dir.path(), &["close"]);
+    for (out, at) in ended {
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        for part in ["error[check.finding]", "[syntax-expected-step]", at] {
+            assert!(err.contains(part), "{err}");
+        }
+        assert!(!err.contains("session.refused"), "{err}");
+    }
+}

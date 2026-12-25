@@ -546,7 +546,7 @@ fn a_split_page_that_keeps_its_panes_keeps_its_router() {
         .collect();
     let holds = |text: &str| files.iter().filter(|js| js.contains(text)).count();
     assert!(holds("routeScrollAdd(node)") > 0);
-    assert!(holds("row.attrs?.['data-route-frame']") > 0);
+    assert!(holds("node.matches('[data-route-pane]')") > 0);
     // A router in a file of its own would come after the boxes that register with it.
     assert_eq!(holds("async handleLink("), 0);
 }

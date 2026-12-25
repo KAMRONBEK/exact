@@ -252,6 +252,10 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
 | `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
+| `{"op":"trace","action":"start","dir":"/abs/trace","width":720}` | Records a small gray picture now, after each update of the window and after each `scroll`. Without `width`, it is 720 pixels wide. |
+| `{"op":"trace","action":"stop"}` | Ends the trace and returns the number of `frames` and of `dropped` updates. |
+
+A trace writes two files. `frames.gray` holds one picture after another, one byte for each pixel and `width` × `height` bytes for each picture. `frames.json` appears when the trace ends, or when the app closes. It has `width`, `height`, `frames`, `dropped`, `startWallMs` in Unix milliseconds and `times`, the milliseconds from there to each picture. The app draws a picture before it goes on and writes it in the background. If four pictures are waiting, or the pictures would take more than a gigabyte, it skips the next one and counts it in `dropped`. Updates that the window shows together make one picture. All pictures show the area that the window had at the start, also after a `resize`. A game canvas is blank in a trace, and a sheet does not show in it.
 
 ## Share a Swift store across Mac windows
 

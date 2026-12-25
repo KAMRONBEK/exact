@@ -8,7 +8,8 @@ import UIKit
 @MainActor func groupPaint(
   _ host: SessionView, _ layer: CALayer, _ node: ExactSceneNode, _ paint: ExactScenePaint
 ) -> Bool {
-  guard let view = host.views[node.node], view is SceneBox || view is SceneControl else {
+  let drop = host.snapshot.map { castsDropShadow($0, node.node) } == true
+  guard let view = host.views[node.node], drop || view is SceneBox || view is SceneControl else {
     return false
   }
   let face = view.layer
@@ -16,7 +17,7 @@ import UIKit
   let effect: ExactSceneEffect? = host.snapshot?.row(node.node, .effect)
   // An inset content clip would cut off the border.
   let inside =
-    drawnAlpha(node, effect) < 1 && host.snapshot?.firstChild(node.node) != nil
+    (drop || (drawnAlpha(node, effect) < 1 && host.snapshot?.firstChild(node.node) != nil))
     && (face.mask == nil
       || (paint.top == 0 && paint.right == 0 && paint.bottom == 0 && paint.left == 0))
   if inside != nested {
@@ -43,7 +44,11 @@ import UIKit
       layer.removeFromSuperlayer()
     }
   }
-  if inside { host.frameLayer(layer, host.paintBounds(node.node, view)) }
+  if inside {
+    var bounds = host.paintBounds(node.node, view)
+    if drop { bounds.size = node.frame.size }
+    host.frameLayer(layer, bounds)
+  }
   return inside
 }
 
@@ -54,4 +59,9 @@ func inheritsPose(_: SessionView, _ layer: CALayer, _ layers: [CALayer]) -> Bool
 func fadeOwner(_ layers: [CALayer]) -> CALayer? {
   guard let paint = layers.last else { return nil }
   return paint.superlayer === layers.first ? layers.first : paint
+}
+
+private func castsDropShadow<T>(_: T, _: UInt32) -> Bool { false }
+private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
+  CGFloat(effect?.opacity ?? 1)
 }

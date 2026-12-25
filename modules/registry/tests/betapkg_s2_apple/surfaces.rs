@@ -26,7 +26,7 @@ pub const PROBES: &[Probe] = &[
         swift: "device.swift",
         support: &[],
         rust_core: None,
-        checks: 13,
+        checks: 14,
     },
     Probe {
         name: "clipboard",
@@ -162,8 +162,7 @@ pub const SEEDS: &[Seed] = &[
         dir: "device",
         file: "ExactDevice.swift",
         edits: &[("      state.settled = true\n", "")],
-        // Unsettled, the platform monitor's first callback no longer answers a read either.
-        message: "the platform path monitor did not settle the network within the bound",
+        message: "a new observer did not get the settled network",
     },
     Seed {
         tag: "device-unsubscribe",

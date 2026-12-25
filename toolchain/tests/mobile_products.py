@@ -22,10 +22,11 @@ import mobile_worker as worker
 import expo_handoff as expo
 from activity_repack import ActivityRepack
 from android_debug_metadata import AndroidDebugMetadata
+from android_libraries import AndroidLibraries
 from archive_icons import ArchiveIcons
 
 
-class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, unittest.TestCase):
+class Products(ActivityRepack, ArchiveIcons, AndroidDebugMetadata, AndroidLibraries, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 

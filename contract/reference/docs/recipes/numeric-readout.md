@@ -14,7 +14,10 @@ Keep the number on one line with `white-space="nowrap"`. If it is too wide,
 `overflow="hidden"` and `text-overflow="ellipsis"` truncate it at the preferred
 font size.
 
-Contract recognizes `-exact-fit="shrink"`. No app target supports it yet.
+On the web, `text-fit="shrink 90%"` can draw a number that is too wide at a
+smaller size, down to 90% of its own. Chrome 159 truncates before it shrinks,
+so there it has no visible effect together with `text-overflow="ellipsis"`.
+The other targets refuse `text-fit`.
 
 ```contract
 component Water:

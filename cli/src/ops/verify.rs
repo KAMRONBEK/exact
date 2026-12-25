@@ -2,6 +2,7 @@
 use exact_diag::Applicability;
 use exact_op::{Outcome, Request};
 use serde_json::Value;
+use std::path::Path;
 
 pub fn test(request: &Request) -> Outcome {
     if request.host != Some("web") {
@@ -49,6 +50,10 @@ pub fn verify(given: &Request) -> Outcome {
     if let Some(folder) = &given.target {
         for next in &mut outcome.next {
             next.why += &format!(", from `{folder}`");
+        }
+        let ranges = outcome.findings.iter_mut().filter_map(|f| f.range.as_mut());
+        for range in ranges.filter(|range| !range.file.starts_with("exact:")) {
+            range.file = Path::new(folder).join(&range.file).display().to_string();
         }
     }
     outcome

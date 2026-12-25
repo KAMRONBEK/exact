@@ -281,6 +281,7 @@ pub(crate) struct State<E: Engine> {
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
+    fetches: crate::test_faults::DeferredFetches,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
@@ -350,6 +351,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             sends: Default::default(),
+            fetches: Default::default(),
             deferred: None,
             pending_failures: None,
             cancelled: vec![],
@@ -512,10 +514,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestBurst
-            | Op::TestPointerMount(_)
-            | Op::TestDismissBrowser
-            | Op::TestSend { .. }
+            Op::TestBurst | Op::TestPointerMount(_) | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -524,10 +523,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.deferred.get_or_insert_default().burst = true;
                 return Ok(Answer::Verdict(Verdict::Accepted));
             }
-            Op::TestSend { slot, defer } => {
-                self.test_send(slot, defer)
-                    .map_err(|why| Refused::new(Code::Malformed, why))?;
-                return Ok(Answer::Verdict(Verdict::Accepted));
+            Op::TestSend { .. } | Op::TestDeferFetch(_) | Op::TestReleaseFetch { .. } => {
+                return self.hold_replies(op);
             }
             Op::TestPointerMount(node) => {
                 return Ok(self
@@ -794,14 +791,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
         if self.cancelled.len() > cancelled {
-            self.streams
-                .retain(|ticket, _| self.books.outstanding.contains(ticket));
-            self.sends
-                .retain_live(&self.books.outstanding, |ticket, reply| {
-                    if self.books.is_call(&ticket) {
-                        self.saved_calls.insert(ticket, reply);
-                    }
-                });
+            self.drop_cancelled_replies();
         }
         let turns = self.engine.turns(self.turns());
         let moved = !turns.is_empty();
@@ -1188,6 +1178,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .retain(|ticket| books.outstanding.contains(ticket));
         self.withheld.retain(|t| books.outstanding.contains(t));
         self.sends.retain_live(&books.outstanding, |_, _| {});
+        self.fetches.retain_live(&books.outstanding);
         self.asked = books
             .outstanding
             .iter()

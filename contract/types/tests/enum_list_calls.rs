@@ -84,3 +84,25 @@ component App:
     );
     assert_eq!(check_app(&body).unwrap_err().id, "type-state-initializer");
 }
+
+/// A `filter`, `map` or `slice` keeps the maximum of a list that a function, a choice or `??`
+/// answers, so the result fits a prop with that maximum and no smaller one.
+#[test]
+fn a_list_call_keeps_the_maximum_of_a_computed_list() {
+    for value in [
+        "keep(all).filter(n => n > 0)",
+        "keep(all).map(n => n + 1)",
+        "keep(all).slice(1)",
+        "(on ? all : keep(all)).filter(n => n > 0)",
+        "(maybe ?? []).filter(n => n > 0)",
+        "(match maybe { case some(ns) => ns, case none => [] }).filter(n => n > 0)",
+    ] {
+        let app = |maximum: u32| {
+            check_app(&format!(
+                "fn keep(ns: number[200]) -> number[200] = ns\ncomponent App:\n  state on = true\n  state all: number[200] = []\n  state maybe: number[200]? = none\n  view:\n    Child(ns={value})\ncomponent Child(ns: number[{maximum}]):\n"
+            ))
+        };
+        app(200).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+        assert_eq!(app(199).unwrap_err().id, "type-prop", "{value}");
+    }
+}

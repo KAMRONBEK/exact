@@ -277,9 +277,10 @@ fn boot(
 }
 
 /// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
-/// long each time up to 32 seconds. The boot declares `t` and `w`, and its `go` starts the wait
-/// over when an event calls it. The boot also listens for the browser to be back online.
-pub(crate) const RETRY: &str = "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);";
+/// long each time up to 32 seconds. The boot declares `t` and `w`, half of the first wait, and its
+/// `go` starts the wait over when an event calls it. The boot also listens for the browser to be
+/// back online. No `<` stands here, because an inline script escapes it.
+pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=3e4>w?2:1),";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
@@ -307,18 +308,18 @@ fn capture(
         "[]".to_owned()
     } else {
         let selector = resource::comma(fields);
-        format!("Array.from(r.querySelectorAll('{selector}'),n=>[n,n.value,n.checked])")
+        format!("[...r.querySelectorAll('{selector}')].map(n=>[n,n.value,n.checked])")
     };
     format!(
         concat!(
-            "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=500,o,t,d=e=>{{",
+            "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=250,o,t,d=e=>{{",
             "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
-            "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}}}})}},",
-            "go=e=>{{if(e)w=500;d()}};",
+            "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}])}}",
+            "o||={open}.catch(e=>{{{refuse};console.error(e);s.isConnected&&(o=0,{retry}",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}})))}})}},",
+            "go=e=>{{w=e?250:w;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
-            "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
+            "{take}{defer}d.held=[];r.addEventListener('click',d,1);d()}}",
             "</script>"
         ),
         refuse = if media {
@@ -391,7 +392,7 @@ fn shell_boot(
     ));
     let open = concat!(
         "Promise.resolve().then(()=>{let names;try{names=opening()}",
-        "catch(e){r.removeEventListener('click',d,true);r.textContent=JSON.stringify(e);return}",
+        "catch(e){r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}",
         "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
         ".then(([m])=>m.default(s,names,d,regionPaths))})"
     );

@@ -271,3 +271,34 @@ fn window_width_style_guide_changes_the_card_on_every_host() {
         assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn a_live_weekday_takes_the_language_of_the_app() {
+    let source = |call: &str| {
+        format!(
+            "component App:\n  state day = \"2026-12-24\"\n  action next:\n    \
+             day = calendarAdd(day, 1, \"days\") ?? day\n  view:\n    \
+             button press=next aria-label=formatDate(day, 0, \"weekday\"):\n      text {call}\n"
+        )
+    };
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Week","app":{"id":"dev.exact.week","name":"Week"}}"#,
+        ),
+        ("strings/en.json", b"{}"),
+        ("strings/ja.json", b"{}"),
+    ]);
+    let day = r#"formatDate(day, 0, "weekday-narrow")"#;
+    for (call, refused) in [
+        (day, &["android", "linux"][..]),
+        (r#"formatDay(0, 0, 0, "day")"#, &["android", "linux", "web"]),
+    ] {
+        std::fs::write(app.0.join("app.contract"), source(call)).unwrap();
+        for host in ["ios", "macos", "web", "android", "linux"] {
+            let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+            let code = i32::from(refused.contains(&host));
+            assert_eq!(out.exit_code, code, "{host}, {call}: {:?}", out.findings);
+        }
+    }
+}

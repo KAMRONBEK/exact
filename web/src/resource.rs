@@ -313,7 +313,11 @@ impl<'a> NodeContext<'a> {
         if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
             attrs.push(format!("'{name}':''"));
         }
-        if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
+        if scope.instances
+            && plan.router.is_some()
+            && !crate::routes::pane_frames(plan)
+            && crate::routes::entry_frame(plan, &node)
+        {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();

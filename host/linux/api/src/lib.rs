@@ -35,8 +35,8 @@ pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use images::{
-    open_window, origin as http_origin, png, png_pixels, raster, sources as image_sources, Images,
-    Raster,
+    open_window, origin as http_origin, own_raster, png, png_pixels, raster,
+    sources as image_sources, Images, Raster,
 };
 pub use local::{Binding, Row};
 use serde::{Deserialize, Serialize};
@@ -190,7 +190,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
+pub use presenter::{field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -677,7 +677,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(presenter::unsupported(p, missing));
+        return Err(unsupported(p, &missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -1403,7 +1403,7 @@ pub fn decode_desktop<const MOTION: bool, const DATA: bool>(
 
 fn unpack_plan(bytes: &[u8]) -> Result<(Header, Plan), String> {
     let (header, payload) = unpack(bytes)?;
-    let plan = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode_runtime(payload).map_err(|e| format!("{e:?}"))?;
     Ok((header, plan))
 }
 

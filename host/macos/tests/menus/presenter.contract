@@ -16,5 +16,8 @@ component App:
       button "Message" contextPopover="actions" testId="message"
       column id="actions" popover="auto" role="menu":
         button "Archive" press=save popovertarget="actions" popovertargetaction="hide"
+      column background-color="#ffd59a":
+        text "Marked headline" user-select="text" aria-label="News" testId="headline"
+        text "Two even lines" text-wrap="balance"
       text count testId="count"
       text choice testId="choice"

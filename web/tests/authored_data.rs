@@ -1382,40 +1382,25 @@ fn snapshot_data_requires_constant_words() {
 
 #[test]
 fn snapshot_constant_data_preserves_delivery() {
-    use sha2::{Digest, Sha256};
-
+    const DATA: &str = " data-fixed=\"baked\"";
     let root = tempfile::tempdir().unwrap();
-    let mut observed = Vec::new();
-    for development in [false, true] {
-        let request = prepare(
-            &root.path().join(development.to_string()),
-            &data_manifest(&["fixed"], true),
-            SNAPSHOT_CONSTANT,
-            development,
-        );
+    let publish = |name: &str, source: &str, development: bool| {
+        let manifest = data_manifest(&["fixed"], true);
+        let request = prepare(&root.path().join(name), &manifest, source, development);
         let result = build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert!(html.contains("data-fixed=\"baked\""));
-        observed.push(
-            published::files(&request.app, &request.out, &result)
-                .into_iter()
-                .map(|(name, bytes)| format!("{name} {:x}", Sha256::digest(bytes)))
-                .collect::<Vec<_>>(),
-        );
-    }
-    let markup = "404.html eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265";
-    let document = "index.html 5aebbb0d925ab8d07faf6900967ae47bf8431d5cd3360c2045bafe709372d4b3";
-    let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
-    let provenance =
-        "provenance.json 73a1f5b2eb841f302e39412e37181d05a0691c9797f5bec2c84ff3a171d5660d";
-    assert_eq!(
-        observed,
-        [
-            vec![markup, document, routes],
-            vec![markup, document, provenance, routes]
-        ],
-    );
+        published::files(&request.app, &request.out, &result)
+    };
+    let mut release = publish("release", SNAPSHOT_CONSTANT, false);
+    let mut development = publish("development", SNAPSHOT_CONSTANT, true);
+    assert!(development.remove("provenance.json").is_some());
+    assert_eq!(development, release);
+    // The constant adds only its attribute to the page.
+    let page = String::from_utf8(release.remove("index.html").unwrap()).unwrap();
+    assert_eq!(page.matches(DATA).count(), 1);
+    release.insert("index.html".into(), page.replace(DATA, "").into_bytes());
+    let plain = SNAPSHOT_CONSTANT.replace(DATA, "");
+    assert_eq!(release, publish("plain", &plain, false));
 }
 
 const RECORD_SENTINEL: &str = "unread-profile-field";

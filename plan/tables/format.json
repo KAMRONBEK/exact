@@ -1256,7 +1256,7 @@
     },
     {
       "name": "mutation_failures", "format_extension": true, "failure_extension": true,
-      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure for each on failed(e) arm.",
+      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "action", "codec": "idx:actions"}
@@ -1380,6 +1380,14 @@
       "styles": ["month", "month-short", "weekday-short"],
       "fields": [
         {"name": "mask", "codec": "u8"}
+      ]
+    },
+    {
+      "name": "send_keys", "format_extension": true, "send_key_extension": true,
+      "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
+      "fields": [
+        {"name": "mutation", "codec": "idx:mutations"},
+        {"name": "ty", "codec": "idx:types"}
       ]
     }
   ],
@@ -1819,7 +1827,9 @@
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." },
     { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" },
-    { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" }
+    { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" },
+    { "name": "SendKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Consume one key immediately before the matching Send. Send counts only source arguments." },
+    { "name": "PendingKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Replace the key on the stack with its pending flag." }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",
   "stdlib": [

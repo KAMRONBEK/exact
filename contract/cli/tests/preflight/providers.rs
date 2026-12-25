@@ -866,6 +866,48 @@ component App:
 }
 
 #[test]
+fn network_changes_need_no_grant_and_name_supported_hosts() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"use networkChanges, NetworkState from "@exact/device"
+component App:
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${link.connection} ${link.revision}`
+"#,
+    );
+    let mut manifest = json!({
+        "app": {"id": "example.path", "name": "Path"},
+        "packages": ["@exact/device"]
+    });
+    app.manifest(&manifest);
+    for host in ["ios", "macos", "web"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+    let errors = contract::preflight(&app.0, Some("android")).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.remedy.contains("android.permission.ACCESS_NETWORK_STATE")),
+        "{errors:?}"
+    );
+    manifest["permissions"] =
+        json!({"android.permission.ACCESS_NETWORK_STATE": "Send your edit when you reconnect."});
+    app.manifest(&manifest);
+    contract::preflight(&app.0, Some("android")).unwrap();
+    for host in ["linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.remedy.contains("networkChanges") && e.remedy.contains("web")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn web_push_requires_a_public_key_and_grant_only_for_selected_calls() {
     let app = App::new();
     let pkg = "@exact/notifications";

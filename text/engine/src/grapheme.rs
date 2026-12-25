@@ -32,6 +32,14 @@ impl GraphemeBounds {
         })
     }
 
+    /// The first boundary at or after `byte`, which is within the text.
+    pub(crate) fn ceil(&self, byte: usize) -> usize {
+        match self {
+            Self::EveryByte(_) => byte,
+            Self::Explicit(bounds) => bounds[bounds.partition_point(|&b| b < byte)],
+        }
+    }
+
     #[inline]
     pub(crate) fn contains(&self, byte: usize) -> bool {
         match self {

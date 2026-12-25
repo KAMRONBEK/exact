@@ -27,6 +27,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_bound_path",
         "exact_wall_clock",
         "exact_select_control",
+        "exact_live_options",
         "exact_mac_paragraph_menus",
         "exact_mac_selection",
         "exact_mac_focus",
@@ -44,13 +45,7 @@ fn the_shared_host_restores_persisted_state() {
             "{flag} in {flags}"
         );
     }
-    for ios in [
-        "advisory",
-        "live_options",
-        "file_",
-        "key_routes",
-        "section_reorder",
-    ] {
+    for ios in ["advisory", "file_", "key_routes", "section_reorder"] {
         assert!(!flags.contains(&format!("exact_{ios}")), "{flags}");
     }
     assert!(!flags.contains("EXACT_CORE_LINKS"));

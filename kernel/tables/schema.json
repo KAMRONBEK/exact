@@ -2152,13 +2152,6 @@
       ],
       "default": "dynamic"
     },
-    "TextFit": {
-      "values": [
-        "none",
-        "shrink"
-      ],
-      "default": "none"
-    },
     "FlexDirection": {
       "values": [
         "row",
@@ -4732,12 +4725,13 @@
     {
       "bit": 200,
       "field": "fit",
-      "rare": true,
-      "terminal": "admit",
-      "codec": "enum:TextFit",
+      "codec": "f32",
+      "cold": true,
+      "inherited": true,
       "text": true,
       "layout": true,
-      "_comment": "@ref LLP 1116.001 D1.4: not CSS. -exact-fit: shrink is UIKit's adjustsFontSizeToFitWidth with a minimumScaleFactor on a text: when its longest unbreakable run (its whole line under white-space: nowrap) is wider than its content box, the kernel measures it at the scale that fits, down to half its size (display text bigger than twice the root font size: down to the root size), and publishes that scale (Kernel::fit_scale), at which every host draws it. Opt-in; a terminal draws whole cells."
+      "default": 100,
+      "_comment": "CSS `text-fit` (Text 5): the smallest size that `shrink <percentage>` draws a line at, in percent of its font size. `none` is 100. A line under `white-space: nowrap` that is wider than its content box is drawn at the largest size from there to 100 that fits; `text-overflow` cuts off the rest. Lengths in `em` and the line height keep the authored size."
     },
     {
       "bit": 201,

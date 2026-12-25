@@ -618,3 +618,18 @@ component Notes:
         );
     }
 }
+
+#[test]
+fn linux_names_the_served_collection_before_decoding_its_pages() {
+    let source = include_bytes!("../../../engine/origin/tests/fixtures/paged_served.contract");
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    let [issue] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(
+        issue.message.contains("items") && issue.message.contains("origin"),
+        "{issue:?}"
+    );
+    let range = issue.range.as_ref().unwrap();
+    assert!(source[range.start..].starts_with(b"collection items"));
+}

@@ -434,7 +434,36 @@ fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
 #[test]
 #[ignore = "needs the macOS SDK"]
 fn a_location_request_ends_with_its_deadline_or_its_last_caller() {
-    let out = scratch().join("location");
+    let package = modules_root().join("packages/location");
+    mac_probe(
+        "location",
+        &exact_pkg_location::schema(),
+        &[
+            package.join("swift/Location.swift"),
+            package.join("tests/Requests.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn network_changes_tell_a_reconnect_from_no_change_and_end_with_their_reader() {
+    let package = modules_root().join("packages/device");
+    mac_probe(
+        "device",
+        &exact_pkg_device::schema(),
+        &[
+            package.join("swift/ExactDevice.swift"),
+            package.join("swift/DeviceProvider.swift"),
+            modules_root().join("../apple/native-views/LatestSamples.swift"),
+            package.join("tests/Changes.swift"),
+        ],
+    );
+}
+
+/// Builds `sources` with the app-module runtime and the `core` interface, then runs them.
+fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[PathBuf]) {
+    let out = scratch().join(name);
     std::fs::create_dir_all(&out).unwrap();
     let runtime = runtime_for(&out, "macosx", MAC_TARGET);
     let swift = || {
@@ -455,15 +484,13 @@ fn a_location_request_ends_with_its_deadline_or_its_last_caller() {
         .arg(sdk.join("ExactSDK.swift"))
         .arg("-o")
         .arg(&app));
-    let package = modules_root().join("packages/location");
     let bindings = out.join("Bindings.swift");
-    let stub = generate_swift6(&exact_pkg_location::schema(), "core", "ExactModules").unwrap();
+    let stub = generate_swift6(schema, "core", "ExactModules").unwrap();
     std::fs::write(&bindings, stub.content).unwrap();
-    let probe = out.join("requests");
+    let probe = out.join("probe");
     run(swift()
         .arg(bindings)
-        .arg(package.join("swift/Location.swift"))
-        .arg(package.join("tests/Requests.swift"))
+        .args(sources)
         .args([app, runtime])
         .arg("-o")
         .arg(&probe));

@@ -135,7 +135,10 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let refuse = |id, why: String| LowerError {
             id,
-            message: format!("`{}` cannot say `keep`: {why}", r.name),
+            message: format!(
+                "`{}` cannot say `keep`: {why}",
+                r.name.split('#').next().unwrap()
+            ),
             span: r.span,
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {

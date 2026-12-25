@@ -85,6 +85,8 @@ pub struct DevServer {
     session: exact_static_web::DevSession,
     state: Arc<Publication>,
     warnings: Vec<String>,
+    /// The last build, if it matched the shown one. The next build links its assets from here.
+    unshown: Option<PathBuf>,
     worker: Option<(Wake, JoinHandle<()>)>,
 }
 
@@ -133,6 +135,7 @@ impl DevServer {
             session: Default::default(),
             state,
             warnings: Vec::new(),
+            unshown: None,
             worker: Some((wake, worker)),
         })
     }
@@ -196,8 +199,13 @@ impl DevServer {
         };
         let repeated = same && !force && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
+        // A refused build leaves the assets of the last good one in use.
+        if passed {
+            let unshown = (same && !force).then(|| out.clone());
+            let old = std::mem::replace(&mut self.unshown, unshown);
+            let _ = old.map(fs::remove_dir_all);
+        }
         if same && !force {
-            let _ = fs::remove_dir_all(&out);
             revision.clone_from(&active.revision);
         } else {
             if passed {

@@ -36,6 +36,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
       column inert=busy:
         audio chapter id="player" testId="player" play=ran pause=halted ended=finished error=failed timeupdate=tick durationchange=length
       video "assets/clip.mp4" testId="clip"
+      video "assets/film.mp4" testId="film" pause=halted error=failed timeupdate=tick
       button "Next" press=next testId="next"
       button "Cover" press=cover testId="cover"
       button "Back" press=back testId="back"
@@ -64,8 +65,8 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         Ok(Answered::Node(Some(node))) => node,
         other => panic!("missing {id}: {other:?}"),
     };
-    let [player, clip, next, cover, back, log] =
-        ["player", "clip", "next", "cover", "back", "log"].map(|id| find(&mut engine, id));
+    let [player, clip, film, next, cover, back, log] =
+        ["player", "clip", "film", "next", "cover", "back", "log"].map(|id| find(&mut engine, id));
     let time =
         |engine: &mut CoreEngine, snapshot: &Snapshot, node, kind, seconds: f64, source: &str| {
             let generation = snapshot.item(node).unwrap().node.generation;
@@ -152,4 +153,19 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         text(&snapshot),
         " play pause ended error of 120.25 at 60.5 pause"
     );
+
+    let film_time = |engine: &mut CoreEngine, snapshot: &Snapshot, source: &str| {
+        time(engine, snapshot, film, TimeUpdate, 4.5, source);
+        engine.run()
+    };
+    assert_eq!(
+        film_time(&mut engine, &snapshot, "one.mp3"),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        film_time(&mut engine, &snapshot, "assets/film.mp4"),
+        Verdict::Accepted
+    );
+    apply_next(&mut engine, &mut snapshot);
+    assert!(text(&snapshot).ends_with(" pause at 4.5"));
 }

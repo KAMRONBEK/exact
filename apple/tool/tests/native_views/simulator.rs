@@ -130,6 +130,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_device::schema,
             exact_pkg_location::schema,
         ),
     )

@@ -553,6 +553,47 @@ test('the motion guide zooms at the panned centre and keeps the scale on the nex
   });
 }, 60000);
 
+const hold = ' gesture="long-press(duration=0.2)" longpress=hold';
+for (const [name, outer, inner] of [['a button with', hold, ''], ['a button around', '', hold]]) {
+  test(name + ' a long press takes no press from a hold', async () => {
+    await withPhoto(`component App:
+  state presses = 0
+  state holds = 0
+  action press:
+    presses = presses + 1
+  action hold:
+    holds = holds + 1
+  view:
+    button press=press${outer} padding=0 width=300 height=120:
+      box width=300 height=60${inner}:
+        text \`\${presses} presses, \${holds} holds\`
+`, async page => {
+      const button = page.getByRole('button');
+      const {x, y} = await button.boundingBox();
+      // The second hold ends in the button beside the box that was held.
+      for (const [end, expected] of [[30, '0 presses, 1 holds'], [90, '0 presses, 2 holds']]) {
+        await page.mouse.move(x + 20, y + 30);
+        await page.mouse.down();
+        await page.getByText(expected).waitFor({timeout: 5000});
+        await page.mouse.move(x + 20, y + end);
+        await page.mouse.up();
+        expect(await button.textContent()).toBe(expected);
+      }
+      // A press from the keyboard passes and leaves the mouse's click taken.
+      await page.mouse.move(x + 20, y + 30);
+      await page.mouse.down();
+      await page.getByText('0 presses, 3 holds').waitFor({timeout: 5000});
+      await button.focus();
+      await page.keyboard.press('Enter');
+      expect(await button.textContent()).toBe('1 presses, 3 holds');
+      await page.mouse.up();
+      expect(await button.textContent()).toBe('1 presses, 3 holds');
+      await page.mouse.click(x + 20, y + 30);
+      expect(await button.textContent()).toBe('2 presses, 3 holds');
+    });
+  }, 60000);
+}
+
 test('a sheet takes each finger drag after its release writes the style again', async () => {
   await withPhoto(`component App:
   state sheet = 0

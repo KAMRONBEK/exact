@@ -1,6 +1,6 @@
 //! Authorize, deliver and report a reply from its own turn.
 use super::*;
-use crate::test_faults::{Faults, Hit, Release, Table};
+use crate::test_faults::{fetch_word, Faults, Held, Hit, Release, Table};
 
 #[derive(Default)]
 pub(super) struct Deferred {
@@ -88,6 +88,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     /// Observe each release once, independently of when its reply lands.
     pub fn serve_fetches(&mut self, faults: &Faults) -> bool {
+        faults.lock().held_fetches(self.fetches.take_met());
         let mut served = false;
         for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
@@ -202,6 +203,32 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         })
     }
 
+    pub(super) fn drop_cancelled_replies(&mut self) {
+        let live = &self.books.outstanding;
+        self.streams.retain(|ticket, _| live.contains(ticket));
+        self.fetches.retain_live(live);
+        self.sends.retain_live(live, |ticket, reply| {
+            if self.books.is_call(&ticket) {
+                self.saved_calls.insert(ticket, reply);
+            }
+        });
+    }
+
+    /// Defer or release the replies that a test step names.
+    pub(super) fn hold_replies(&mut self, op: Op) -> Result<Answer, Refused> {
+        if self.require_test().is_err() {
+            return Ok(Answer::Verdict(Verdict::AppRefused));
+        }
+        match op {
+            Op::TestSend { slot, defer } => self.test_send(slot, defer),
+            Op::TestDeferFetch(selector) => self.fetches.defer(selector),
+            Op::TestReleaseFetch { selector, times } => self.release_fetch(&selector, times),
+            _ => unreachable!("only a deferral or a release holds replies"),
+        }
+        .map_err(|why| Refused::new(Code::Malformed, why))?;
+        Ok(Answer::Verdict(Verdict::Accepted))
+    }
+
     pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
         let plan = self.engine.read_engine().plan();
         let declares = |name: &str| name.split('#').next() == Some(&slot);
@@ -213,12 +240,27 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if defer {
             return self.sends.defer(slot);
         }
+        let held = self.sends.release(&slot)?;
+        self.land_held(held, &format!("send {slot}"))
+    }
+
+    /// A reply to a mutation whose send is also deferred waits for `release send`.
+    fn release_fetch(
+        &mut self,
+        selector: &api::FetchSelector,
+        times: Option<u32>,
+    ) -> Result<(), String> {
+        let held = self.fetches.release(selector, times)?;
+        self.land_held(held, &fetch_word(selector))
+    }
+
+    fn land_held(&mut self, held: Held, what: &str) -> Result<(), String> {
         // A continuation can cancel another reply or start a queued send.
-        for (capability, reply) in self.sends.release(&slot)? {
+        for (capability, reply) in held {
             if self.test_live(capability.ticket) {
                 let verdict = self.answer(capability, reply);
-                if !verdict.delivered() {
-                    return Err(format!("Could not release send {slot} ({verdict:?})"));
+                if !verdict.delivered() && verdict != Verdict::Delayed {
+                    return Err(format!("Could not release {what} ({verdict:?})"));
                 }
             }
         }
@@ -343,6 +385,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     fn inject(&mut self, capability: CapabilityInfo, reply: Reply) -> Result<Seen, String> {
         let ticket = capability.ticket;
+        if !self.books.is_call(&ticket) {
+            let work = &self.books.held[&ticket].1;
+            if let Some(held) = self.fetches.matching(work) {
+                held.push((capability, reply));
+                return Ok(work.clone());
+            }
+        }
         let verdict = self.answer(capability, reply);
         if verdict.delivered() || verdict == Verdict::Delayed {
             Ok(self.books.held[&ticket].1.clone())

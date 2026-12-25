@@ -6,6 +6,50 @@ use serde_json::{json, Value};
 pub(super) const EXTENSION: &str = "PlugIns/ExactShare.appex";
 const NAME: &str = "ExactShare";
 
+/// The extension's own entry, and what its one request may reach and read.
+pub(crate) struct ShareCode {
+    bytecode: Vec<u8>,
+    origins: Vec<String>,
+    secrets: Vec<String>,
+}
+
+impl ShareCode {
+    /// Whether the extension reads what the app keeps in its Keychain group.
+    pub(super) fn reads_secrets(&self) -> bool {
+        !self.secrets.is_empty()
+    }
+}
+
+const GRANTS: &str =
+    "In its grants use only `net.fetch` with one HTTPS origin and `secret.keep` with a name alone, \
+    and add `net.fetch` for the request that reads the secret.";
+
+/// The origins and kept secrets that `share.ts` declares.
+fn request_grants(source: &str) -> std::result::Result<(Vec<String>, Vec<String>), String> {
+    use exact_grants::{line_presence, Grant, GrantSet};
+    let export = exact_js_ts_build::check_app_grants(source).map_err(|e| e.message)?;
+    let lines = export.map(|export| export.lines).unwrap_or_default();
+    let (mut origins, mut secrets) = (vec![], vec![]);
+    for grant in GrantSet::parse(&lines)
+        .map_err(|e| format!("{GRANTS} {e}."))?
+        .iter()
+    {
+        match grant {
+            // The simulator reaches a server on this Mac over HTTP.
+            Grant::Fetch(o)
+                if o.scheme == "https" || matches!(&*o.host, "localhost" | "127.0.0.1") =>
+            {
+                origins.push(format!("{}://{}:{}", o.scheme, o.host, o.port));
+            }
+            Grant::SecretKeep(name) => secrets.push(name.clone()),
+            _ => return Err(GRANTS.into()),
+        }
+    }
+    let protected = lines.lines().any(|line| line_presence(line).is_some());
+    reject_if!(protected || origins.is_empty() && !secrets.is_empty() => GRANTS.into());
+    Ok((origins, secrets))
+}
+
 /// The parts of a share, in the order that apple/share/Page.swift writes them.
 const PARTS: [&str; 3] = ["url", "title", "text"];
 
@@ -131,7 +175,7 @@ pub(crate) fn handler(
     map: &contract::SourceMap,
     compile: bool,
     development: bool,
-) -> std::result::Result<Option<Vec<u8>>, String> {
+) -> std::result::Result<Option<ShareCode>, String> {
     use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
     let target = &manifest["share_target"];
     let Some(name) = target.get("handle") else {
@@ -157,19 +201,33 @@ pub(crate) fn handler(
         ));
     }
     let dir = map.compiled_app_root();
-    if !dir.join("share.ts").is_file() {
+    let Ok(source) = fs::read_to_string(dir.join("share.ts")) else {
         return Err(refuse("Place share.ts beside app.contract."));
-    }
+    };
+    let (origins, secrets) = request_grants(&source).map_err(|e| refuse(&e))?;
     if !compile {
         return Ok(None);
     }
+    let (send, answer) = if origins.is_empty() {
+        ("", "")
+    } else {
+        (
+            r#"
+  | {outcome: "send", message?: null, request: ShareRequest}"#,
+            ", answer: ShareAnswer | null",
+        )
+    };
     let types = format!(
         r#"
+export type ShareRequest = {{
+  url: string, headers?: {{ name: string, value: string }}[], body: string
+}};
+export type ShareAnswer = {{ status: number, body: string }};
 export type ShareReply =
   | {{outcome: "done" | "refused", message: string}}
-  | {{outcome: "open", message: null}};
+  | {{outcome: "open", message: null}}{send};
 export type TypeScriptSources = {{
-  {name}: (share: {{ {field}: string }}) => ShareReply | Promise<ShareReply>
+  {name}: (share: {{ {field}: string }}{answer}) => ShareReply | Promise<ShareReply>
 }};
 "#
     );
@@ -198,15 +256,23 @@ export type TypeScriptSources = {{
     .map_err(|e| refuse(&e.to_string()))?;
     if bundle.needs_host_capabilities() {
         return Err(refuse(
-            "Use only local computation. Return open for work that needs the app.",
+            "Compute the reply without `clock`, `crypto.random` or an `exact:` import. \
+             To post the share, return a `send` reply. Return open for work that needs the app.",
         ));
     }
-    compile_to_ibc(&bundle)
-        .map(Some)
-        .map_err(|e| refuse(&e.to_string()))
+    let bytecode = compile_to_ibc(&bundle).map_err(|e| refuse(&e.to_string()))?;
+    Ok(Some(ShareCode {
+        bytecode,
+        origins,
+        secrets,
+    }))
 }
 
-fn link_handler(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<String>) -> Result<()> {
+fn link_handler(
+    ctx: &swift_link::SwiftLinkInputs<'_>,
+    code: &ShareCode,
+    args: &mut Vec<String>,
+) -> Result<()> {
     let archive = SessionArchive {
         development: ctx.options.development,
         ..Default::default()
@@ -226,6 +292,9 @@ fn link_handler(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<String>) -
         "-Xlinker",
         "-dead_strip",
     ]));
+    if !code.origins.is_empty() {
+        args.push(sources.join("Send.swift").display().to_string());
+    }
     Ok(())
 }
 
@@ -249,15 +318,29 @@ pub(super) fn link_arguments(
     let bundle = ctx.bundle.join(EXTENSION);
     let target = &ctx.manifest.json["share_target"];
     let mut info = info(target, opts, app);
-    if ctx.share_bytecode.is_some() {
+    if let Some(code) = ctx.share_code {
         info["ExactShareHandler"] = target["handle"].clone();
         info["ExactShareField"] = target["params"]["text"].clone();
+        if !code.origins.is_empty() {
+            info["ExactShareOrigins"] = json!(code.origins);
+        }
+        if !code.secrets.is_empty() {
+            info["ExactShareSecrets"] = json!(code.secrets);
+            info["ExactShareSecretService"] = json!(format!("{}/exact.secrets", ctx.identifier));
+        }
+        if code
+            .origins
+            .iter()
+            .any(|origin| origin.starts_with("http:"))
+        {
+            info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
+        }
     }
     publication::prepare_extension(&bundle, &info)?;
     let mut args = swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple);
-    if let Some(code) = ctx.share_bytecode {
-        fs::write(bundle.join("share.ibc"), code)?;
-        link_handler(ctx, &mut args)?;
+    if let Some(code) = ctx.share_code {
+        fs::write(bundle.join("share.ibc"), &code.bytecode)?;
+        link_handler(ctx, code, &mut args)?;
     }
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     args.extend(strings(&[
@@ -284,7 +367,10 @@ pub(super) fn link_arguments(
     }
     args.extend(["-o".into(), executable.display().to_string()]);
     let simulator = ctx.options.simulator;
-    let extension = app.share_extension(ctx.manifest);
+    let mut extension = app.share_extension(ctx.manifest);
+    if ctx.share_code.is_some_and(ShareCode::reads_secrets) {
+        extension.read_keychain_of(app);
+    }
     let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
     Ok((args, sections))
 }

@@ -1261,6 +1261,32 @@ fn outgoing_video_pauses_without_losing_its_frame() {
     );
 }
 
+#[test]
+fn video_reports_what_its_player_does() {
+    let (view, _) = include_str!("../../video/VideoView.swift")
+        .split_once("  func clipVideoCorners(")
+        .unwrap();
+    let reports = include_str!("../../video/VideoReports.swift")
+        .replace("UIApplication.shared.applicationState", "applicationState");
+    let policy = exact_apple_tool::admit::Playback {
+        video_reports: true,
+        video_ticks: true,
+        ..Default::default()
+    }
+    .swift();
+    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
+    let probe = include_str!("VideoReports.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    check_simulator_sources(
+        &[
+            &format!("{policy}{view}}}"),
+            &reports,
+            include_str!("../../image-pipeline/ExactAppFiles.swift"),
+            &probe,
+        ],
+        "video reports passed",
+    );
+}
+
 #[path = "wave1_host_fixes/scroll_position.rs"]
 mod scroll_position;
 

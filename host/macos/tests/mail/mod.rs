@@ -792,12 +792,16 @@ fn list_shaped_text_on_appkit() {
             "Shaped",
             r#"component App
   state rows = range(80)
+  action clear
+    removeAllRanges()
   view
-    list virtualized=true listStyle="none" width="100%" height=210 testId="rows"
-      for i in rows key=`r${i}`
-        row height=70 width="100%" gap=8
-          text `Mail ${i}: 日本語 العربية` text-wrap="balance" font-size=17 width=190 testId=`mail-${i}`
-          text (i < 40 ? "Inbox" : "शुभ दिन") text-wrap="balance" font-size=(i < 40 ? 14 : 21) font-weight=700 width=140 testId=`folder-${i}`
+    column width="100%"
+      button "Clear" press=clear testId="clear"
+      list virtualized=true listStyle="none" width="100%" height=210 testId="rows"
+        for i in rows key=`r${i}`
+          row height=70 width="100%" gap=8
+            text `Mail ${i}: 日本語 العربية` text-wrap="balance" font-size=17 width=190 testId=`mail-${i}`
+            text (i < 40 ? "Inbox" : "शुभ दिन") text-wrap="balance" font-size=(i < 40 ? 14 : 21) font-weight=700 width=140 testId=`folder-${i}`
 "#,
             include_str!("ShapedWindow.swift"),
         );

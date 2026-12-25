@@ -29,7 +29,9 @@ extension ExglWire.DecodedLine {
 extension ExglWire.DecodedDocument {
   static let empty = Self(version: 0, lines: [], sourceText: "", isRTL: false)
 
-  func hitTestCharacter(at point: CGPoint, clampVertical: Bool = true) -> Int? {
+  func hitTestCharacter(at point: CGPoint, clampVertical: Bool = true, cluster: Bool = false)
+    -> Int?
+  {
     guard !sourceText.isEmpty, let first = lines.first else { return nil }
     let inside = lines.first { point.y >= $0.originY && point.y <= $0.originY + $0.height }
     let outside = point.y < first.originY ? first : lines.last
@@ -41,6 +43,7 @@ extension ExglWire.DecodedDocument {
 
     func edge(_ i: Int, right: Bool) -> Int {
       let span = spans[i]
+      if cluster { return span.start }
       let rtl: Bool
       if i + 1 < spans.count && spans[i + 1].start != span.start {
         rtl = spans[i + 1].start < span.start
