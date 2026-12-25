@@ -369,6 +369,9 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
+  On the web, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
+  The web drops hits blocked by the browser or beyond the limits of 32 playing and 256 waiting. Android, iOS and macOS refuse these commands.
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` draws a token in a `textarea` as an inline label. It takes `prefix="@"`, or `link="user:"` or `link="relative"` in a field with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. Only the web draws atoms. It takes their colours from [`atomFaces`](../../@main/web/DATA.md#edit-plain-text-with-mentions) and refuses style rows on the declaration.
@@ -834,7 +837,7 @@ component App:
 - `tag#name` sets the element's `id`.
 - In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` and `multiple` (on `input`), and `document` (on `scroll`) stand for `true`.
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
-- On macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a root state. Give each list its own list of keys or optional list of keys.
+- On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a root state. Give each list its own list of keys or optional list of keys.
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -933,6 +936,7 @@ binding    = NAME | "_" ;
 ```
 
 - An arrow function is only an argument, as in `xs.map(x => x * 2)`. It cannot be stored.
+- Use `Array.from(text).length <= 500` for a 500-scalar limit. It counts Unicode scalars in the original spelling. For example, `𠮷` counts as one scalar and two UTF-16 code units. `text.length` counts code units. Only the single-string form followed by `.length` is supported.
 - A named argument uses `=`: `Book(title="Dune", rating=4)`. A `:` there is refused (`syntax-named-argument`).
 - `?` alone is a typed hole. The compiler reports the type it expects there and the names that fit (`type-hole`).
 
@@ -1355,7 +1359,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control or a hidden mark | | `MouseEvent` | All five. Web, iOS and macOS supply the [local point and click count](motion.md#locate-a-press). Android also supplies the count. On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
+| `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
@@ -1422,7 +1426,7 @@ Android accepts these events and does not send them.
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web and macOS send the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS and macOS send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS need a matching `gesture`. |
@@ -1431,7 +1435,7 @@ Android accepts these events and does not send them.
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | | All five. iOS needs `pan` too. |
 
-On the web and macOS, `characterRange` says which character of a `text` the pointer is on:
+On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
 ```contract
 component App:
@@ -1444,7 +1448,7 @@ component App:
       text `${start}`
 ```
 
-`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. macOS measures it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
+`start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. iOS and macOS measure it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
 
 For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
@@ -1556,7 +1560,7 @@ The fields of each record, in order, with each field's Contract type.
 | Record | Fields |
 | --- | --- |
 | `MouseEvent` | `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `detail: number`, `offsetX: number`, `offsetY: number` |
-| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web and macOS](#pointer)) |
+| `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
@@ -1617,7 +1621,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `focus(id)` | Focuses an element. | All five |
-| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux |
+| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five |
 | `selectText(id)` | Selects a field's text. | Web, iOS, macOS, Linux |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
@@ -1654,8 +1658,8 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
-| `close()` | Closes the window. | iOS, macOS, Android, Linux |
-| `hideWindow()` | Hides the window. | macOS |
+| `close()` | Closes the window. | iOS, macOS, Android, Linux, Windows |
+| `hideWindow()` | Hides the window. The app needs `keepRunning` or a status item. | macOS, Windows |
 | `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
 | `exitFullscreen()` | Leaves full screen for the app's element on the web or the window on macOS. | Web, macOS |
 
@@ -1704,11 +1708,11 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web. iOS on an `audio`. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes (requires at least one of `gain=`, `playbackRate=` or `pan=`) and stops sounds. | None yet |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared WAV files after a user gesture. `at` is in milliseconds on the `performanceNow()` clock. | Web |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates

@@ -6,6 +6,13 @@ use contract_difftest::{observe::quote, observe::value, script::Case, script::Ev
 use exact_data_seam::DataSource;
 use exact_plan::{DerivesId, Plan, SlotsId};
 
+pub fn links() -> exact_core_plan::Links {
+    exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER),
+        ..exact_core_link::dynamic(exact_core_plan::StyleColumn::Web)
+    }
+}
+
 /// A corruption of what the core hands the subject, for the seeds.
 #[derive(Clone, Copy, Default)]
 pub struct Seed {
@@ -132,13 +139,13 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
     }
     let booted = match seed.boot {
         Some(cause) => Err(cause.to_string()),
-        None => exact_core_link::boot_at(
+        None => exact_core_plan::boot_selected(
             plan,
-            1,
+            exact_core::layout_seam::SessionInputs::with_column(1, 0).unwrap(),
             Default::default(),
             "/",
             launch.clock.unwrap_or(0.0),
-            exact_core_plan::StyleColumn::Web,
+            links(),
         ),
     };
     let mut session = match booted {
@@ -159,7 +166,7 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
     let mut mirror = Mirror::default();
     let mut oracle = (!plan.resources.is_empty() || !plan.mutations.is_empty())
         .then(|| contract_difftest::oracle::Oracle::for_case(plan, case));
-    let mut effects = 0;
+    let mut effects = (0, 0);
     let mut extra = seed.effect.then_some(u64::MAX);
     if let Err(e) = settle(&mut session, &mut oracle)
         .and_then(|()| publish(&mut session, &mut mirror, seed))
@@ -554,7 +561,7 @@ pub fn step(
     plan: &Plan,
     session: &exact_core_plan::Session,
     mirror: &Mirror,
-    effects: &mut usize,
+    effects: &mut (usize, usize),
     extra: Option<u64>,
     out: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -571,7 +578,7 @@ pub fn state(
     plan: &Plan,
     session: &exact_core_plan::Session,
     mirror: &Mirror,
-    effects: &mut usize,
+    effects: &mut (usize, usize),
     extra: Option<u64>,
     out: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -609,10 +616,20 @@ pub fn state(
         }
     }
     let issued = session.core().effects();
-    for effect in issued[(*effects).min(issued.len())..].iter().chain(&extra) {
+    for effect in issued[effects.0.min(issued.len())..].iter().chain(&extra) {
         out.push(format!("command #{effect}"));
     }
-    *effects = issued.len();
+    effects.0 = issued.len();
+    let commands = session.commands();
+    for (name, args) in &commands[effects.1..] {
+        let mut line = format!("command {name}");
+        for arg in args {
+            line.push(' ');
+            line.push_str(&value(arg));
+        }
+        out.push(line);
+    }
+    effects.1 = commands.len();
     for (id, text) in mirror.preorder()? {
         let (shows, test_id) = session
             .role(id)
@@ -645,7 +662,7 @@ pub fn turns(plan: &Plan, actions: &[&str]) -> Observation {
     let mut mirror = Mirror::default();
     let mut lines = vec!["== boot".into(), "outcome ok".into()];
     publish_now(&mut session, &mut mirror);
-    step(plan, &session, &mirror, &mut 0, None, &mut lines).unwrap();
+    step(plan, &session, &mirror, &mut (0, 0), None, &mut lines).unwrap();
     for name in actions {
         let id = (plan.actions.iter())
             .position(|a| plan.str(a.name) == *name)
@@ -659,7 +676,7 @@ pub fn turns(plan: &Plan, actions: &[&str]) -> Observation {
             Err(e) => lines.extend(["outcome refused".into(), format!("#! {e:?}")]),
         }
         publish_now(&mut session, &mut mirror);
-        step(plan, &session, &mirror, &mut 0, None, &mut lines).unwrap();
+        step(plan, &session, &mirror, &mut (0, 0), None, &mut lines).unwrap();
     }
     Observation { lines, gap: None }
 }

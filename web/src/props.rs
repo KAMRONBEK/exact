@@ -301,6 +301,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
+        P::AccessibilityDefaultFocus |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -1243,7 +1244,7 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> Strin
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\//,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );

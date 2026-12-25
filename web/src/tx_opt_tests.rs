@@ -992,7 +992,7 @@ component App:
 }
 
 #[test]
-fn numeric_field_keys_keep_the_json_spelling_after_division_by_zero() {
+fn numeric_field_keys_survive_a_refused_division_by_zero() {
     use crate::component_factories::component_dom::{extract_scripts, run};
     let source = r#"type Row = { id: number }
 component App:
@@ -1014,7 +1014,7 @@ const assert = require('node:assert/strict');
 const key = () => root.firstElementChild.children[1].dataset.k;
 assert.match(key(), /"1:0"/);
 buttons(root)[0].onclick(ev());
-assert.match(key(), /"null:0"/);
+assert.match(key(), /"1:0"/);
 "#,
     );
 }

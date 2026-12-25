@@ -231,6 +231,7 @@ selection_flags! {
         arrangement: false,
         hatches: false,
         key_routes: false,
+        context_events: false,
         press_detail: false,
         file_picker: false,
         file_cancel: false,
@@ -244,6 +245,7 @@ selection_flags! {
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: false,
         switch_control: false,
+        system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
         localized: false from plan.locale.is_some(),
@@ -289,6 +291,7 @@ selection_flags! {
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        default_focus: true from exact_core_plan::default_focus(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,

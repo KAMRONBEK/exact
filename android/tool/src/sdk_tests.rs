@@ -335,6 +335,21 @@ component App:
     let repeated = contract::compile("component App:\n  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n").unwrap();
     fs::write(&plan, repeated.encode()).unwrap();
     assert_eq!(code(&stage()), "paged+shared");
+    let scalars = contract::compile(
+        r#"component App:
+  state draft = ""
+  view:
+    text Array.from(draft).length.toString()
+"#,
+    )
+    .unwrap();
+    fs::write(&plan, scalars.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+scalars");
+    let dates =
+        contract::compile("component App:\n  view:\n    text formatDate(0, 0, \"month\")\n")
+            .unwrap();
+    fs::write(&plan, dates.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+dates");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command

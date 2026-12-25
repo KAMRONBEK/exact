@@ -1,5 +1,7 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
 use display::host::ExactApp;
+#[cfg(feature = "tray")]
+pub use display::host::{bar, status};
 pub use display::paint::{self, Effect, Quad};
 #[cfg(feature = "place")]
 pub use display::place;
@@ -50,6 +52,9 @@ pub use picture::PicturePreview;
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+mod turns;
+use turns::position;
+pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 #[cfg(all(feature = "titlebar", any(windows, test)))]
 mod caption;
 #[cfg(all(windows, feature = "titlebar"))]
@@ -78,8 +83,10 @@ impl From<std::path::PathBuf> for DocumentChoice {
 
 #[cfg(all(windows, feature = "place"))]
 pub use win32::place as system_place;
+#[cfg(all(windows, feature = "resident"))]
+pub use win32::resident::raise;
 #[cfg(all(windows, feature = "shell"))]
-pub use win32::shell::{alert, raise, Shell, Window};
+pub use win32::shell::{alert, Shell, Window};
 #[cfg(windows)]
 pub use win32::*;
 
@@ -305,6 +312,11 @@ pub struct Program {
     stream: Option<display::PostStream>,
     #[cfg(windows)]
     caption: bool,
+    /// Whether each icon's menu ends with a row that ends the app, in a plan that has one.
+    #[cfg(all(windows, feature = "tray"))]
+    tray: Option<bool>,
+    #[cfg(all(windows, feature = "tray"))]
+    bar: Option<win32::bar::Menus>,
     next: AtomicU64,
     url: String,
     #[cfg(all(windows, feature = "directwrite"))]
@@ -550,6 +562,8 @@ impl Program {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
+            #[cfg(feature = "resident")]
+            ("close" | "focus" | "hideWindow", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
@@ -579,6 +593,8 @@ impl Program {
             return Err("Windows preview does not support link targets".into());
         }
         let admitted = admitted?;
+        #[cfg(all(windows, feature = "tray"))]
+        let (tray, bar) = (win32::tray::exits(&plan), win32::bar::menus(&plan));
         let app = ExactApp::new(plan);
         #[cfg(feature = "local-stream")]
         let stream = match _calls.local_get() {
@@ -595,6 +611,10 @@ impl Program {
             stream,
             #[cfg(windows)]
             caption,
+            #[cfg(all(windows, feature = "tray"))]
+            tray,
+            #[cfg(all(windows, feature = "tray"))]
+            bar,
             next: AtomicU64::new(1),
             url: url.into(),
             #[cfg(all(windows, feature = "directwrite"))]
@@ -669,6 +689,10 @@ pub struct Targets {
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     popup: Arc<std::sync::Mutex<win32::shortcut::Pending>>,
+    #[cfg(all(windows, feature = "tray"))]
+    tray: Arc<win32::tray::Slot>,
+    #[cfg(all(windows, feature = "tray"))]
+    bar: Arc<win32::bar::Slot>,
 }
 
 pub struct Message {
@@ -695,6 +719,9 @@ pub struct Message {
     save: Option<Box<win32::save::Job>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     choice: Option<(Arc<display::host::shortcut::Shortcut>, usize)>,
+    /// The node and generation that a person picked in a menu of the system.
+    #[cfg(all(windows, feature = "tray"))]
+    status: Option<(u32, u32)>,
     window: Targets,
     version: u64,
 }
@@ -950,136 +977,6 @@ impl<C: Sources> Display<C> {
         };
         self.dispatch(input, show)
     }
-
-    pub fn dispatch(
-        &mut self,
-        input: Input,
-        mut show: impl FnMut(Frame, (u32, u32)) -> Result<Frame, String>,
-    ) -> Result<bool, String> {
-        dispatch_frame::<false, false, _>(
-            &mut self.host,
-            input,
-            &mut self.spare,
-            None,
-            None,
-            Some(&mut self.view),
-            |frame, batch, pixels, _| show(frame, pixels).map(|frame| (frame, batch)),
-        )
-    }
-
-    #[cfg(windows)]
-    pub fn composed_text(
-        &mut self,
-        message: Message,
-        animation: Option<(&mut Animation<C>, Duration)>,
-        show: impl FnMut(Frame, Vec<Quad>, (u32, u32), TextLayer) -> Result<(Frame, Vec<Quad>), String>,
-    ) -> Result<bool, String> {
-        let Some(input) = self.receive(message)? else {
-            return Ok(true);
-        };
-        dispatch_frame::<true, true, _>(
-            &mut self.host,
-            input,
-            &mut self.spare,
-            Some(&mut self.batch),
-            animation,
-            Some(&mut self.view),
-            show,
-        )
-    }
-
-    /// Retain the hardware commands and the hit map for the same displayed frame.
-    pub fn composed(
-        &mut self,
-        message: Message,
-        animation: Option<(&mut Animation<C>, Duration)>,
-        mut show: impl FnMut(Frame, Vec<Quad>, (u32, u32)) -> Result<(Frame, Vec<Quad>), String>,
-    ) -> Result<bool, String> {
-        let Some(input) = self.receive(message)? else {
-            return Ok(true);
-        };
-        dispatch_frame::<true, false, _>(
-            &mut self.host,
-            input,
-            &mut self.spare,
-            Some(&mut self.batch),
-            animation,
-            Some(&mut self.view),
-            |frame, batch, pixels, _| show(frame, batch, pixels),
-        )
-    }
-}
-
-pub fn dispatch(
-    host: &mut Host,
-    input: Input,
-    show: impl FnMut(Frame) -> Result<Frame, String>,
-) -> Result<bool, String> {
-    dispatch_reusing(host, input, &mut Vec::new(), show)
-}
-
-/// Reuse at most one retired allocation per engine, up to eight MiB.
-pub fn dispatch_reusing(
-    host: &mut Host,
-    input: Input,
-    spare: &mut Vec<u32>,
-    mut show: impl FnMut(Frame) -> Result<Frame, String>,
-) -> Result<bool, String> {
-    dispatch_layers(host, input, spare, None, |frame, quads| {
-        show(frame).map(|frame| (frame, quads))
-    })
-}
-
-/// Retain the commands belonging to the displayed frame across expose events.
-pub fn dispatch_layers(
-    host: &mut Host,
-    input: Input,
-    spare: &mut Vec<u32>,
-    batch: Option<&mut Vec<Quad>>,
-    mut show: impl FnMut(Frame, Vec<Quad>) -> Result<(Frame, Vec<Quad>), String>,
-) -> Result<bool, String> {
-    dispatch_frame::<false, false, _>(host, input, spare, batch, None, None, |frame, q, _, _| {
-        show(frame, q)
-    })
-}
-
-/// A hardware presenter clears its target before drawing a nonempty batch.
-/// Only frames with no commands carry a pixel buffer.
-pub fn dispatch_composed(
-    host: &mut Host,
-    input: Input,
-    spare: &mut Vec<u32>,
-    batch: &mut Vec<Quad>,
-    animation: Option<(&mut Animation, Duration)>,
-    mut show: impl FnMut(Frame, Vec<Quad>) -> Result<(Frame, Vec<Quad>), String>,
-) -> Result<bool, String> {
-    dispatch_frame::<true, false, _>(
-        host,
-        input,
-        spare,
-        Some(batch),
-        animation,
-        None,
-        |frame, q, _, _| show(frame, q),
-    )
-}
-
-fn position<C: Sources>(host: &Host<C>, view: Option<&Viewport>, x: i32, y: i32) -> (f32, f32) {
-    let Some(view) = view else {
-        return (x as f32, y as f32);
-    };
-    #[cfg(all(windows, feature = "directwrite"))]
-    if let Some(labels) = &view.labels {
-        return labels.shown.logical(x, y);
-    }
-    // Invert the displayed stretch, including rounding at fractional DPI.
-    let (width, height) = host
-        .presented()
-        .map_or(host.size(), |p| (p.frame.width, p.frame.height));
-    (
-        x as f32 * width as f32 / view.shown.0 as f32,
-        y as f32 * height as f32 / view.shown.1 as f32,
-    )
 }
 
 fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
@@ -1191,7 +1088,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         Input::Close => return Ok(false),
         Input::Expose | Input::Tick => (),
     }
-    #[cfg(feature = "before-unload")]
+    #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
         return Ok(false);
     }

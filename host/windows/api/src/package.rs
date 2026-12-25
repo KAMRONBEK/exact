@@ -1,6 +1,7 @@
 //! `app.exact`: a SHA-256 of the rest, one line of JSON, the plan, its functions, then
 //! its pictures and drawings (LLP 1271.000 D2).
 use crate::{admit, art, protocol, Art, Refusal};
+use exact_core_plan::native_tables::plan_uses_menu_placement;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,6 +16,8 @@ pub struct Window {
     pub height: f64,
     pub min_width: f64,
     pub min_height: f64,
+    /// Closing the window hides it, and the app goes on.
+    pub keep_running: bool,
 }
 
 impl Default for Window {
@@ -24,6 +27,7 @@ impl Default for Window {
             height: 720.,
             min_width: 320.,
             min_height: 240.,
+            keep_running: false,
         }
     }
 }
@@ -183,14 +187,20 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
-/// Whether the app needs a folder. Its processes then share one at a time.
+/// Whether the app needs a folder. Its processes then share one at a time. A window
+/// that a person closed has no taskbar button, so a second start has to find it.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
     // A native module can write files of its own there.
     #[cfg(feature = "modules")]
     let modules = app.providers.is_some();
     #[cfg(not(feature = "modules"))]
     let modules = false;
-    app.local.is_some() || modules || plan.root_settings_required() || writes(plan)
+    app.window.keep_running
+        || plan_uses_menu_placement(plan, "status")
+        || app.local.is_some()
+        || modules
+        || plan.root_settings_required()
+        || writes(plan)
 }
 
 /// Whether the plan sends anything that a server could act on.

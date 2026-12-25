@@ -302,6 +302,7 @@ pub(super) struct Native {
     dataset: Option<String>,
     kind: Kind,
     role: Role,
+    mouse_press: bool,
     pressed_state: bool,
     expanded_state: bool,
     applying: LazyCell<Rc<Cell<bool>>>,
@@ -914,6 +915,7 @@ impl Native {
         }
         let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
+            && self.mouse_press == c.meta.mouse_press
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
             && self.dataset.as_ref() == gesture_data(c)
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
@@ -1073,17 +1075,24 @@ impl Native {
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&button);
                 }
+                let release = c
+                    .meta
+                    .mouse_press
+                    .then(|| aim::button_release(&button))
+                    .transpose()?;
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
                 let click = move |_button: &Button| {
+                    let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]
                     if let Some(link) = &link {
-                        return link.activate(_button, target, &tx);
+                        return link.activate(_button, target, release, &tx);
                     }
-                    let action = match &menu {
-                        Some(cmd) => Action::Menu(target, cmd.clone()),
-                        None => Action::Press(target),
+                    let action = match (&menu, release) {
+                        (Some(cmd), release) => Action::Menu(target, cmd.clone(), release),
+                        (None, Some(release)) => Action::Click(target, release),
+                        (None, None) => Action::Press(target),
                     };
                     let _ = tx.send(action);
                 };
@@ -1139,6 +1148,7 @@ impl Native {
             pose: None,
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
+            mouse_press: c.meta.mouse_press,
             menu: c.menu.clone(),
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),

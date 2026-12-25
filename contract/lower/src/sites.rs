@@ -150,12 +150,16 @@ pub struct Sites {
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First request for the distances of SwiftUI, for host admission.
+    pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.
     pub block_handles: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -569,9 +573,11 @@ impl Sites {
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
+            default_focus: None,
             svg_filters: Default::default(),
             return_default: None,
             scale_pair: None,
+            system_spacing: None,
             block_handles: None,
             frame_sizing: Default::default(),
             interest: None,

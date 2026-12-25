@@ -1,0 +1,59 @@
+routes nav:
+  home "/"
+
+component App:
+  state record = "none"
+  state count = 0
+  state presses = 0
+  state aimed = 0
+  state draft = "Typed"
+  action note(name: string, e: PointerEvent):
+    count = count + 1
+    record = `${name} ${e.button} ${e.buttons} ${e.pointerType} ${e.offsetX > 0 && e.clientX >= e.offsetX} ${e.clientY > e.offsetY}${e.shiftKey ? " shift" : ""}${e.metaKey ? " meta" : ""}`
+  action aim:
+    aimed = aimed + 1
+  action press:
+    presses = presses + 1
+  action edit(value: string):
+    draft = value
+  view:
+    main width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` width="100%" height="100%" padding-top=80:
+          text `${count} ${record}` testId="record"
+          text `${presses} pressed, ${aimed} aimed` testId="presses"
+          scroll flex=1 testId="page":
+            row:
+              text "Plain text" contextmenu=note("text") testId="text"
+            row:
+              column contextmenu=note("box") padding=10 testId="box":
+                text "In a box"
+            row:
+              button press=press contextmenu=note("button") testId="button":
+                text "Ordinary label"
+                text "Own label" contextmenu=note("label") testId="label"
+            row contextmenu=note("around"):
+              button press=press testId="inner":
+                text "Inner button"
+            row contextmenu=note("around"):
+              button press=press gesture="long-press(duration=0.5)" longpress=aim testId="own-hold":
+                text "Own long press"
+            column contextmenu=note("around"):
+              input value=draft input=edit aria-label="Field"
+              column contextmenu=note("around") padding=10:
+                link href="/" contextmenu=aim contextPopover=`menu-${e.id}` testId="link":
+                  text "Link"
+                link href="/" contextmenu=note("link") contextPopover=`menu-${e.id}` testId="record-link":
+                  text "Record link"
+                text "Selectable" user-select="text" testId="selectable"
+            for i in range(30) key=i:
+              text `Row ${i}` contextmenu=note(`row ${i}`) height=44 testId=`row-${i}`
+          column:
+            column id=`menu-${e.id}` popover="auto" role="menu":
+              button press=press popovertarget=`menu-${e.id}` popovertargetaction="hide":
+                text "Choose"
+              button popovertarget=`more-${e.id}`:
+                text "More"
+              column id=`more-${e.id}` popover="auto" role="menu":
+                button press=press popovertarget=`more-${e.id}` popovertargetaction="hide":
+                  text "Other"

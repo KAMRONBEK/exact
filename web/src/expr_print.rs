@@ -3,11 +3,11 @@ use super::{
     StyleType,
 };
 use crate::plan::Plan;
-use crate::resource::{comma, guarded, quote, slots};
+use crate::resource::{comma, quote, slots};
 use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
-    MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
+    MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
 };
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
 
@@ -120,7 +120,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 
 pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
     match op {
-        Opcode::Neg | Opcode::Not => Some(1),
+        Opcode::Neg | Opcode::Not | Opcode::CountScalars => Some(1),
         Opcode::Eq | Opcode::Ne => Some(2),
         _ => js_binary_operator(op).map(|_| 2),
     }
@@ -370,15 +370,18 @@ pub(super) fn selection_slot(
         .then_some(slot.0)
 }
 
-pub(super) fn membership_count(visible: &str, selected: &str, page: bool) -> Entry {
-    let body = if page {
-        concat!(
-            "const s=new Set;let i=0,n=0,size;",
-            "for(const x of a){$step(1);while(!s.has(x)&&i<b.length){$step(1);s.add(b[i++])}",
-            "if(s.has(x)){size=pageSize(x,size);n++}}return n"
+pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<bool>) -> Entry {
+    let body = if let Some(page) = budget {
+        let measure = crate::control_emission::when(page);
+        let size = measure(",size");
+        let add = measure("size=pageSize(x,size);");
+        format!(
+            "const s=new Set;let i=0,n=0{size};\
+            for(const x of a){{$step(1);while(!s.has(x)&&i<b.length){{$step(1);s.add(b[i++])}}\
+            if(s.has(x)){{{add}n++}}}}return n"
         )
     } else {
-        "const s=new Set(b);return a.reduce((n,x)=>n+s.has(x),0)"
+        "const s=new Set(b);return a.reduce((n,x)=>n+s.has(x),0)".into()
     };
     Entry {
         style_type: Some(StyleType::Number),
@@ -418,17 +421,7 @@ pub(super) fn inline_derive(
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
-    if !super::capture_thunk(plan, d) && crate::active::numeric(plan, d.ty) && guarded(plan, None) {
-        *traps = true;
-        plan.facts.expr_finite.set(true);
-        value.js = format!("finite({},{})", value.js, quote(plan.str(d.name)));
-    }
-    if plan.facts.development {
-        value.js = format!(
-            "($work.derives[{id}]=($work.derives[{id}]||0)+1,{})",
-            value.js
-        );
-    }
+    *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
     value.option = option;
     Ok(value)
 }
@@ -483,8 +476,16 @@ pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<Strin
     super::lower(plan, code, &scope)
 }
 
-// Each evaluation gets one counter, shared by calls and their nested callbacks.
-pub(super) fn page_budget(ops: &[Instruction], out: &mut String) {
+/// Whether an action with this call can lengthen a stored list, so that each turn starts from
+/// a longer one.
+pub(super) fn joins_lists(i: &Instruction) -> bool {
+    i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
+}
+
+// Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
+// a resource has a limit on the size of a value.
+pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
+    let mut out = String::new();
     let callbacks = ops
         .iter()
         .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
@@ -498,7 +499,7 @@ pub(super) fn page_budget(ops: &[Instruction], out: &mut String) {
             "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
         );
     }
-    if callbacks {
+    if callbacks && each {
         out.push_str(concat!(
             "const $each=(items,filter,fn)=>{let size;const kept=[];",
             "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
@@ -506,9 +507,15 @@ pub(super) fn page_budget(ops: &[Instruction], out: &mut String) {
             "size=pageSize(item,size);kept.push(item)}return kept};"
         ));
     }
+    if page {
+        return out;
+    }
+    out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
+        .replace("let size;", "")
+        .replace("size=pageSize(item,size);", "")
 }
 
-fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
+fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
     let body = match f {
         Range => {
@@ -539,14 +546,14 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
             "if(typeof a==='string')return a.indexOf(b);",
             "for(let i=0;i<a.length;i++){$step(1);if(a[i]===b)return i}return -1"
         ),
-        _ => return Err(format!("unhandled stepped page function {f:?}")),
+        _ => return Err(format!("unhandled stepped list function {f:?}")),
     };
     let args = comma(args.iter().map(|v| v.js.as_str()));
     let mut value = entry(
         format!("((a,b,c)=>{{{body}}})({args})"),
         matches!(f, Sum | Includes | IndexOf),
     );
-    if matches!(f, Concat | Flat | Split) {
+    if page && matches!(f, Concat | Flat | Split) {
         value.js = format!("pageValue({})", value.js);
     }
     Ok(value)
@@ -554,6 +561,9 @@ fn page_list_call(plan: &Plan, f: Stdlib, args: &[Entry]) -> Checked<Entry> {
 
 /// The compiler supplies an empty string for the default locale.
 pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
+    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
+        return Ok(());
+    }
     if f.localized() && text(f.arity() - 1) != Some("") {
         return Err(format!("Live {} needs the default en-US locale", f.name()));
     }
@@ -561,20 +571,21 @@ pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str
 }
 
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
+/// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
     id: u32,
     traps: &mut bool,
     ordered: bool,
-    page: bool,
+    budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
     let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
-    if page && stdlib_list_stepped(f) {
+    if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
-        return page_list_call(plan, f, &args);
+        return counted_list_call(plan, f, &args, page);
     }
     let folded = match analysed {
         Some(value) => value.value.clone(),

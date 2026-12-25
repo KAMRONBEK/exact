@@ -301,7 +301,9 @@ class CanvasProbe : Instrumentation() {
                     onPress = { _, _, _ -> counts.add(0) }, onScrollReport = { _, _ -> },
                     onGestureCommit = { _, id, _, kind, payload ->
                         check(id == 2 && pointerPress(kind, payload))
-                        counts.add(payload.removePrefix("0,0,0,").toInt())
+                        val sample = payload.split(',')
+                        check(sample.size == 6 && sample[0].toFloat() > 0 && sample[1].toFloat() > 0)
+                        counts.add(sample[3].toInt())
                     },
                     onLocalScroll = {},
                 )

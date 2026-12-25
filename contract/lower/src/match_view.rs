@@ -466,9 +466,20 @@ impl Lowerer<'_> {
         owner: Option<ArmsId>,
         span: Span,
     ) -> Result<(u32, DerivesId), LowerError> {
+        let (index, row) = self.push_view_derive(name, ty, body, span)?;
+        self.b.set_derive_unsettled(row, owner);
+        Ok((index, row))
+    }
+
+    pub(crate) fn push_view_derive(
+        &mut self,
+        name: String,
+        ty: &Ty,
+        body: Code,
+        span: Span,
+    ) -> Result<(u32, DerivesId), LowerError> {
         let type_id = self.ty_id(ty)?;
         let row = self.b.derive(&name, type_id, body);
-        self.b.set_derive_unsettled(row, owner);
         let idx = self.derives.len() as u32;
         self.derives.push(row);
         if let Some(sites) = &mut self.sites {

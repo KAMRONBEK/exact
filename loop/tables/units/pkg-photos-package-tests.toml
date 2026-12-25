@@ -1,7 +1,7 @@
 check = "cargo test -p exact-pkg-photos"
-measured_ms = 414
-budget_ms = 900
-readings_ms = [383, 383, 395, 414, 402]
+measured_ms = 959
+budget_ms = 2000
+readings_ms = [711, 697, 753, 857, 959]
 
 gate = true
 

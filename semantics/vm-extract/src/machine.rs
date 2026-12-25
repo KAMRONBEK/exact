@@ -180,6 +180,8 @@ pub trait Val: Clone {
     fn num_eq(a: f64, b: f64) -> bool;
     /// Whether two strings hold the same text.
     fn str_eq(a: &Self, b: &Self) -> bool;
+    /// Number of Unicode scalar values in a string.
+    fn count_scalars(&self) -> Self;
     /// Two strings joined; `None` past the string bound.
     fn concat(a: &Self, b: &Self) -> Option<Self>;
     /// `op` (a comparison) over two strings by UTF-16 code units (LLP 1088 D1).
@@ -636,6 +638,13 @@ pub fn exec<V: Val, H: Host<V>>(
                 _ => return Err(Trap::TypeMismatch { pc, op }),
             };
             m.stack.push(w);
+        }
+        Opcode::CountScalars => {
+            let v = pop(&mut m.stack, pc)?;
+            match v.kind() {
+                Kind::Str => m.stack.push(v.count_scalars()),
+                _ => return Err(Trap::TypeMismatch { pc, op }),
+            }
         }
         Opcode::Concat => {
             let b = pop(&mut m.stack, pc)?;

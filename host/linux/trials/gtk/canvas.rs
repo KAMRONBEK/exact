@@ -1340,9 +1340,8 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Press(t) => {
-                self.post(t, Event::Press { node: t.node });
-            }
+            Action::Click(t, release) => self.post(t, release.press(t.node)),
+            Action::Press(t) => self.post(t, Event::Press { node: t.node }),
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
                     node: t.node,

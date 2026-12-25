@@ -16,7 +16,11 @@ pub(super) fn cold_links(plan: &Plan, census: &Census, head: &mut String) -> Res
 }
 
 /// A launch script shares its encoder (`attach_launch`); a URL prelude has one where it reads.
-pub(super) fn encodes(plan: &Plan, launch: bool, reads_url: bool) -> bool {
+/// A page that defers the prelude defines one for path parameters alone.
+pub(super) fn encodes(plan: &Plan, page: &Page, launch: bool, reads_url: bool) -> bool {
+    if page.boot.nav.is_some() {
+        return crate::tx_opt::encodes_paths(plan);
+    }
     launch
         || (reads_url
             || (plan.facts.cold_region.as_ref())

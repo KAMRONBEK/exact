@@ -4,7 +4,7 @@ function routeSheet(visit,row){
   if(!spec)return row;
   const [stops,width]=spec;
   /*submit{*/if(row.tag==='form'){
-    const attrs={};
+    const attrs={style:''};
     for(const name in row.attrs)if(name.startsWith('data-')){
       attrs[name]=row.attrs[name];
       delete row.attrs[name];

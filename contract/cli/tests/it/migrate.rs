@@ -458,7 +458,7 @@ fn slate_keeps_unread_css_even_when_migration_cannot_inline_it() {
 }
 
 #[test]
-fn slate_refuses_style_reads_of_computed_and_cyclic_properties() {
+fn slate_leaves_computed_reads_and_cycle_checks_to_the_compiler() {
     for attrs in ["--ink=color", r#"--ink="var(--ink)""#] {
         let source = format!(
             r#"component App:
@@ -469,12 +469,16 @@ fn slate_refuses_style_reads_of_computed_and_cyclic_properties() {
         text "Label" color="var(--ink)"
 "#
         );
-        let error = contract::migrate_source(&source).unwrap_err().remove(0);
-        assert_eq!(error.id, "migrate-scoped-property");
-        assert!(
-            error.message.contains("pass the value of --ink explicitly"),
-            "{error:?}"
-        );
+        let after = contract::migrate_source(&source).unwrap();
+        assert_eq!(after, source);
+        if attrs == "--ink=color" {
+            contract::compile(&after).unwrap();
+        } else {
+            assert!(contract::compile(&after)
+                .unwrap_err()
+                .message
+                .contains("cycle"));
+        }
     }
 }
 

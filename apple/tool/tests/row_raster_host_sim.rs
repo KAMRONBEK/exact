@@ -438,6 +438,7 @@ struct RowRasterHostSimTests {
     //   Row 50: disqualified by SceneTable.gesture on child (51)
     //   Row 60: eligible box painted in a literal pair + text (61)
     //   Row 62: disqualified by the same pair marked as the accent + text (63)
+    //   Row 52: disqualified text (53) that takes a context click
     setNode(1, kind: .box, frame: CGRect(x: 0, y: 0, width: 390, height: 844), parent: -1)
     setNode(
       2, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges | SceneFlag.scrollCompletion,
@@ -496,9 +497,16 @@ struct RowRasterHostSimTests {
     )
     test_scene_set_paint(62, SceneTable.paint.rawValue, 0x0088ffff, SceneTable.borderpattern.rawValue)
 
+    setNode(52, kind: .box, frame: CGRect(x: 0, y: 504, width: 390, height: 72), parent: 2)
+    setNode(
+      53, kind: .text, flags: SceneFlag.nativeContextMenu,
+      frame: CGRect(x: 16, y: 524, width: 358, height: 24),
+      parent: 52, role: .text, text: "Context Row"
+    )
+
     setNode(3, kind: .box, flags: SceneFlag.scrolls | SceneFlag.scrollChanges, frame: .zero, parent: 1)
     setNode(4, kind: .box, flags: SceneFlag.scrolls, frame: .zero, parent: 1)
-    let allNodes: [UInt32] = [1, 2, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 60, 61, 62, 63, 3, 4]
+    let allNodes: [UInt32] = [1, 2, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 60, 61, 62, 63, 52, 53, 3, 4]
     allNodes.withUnsafeBufferPointer { ptr in
       test_scene_commit_revision(1, 1, ptr.baseAddress, ptr.count)
     }
@@ -533,6 +541,7 @@ struct RowRasterHostSimTests {
     check(view.views[10] == nil && view.views[11] == nil, "row 10 native views must be removed after tile install")
     check(view.views[20] == nil && view.views[21] == nil, "row 20 native views must be removed after tile install")
     check(view.views[31] is UILabel, "disqualified editable row 30 MUST stay native")
+    check(view.views[53] is UILabel, "row 52 with a context click must stay native")
     check(view.views[41] is UILabel, "disqualified side-table row 40 MUST stay native")
     check(view.views[51] is UILabel, "disqualified side-table row 50 MUST stay native")
 

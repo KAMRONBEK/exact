@@ -164,7 +164,7 @@ struct Model {
     tool: Option<display::Tool>,
     selection: Option<Selection>,
     selecting: bool,
-    clicks: (Option<Instant>, u32, (f32, f32)),
+    clicks: crate::host::pointer::Clicks,
     page: Option<damage::Page>,
     studio: RefCell<art::Studio>,
     /// The height of the title bar this window draws above its content.
@@ -231,7 +231,7 @@ impl Model {
             tool: None,
             selection: None,
             selecting: false,
-            clicks: (None, 0, (0., 0.)),
+            clicks: Default::default(),
             page: None,
             studio: RefCell::default(),
             header: 0,

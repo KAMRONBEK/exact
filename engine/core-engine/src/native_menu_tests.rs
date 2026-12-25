@@ -598,3 +598,69 @@ fn removing_the_last_action_leaves_a_live_page_with_an_empty_menu() {
     let status = h.node("status");
     assert_eq!(h.scene.row::<exact_scene::Text>(status).unwrap().1, "Saved");
 }
+
+#[test]
+fn an_open_row_menu_follows_its_row() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Invocation, NativeEvent, Target};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["A", "B"]
+  state saved = ""
+  action save(id: string):
+    saved = `${saved}${id}`
+  action set(next: string[]):
+    rows = next
+  view:
+    column:
+      for id in rows key=id:
+        row:
+          button "More" popovertarget=`menu-${id}` testId=`more-${id}`
+          column id=`menu-${id}` popover="auto" role="menu" testId=`menu-${id}`:
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide" testId=`save-${id}`
+      button "Move" press=set(["B", "A"]) testId="move"
+      button "Remove" press=set(["A"]) testId="remove"
+      text `saved=${saved}` testId="saved"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let [more, menu, save] = ["more-B", "menu-B", "save-B"].map(|name| host.node(name));
+    let generation = host.scene.item(save).unwrap().node.generation;
+    let choose = |host: &mut Host| {
+        let target = Target::new(host.scene.header.revision, save, generation);
+        let accepts = host.scene.accepts_target(&target);
+        host.engine.post(Event::Native {
+            target,
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: String::new(),
+        });
+        host.engine.run();
+        host.apply(&Op::Present);
+        let saved = host.node("saved");
+        let text = host
+            .scene
+            .row::<exact_scene::Text>(saved)
+            .unwrap()
+            .1
+            .clone();
+        (accepts, text)
+    };
+    let opens = |host: &Host| host.scene.row::<Invocation>(more).map(|row| row.0.target);
+    assert_eq!(opens(&host), Some(menu));
+
+    host.apply(&Op::Press("move"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(host.node("more-B"), more);
+    assert_eq!(opens(&host), Some(menu));
+    assert_eq!(choose(&mut host), (true, "saved=B".into()));
+
+    host.apply(&Op::Press("remove"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(opens(&host), None);
+    assert_eq!(choose(&mut host), (false, "saved=B".into()));
+}

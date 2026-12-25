@@ -484,6 +484,10 @@ impl Pass<'_> {
                     let left = work.stack.pop()?;
                     self.binary(ins.op, left, right)
                 }
+                Opcode::CountScalars => {
+                    let text = work.stack.pop()?;
+                    Value::measured(text.size, Form::Nonnegative, text.input)
+                }
                 Opcode::Neg => {
                     let v = work.stack.pop()?;
                     match v.number() {

@@ -82,6 +82,86 @@ In `app.json`, set the opening content size and the smallest size under `host.wi
 
 The app opens where the person last left it, and maximized if they left it so. Its title is `app.name` until a `head` in the app sets another.
 
+## Keep running without a window
+
+An app ends when the person closes its window. Set `keepRunning` to hide the window instead:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "host": { "windows": { "window": { "keepRunning": true } } }
+}
+```
+
+`hideWindow()` hides the window from an action. State, timers and requests go on while it is hidden, and `exactPage()` reads `visibilityState` as `"hidden"`.
+
+A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
+
+The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
+
+## Add a menu bar
+
+Write `-exact-menu` on a button to repeat it in the window's menu bar:
+
+```contract
+component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save:
+    saved = draft
+  action discard:
+    draft = saved
+  view:
+    column gap=8:
+      input value=draft input=edit aria-label="Note"
+      button "Save" -exact-menu="file" aria-keyshortcuts="Mod+S" press=save
+      button "Discard" -exact-menu="file separator" disabled=(draft == saved) press=discard
+      text `Saved: ${saved}`
+```
+
+The values are `file`, `app`, `edit`, `view`, `go`, `window`, `help`, `about` and `menu(Title)` for a menu of your own. `app` puts the button in File and `about` puts it in Help. `separator` draws a line above it. The row shows the button's label, its `disabled` and `aria-checked` state and its shortcut.
+
+In an app with a text field, Edit also has Undo, Redo, Cut, Copy, Paste and Select All for the focused field. Alt and F10 move to the bar, and Windows underlines a letter of each row to choose it by.
+
+`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key, and Alt with a letter opens a menu.
+
+The titles of the standard menus and the field's commands are in English. The bar is light in a dark window too.
+
+## Put an icon in the notification area
+
+Write `-exact-menu="status"` on a button to show it beside the taskbar's clock instead of in the page:
+
+```contract
+component App:
+  state muted = false
+  action show:
+    focus()
+  action done:
+    hideWindow()
+  action mute:
+    muted = !muted
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" title="Utility is running" popovertarget="tools" press=show:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted:
+          text "Mute"
+        hr
+        button press=show popovertarget="tools" popovertargetaction="hide":
+          text "Open"
+      button press=done:
+        text "Done"
+```
+
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
+
+The icon is the button's first `image` or `svg`. A `symbol:` image takes the color of the taskbar's text. Pointing at the icon shows the button's `title`, or its label when it has none.
+
+While the app has an icon, closing the window hides it, without `keepRunning`. Opening the app again brings its window forward. Windows may keep a new icon behind the arrow of the notification area, and only the person can move it out.
+
 ## What Windows shows
 
 | Area | Runs | Refused by the check |
@@ -92,8 +172,8 @@ The app opens where the person last left it, and maximized if they left it so. I
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, `symbol:` icons and static SVG | Animated vectors |
 | Motion | | Animations, transitions and `box-shadow` |
-| Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur` and `scrollIntoView` | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md) and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
 

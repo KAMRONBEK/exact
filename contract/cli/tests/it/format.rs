@@ -124,6 +124,19 @@ fn a_style_is_a_listed_literal() {
         m.contains(r#"one of `"medium"`, `"month-year"`"#) && m.ends_with(r#"given `"long"`"#),
         "{m}"
     );
+    let message = refused(
+        r#"formatDate(createdAt, offset, "medium")"#,
+        r#"formatDate("2026-12-24", "en-US", "month")"#,
+    );
+    for fragment in [
+        "offset in minutes",
+        "app",
+        "language",
+        "weekday-short",
+        "month-short",
+    ] {
+        assert!(message.contains(fragment), "{message}");
+    }
     refused(r#""compact")"#, r#"(likes > 1 ? "compact" : "compact"))"#);
     refused(r#"offset, "short")"#, r#"offset, `short`)"#);
     // LLP 1116.020 D8: `formatDay`'s mode likewise.
@@ -188,7 +201,7 @@ fn the_roster_names_are_the_roster_s() {
     assert_eq!(e.id, "type-arity", "{e}");
     assert!(
         e.message.contains(
-            r#"formatDate(number | string, number, "medium" | "month-year" | "month-day" | "iso" | "weekday" | "weekday-narrow")"#
+            r#"formatDate(number | string, number, "medium" | "month-year" | "month-day" | "iso" | "weekday" | "weekday-narrow" | "month" | "month-short" | "weekday-short")"#
         ),
         "{e}"
     );

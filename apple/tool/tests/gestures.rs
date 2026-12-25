@@ -22,6 +22,12 @@ fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
 }
 
 #[test]
+#[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
+fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
+    drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")
+}
+
+#[test]
 #[ignore = "drags sheets, drawers and photos by their buttons with real touches on an owned iOS simulator"]
 fn a_drag_takes_the_press_under_it() -> Result<()> {
     drag_test("gestures/drag-press", "drag-press", "testDragTakesThePress")

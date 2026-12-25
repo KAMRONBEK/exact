@@ -1,6 +1,7 @@
 check = "cargo test -p exact-studio --lib -- --skip hourly_"
-measured_ms = 938
-budget_ms = 1900
+measured_ms = 1971
+budget_ms = 4000
+readings_ms = [1682, 1637, 1971, 1524, 1620]
 
 gate = true
 

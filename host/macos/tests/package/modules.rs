@@ -55,6 +55,19 @@ fn shop_search(release: bool) {
     );
 }
 
+#[test]
+#[ignore = "selects rows in an AppKit window and reads their App Entities after they recycle"]
+fn selected_entities_outlive_their_rows() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("apple/tool/tests/list/entities"),
+        &ws.join("target/macos-library-entities"),
+        "Library",
+        include_str!("EntitiesWindow.swift"),
+        false,
+    );
+}
+
 pub(super) fn check_app_modules(cache: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

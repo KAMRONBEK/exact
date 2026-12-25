@@ -535,6 +535,63 @@ fn wheel_pan_and_keys_chain_to_ancestors_not_overlapping_siblings() {
     }
 }
 
+#[test]
+fn wheel_starts_at_the_visible_position_after_resize() {
+    let mut host = support::boot(
+        r#"component App
+  view
+    scroll testId="port" width=100 height="100%"
+      text "Rows" height=200
+"#,
+        (100, 100),
+    );
+    host.wheel(5., 5., 48.).unwrap();
+    for (height, shown) in [(100, 48.), (180, 20.), (100, 48.), (180, 20.)] {
+        host.resize((100, height)).unwrap();
+        host.frame().unwrap();
+        assert_eq!(port(&host, "port").offset, shown);
+    }
+    host.wheel(5., 5., -12.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(port(&host, "port").offset, 8.);
+}
+
+#[test]
+fn focus_keys_and_pan_use_the_visible_inner_offset_after_resize() {
+    let mut host = support::boot(
+        r#"component App
+  view
+    scroll testId="outer" width=100 height="100%"
+      text "Header" height=60
+      scroll testId="inner" height="100%"
+        text "Before" height=130
+        button "Target" testId="target" height=30
+        text "After" height=40
+"#,
+        (100, 100),
+    );
+    host.wheel(5., 70., 48.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (48., 0.));
+    host.resize((100, 180)).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 0.));
+    host.wheel(5., 70., 10.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 10.));
+
+    // The button ends at 200 in the outer content. Tab reveals the last 10 pixels.
+    host.stroke("Tab", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(focused(&host), "target");
+    assert_eq!(nested(&host), (20., 20.));
+    host.stroke("ArrowDown", Default::default(), false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (20., 38.));
+    finger(&mut host, (5., 70.), &[(5., 80.), (5., 92.)]);
+    assert_eq!(nested(&host), (8., 38.));
+}
+
 fn split() -> Host {
     support::boot(include_str!("split.contract"), (667, 200))
 }
@@ -727,4 +784,80 @@ fn seeded_lift_owns_one_visible_press_and_keeps_the_original_text() {
     down(&mut host);
     up(&mut host);
     assert!(host.find("opened").is_some());
+}
+
+#[test]
+fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.detail} ${e.offsetX} ${e.offsetY}`
+  view:
+    column:
+      button "Chart" appearance="none" height=48 margin-left=8 press=pick testId="chart"
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let rect = shown(&host, "chart");
+    let (x, y) = (rect.x as f32 + 10., rect.y as f32 + 15.);
+    let start = std::time::Instant::now();
+    for (time, count) in [(100, 1), (250, 2), (1250, 1)] {
+        let at = start + std::time::Duration::from_millis(time);
+        host.pointer_down_at(x, y, at).unwrap();
+        host.pointer_up(x, y).unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "result"), format!("{count} 10 15"), "at {time}");
+    }
+    host.touch_down(7, x, y);
+    host.touch_move(7, x + 2., y + 3.).unwrap();
+    host.touch_up(7).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "1 12 18");
+    finger(&mut host, (x, y), &[]);
+    assert_eq!(text(&host, "result"), "1 10 15");
+    host.pointer_down_at(x, y, start + std::time::Duration::from_millis(1300))
+        .unwrap();
+    host.pointer_up(x, y).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "1 10 15");
+}
+
+#[cfg(feature = "dialogs")]
+#[test]
+fn seeded_click_uses_the_centered_dialog() {
+    let source = PAGE.replace(
+        "action press(which: string)\n    log = `${log}${which};`",
+        "action press(which: string, e: MouseEvent)\n    log = `${e.offsetX} ${e.offsetY}`",
+    );
+    let mut host = support::boot(&source, (400, 480));
+    click_on(&mut host, "ask");
+    let r = shown(&host, "yes");
+    click(&mut host, ((r.x + 5) as f32, (r.y + 6) as f32));
+    assert_eq!(text(&host, "log"), "5 6");
+}
+
+#[cfg(feature = "pointing")]
+#[test]
+fn seeded_click_after_scrolling_sideways() {
+    let mut host = support::boot(
+        r#"component App
+  state log = ""
+  action pick(e: MouseEvent)
+    log = `${e.clientX} ${e.offsetX}`
+  view
+    column
+      scroll width=160 height=80
+        button "Chart" appearance="none" width=400 height=50 press=pick testId="chart"
+      text log testId="log"
+"#,
+        (320, 200),
+    );
+    host.wheel_turn(40., 20., exact_linux::bars::Axis::Across, 45.)
+        .unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "chart").x, -45);
+    click(&mut host, (30., 20.));
+    assert_eq!(text(&host, "log"), "30 75");
 }

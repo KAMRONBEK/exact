@@ -51,6 +51,9 @@ pub enum Unit {
     TextStyle(u8),
     /// One device pixel (`-exact-hairline`): 1 px over the display's scale.
     Hairline,
+    /// The distance between the boxes of a `column` or a `row` that SwiftUI's stacks give
+    /// ([`crate::spacing`]). Only a gap is one, and layout decides it by the boxes.
+    System,
     /// A length ramp's length at the root font size, by its index in
     /// [`crate::LENGTH_RAMPS`] (LLP 1137): a platform metric that grows with
     /// the text size as a text style does.
@@ -89,6 +92,7 @@ impl Unit {
             }
             Unit::TextStyle(id) => text_style_size(*id, root),
             Unit::Hairline => device,
+            Unit::System => crate::spacing::BETWEEN_BOXES,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(*id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
@@ -142,6 +146,12 @@ pub fn named_length(name: &str) -> Option<Unit> {
         .iter()
         .position(|(n, _)| exact.eq_ignore_ascii_case(n))
         .map(|i| Unit::Ramp(i as u8))
+}
+
+/// Whether `text` asks for the distances of SwiftUI's stacks. A product without them says so.
+pub fn is_system(text: &str) -> bool {
+    !cfg!(exact_no_system_spacing)
+        && text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']) == crate::spacing::NAME
 }
 
 /// A text style's id by its written name: `-exact-<name>` or its WebKit
@@ -266,6 +276,7 @@ impl Relative {
                 Unit::Em => out.push(1),
                 Unit::TextStyle(id) => out.extend_from_slice(&[2, *id]),
                 Unit::Hairline => out.push(3),
+                Unit::System => out.push(8),
                 Unit::Ramp(id) => out.extend_from_slice(&[4, *id]),
                 Unit::TextStyleAtMost(id) => out.extend_from_slice(&[5, *id]),
             }
@@ -319,6 +330,9 @@ pub fn parse(text: &str) -> Option<(Unit, f32)> {
     if let Some(unit) = named_length(text) {
         return Some((unit, 1.0));
     }
+    if is_system(text) {
+        return Some((Unit::System, 1.0));
+    }
     let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
     if let Some(crate::Dimension::Viewport(unit, n)) = super::viewport::parse(t) {
         return Some((Unit::Viewport(unit), n));
@@ -369,6 +383,12 @@ pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>, StyleV
         return Err(StyleValueError::WrongKind {
             style: id,
             expected: "a length: a text style is a `font-size`",
+        });
+    }
+    if unit == Unit::System && !matches!(id, StyleId::RowGap | StyleId::ColumnGap) {
+        return Err(StyleValueError::WrongKind {
+            style: id,
+            expected: "a length: `-exact-system` is a `gap` or a `padding`",
         });
     }
     if matches!(unit, Unit::Hairline | Unit::Ramp(_))
@@ -464,7 +484,8 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
         let dashed = text
             .trim_start_matches(['\t', '\n', '\u{c}', '\r', ' '])
             .starts_with('-');
-        if (dashed && (text_style(text).is_some() || named_length(text).is_some()))
+        if (dashed
+            && (text_style(text).is_some() || named_length(text).is_some() || is_system(text)))
             || text_style_at_most(text).is_some()
         {
             let relative = of(id, value)?;

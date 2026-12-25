@@ -39,6 +39,9 @@ pub(super) enum DriverUndo {
     Reservation(SlotId, Option<Rc<str>>),
     TextRuns(SlotId, Option<Rc<[OwnedTextRun]>>),
     Covered(SlotId, bool),
+    /// What a box of a column had taken as distance.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    Spaced(SlotId, Option<[f32; 2]>),
     Asides(Vec<super::aside::Aside>),
     DirtyButton(SlotId, bool),
     ButtonChanged {

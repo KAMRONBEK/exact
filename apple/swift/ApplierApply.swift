@@ -963,6 +963,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if contextView(self, n) { return SceneTier.view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1286,6 +1287,8 @@ extension SessionView {
 private func orderMaterialMounts(
   _: some UIView, _: Revision, _: inout [UInt32: [UInt32]], _: inout Bool
 ) -> Set<Int64> { [] }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
 private func noteGlassContainerMove<T>(_: T, _: UInt32, _: inout Bool) {}
 private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {}
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {

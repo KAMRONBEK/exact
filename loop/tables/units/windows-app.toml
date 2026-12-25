@@ -12,8 +12,7 @@ paths = [
     "host/linux/api",
     "apps/apple-images",
     "apps/apple-text",
-    "apps/notes",
     "modules/door",
     "modules/schema",
 ]
-reason = "Pack an app and load it as the packaged program does. Operate fields, controls, dialogs, saved values, app functions and the accessibility tree without opening a window."
+reason = "Pack an app and load it as the packaged program does. Operate fields, controls, dialogs, saved values, app functions and the accessibility tree without opening a window. A change of Notes runs only the test that reads it, in windows-app-notes."

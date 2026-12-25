@@ -41,6 +41,28 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
 }
 
 #[test]
+fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
+    for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
+        let source =
+            format!("component App:\n  view:\n    column gap={gap}:\n      text \"One\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let fixed = Host::Standalone {
+            ibex_carrier: false,
+            app_http: false,
+        };
+        let config = Configuration::for_plan(&plan, false);
+        for (host, development, links) in [
+            (fixed, false, links),
+            (fixed, true, true),
+            (Host::Resident(ResidentKind::Canvas), false, true),
+        ] {
+            let flags = config.rust_flags(host, development);
+            assert_eq!(!flags.contains("exact_no_system_spacing"), links, "{flags}");
+        }
+    }
+}
+
+#[test]
 fn canvas_shim_selects_the_call_provider_for_each_host() {
     let app = root().join("apple/tool/tests/canvas/resident");
     let out = tempfile::tempdir().unwrap();

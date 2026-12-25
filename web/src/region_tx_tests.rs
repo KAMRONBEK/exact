@@ -1007,19 +1007,19 @@ component Batch:
 }
 
 #[test]
-fn split_routes_keep_the_decoders_their_mutations_call() {
+fn split_routes_keep_the_helpers_their_mutations_call() {
     let source = two_pages(
         "",
-        r#"source save() -> number[2]:
-  url "https://shop.example/array(1)"
+        r#"source save(id: string) -> number[2]:
+  url "https://shop.example/array(1)/{id}"
   method "POST"
 "#,
         r#"  mutation first as shape number[2]
   mutation second as shape number[2]
   action sendFirst:
-    send first = save()
+    send first = save("a/b")
   action sendSecond:
-    send second = save()
+    send second = save("a/b")
 "#,
         r#"        button "Save first" press=sendFirst
         button "Save second" press=sendSecond
@@ -1042,10 +1042,13 @@ fn split_routes_keep_the_decoders_their_mutations_call() {
         let home = boot("index.html");
         let second = boot("second/index.html");
         let template = read(regions["templates"]["second"].as_str().unwrap());
-        assert!(!home.contains("function array(") && !home.contains("function scalar("));
+        for unused in ["function array(", "function scalar(", "urlEncode"] {
+            assert!(!home.contains(unused), "{unused}");
+        }
         assert!(second.contains("function scalar("));
         assert!(template.contains("regionRegisterMutations("));
         for script in [&second, &template] {
+            assert_eq!(script.matches("const urlEncode=").count(), 1);
             assert_eq!(
                 script.contains("function array("),
                 list,
@@ -1053,8 +1056,60 @@ fn split_routes_keep_the_decoders_their_mutations_call() {
             );
         }
         let missing =
-            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "$max"])
+            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
                 .unwrap();
-        assert!(missing.is_empty(), "unbound decoders {missing:?}");
+        assert!(missing.is_empty(), "unbound helpers {missing:?}");
+    }
+}
+
+#[test]
+fn standalone_date_helpers_carry_only_the_names_they_read() {
+    let state = r#"  state day = "2026-12-24"
+  action next:
+    day = "2027-01-01"
+"#;
+    let body = r#"        text "weekday"
+        text formatDate(day, 0, "month")
+        button "Next" press=next
+"#;
+    let plain = format!(
+        "component App:\n{state}  view:\n    column:\n{}",
+        body.replace("        ", "      ")
+    );
+    let split = two_pages("", "", state, body);
+    for (source, tags) in [
+        (&plain, &["de"][..]),
+        (&plain, &["en", "de"]),
+        (&split, &["en", "de"]),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for tag in tags {
+            std::fs::write(strings.join(format!("{tag}.json")), "{}").unwrap();
+        }
+        std::fs::write(
+            request.app.join("app.json"),
+            format!(
+                r#"{{"app":{{"id":"test.date","name":"Date"}},"strings":{{"base":"{}"}}}}"#,
+                tags[0]
+            ),
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let file = if source == &split {
+            result.result["regions"]["templates"]["second"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches('/')
+        } else {
+            "index.html"
+        };
+        let script = std::fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(script.contains("function $dateName("));
+        assert!(script.contains("const $names=") && script.contains("Januar"));
+        assert!(!script.contains("Sonntag"));
     }
 }

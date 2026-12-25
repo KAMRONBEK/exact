@@ -816,6 +816,25 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
 }
 
 #[test]
+fn only_an_app_with_the_systems_gap_links_its_distances() {
+    for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
+        let source = format!(
+            "component App:\n  view:\n    column gap={gap}:\n      text \"One\"\n      text \"Two\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut core = CoreArchivePlan::default();
+        core.system_spacing = exact_core_plan::needs_system_spacing(&plan);
+        assert_eq!(crate::selection::typography(&plan), links);
+        let without = |args: &[String]| args.iter().any(|a| a.contains("exact_no_system_spacing"));
+        assert_eq!(without(&native_archive_args(&plan, true)), !links);
+        let session = SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(session.is_some_and(|archive| archive.system_spacing), links);
+        let origin = crate::build::origin_product::target_flags(&core);
+        assert_eq!(origin.contains(&"exact_no_system_spacing"), !links);
+    }
+}
+
+#[test]
 fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
     use crate::build::swift_hooks::{owner_policy, SwiftHooks};
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");

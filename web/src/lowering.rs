@@ -67,6 +67,7 @@ impl Expr {
 
     pub fn helpers(&self, into: &mut Helpers) {
         self.visit(&mut |expr| match expr {
+            Self::Op(Opcode::CountScalars, _) => *into = into.with(expr::Helper::CountScalars),
             Self::Fits(_) => *into = into.with(expr::Helper::StringExtent),
             Self::CheckedConcat(_) => *into = into.with(expr::Helper::CheckedConcat),
             Self::Function(f, args) => {
@@ -118,7 +119,8 @@ impl Expr {
                 args.iter().any(|v| bounded(v, limit))
                     && args.iter().all(|v| v.finite_by_construction())
             }
-            Self::Function(Stdlib::Length | Stdlib::IndexOf, _) => true,
+            Self::Op(Opcode::CountScalars, _)
+            | Self::Function(Stdlib::Length | Stdlib::IndexOf, _) => true,
             _ => false,
         }
     }
@@ -806,6 +808,13 @@ fn lower_at(
                 continue;
             }
             Opcode::Return if index + 1 == ops.len() => break,
+            Opcode::CountScalars => {
+                let arg = pop(&mut frame.stack)?;
+                match arg.text() {
+                    Some(text) => Expr::Number(exact_core_eval::strings::scalar_length(text)),
+                    None => Expr::Op(i.op, vec![arg]),
+                }
+            }
             op => {
                 let arity = expr::primitive_arity(op).ok_or_else(|| format!("{op:?} lowering"))?;
                 let args = operands(&mut frame.stack, arity)?;

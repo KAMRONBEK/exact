@@ -37,9 +37,10 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 #[test]
 fn origin_archive_matches_the_swift_press_reader() {
     let out = tempfile::tempdir().unwrap();
-    for press_detail in [false, true] {
+    for (press_detail, context_events) in [(false, false), (true, false), (false, true)] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
+            context_events,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -49,8 +50,10 @@ fn origin_archive_matches_the_swift_press_reader() {
             list_selection: false,
             code: Default::default(),
             localized: false,
+            system_spacing: false,
         };
-        let catalogue = if press_detail { "rust-native" } else { "rust" };
+        let native = press_detail || context_events;
+        let catalogue = if native { "rust-native" } else { "rust" };
         let mut command = |list_selection, images| {
             selected.list_selection = list_selection;
             hooks.images = images;
@@ -65,7 +68,7 @@ fn origin_archive_matches_the_swift_press_reader() {
         };
         let args = command(false, false);
         assert_eq!(args, command(false, true));
-        if press_detail {
+        if native {
             let mut directory = |images| {
                 let args = command(true, images);
                 assert_eq!(
@@ -76,15 +79,20 @@ fn origin_archive_matches_the_swift_press_reader() {
             };
             assert_ne!(directory(false), directory(true));
         }
-        let reads = swift.contains("tapCount");
-        assert_eq!(reads, press_detail);
-        for flag in [
-            "exact_press_detail",
-            "exact_native",
-            "exact_typography",
-            "-press-detail",
+        assert_eq!(swift.contains("tapCount"), press_detail);
+        for (flag, selected) in [
+            ("exact_press_detail", press_detail),
+            ("-press-detail", press_detail),
+            ("exact_context_events", context_events),
+            ("-context", context_events),
+            ("exact_native", native),
+            ("exact_typography", native),
         ] {
-            assert_eq!(args.iter().any(|arg| arg.contains(flag)), reads, "{args:?}");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{args:?}"
+            );
         }
     }
 }

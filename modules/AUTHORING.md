@@ -2149,6 +2149,105 @@ Press **Translate second**, dismiss the [system translation view](https://develo
 and press **Translate first**. On iPad or Mac, check the popover's
 sentence and attachment each time. Both paragraphs should stay unchanged.
 
+### Tell the system which rows are selected
+
+On iOS and macOS, a list with `bind` keeps the keys of selected rows after
+the rows scroll away. Pass those keys to a view in your module and let it
+map each one to your
+[App Entity](https://developer.apple.com/documentation/appintents/appentity).
+The system asks for the identifiers when it needs them, on iOS 18.4 and
+macOS 15.4 or later.
+
+Add `"local/library"` to `packages` and save this as
+`modules/library/module.contract`.
+
+```text
+module:
+  view article-selection:
+    prop keys: string[]
+```
+
+Put the list and the view in one positioned box. With `pointer-events="none"`
+the rows keep their taps and clicks.
+
+```contract
+use article-selection from "local/library"
+
+component App:
+  state articles: string[100] = ["A", "B", "C"]
+  state selected: string[100]? = some([])
+  derive keys = match selected { case some(ids) => ids, case none => [] }
+  view:
+    column position="relative":
+      list virtualized=true bind=selected height=290 estimated-item-height=48:
+        for article in articles key=article:
+          button article height=48
+      article-selection keys=keys position="absolute" inset=0 pointer-events="none"
+```
+
+In `modules/library/apple/Library.swift`, set the view's
+[`appEntityUIElementProvider`](https://developer.apple.com/documentation/uikit/uiview/appentityuielementprovider)
+whenever the keys change. Import UIKit or AppKit by name, because Swift adds
+this property only to a file that imports it beside App Intents. Replace
+the entity and its query with your own.
+
+```swift
+import AppIntents
+import ExactAppModules
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+struct ArticleEntity: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Article"
+  static let defaultQuery = ArticleQuery()
+  let id: String
+  var displayRepresentation: DisplayRepresentation { .init(title: "\(id)") }
+}
+
+struct ArticleQuery: EntityQuery {
+  func entities(for ids: [String]) async throws -> [ArticleEntity] {
+    ids.map(ArticleEntity.init)
+  }
+}
+
+final class LibraryModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Selection.tag: Selection.factory { _, events in Selection(events: events) }]
+  }
+}
+
+private final class Selection: LocalLibrary_ArticleSelection {
+  private let anchor = ExactNativeView()
+  override var view: ExactNativeView { anchor }
+
+  override func update(_ props: Props) {
+    guard #available(iOS 18.4, macOS 15.4, *) else { return }
+    let keys = props.keys
+    anchor.appEntityUIElementProvider = { view, context in
+      guard context.requests.contains(.selected) else { return [] }
+      return keys.map { key in
+        AppEntityUIElement(
+          identifier: EntityIdentifier(for: ArticleEntity.self, identifier: key),
+          bounds: view.bounds, state: .init(isSelected: true))
+      }
+    }
+  }
+}
+```
+
+The provider reports the selection only. Each element has the bounds of the
+list, because a selected row may have no view. For number keys, declare the
+prop as `int[]` and convert each key to your entity's identifier.
+
+On iOS, `bind` on a list needs a standalone app, so
+[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
+to try this in Simulator. Siri also needs your entity type in the app's App
+Intents metadata, which Exact does not extract from a module yet.
+
 ### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.

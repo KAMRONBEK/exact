@@ -10,6 +10,7 @@
 
 use alloc::{borrow::ToOwned, format, string::String};
 mod locale;
+pub use locale::date_names;
 
 use core::fmt::Write;
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
@@ -70,19 +71,46 @@ fn style(args: &[Value], i: usize) -> Option<&str> {
 /// `formatDate(input, utcOffset, style)` in `en-US`. Each `en-US` entry is its own
 /// function, so a product that calls one links that one.
 pub(super) fn format_date(args: &[Value]) -> Option<Value> {
-    let style = match style(args, 2)? {
+    let style = style(args, 2)?;
+    let wall = date_wall(args.first()?, num(args, 1)?);
+    if let Some((month, width)) = match style {
+        "weekday" => Some((false, 0)),
+        "weekday-narrow" => Some((false, 1)),
+        "weekday-short" => Some((false, 3)),
+        "month" => Some((true, 0)),
+        "month-short" => Some((true, 3)),
+        _ => None,
+    } {
+        return Some(Value::str(wall.map_or("", |w| {
+            let i = name_index(w, month);
+            let name = if month { MONTHS[i] } else { WEEKDAYS[i] };
+            if width == 0 {
+                name
+            } else {
+                &name[..width]
+            }
+        })));
+    }
+    let style = match style {
         "medium" => Style::Medium,
         "month-year" => Style::MonthYear,
         "month-day" => Style::MonthDay,
         "iso" => Style::Iso,
-        "weekday" => Style::Weekday,
-        "weekday-narrow" => Style::WeekdayNarrow,
         _ => return None,
     };
-    Some(match date_wall(args.first()?, num(args, 1)?) {
+    Some(match wall {
         Some(wall) => Value::str(&date(wall, style)),
         None => Value::str(""),
     })
+}
+
+fn name_index(wall: f64, month: bool) -> usize {
+    let days = day_index(wall);
+    if month {
+        civil(days).1 as usize - 1
+    } else {
+        (days + 4).rem_euclid(7) as usize
+    }
 }
 
 /// `formatDay(then, now, utcOffset, mode)` in `en-US`.
@@ -135,8 +163,6 @@ enum Style {
     MonthYear,
     MonthDay,
     Iso,
-    Weekday,
-    WeekdayNarrow,
 }
 
 /// `Sep 26, 2026` (`{ dateStyle: "medium" }`), `September 2026`
@@ -146,15 +172,6 @@ enum Style {
 /// the long ones.
 fn date(wall: f64, style: Style) -> String {
     let days = day_index(wall);
-    if matches!(style, Style::Weekday | Style::WeekdayNarrow) {
-        let name = WEEKDAYS[(days + 4).rem_euclid(7) as usize];
-        return if style == Style::Weekday {
-            name
-        } else {
-            &name[..1]
-        }
-        .to_owned();
-    }
     let (year, month, day) = civil(days);
     let mut out = String::with_capacity(16);
     if style == Style::Iso {

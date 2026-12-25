@@ -503,7 +503,7 @@ fn selection_session(source: &str) -> Session {
 }
 
 fn select_row(s: &mut Session, key: &str, flags: u8) {
-    s.dispatch_press_at(s.target(key).unwrap(), None, &|| {
+    s.dispatch_press_at(s.target(key).unwrap(), None, &|_| {
         mouse_record(flags, 0., 0., 1., [0.; 2])
     })
     .unwrap();

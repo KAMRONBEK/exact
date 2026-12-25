@@ -85,6 +85,9 @@ pub(super) fn infer_call(
         }
         return Ok(Ty::String);
     }
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        return lists::scalar_count(text, span, scope, shapes);
+    }
     if name == "formatId" && !shapes.fns.contains_key(name) {
         return ids::infer_format_id(args, span, scope, shapes);
     }
@@ -225,6 +228,16 @@ pub(super) fn infer_call(
             }
             let t = infer(arg, scope, shapes)?;
             if !checks::roster_accepts(f, spec, &t) {
+                if f == Stdlib::FormatDate && i == 1 && t.is_string() {
+                    return err(
+                        "type-format-style",
+                        format!(
+                            "argument 2 of `formatDate` is the offset in minutes. The app supplies the language. Use `formatDate(key, 0, \"month\")` for a day key. Choose {} for argument 3.",
+                            f.params()[2]
+                        ),
+                        arg.span(),
+                    );
+                }
                 // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
                 let text = if f == Stdlib::At && i == 0 && t.is_string() {
                     ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"

@@ -869,6 +869,19 @@ pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
         .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
+/// A shared host moves no video for a command.
+pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let video = |n: &exact_plan::NodesRow| {
+        n.node_type == exact_schema::NodeType::Video as u8
+            && !exact_core_plan::native_tables::is_audio(plan, n)
+    };
+    let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
+    (seeks && plan.nodes.iter().any(|n| video(&n))).then_some((
+        "command.fastSeek",
+        "Build a standalone UIKit app to move a video with fastSeek.",
+    ))
+}
+
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
 pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
@@ -965,6 +978,7 @@ fn classify_plan(
         ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
+        ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),

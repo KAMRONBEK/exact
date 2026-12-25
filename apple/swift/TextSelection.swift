@@ -185,18 +185,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     var paragraphs = [SelectionPart]()
     let result = NSMutableString(capacity: 0)
     _ = visit { label in
-      let text: NSAttributedString
-      if let rich = label.attributedText, rich.length > 0 {
-        text = rich
-      } else if let plain = label.text, !plain.isEmpty {
-        let style = NSMutableParagraphStyle()
-        style.alignment = label.textAlignment
-        style.lineBreakMode = label.lineBreakMode
-        text = NSAttributedString(
-          string: plain, attributes: [.font: label.font as Any, .paragraphStyle: style])
-      } else {
-        return false
-      }
+      guard let text = shownText(label) else { return false }
       if !paragraphs.isEmpty { result.append("\n\n") }
       paragraphs.append(SelectionPart(label, text, result.length, in: self))
       result.append(text.string)

@@ -1,6 +1,7 @@
 //! Bind a command to the mounted control before GTK allocates its frame.
 use super::*;
 use crate::host::Aimed;
+use exact_engine_api::MouseRelease;
 
 pub(in crate::desktop) fn bind(
     requests: Vec<(u32, Aimed)>,
@@ -383,4 +384,76 @@ mod field {
             Some(Self { replace, selection })
         }
     }
+}
+
+/// GTK counts taps and clicks on one button as one sequence. Holds its count at the last tap.
+#[derive(Default)]
+pub(super) struct Tapped(i32);
+
+impl Tapped {
+    pub fn count(&mut self, n: i32, touch: bool) -> u32 {
+        if touch {
+            self.0 = n;
+            return 1;
+        }
+        if n <= self.0 {
+            self.0 = 0;
+        }
+        (n - self.0).max(1) as u32
+    }
+}
+
+// Read the button's own gesture while it emits clicked. A keyboard or
+// accessibility activation has no current release, even after a cancelled drag.
+pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<MouseRelease>, String> {
+    use gdk::{EventType, ModifierType as M};
+    let gesture = button
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .find_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
+        .ok_or("button has no click gesture")?;
+    let count = Rc::new(Cell::new(1));
+    let presses = count.clone();
+    let tapped = RefCell::<Tapped>::default();
+    gesture.connect_pressed(move |gesture, n, _, _| {
+        let touch = gesture
+            .current_event()
+            .is_some_and(|e| e.event_type() == EventType::TouchBegin);
+        presses.set(tapped.borrow_mut().count(n, touch));
+    });
+    let gesture = gesture.downgrade();
+    Ok(move || {
+        let gesture = gesture.upgrade()?;
+        let event = gesture.current_event()?;
+        if !matches!(
+            event.event_type(),
+            EventType::ButtonRelease | EventType::TouchEnd
+        ) {
+            return None;
+        }
+        let (x, y) = event.position()?;
+        let button = gesture.widget()?;
+        let window = button.native().and_downcast::<Window>()?;
+        let (dx, dy) = window.surface_transform();
+        let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+        // The root overlay sits below the title and menu bars, outside page scrolling.
+        let root = window.child()?;
+        let viewport = if root.is::<gtk4::Box>() {
+            root.last_child()?
+        } else {
+            root
+        };
+        let client = window.compute_point(&viewport, &point)?;
+        let local = window.compute_point(&button, &point)?;
+        let bounds = button.compute_bounds(&button)?;
+        let mask = event.modifier_state();
+        let held = crate::Held {
+            shift: mask.contains(M::SHIFT_MASK),
+            control: mask.contains(M::CONTROL_MASK),
+            alt: mask.contains(M::ALT_MASK),
+            meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
+        };
+        let border = [local.x() - bounds.x(), local.y() - bounds.y()];
+        Some(held.release([client.x(), client.y()], Some(border), count.get()))
+    })
 }

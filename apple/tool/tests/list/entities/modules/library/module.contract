@@ -1,0 +1,3 @@
+module:
+  view article-selection:
+    prop keys: string[]

@@ -161,7 +161,8 @@ matrix.
 - **A signed installer and self-update.** They need a certificate and
   clean machines (LLP 1197 D6). LLP 1271.001 ships a portable directory.
 - **Several windows in one process, a menu bar, tray items, notifications
-  and drag and drop.** No app in the target set needs them on Windows.
+  and drag and drop.** No app in the target set needs them on Windows. An
+  app can go on without its window (LLP 1271.005 D6).
 - **A GPU presenter.** LLP 1197 D4 and W1 own that trial.
 
 ## 5. What one machine can show

@@ -202,6 +202,7 @@ impl Recipe {
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
+            (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
@@ -214,6 +215,10 @@ impl Recipe {
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
             (app.clock, "exact_canvas_seek"),
+            (
+                !(shared || development || app.system_spacing),
+                super::NO_SYSTEM_SPACING,
+            ),
         ])
         .collect();
         format!("['{}']", flags.join("','"))

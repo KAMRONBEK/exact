@@ -57,6 +57,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(exact_select_control)',
     'cfg(exact_sizing_titles)',
     'cfg(exact_switch_control)',
+    'cfg(exact_no_system_spacing)',
     'cfg(exact_text_root)',
     'cfg(exact_tier2_text)',
     'cfg(exact_typography)',

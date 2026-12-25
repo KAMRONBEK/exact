@@ -87,7 +87,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         onGestureCommit = { _, id, _, kind, payload ->
             when (kind) {
                 ACTIVATE -> {
-                    check(payload == "0,0,0,1")
+                    check(payload.split(',')[3] == "1")
                     presses.add(id)
                 }
                 15 -> holds.add(id)

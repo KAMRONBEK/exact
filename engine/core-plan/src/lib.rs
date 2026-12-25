@@ -139,7 +139,7 @@ pub use sites::{
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
-    needs_button_metrics,
+    needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub mod visibility;
 pub use exact_scroll_placement::{
@@ -429,6 +429,11 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
     p.bindings.iter().any(|b| word_binding(&b, native))
 }
 
+/// Whether an element asks to be a window's first accessibility target.
+pub fn default_focus(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -685,6 +690,10 @@ impl Links {
             }
             #[cfg(exact_live_reads)]
             if self.decoder.tables.lives && key == "table.lives" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_count_scalars)]
+            if key == "table.scalar_counts" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]

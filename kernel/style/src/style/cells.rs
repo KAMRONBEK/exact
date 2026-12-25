@@ -1,5 +1,7 @@
 //! A terminal's cell units, `ch` and `lh` (CSS Values 4 §6.1), at a fixed
-//! cell: one column is 8 px and one row 16 px.
+//! cell: one column is 8 px and one row 16 px. Elsewhere an `lh` in a size, a
+//! margin, a padding or an inset is the element's own line height
+//! ([`admits_lines`]).
 //!
 //! In a monospace face at a fixed line height, `1ch × 1lh` is one terminal
 //! cell, so a terminal entry writes its lengths in them (LLP 1101 D3). The
@@ -54,6 +56,15 @@ pub fn gap(env: &Env, px: f32, cell: f32) -> f32 {
 }
 
 impl Dimension {
+    /// Itself with each `lh` a terminal's row.
+    #[doc(hidden)]
+    pub fn in_rows(self) -> Dimension {
+        match &self {
+            Dimension::Compare(c) => c.in_rows().unwrap_or(self),
+            _ => self,
+        }
+    }
+
     /// A space (padding, margin, gap) under `env`'s terminal space rule: a
     /// length that resolves to points is whole cells of `cell` on its axis
     /// ([`space`]); a percentage or a `calc()` with one is as it is.
@@ -91,8 +102,51 @@ pub fn parse(text: &str) -> Option<f32> {
     Some(super::parse_css_f32(number)? * scale)
 }
 
-/// The row's value in pixels when `value` is in cells, refused where the row
-/// admits no length or no negative one.
+/// The length of a terminal's row `id`, where an `lh` is a row of cells, in the row's range.
+#[doc(hidden)]
+pub fn terminal_length(id: StyleId, length: Dimension) -> Option<Dimension> {
+    super::calc::signed(id, length.in_rows(), true).ok()
+}
+
+/// Whether layout resolves an `lh` on the row from the element's line height.
+/// The other rows read it as a terminal's row.
+#[doc(hidden)]
+pub fn admits_lines(id: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        id,
+        Width
+            | Height
+            | MinWidth
+            | MinHeight
+            | MaxWidth
+            | MaxHeight
+            | FlexBasis
+            | Top
+            | Right
+            | Bottom
+            | Left
+            | InsetBlockStart
+            | InsetBlockEnd
+            | InsetInlineStart
+            | InsetInlineEnd
+            | PaddingTop
+            | PaddingRight
+            | PaddingBottom
+            | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
+            | MarginInlineStart
+            | MarginInlineEnd
+            | MarginTop
+            | MarginRight
+            | MarginBottom
+            | MarginLeft
+    )
+}
+
+/// The row's value when `value` is in cells, refused where the row admits no
+/// length or no negative one: pixels, or an `lh` that layout resolves.
 #[doc(hidden)]
 pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<StyleValue<'static>>, StyleValueError> {
     let StyleValue::Text(text) = value else {
@@ -116,6 +170,11 @@ pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<StyleValue<'static>>
             style: id,
             expected: "a nonnegative length",
         });
+    }
+    let text = text.trim_ascii();
+    let lines = matches!(text.as_bytes()[text.len() - 2], b'l' | b'L');
+    if lines && px != 0.0 && admits_lines(id) {
+        return Ok(Some(StyleValue::Text(format!("calc({text})").into())));
     }
     Ok(Some(if id.codec() == StyleCodec::LineHeight {
         StyleValue::Text(format!("{}px", exact_num::Shortest(px as f64)).into())
@@ -144,9 +203,60 @@ mod tests {
         s.set_dynamic(StyleId::ColumnGap, &StyleValue::Text("1ch".into()))
             .unwrap();
         assert_eq!(s.column_gap, 8.0);
-        s.set_dynamic(StyleId::PaddingTop, &StyleValue::Text("1lh".into()))
+        s.set_dynamic(
+            StyleId::BorderRadiusTopLeft,
+            &StyleValue::Text("1lh".into()),
+        )
+        .unwrap();
+        assert_eq!(s.border_radius_top_left, Dimension::Points(16.0));
+    }
+
+    /// A box's `lh` waits for layout, which knows the font. A terminal reads it as a row.
+    #[test]
+    fn a_boxs_lines_wait_for_layout() {
+        use crate::wire::codec::{Reader, Writer};
+        for (text, css, rows) in [
+            ("2lh", "calc(2lh)", Dimension::Points(32.0)),
+            (" +.5LH ", "calc(0.5lh)", Dimension::Points(8.0)),
+            ("0.1lh", "calc(0.1lh)", Dimension::Points(1.6)),
+            (
+                "calc(2lh + 4px)",
+                "calc(2lh + 4px)",
+                Dimension::Points(36.0),
+            ),
+            (
+                "calc(50% + 1lh)",
+                "calc(50% + 1lh)",
+                Dimension::Calc(50.0, 16.0),
+            ),
+        ] {
+            let mut s = StyleProps::default();
+            s.set_dynamic(StyleId::MinHeight, &StyleValue::Text(text.into()))
+                .unwrap();
+            let mut printed = String::new();
+            crate::style::css::dimension_into(&mut printed, &s.min_height);
+            assert_eq!(printed, css, "{text}");
+            assert_eq!(s.min_height.clone().in_rows(), rows, "{text}");
+            let mut w = Writer::new();
+            w.dimension(s.min_height.clone());
+            let bytes = w.into_vec();
+            let read = |row| Reader::new(&bytes).dimension(row, false);
+            assert_eq!(read(StyleId::MinHeight), Ok(s.min_height.clone()), "{text}");
+            assert!(read(StyleId::BorderRadiusTopLeft).is_err(), "{text}");
+        }
+        let mut s = StyleProps::default();
+        s.set_dynamic(StyleId::MinHeight, &StyleValue::Text("0lh".into()))
             .unwrap();
-        assert_eq!(s.padding_top, Dimension::Points(16.0));
+        assert_eq!(s.min_height, Dimension::Points(0.0));
+        assert!(s
+            .set_dynamic(StyleId::MinHeight, &StyleValue::Text("-1lh".into()))
+            .is_err());
+        s.set_dynamic(
+            StyleId::BorderRadiusTopLeft,
+            &StyleValue::Text("calc(1lh + 2px)".into()),
+        )
+        .unwrap();
+        assert_eq!(s.border_radius_top_left, Dimension::Points(18.0));
     }
 
     #[test]

@@ -27,7 +27,10 @@ impl Unarranged {
             return Err("the session did not return its failures".into());
         };
         for failure in failed? {
-            if !arranged(&faults.lock().hits[self.first_hit..], &failure) {
+            // The case arranged this refusal: its store holds no secret to sign with.
+            let table = faults.lock();
+            let unsigned = table.unsigned.contains(&failure.ticket);
+            if !unsigned && !arranged(&table.hits[self.first_hit..], &failure) {
                 let kind = if failure.send { "send" } else { "resource" };
                 let (target, message) = (&failure.target, &failure.message);
                 let remedy = import_fetch(message);

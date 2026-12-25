@@ -57,7 +57,7 @@ fn main() {
         exact_schema::MetricValue::Text("unset") => 0,
         _ => panic!("heading weight must be numeric or unset"),
     });
-    let ios = metrics::column_index(Ios);
+    let [ios, mac] = [Ios, Mac].map(metrics::column_index);
     let (w, h) = metrics::BUTTON_DEFAULT_SIZE;
     let button = [(w * 64.) as i32, (h * 64.) as i32];
     let to_u = |v: f32| (v * 64. + 0.5) as i32;
@@ -89,6 +89,8 @@ fn main() {
         out,
         "{weights:?};
 const IOS_COLUMN: usize = {ios};
+#[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
+const MAC_COLUMN: usize = {mac};
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
 pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};
 pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};

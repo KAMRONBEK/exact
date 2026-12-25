@@ -694,7 +694,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
     assert!(card.len() <= 12 * 1024, "the card is {} bytes", card.len());
     for want in [
         "functions: call -> result",
-        "parseNumber(text) -> option<number>",
+        "parseNumber(text) -> number?",
         "formatNumber(n,",
         "tags: attributes; on events",
         "input: value type inputmode min max step",

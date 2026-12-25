@@ -531,7 +531,7 @@ def opcodes : List (String × List Operand) :=
    ("CurrentResource", [.idx]), ("MoreResource", [.idx]), ("RetryResource", [.idx]),
    ("HasMoreResource", [.idx]), ("CappedResource", [.idx]), ("PendingMoreResource", [.idx]),
    ("FailedMoreResource", [.idx]), ("FailureMoreResource", [.idx]),
-   ("CallActionProp", [.idx, .u16]), ("CallFn", [.idx])]
+   ("CallActionProp", [.idx, .u16]), ("CallFn", [.idx]), ("CountScalars", [])]
 
 /-- What decoding needs from the plan besides the bytes: its string pool,
 each type's (name, field count), and the roster in wire order with each
@@ -647,6 +647,7 @@ def decode (pool : Pool) (bs : ByteArray) : Except String Code := do
       | "FailureMutation" => pure (.failureMutation a0)
       | "CurrentResource" => pure (.currentResource a0)
       | "CallFn" => pure (.callFn a0)
+      | "CountScalars" => pure (.call "Array.from(...).length" 1)
       | "NativeProps" => pure (.nativeProps a0)
       | "Map" => do pure (.map (← off a0))
       | "Filter" => do pure (.filter (← off a0))

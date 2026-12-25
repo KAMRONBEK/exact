@@ -347,3 +347,20 @@ fn only_keyed_or_reloadable_windows_link_back_history() {
         }
     }
 }
+
+#[test]
+fn package_views_and_context_clicks_select_shown_input_before_a_view_mounts() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    for (native_views, context_events) in [(false, false), (true, false), (false, true)] {
+        let hosts = super::super::swift_hooks::SwiftHooks {
+            native_views,
+            context_events,
+            ..Default::default()
+        };
+        let shown = hosts.needs_shown_input(false);
+        let inputs = CapturedInputs::for_plan(&plan, false, false, false, shown);
+        let expected = native_views || context_events;
+        assert_eq!(inputs.is_some_and(|inputs| inputs.shown), expected);
+        assert_eq!(hosts.needs_native_hints(&plan), expected);
+    }
+}

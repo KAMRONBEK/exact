@@ -452,7 +452,14 @@ where
             }
             session.drain_named_commands("preventDefault");
             let before = self.log.refused.len();
-            let verdict = self.deliver_action(target, event, None, writes);
+            let verdict = match (event, input.release) {
+                #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+                (Press, Some(release)) if release.valid() => {
+                    self.deliver_mouse(target, release, writes)
+                }
+                (Press, Some(_)) => Verdict::AppRefused,
+                _ => self.deliver_action(target, event, None, writes),
+            };
             if verdict != Accepted {
                 // Match two-handler controls. Refusing a later handler cannot
                 // roll back the preceding write or put a dismissed dialog back.

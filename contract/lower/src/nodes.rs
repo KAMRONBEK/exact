@@ -254,6 +254,8 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
+        let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
@@ -491,6 +493,9 @@ impl Lowerer<'_> {
             )?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
+        let spaced = crate::system_spacing::lower(tag, expanded, site)?;
+        let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);

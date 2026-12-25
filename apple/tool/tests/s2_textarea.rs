@@ -63,6 +63,20 @@ fn seeded_sources(
             change(file, anchor, replacement, condition(name, expected));
         };
     seed(
+        "split-menu",
+        "MarkdownMenu.swift",
+        "ranges.contains(where:",
+        "!$active || ranges.count == 1, ranges.contains(where:",
+        "a split selection lost Bold",
+    );
+    seed(
+        "split-undo",
+        "MarkdownEdit.swift",
+        "if manager?.isUndoing == undoing {",
+        "if !$active && manager?.isUndoing == undoing {",
+        "Undo selected [{0, 13}]",
+    );
+    seed(
         "missing-completion",
         "CompositionEnd.swift",
         "guard let mark = previous,",
@@ -641,6 +655,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .to_vec();
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
+    sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(dir.join("Scene.swift"));

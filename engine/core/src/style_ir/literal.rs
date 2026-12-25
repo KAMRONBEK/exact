@@ -249,6 +249,11 @@ pub fn value_in(
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),
+        (P::GAP | P::ROW_GAP | P::COLUMN_GAP, Literal::Str("-exact-system"))
+            if super::SYSTEM_SPACING =>
+        {
+            Some(V::SYSTEM_GAP)
+        }
         (_, value)
             if signed
                 || sizing

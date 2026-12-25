@@ -24,6 +24,7 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::{Capability, DataPath};

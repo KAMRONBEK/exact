@@ -271,12 +271,17 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         admit(&plan(&page), &App::default()).unwrap()
     };
     assert_eq!(runner("focus(\"a\")"), Runner::Plain);
-    assert_eq!(runner("blur()"), Runner::Standard);
+    for call in ["blur()", "focus()", "close()"] {
+        assert_eq!(runner(call), Runner::Standard, "{call}");
+    }
     let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
     assert_eq!(
         row,
         "Windows does not run `scrollIntoView` with these arguments yet."
     );
+    // Nobody could bring back the window of an app that does not keep running.
+    let hidden = using("hideWindow()");
+    assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
     let window = using("reload()");
     assert_eq!(window, "Windows does not run the command `reload` yet.");
 }
@@ -352,6 +357,15 @@ fn a_window_reads_its_size_and_rejects_nonsense() {
     };
     let app = write(r#"{"width":400,"minWidth":500}"#).unwrap();
     assert_eq!((app.window.width, app.window.min_width), (500., 500.));
+    let kept = write(r#"{"keepRunning":true}"#).unwrap();
+    assert!(kept.window.keep_running && !app.window.keep_running);
+    let hides = plan("component App:\n  action go:\n    hideWindow()\n  view:\n    button press=go:\n      text \"Go\"\n");
+    assert_eq!(admit(&hides, &kept).unwrap(), Runner::Standard);
+    // A second start has to find the window, so the smallest program will not do.
+    assert_eq!(admit(&hello().1, &kept).unwrap(), Runner::Standard);
+    assert!(write(r#"{"keepRunning":"yes"}"#)
+        .unwrap_err()
+        .contains("boolean"));
     assert!(write(r#"{"width":0}"#).unwrap_err().contains("width"));
     assert!(write(r#"{"depth":3}"#).unwrap_err().contains("depth"));
 }
@@ -438,4 +452,79 @@ component App:
     }
     let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
     assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
+}
+
+/// A popover that is not a menu of the notification area would never open.
+#[test]
+fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
+    const PAGE: &str = r#"component App:
+  action hide:
+    hideWindow()
+  view:
+    column -exact-menu-remove="status-quit":
+      button -exact-menu="status" aria-label="Tools" title="Tools" popovertarget="tools" press=hide:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button press=hide popovertarget="tools" popovertargetaction="hide":
+          text "Hide"
+        hr
+"#;
+    let app = App::default();
+    let accepted = plan(PAGE);
+    assert_eq!(admit(&accepted, &app).unwrap(), Runner::Standard);
+    // A second start has to find the hidden window.
+    assert!(keeps(&app, &accepted));
+    for (from, to, reason) in [
+        ("\"status\" aria", "\"file\" aria", "only for a button with"),
+        ("-exact-menu=\"status\" ", "", "only for a button with"),
+        (
+            "popovertarget=\"tools\" press",
+            "press",
+            "opens a popover only as the menu",
+        ),
+        (
+            "role=\"menu\"",
+            "role=\"dialog\"",
+            "opens a popover only as the menu",
+        ),
+        (
+            "popovertarget=\"tools\" popovertargetaction=\"hide\"",
+            "popovertarget=\"tools\"",
+            "opens a popover only as the menu",
+        ),
+    ] {
+        assert!(PAGE.contains(from), "{from}");
+        let message = refused(&plan(&PAGE.replace(from, to)));
+        assert!(message.contains(reason), "{to}: {message}");
+    }
+}
+
+/// The plain program has no menu bar, and no program receives the Windows key.
+#[test]
+fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
+    let app = App::default();
+    let page = |attributes: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    column -exact-menu-keys=\"close-window=none\":\n      button \"Go\" {attributes} press=go\n"
+        );
+        plan(&source)
+    };
+    for (attributes, runner) in [
+        ("", Runner::Plain),
+        ("-exact-menu=\"file separator\"", Runner::Standard),
+        ("-exact-menu=\"menu(Tools)\"", Runner::Standard),
+        ("aria-keyshortcuts=\"Meta+S Control+S\"", Runner::Standard),
+        ("aria-keyshortcuts=\"Alt+ArrowLeft\"", Runner::Standard),
+    ] {
+        assert_eq!(admit(&page(attributes), &app).unwrap(), runner);
+    }
+    for keys in [
+        "\"Meta+S\"",
+        "\"Alt+S\"",
+        "\"F10\"",
+        "(n == 0 ? \"Control+S\" : \"Meta+S\")",
+    ] {
+        let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
+        assert!(message.contains("Write `Mod`"), "{message}");
+    }
 }

@@ -100,8 +100,10 @@ impl swift_hooks::SwiftHooks {
         let enabled = required
             || self.colour_scopes
             || self.hover
+            || self.context_events
             || self.material
             || self.transform
+            || self.gestures
             || selection::appearance(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
@@ -199,12 +201,32 @@ pub(super) fn text_sources(
     sources.swift(standalone, "controls/TextControl");
     if inline {
         sources.push(root().join("apple/selection/InlineControls.swift"));
-        let layout = root().join("apple/swift/TextSelectionLayout.swift");
-        if !sources.contains(&layout) {
-            sources.push(layout);
-        }
+        link_label_layout(sources);
     }
     (inline, standalone)
+}
+
+fn link_label_layout(sources: &mut Vec<PathBuf>) {
+    let layout = root().join("apple/swift/TextSelectionLayout.swift");
+    if !sources.contains(&layout) {
+        sources.push(layout);
+    }
+}
+
+/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+pub(super) fn context_sources(
+    sources: &mut Vec<PathBuf>,
+    hooks: &swift_hooks::SwiftHooks,
+    character: bool,
+    tier2: bool,
+) {
+    sources.swift(hooks.context_events, "swift/ContextClick");
+    sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
+    if hooks.context_events && character {
+        sources.swift(true, "swift/CharacterRange");
+        sources.swift(tier2, "selection/GlyphCharacter");
+        link_label_layout(sources);
+    }
 }
 
 pub(super) const REFRESH_HOOKS: &str = "\
@@ -235,7 +257,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
-        dialogs || self.native_views || self.playback.audio_reports
+        dialogs || self.native_views || self.playback.audio_reports || self.context_events
     }
 
     /// Presenters on the main thread read rows of the native scene catalogue.
@@ -244,6 +266,7 @@ impl swift_hooks::SwiftHooks {
             || self.alerts
             || self.hrefs
             || self.hover
+            || self.context_events
             || self.refresh
             || self.box_shadow
             || self.motion
@@ -294,6 +317,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(video, "video/VideoView");
+    sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");

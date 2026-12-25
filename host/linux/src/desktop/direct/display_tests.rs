@@ -214,6 +214,7 @@ fn seeded_finger_distance_is_measured_from_contact() {
     for i in 1..=16 {
         assert_eq!(touch.motion(80., 100. - i as f32 / 2.), None);
     }
+    assert_eq!(touch.lift(), (80., 92.));
     assert_eq!(touch.motion(80., 91.5), Some(8.5));
     assert_eq!(touch.motion(80., 91.), Some(0.5));
     assert_eq!(touch.motion(80., 100.), Some(-9.));

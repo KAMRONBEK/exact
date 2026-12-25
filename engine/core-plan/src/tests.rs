@@ -577,6 +577,7 @@ component App:
     positive.insert("table.page_targets".into());
     positive.insert("table.functions".into());
     positive.insert("table.time_zones".into());
+    positive.insert("table.scalar_counts".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()

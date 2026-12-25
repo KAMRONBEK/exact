@@ -164,6 +164,42 @@ fn a_list_with_a_computed_or_relative_height_is_windowed() {
 }
 
 #[test]
+fn a_short_list_written_out_in_the_source_is_not_windowed() {
+    let written = |count: usize| {
+        let items: Vec<_> = (0..count).map(|i| i.to_string()).collect();
+        format!("[{}]", items.join(", "))
+    };
+    // 27 rows of 36 pixels cover the 960 that the HTML allows for, and it holds one row more.
+    for (height, items, windowed) in [
+        ("max-height=360", written(28), false),
+        ("max-height=360", written(29), true),
+        ("max-height=360", "items".to_owned(), true),
+        ("height=360", written(3), true),
+    ] {
+        let source = format!(
+            r#"component App
+  state items = [1, 2, 3]
+  action add
+    items = items.concat([items.length])
+  view
+    column
+      button "Add" press=add
+      list virtualized=true {height} estimated-item-height=36
+        for i in {items} key=i
+          row height=36
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        assert_eq!(
+            !windows(&Plan::new(&compiled)).is_empty(),
+            windowed,
+            "{height} {items}"
+        );
+    }
+}
+
+#[test]
 fn a_shared_component_brings_its_image_and_its_button_to_the_row() {
     for (body, found) in [
         (r#"image "/a.png" alt=label"#, (true, false)),

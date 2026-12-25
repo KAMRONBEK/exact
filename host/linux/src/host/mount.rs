@@ -91,7 +91,10 @@ where
         (calls, http): (C, H),
         size: (u32, u32),
     ) -> Self {
+        let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
+            #[cfg(feature = "status-item")]
+            placed: status::uses(engine.plan()).then(Default::default),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
@@ -160,6 +163,8 @@ where
             editor: None,
             blur: None,
             closed: false,
+            #[cfg(feature = "kept-window")]
+            asked_window: None,
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
@@ -177,6 +182,7 @@ where
             slop: TOUCH_SLOP,
             pressed: None,
             click_canceled: false,
+            clicks,
             #[cfg(feature = "slider")]
             slider: None,
             #[cfg(feature = "places")]

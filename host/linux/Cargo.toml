@@ -131,6 +131,8 @@ glass = ["smooth-pictures"]
 smooth-pictures = []
 # Web addresses open in the person's browser, and the app can choose its scheme.
 web-links = ["exact-core-engine/web-links"]
+# `hideWindow()` and a bare `focus()` for an app that runs on without its window.
+kept-window = ["place", "exact-core-engine/kept-window"]
 # Keep where each element was painted, for assistive technology.
 places = ["pointing", "dialogs"]
 # Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
@@ -140,6 +142,7 @@ paired-arrows = []
 follow-end = []
 list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
+status-item = ["artwork"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
 # Checkboxes and switches for a window that paints itself (LLP 1271.002).

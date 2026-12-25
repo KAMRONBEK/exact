@@ -1,7 +1,7 @@
 check = "cargo test -p exact-sdui-server --test sdui_demo_e2e"
-measured_ms = 2727
-budget_ms = 5500
-readings_ms = [2613, 2635, 2727, 2721, 2708]
+measured_ms = 497
+budget_ms = 1000
+readings_ms = [495, 497, 488, 432, 376]
 
 gate = true
 

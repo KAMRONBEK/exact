@@ -15,7 +15,7 @@ app-sources = ["dep:exact-js-ibex"]
 account-files = ["app-sources", "dep:base64"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_no_system_spacing)", "cfg(exact_canvas_images)", "cfg(exact_native)"] }
 
 [dependencies]
 base64 = { version = "0.23", optional = true }

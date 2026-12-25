@@ -53,6 +53,7 @@ serde_json = "1"
 tempfile = "3"
 
 [dev-dependencies]
+exact-auth-door = { path = "../auth/door" }
 caltrain-data = { path = "../apps/caltrain/data" }
 exact-data-seam = { path = "../data/seam" }
 exact-engine-slice = { path = "../engine/slice" }

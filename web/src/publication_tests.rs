@@ -55,7 +55,7 @@ fn computed_image_paths_must_reach_published_files() {
     let entry = request.app.join("app.contract");
     let assets = request.app.join("assets");
     fs::create_dir(&assets).unwrap();
-    for color in ["red", "blue", "green"] {
+    for color in ["blue", "green"] {
         fs::write(assets.join(format!("{color}.png")), color).unwrap();
     }
     let missing = crate::build_unmeasured(&request);
@@ -72,6 +72,7 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(d.fixes[0].title.contains("literal"), "{d:?}");
     }
 
+    fs::write(assets.join("red.png"), "red").unwrap();
     let fixed = source.replace(
         "`assets/${name}.png`",
         r#"name == "red" ? "assets/red.png" : "assets/blue.png""#,
@@ -89,13 +90,14 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(html.contains(file(color)));
     }
 
+    fs::rename(assets.join("red.png"), assets.join("unused.png")).unwrap();
     let routed = format!(
         r#"routes nav:
   home "/" render=build
   page "/:area/assets/red.png" render=build pages=["proxy"]
   photo "/:dir/{}" render=request
   redirect "/proxy/:dir/%72ed.png" -> photo
-  redirect "/:dir/%72ed.png" -> photo
+  redirect "/old/../:dir/%72ed.png" -> photo
   redirect "/old/../assets/red.png" -> home
   notfound render=build
 component App:
@@ -1257,4 +1259,216 @@ fn scripts_that_import_one_another_move_together() {
     for path in kept {
         assert!(assets.contains_key(path), "{path}");
     }
+}
+
+#[test]
+fn computed_poster_publishes_the_initial_file_or_points_to_the_video() {
+    use std::fs;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      video src="/movie.mp4" poster=`/assets/${k}.png`
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let missing = crate::build_unmeasured(&request);
+    assert_eq!(missing.exit_code, 1, "{:?}", missing.findings);
+    let d = &missing.findings[0];
+    assert!(d.message.contains("/assets/red.png"), "{d:?}");
+    assert_eq!(d.range.as_ref().unwrap().line, 7);
+    assert!(!request.out.exists());
+
+    fs::create_dir(request.app.join("assets")).unwrap();
+    fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let poster = html
+        .split_once("poster=\"/")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(poster.starts_with("assets/red."));
+    assert_eq!(fs::read(request.out.join(poster)).unwrap(), b"red");
+}
+
+#[test]
+fn computed_image_spellings_share_the_published_file() {
+    use sha2::Digest;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      image `./assets/${k}.png?v=1#top` alt="Relative"
+      image `assets/${k}.png?v=1#top` alt="Plain"
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let file = crate::assets::hashed_path(
+        "assets/red.png",
+        &format!("{:x}", sha2::Sha256::digest(b"red")),
+    );
+    assert_eq!(
+        html.matches(&format!(r#"src="/{file}?v=1#top""#)).count(),
+        2
+    );
+    assert_eq!(std::fs::read(request.out.join(&file)).unwrap(), b"red");
+
+    // A live update resolves the same spellings in the page.
+    let at = html.find("const $imageAssets=").unwrap();
+    let (guard, _) = html[at..].split_once(":s;}").unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"{guard}:s;}}
+for (const source of ['./assets/red.png', 'assets/red.png', '/assets/red.png']) {{
+  const found = $image(source + '?v=1#top');
+  if (found !== '/{file}?v=1#top') throw Error(source + ' gives ' + found);
+}}"#
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn dot_relative_fonts_share_the_published_file() {
+    let app = "component App:\n  view:\n    text \"Hello\"\n";
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(contract::compile(app).unwrap());
+    builder.font_family(
+        "Book",
+        &[exact_plan::builder::Face {
+            source: "assets/Book.ttf",
+            weight: [400, 400],
+            stretch: [1000, 1000],
+            italic: false,
+        }],
+    );
+    let relative = builder.str("./assets/Book.ttf");
+    let mut compiled = builder.finish().unwrap();
+    compiled.faces[0].source = relative;
+    let mut plan = crate::plan::Plan::new(&compiled);
+    let published = ("assets/Book.ttf".into(), "assets/Book.1.woff2".into());
+    plan.facts.asset_urls = std::sync::Arc::new([published].into());
+    let css = crate::projection::styles::font_faces(&plan).unwrap();
+    assert!(css.contains("/assets/Book.1.woff2"), "{css}");
+}
+
+#[test]
+fn image_diagnostics_name_the_script_or_font_type() {
+    let source = r#"component App:
+  state k = "foo"
+  view:
+    column:
+      image "/app.js" alt="Script"
+      image "assets/face.woff2" alt="Font"
+      image `icons/${k}.js?v=1` alt="Relative"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/face.woff2"), "font").unwrap();
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    for (line, path, kind) in [
+        (5, "/app.js", "text/javascript"),
+        (6, "/assets/face.", "font/woff2"),
+        (7, "icons/foo.js", "text/javascript"),
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.range.as_ref().is_some_and(|at| at.line == line)
+                    && d.message.contains(&format!("requests {path}"))
+                    && d.message.contains(kind)),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
+fn capture_redirect_uses_the_canonical_positions() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/:dir/green.64abf93fb4c1.png" render=request
+  redirect "/old/../:dir/%72ed.png" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const serve = staticPublication({});
+const result = await serve('/assets/red.png?v=1');
+if (result.redirect !== '/assets/green.64abf93fb4c1.png?v=1') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    let checked = contract::check_path(&request.app.join("app.contract"));
+    assert!(
+        checked.ok && run.status.success(),
+        "{:?} {}",
+        checked.diagnostics,
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn a_capture_redirect_that_loses_its_capture_is_not_found() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/photos/:dir" render=request
+  redirect "/:dir/../fixed/:other" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const result = await staticPublication({})('/fixed/cats');
+if (JSON.stringify(result) !== '{{"status":404}}') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

@@ -10,6 +10,8 @@ pub(crate) enum Output {
 #[derive(Default)]
 pub(crate) struct Pending {
     interval: u64,
+    #[cfg(all(windows, feature = "tray"))]
+    outside: Option<u64>,
     writes: VecDeque<Output>,
     #[cfg(feature = "text-export")]
     save: Option<(String, String)>,
@@ -26,6 +28,17 @@ pub(crate) struct Pending {
 impl Pending {
     pub(crate) fn interval(&self) -> u64 {
         self.interval
+    }
+
+    /// A press on an icon in the notification area. Its writes need no focus.
+    #[cfg(all(windows, feature = "tray"))]
+    pub(super) fn press_outside(&mut self) -> u64 {
+        *self.outside.insert(self.interval)
+    }
+
+    #[cfg(all(windows, feature = "tray"))]
+    pub(super) fn outside(&self) -> bool {
+        self.outside == Some(self.interval)
     }
 
     pub(crate) fn cancel(&mut self) {

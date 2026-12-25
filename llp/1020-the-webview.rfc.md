@@ -76,3 +76,62 @@ for two loopback tabs, isolated storage, history, page reports, zoom,
 search, focus, a new-window request, a link and a redirect to another
 origin, the origin of one tab in the other, refused and corrected addresses,
 commands sent through the module host and teardown.
+
+### App-owned controls
+
+A macOS app can compose a private tab in a native view when its plan also
+selects `Browser`. The Apple builder puts linked package providers before
+app-owned providers, in plan order within each group. An app-owned
+provider that imports `ExactWebview` compiles after it and can call
+`makeBrowser` to get the instance and its WebKit view together. The caller
+owns the instance until `destroy()`. There is no lookup by window or tag.
+
+Only a caller that supplies a download delegate receives downloads.
+A navigation must pass the tab's origin check and target the main frame.
+The app owns the destination, redirect policy, user confirmation and
+cancellation. Ordinary tabs cancel downloads. WebKit interrupts the load
+when it hands off or cancels a download. That interruption produces no
+load failure. Apps declare their providers' capabilities and approve
+them in the manifest (LLP 1172.008.003).
+
+Focusing a floating article makes the panel key so it receives keyboard
+input and can present file sheets. Reading Room validates the filename
+in the save sheet. WebKit requires a new file at the chosen URL.
+
+Run `cargo test -p exact-module-schema --lib reading_desk_requires` for
+grant refusals and `cargo test -p exact-apple-tool --lib reading_desk` for
+provider order. On a Mac with an unlocked screen, run
+`cargo test -p exact-apple-tool --test native_views reading_desk -- --ignored`
+for provider composition, focused shortcuts in both windows, snapshots,
+inspection, file sheets and redirect cancellation.
+
+### An app-owned form check
+
+LLP 1172.008.000 §3.1 reserves page automation for a separate provider
+with `browser.automation`. The Form Check app exercises that boundary
+with `local/webview-automation`. Only the selected provider links the
+action code. It requires the grant in its interface and the app's manifest.
+A normal `Browser` accepts no automation commands.
+
+Each check owns a tab through `makeBrowser`. It accepts one HTTP loopback
+form at the origin root. The app targets a field by ID on that mount. A
+fixed script in an isolated content world receives the ID, operation and
+text as WebKit arguments. It can click an enabled plain button, edit a
+writable text input with autocomplete off or read up to 4,096 UTF-16 code
+units of rendered text. It accepts no script from the page or the app.
+WebKit can give the script call transient user activation. Dispatch input
+and click events in a separate task and refuse the action if activation
+is still present. One action runs at a time. Navigation and destruction
+cancel pending replies.
+
+An isolated listener forwards main-frame messages from that document.
+It accepts at most eight strings in any one-second interval and at most
+512 UTF-8 bytes per string.
+Teardown removes the provider's handler from its own world. This example
+covers three form actions. It provides no cross-tab lookup, remote endpoint
+or general BiDi session.
+
+Run `cargo test -p exact-module-schema --lib form_check_requires`
+to check the grant. Run
+`cargo test -p exact-apple-tool --test native_views form_check -- --ignored`
+for field actions, message size and rate, tab isolation and teardown.

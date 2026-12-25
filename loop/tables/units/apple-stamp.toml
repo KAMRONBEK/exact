@@ -14,7 +14,7 @@ paths = [
     "tools/browser/app.schema.json",
     "engine/core-plan/tables/admission.in",
     "apps/hello",
-    "apps/notes",
+    "apps/notes/release",
 ]
 
 reason = "Checks manifest classification, host ABI and digests, plist escaping, module names against Swift imports across apple/, checkout-free unsigned stamping and that hello stamps onto both development hosts. apple-stamp-templates checks what a host template may contain, and apple-stamp-corpus counts the other apps hourly."

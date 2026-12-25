@@ -445,8 +445,28 @@ pub(crate) fn spacing(value: exact_core::style_ir::StyleValue) -> Option<f32> {
             let px = f32::from_bits(bits);
             (px.is_finite() && px >= 0.0).then_some(px)
         }
+        // What layout puts between two boxes that are not text.
+        StyleValue::SYSTEM_GAP if exact_core::style_ir::SYSTEM_SPACING => {
+            Some(exact_schema::spacing::BETWEEN_BOXES)
+        }
         _ => None,
     }
+}
+
+/// The authored padding of box `id` in points, from its top edge clockwise. A calculation has
+/// the points that layout gave it.
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(crate) fn padding(
+    style: &exact_core::style_ir::ComputedStyle,
+    layout: Option<&dyn exact_core::layout_seam::LayoutDriver>,
+    id: exact_core::SlotId,
+) -> [Option<f32>; 4] {
+    core::array::from_fn(|edge| {
+        spacing(style.padding[edge]).or_else(|| {
+            style.padding[edge].math_input()?;
+            Some(layout?.scroll_padding(id).0[edge] as f32 / 64.)
+        })
+    })
 }
 
 /// Carried material / Liquid Glass backdrop state (`LLP 1053.000`).
@@ -520,6 +540,7 @@ pub(super) fn button_face_row(
     node: u32,
     set: Option<&dyn Set>,
     computed_style: Option<&exact_core::style_ir::ComputedStyle>,
+    padding: [Option<f32>; 4],
     caption_style: Option<&exact_core::style_ir::ComputedStyle>,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     symbol_after_text: bool,
@@ -543,9 +564,7 @@ pub(super) fn button_face_row(
             .into_iter()
             .enumerate()
         {
-            if let Some(val) =
-                spacing(s.padding[i]).filter(|_| s.written(P::PADDING) || s.written(prop))
-            {
+            if let Some(val) = padding[i].filter(|_| s.written(P::PADDING) || s.written(prop)) {
                 insets[i] = val;
                 face.flags |= 1 << i;
             }

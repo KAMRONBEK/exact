@@ -568,6 +568,11 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        compile(l, asm, text, scope, locals)?;
+        l.b.count_scalars(asm);
+        return Ok(Ty::Number);
+    }
     if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
         if compile(l, asm, key, scope, locals)? != Ty::String {
             asm.call(Stdlib::ToString);
@@ -869,8 +874,9 @@ fn compile_call(
         crate::formats::time_zones(&mut l.b, &args[1]);
     }
     if f.localized() {
-        l.narrow_weekdays |= f == Stdlib::FormatDate
-            && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");
+        if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
+            l.date_fields.select(style);
+        }
         l.push_format_locale(asm)?;
     }
     asm.call(f);

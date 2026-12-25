@@ -45,6 +45,8 @@ impl CoreLayoutDriver {
             env: _,
             env_before: _,
             covered: _,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing,
             asides,
             math,
             math_slot: _,
@@ -149,6 +151,12 @@ impl CoreLayoutDriver {
                 "lines {:?} runs {:?}",
                 inline.lines, inline.run_children
             );
+        }
+        system_spacing! {
+            // A refused turn can leave the empty table of a column that is gone again.
+            if let Some(spacing) = spacing.as_ref().filter(|s| !s.taken.is_empty()) {
+                let _ = writeln!(out, "spaced {:?}", spacing.taken);
+            }
         }
         for (kind, computed, solved) in styled {
             let _ = writeln!(out, "styled {kind:?} {computed:?}\n  {solved:?}");

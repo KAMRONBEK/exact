@@ -297,8 +297,7 @@ theme
             "\"ui.space\"",
             "\"space.md\"",
             "\"calc(ui.mode-space * 0 + 1px)\"",
-            "\"1lh\"",
-            "\"calc(1lh)\"",
+            "\"1ch\"",
             "\"ui.hairline\"",
             "\"-exact-hairline\"",
         ] {
@@ -315,6 +314,8 @@ theme
             ("\"calc(-1px + 0%)\"", "\"calc(-1px + 0%)\" is negative"),
             ("\"10%\"", "\"10%\" depends on layout"),
             ("\"1em\"", "\"1em\" depends on layout"),
+            ("\"1lh\"", "\"1lh\" depends on layout"),
+            ("\"calc(1lh)\"", "\"calc(1lh)\" depends on layout"),
             (
                 "\"ui.fluid\"",
                 "\"ui.fluid\" resolves to \"2em\" on ios in an app mode, which depends on layout",

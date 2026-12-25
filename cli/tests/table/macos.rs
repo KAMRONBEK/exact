@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run, Files, Verdict};
+use super::{android::run_app, finding, finding_sites, run, Files, Verdict};
 
 #[test]
 fn text_export_grant_locates_only_callable_text_saves() {
@@ -216,10 +216,7 @@ fn frame_sizing_is_specific_to_web_previews() {
             .findings
             .iter()
             .any(|e| e.message.contains("::backdrop")));
-        assert_eq!(
-            finding(&out, "[mouse-detail-target]").is_some(),
-            host == "linux"
-        );
+        assert!(finding(&out, "[mouse-detail-target]").is_none());
     }
 }
 
@@ -332,12 +329,12 @@ fn a_character_range_requires_a_host_that_measures_text() {
   view
     text "Some text" contextmenu=inspect
 "#;
-    for host in ["web", "macos"] {
+    for host in ["web", "macos", "ios"] {
         let out = check_focus(host, source);
         assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
     }
     let plain = source.replace("e.characterRange?.start ?? -1", "e.offsetX");
-    for host in ["ios", "android", "linux", "windows"] {
+    for host in ["android", "linux", "windows"] {
         let out = check_focus(host, source);
         let error = finding(&out, "[character-range-target]").unwrap();
         let range = error.range.as_ref().unwrap();
@@ -348,76 +345,17 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
-fn press_detail_requires_a_host_that_counts_clicks() {
-    let app = br#"component App:
+fn press_points_and_counts_are_available_on_ordinary_buttons() {
+    let app = r#"component App:
   state count = 0
   action pick(e: MouseEvent):
-    count = e.detail
+    count = e.offsetX + e.offsetY + e.clientX + e.clientY + e.detail
   view:
     button "Talk" press=pick
 "#;
-    let files: Files = &[
-        (
-            "app.json",
-            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
-        ),
-        ("app.contract", app),
-    ];
-    for cmd in [
-        "exact check web",
-        "exact check macos",
-        "exact check ios",
-        "exact check android",
-    ] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-    let (linux, _) = run("exact check linux", files);
-    assert_eq!(linux.verdict, Verdict::Findings);
-    assert!(linux
-        .findings
-        .iter()
-        .any(|f| f.message.contains("mouse-detail-target")));
-}
-
-#[test]
-fn press_offsets_require_a_host_that_supplies_the_point() {
-    let app = br#"component App:
-  state count = 0
-  action pick(e: MouseEvent):
-    count = e.offsetX + e.offsetY
-  view:
-    button "Talk" press=pick
-"#;
-    let files: Files = &[
-        (
-            "app.json",
-            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
-        ),
-        ("app.contract", app),
-    ];
-    for cmd in ["exact check web", "exact check macos", "exact check ios"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-    for cmd in [
-        "exact check android",
-        "exact check linux",
-        "exact check windows",
-    ] {
-        let (out, _) = run(cmd, files);
-        for field in ["offsetX", "offsetY"] {
-            assert!(
-                out.findings.iter().any(|f| f.message.contains(field)),
-                "{cmd} {:?}",
-                out.findings
-            );
-        }
-        let point = std::str::from_utf8(app)
-            .unwrap()
-            .replace("e.offsetX + e.offsetY", "e.clientX");
-        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+    for host in ["web", "macos", "ios", "android", "linux", "windows"] {
+        let out = check_focus(host, app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
     let switch = br#"component App:
   state enabled = true
@@ -461,7 +399,7 @@ fn press_detail_requires_a_pointer_event_on_mobile() {
 component App:
   state count = 0
   action pick(e: MouseEvent):
-    count = e.detail
+    count = e.detail + e.offsetX
   action coordinate(e: MouseEvent):
     count = e.clientX
   view:
@@ -488,15 +426,15 @@ component App:
         ("ios", radio, "segmented radio button"),
     ] {
         let out = check(host, "auto", content);
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("mouse-detail-target")
+        for id in ["mouse-detail-target", "mouse-offset-target"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(id)
                     && f.message.contains(kind)
                     && f.message.contains("ordinary button")),
-            "{host} {content}: {:?}",
-            out.findings
-        );
+                "{host} {content}: {:?}",
+                out.findings
+            );
+        }
     }
     for (bar, content) in [
         ("none", header),
@@ -941,4 +879,67 @@ fn selectable_paragraph_context_menu_is_a_secondary_click_on_macos() {
     for word in ["user-select", "contextmenu", "long press", "macOS", "web"] {
         assert!(error.message.contains(word), "{error:?}");
     }
+}
+
+#[test]
+fn native_check_warns_when_nothing_scrolls_a_page_of_repeated_rows() {
+    let page = |body: &str| {
+        format!(
+            r#"component App:
+  state dishes = ["Soup"]
+  action add:
+    dishes = dishes.concat(["Pie"])
+  view:
+    main width="100%" height="100%":
+      button "Add" press=add
+{body}
+"#
+        )
+    };
+    let rows = |open: &str| {
+        page(&format!(
+            "      {open}:\n        for dish in dishes key=dish:\n          text dish"
+        ))
+    };
+    let warned = |host: &str, source: &str| {
+        let out = run_app(&format!("exact check {host}"), source);
+        assert_eq!(out.exit_code, 0, "{source}\n{:?}", out.findings);
+        let found = out.findings.iter().find(|f| {
+            f.id == "check.warning"
+                && f.message
+                    .contains(r#"`scroll width="100%" height="100%":`"#)
+        });
+        found.map(|f| f.range.as_ref().unwrap().line)
+    };
+    for host in ["android", "ios", "macos"] {
+        assert_eq!(warned(host, &rows("column gap=8")), Some(8), "{host}");
+    }
+    assert_eq!(warned("web", &rows("column gap=8")), None);
+    let grid = r#"column display="grid" grid-template-columns="1fr 1fr""#;
+    assert_eq!(warned("macos", &rows(grid)), Some(8));
+    for reached in [
+        r#"scroll width="100%" height="100%""#,
+        r#"column height=200 overflow="auto""#,
+        r#"dialog id="all" aria-label="All dishes""#,
+        "row gap=8",
+    ] {
+        assert_eq!(warned("macos", &rows(reached)), None, "{reached}");
+    }
+    let constant =
+        "      column:\n        for dish in [\"Soup\", \"Pie\"] key=dish:\n          text dish";
+    assert_eq!(warned("macos", &page(constant)), None);
+    let named = page("      column:\n        for dish in NAMES key=dish:\n          text dish");
+    let named = format!("data NAMES: string[] = [\"Soup\", \"Pie\"]\n{named}");
+    assert_eq!(warned("macos", &named), None);
+    let layers = "      column:\n        for dish in dishes key=dish:\n          column position=\"absolute\" inset=0:\n            text dish";
+    assert_eq!(warned("macos", &page(layers)), None);
+    // A row that a component draws is in the page of its caller.
+    let through = |open: &str| {
+        let calls = format!("      {open}:\n        Dishes(dishes=dishes)");
+        let part = "\ncomponent Dishes(dishes: string[]):\n  view:\n    column:\n      for dish in dishes key=dish:\n        text dish\n";
+        page(&calls) + part
+    };
+    assert_eq!(warned("macos", &through("column")), Some(13));
+    let scroller = r#"scroll width="100%" height="100%""#;
+    assert_eq!(warned("macos", &through(scroller)), None);
 }

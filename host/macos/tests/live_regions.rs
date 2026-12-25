@@ -25,6 +25,20 @@ fn macos_links_announcements_only_for_live_regions() {
     }
 }
 
+#[test]
+fn macos_links_the_first_voiceover_target_only_for_a_marked_element() {
+    let config = MacosAppConfig::defaults_for("Review");
+    for (mark, linked) in [
+        ("-exact-accessibility-default-focus=true", true),
+        ("", false),
+    ] {
+        let source = format!("component App:\n  view:\n    text \"Question\" {mark}\n");
+        let plan = contract::compile(&source).unwrap();
+        let swift = emit_links(&select_for_plan(&plan, &config, true)).1;
+        assert_eq!(swift.contains(".layoutChanged"), linked, "{mark}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn voiceover_announces_visible_changes_in_reading_order() {

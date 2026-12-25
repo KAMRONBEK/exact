@@ -35,6 +35,47 @@ export function registerRoutedForms(build, visit) {
       path => path.startsWith('/assets/') ? new Response(Bun.file(join(out, path))) : undefined);
   }
 
+  test('a lone file input reports one choice on each tab in release', async () => {
+    const source = `routes nav:
+  tab home "/"
+  tab other "/other"
+component App:
+  state names = ""
+  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        names = names + file.name
+      case none
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigate=follow navigationKey=top(nav).id.toString():
+      link "Other" href="/other"
+      text top(nav).name testId="route"
+      input type="file" aria-label="Files" input=receive
+      text names testId="names"
+`;
+    const {result,out} = build('routed-files',source,false,{
+      'app.json':JSON.stringify({app:config.app,modules:['app-sources']}),
+      'modules/web/index.mjs':`export const implementation = () => ({
+        pickFiles: files => Array.from(files, f => ({path:'picked',name:f.name,type:f.type,size:f.size})),
+      });`,
+    });
+    expect(result.exitCode,result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+      await page.goto(url.href);
+      const pick = name => page.getByLabel('Files').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from('abc')});
+      const names = page.getByTestId('names');
+      await pick('a.txt');
+      await names.filter({hasText:'a.txt'}).waitFor();
+      await page.getByText('Other').click();
+      await page.getByTestId('route').filter({hasText:'other'}).waitFor();
+      await pick('b.txt');
+      await names.filter({hasText:'b.txt'}).waitFor();
+      expect(await names.textContent()).toBe('a.txtb.txt');
+    }, path => path.startsWith('/exact-') ? new Response(Bun.file(join(out,path))) : undefined);
+  });
+
   for (const engine of ['chromium','webkit','firefox']) {
     test(`a route alone presents a sheet in ${engine}`, async () => {
       const {result,out} = build(`sheet-${engine}`, sheetSource, false, shell);
@@ -52,7 +93,8 @@ export function registerRoutedForms(build, visit) {
           await link.scrollIntoViewIfNeeded();
           const before = await offset();
           expect(before).toBeGreaterThan(0);
-          await link.click();
+          // Safari gives a clicked link no focus to return to.
+          await (engine === 'webkit' ? link.press('Enter') : link.click());
           const pane = page.getByTestId('sheet');
           expect((await pane.boundingBox()).height).toBeCloseTo(411.5, 1);
           expect(await dialog.getAttribute('aria-modal')).toBe('true');

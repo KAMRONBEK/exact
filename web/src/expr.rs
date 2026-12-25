@@ -299,9 +299,9 @@ fn lower_checked(
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
-    if scope.page {
-        printer::page_budget(&ops, &mut statements);
-    }
+    let counted = scope.page || action && ops.iter().any(printer::joins_lists);
+    let budget = counted.then_some(scope.page);
+    let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, &ops, ordered, transactional);
     let straight_stores = defer_writes
         && !ops.iter().any(|i| {
@@ -578,9 +578,8 @@ fn lower_checked(
                         callbacks.last().map(|c| c.0),
                     ) {
                         let selected = printer::load_slot(plan, scope, slot, false)?;
-                        let mut count =
-                            printer::membership_count(&source.js, &selected.js, scope.page);
-                        if scope.page {
+                        let mut count = printer::membership_count(&source.js, &selected.js, budget);
+                        if counted {
                             *traps = true;
                             materialize(format!("$v{}", i.pc), &mut count, &mut statements);
                         }
@@ -595,7 +594,8 @@ fn lower_checked(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if scope.page {
+                    let call = if counted {
+                        each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
                         format!("{list}.filter(")
@@ -872,6 +872,17 @@ fn lower_checked(
                         ..entry(primitive(i.op, &args, scalar), true)
                     })
                 }
+                Opcode::CountScalars => {
+                    let arg = pop(&mut stack)?;
+                    if let Some(text) = arg.value.as_ref().and_then(Value::as_str) {
+                        known(Value::Number(exact_core_eval::strings::scalar_length(text)))
+                    } else {
+                        Helper::CountScalars.require(plan);
+                        let mut count = entry(primitive(i.op, &[arg], true), true);
+                        count.scalar_text = true;
+                        Some(count)
+                    }
+                }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
                     let mut value = if op == Opcode::Concat {
@@ -958,6 +969,7 @@ fn lower_checked(
                         && id == 1
                         && plan.mutations.is_empty()
                         && plan.resource_pages.is_empty()
+                        && !plan.facts.replies.has_streams()
                     {
                         return Err("resource failure message is host-specific".into());
                     }
@@ -1043,19 +1055,11 @@ fn lower_checked(
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
-                        ..call(
-                            plan,
-                            &mut stack,
-                            id,
-                            traps,
-                            ordered,
-                            scope.page,
-                            known.as_ref(),
-                        )?
+                        ..call(plan, &mut stack, id, traps, ordered, budget, known.as_ref())?
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.
-                    let mapped = !scope.page
+                    let mapped = !counted
                         && id == Stdlib::Range as u32
                         && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
                     if ordered
@@ -1190,7 +1194,7 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !exact_plan_analysis::page::skips_share(plan, &ops, at, "web") {
+                    if !exact_plan_analysis::page::skips_command(plan, &ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,
@@ -1292,6 +1296,9 @@ fn lower_checked(
     let finish = || {
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
+        }
+        if let Some(page) = budget {
+            statements.insert_str(0, &printer::list_budget(&ops, page, each));
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads

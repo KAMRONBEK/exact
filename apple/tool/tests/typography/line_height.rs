@@ -182,6 +182,59 @@ fn line_height_presented() -> Result<()> {
     result
 }
 
+/// A floor in lines is as high as the lines, in the reader's body style, in a font without a line
+/// height and with a declared one.
+#[test]
+#[ignore = "creates and deletes a simulator; compares the heights of presented labels"]
+fn a_floor_of_two_lines_is_as_high_as_two_lines() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = app.path().join("app.contract");
+    let fonts = [
+        r#"font="-exact-body""#,
+        "font-size=18",
+        "font-size=18 line-height=1.5",
+    ];
+    let mut text = String::from("component App:\n  view:\n    column align-items=\"start\":\n");
+    for (i, font) in fonts.iter().enumerate() {
+        let width = 200 + 2 * i;
+        text += &format!("      text \"\" {font} width={width} min-height=\"2lh\"\n");
+        text += &format!(
+            "      text \"A\\nB\" {font} width={} white-space=\"pre-line\"\n",
+            width + 1
+        );
+    }
+    fs::write(&source, text).map_err(|e| e.to_string())?;
+    fs::copy(
+        root().join("apps/notes/app.json"),
+        app.path().join("app.json"),
+    )
+    .map_err(|e| e.to_string())?;
+    build::prebuild_resident()?;
+    let product = build::build_resident_from("line-floor", &app.path().join("product"), &source)?;
+    let mut device = Simulator::fresh_named("line-floor")?;
+    device.install(&product)?;
+    let (tree, pid) = device.launch(&product, "line-floor.json", &[])?;
+    device.stop(pid)?;
+    let nodes = tree["sessions"][0]["nodes"].as_array().unwrap();
+    let height = |width: usize| {
+        let frames = nodes.iter().map(|node| &node["sceneFrame"]);
+        let found = frames
+            .into_iter()
+            .find(|f| f[2].as_f64() == Some(width as f64));
+        found.unwrap()[3].as_f64().unwrap()
+    };
+    let heights = [0, 1, 2].map(|i| [height(200 + 2 * i), height(201 + 2 * i)]);
+    // Each measured line is rounded up to a pixel, and two lines of a text once.
+    assert!(
+        heights
+            .iter()
+            .all(|[floor, lines]| (floor - lines).abs() < 0.7),
+        "{heights:?}"
+    );
+    assert_eq!([heights[0][0], heights[2][0]], [44., 54.]);
+    device.delete()
+}
+
 #[test]
 #[ignore = "links the admitted line-height fixture and records every device byte"]
 fn line_height_device_bytes() -> Result<()> {

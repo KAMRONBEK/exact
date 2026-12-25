@@ -155,7 +155,7 @@ component App:
           text e.name
 "#;
 
-fn run_app(command: &str, source: &str) -> exact_op::Envelope {
+pub(super) fn run_app(command: &str, source: &str) -> exact_op::Envelope {
     run(
         command,
         &[

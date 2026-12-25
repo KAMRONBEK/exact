@@ -499,6 +499,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(list.prepare_current(&index))
     }
 
+    /// The offset that a host shows for `saved`, if the list's rows are placed for a
+    /// smaller one. A host rounds its offsets, so a difference of one pixel is none.
+    #[cfg(any(test, not(exact_core_no_std)))]
+    pub fn window_short_of(&self, id: SlotId, saved: f64) -> Option<f64> {
+        let list = self.list(id).filter(|list| list.port.is_some())?;
+        let port = self.core.scroll_port(id)?;
+        let index = list.index.borrow();
+        let shown = saved.min(physical_max(&index, &port));
+        (shown > list.offset + index.leading() + 1.).then_some(shown)
+    }
+
     /// The event names the authored key, never an index identity or an overscan row.
     pub fn first_visible_row(&self, id: SlotId, offset: f64, height: f64) -> Option<(Value, f64)> {
         let list = self.list(id)?;

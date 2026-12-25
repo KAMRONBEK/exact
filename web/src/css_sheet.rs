@@ -128,6 +128,7 @@ fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
 /// A split template can remount a row in a document without the original page's class rule.
 pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census::Census) -> bool {
     census.css_sheet.enabled
+        && !crate::output::holds_size(plan, site)
         && census.inline_ground != Some(site)
         && !(census.split_regions && plan.node(site).arm.is_some())
 }
@@ -600,6 +601,8 @@ impl Sheet {
         styles.extend(live_styles);
         if pending.is_some() || !styles.is_empty() {
             attrs.push(attribute + &style_expression(styles, pending));
+        } else if crate::output::holds_size(plan, NodesId(id as u32)) {
+            attrs.push("style:''".into());
         }
     }
 

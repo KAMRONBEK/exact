@@ -122,11 +122,25 @@ function mediaEmitError(el, code) {
   el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} });
 }
 
-// A turn found the value. Its error waits for the end of that turn, which would find it again,
-// and lapses when the element has another value by then.
+/*media.routes{*/
+// A route can paint both a proposed page and the restored page before history refuses it.
+let mediaBatch;
+/*}else{*//*}media.routes*/
 function mediaInvalid(el, name, value) {
+  /*media.routes{*/
+  if (mediaBatch !== undefined) {
+    (mediaBatch ??= []).push([el, name, value]);
+    return;
+  }
+  /*}else{*//*}media.routes*/
+  const st = mediaStates.get(el);
+  if (!st || st.retired) return;
+  // A later command can return to the same invalid value before this task ends.
+  const errors = st.errors ??= {};
+  const revision = errors[name] = (errors[name] ?? 0) + 1;
   queueMicrotask(() => {
-    if (el.isConnected && mediaSame(mediaStates.get(el)?.applied[name], value)) mediaEmitError(el, 'invalid-value');
+    if (errors[name] === revision && !st.retired && el.isConnected && mediaSame(st.applied[name], value))
+      mediaEmitError(el, 'invalid-value');
   });
 }
 

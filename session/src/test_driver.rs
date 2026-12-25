@@ -24,6 +24,7 @@ mod clock;
 mod drag;
 mod input;
 mod request;
+pub(crate) mod secrets;
 mod unarranged;
 
 /// The source records kept by the hostless test session.
@@ -65,7 +66,15 @@ impl CompileMode {
         match self {
             Self::Development => CoreEngine::compiled(app, session),
             Self::Verification => CoreEngine::compiled_for_verification(app, session),
-            Self::Authored => CoreEngine::compiled_for_test(app, session, false),
+            Self::Authored => {
+                let plan = app.plan();
+                let accounts = plan.account_call().is_some()
+                    || plan.fetches.iter().any(|row| {
+                        plan.fetch_parts(row.headers)
+                            .any(|(_, v)| v.contains("{secret:"))
+                    });
+                CoreEngine::compiled_for_test(app, session, accounts)
+            }
         }
     }
 }
@@ -153,6 +162,13 @@ impl<'a> TestApp<'a> {
             return Err(reason);
         }
         let faults = Faults::watching(test);
+        let root = entry(self.path);
+        let root = root.parent().unwrap_or(self.path);
+        let undeclared = contract::check_test_secrets(root, test.steps.iter());
+        if let Some(first) = undeclared.into_iter().next() {
+            return Err(first);
+        }
+        faults.lock().secrets = secrets::Secrets::new(root.into());
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
     }
 
@@ -256,6 +272,11 @@ pub fn host_requirement(test: &TestDecl) -> Option<String> {
 
 pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
     if !test.hosts.is_empty() {
+        for step in &test.steps {
+            if let Some(why) = step.secret_refusal(&test.hosts.join(", ")) {
+                return Some((step.span(), why));
+            }
+        }
         return Some((
             test.span,
             format!("requires a host from {}", test.hosts.join(", ")),
@@ -360,10 +381,14 @@ impl Case {
             }
             AppPlan::Collection(app) => app.plan(),
         };
-        table.prepare_calls(plan)?;
         table.before_data = launch.iter().any(|s| matches!(s, Step::BeforeData { .. }));
         let opening = table.active_step;
         for step in launch {
+            if let Step::StoredSecret { name, value, span } = step {
+                table.active_step = *span;
+                table.secrets.seed(name, &value.0);
+                continue;
+            }
             let Step::Stored { name, value, span } = step else {
                 continue;
             };
@@ -391,6 +416,7 @@ impl Case {
             store.0.lock().unwrap().insert(name.clone(), text);
         }
         table.active_step = opening;
+        table.prepare_calls(plan)?;
         drop(table);
         Ok(self)
     }
@@ -570,22 +596,34 @@ fn missing_hint(target: &str, known: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn take_requests(client: &Client) -> Result<Vec<Request>, String> {
+fn take_requests(
+    client: &Client,
+    faults: Option<&Faults>,
+) -> Result<(Vec<Request>, Vec<String>), String> {
     let Answer::Work(work) = call(client, Op::TakeWork)? else {
         return Err("the session did not return its released work".into());
     };
-    let issued = work.into_iter().map(|w| (w.method, w.url, w.body));
-    Ok(issued.collect())
+    let mut labels = faults
+        .map(|f| std::mem::take(&mut f.lock().secret_headers))
+        .unwrap_or_default();
+    Ok(work
+        .into_iter()
+        .map(|w| {
+            let fields = labels.remove(&w.capability.ticket).unwrap_or_default();
+            ((w.method, w.url, w.body), fields)
+        })
+        .unzip())
 }
 
-fn format_requests(issued: &[Request]) -> String {
+fn format_requests(issued: &[Request], labels: &[String]) -> String {
     if issued.is_empty() {
         return "no HTTP requests".into();
     }
     issued
         .iter()
-        .map(|(method, url, body)| {
-            format!("{method} {url} {}", String::from_utf8_lossy(body))
+        .zip(labels)
+        .map(|((method, url, body), fields)| {
+            format!("{method} {url}{fields} {}", String::from_utf8_lossy(body))
                 .trim_end()
                 .to_string()
         })
@@ -622,6 +660,7 @@ fn run_lines(
             Step::At { location: at, span } => (location, opening) = (at.as_str(), *span),
             Step::BeforeData { .. }
             | Step::Stored { .. }
+            | Step::StoredSecret { .. }
             | Step::Epoch { .. }
             | Step::TimeZone { .. } => {}
             Step::Size { width, height, .. } => viewport = size(*width, *height),
@@ -804,7 +843,7 @@ fn run_lines(
                     break;
                 };
                 if has_request_assertions {
-                    take_requests(client)?;
+                    take_requests(client, Some(faults))?;
                 }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
@@ -834,7 +873,7 @@ fn run_lines(
             }
             Step::DismissBrowser { .. } => {
                 if has_request_assertions {
-                    take_requests(client)?;
+                    take_requests(client, Some(faults))?;
                 }
                 match call(client, Op::TestDismissBrowser)? {
                     Answer::Verdict(Verdict::Accepted | Verdict::Delayed) => settle(client)?,
@@ -1005,17 +1044,24 @@ fn run_lines(
                 watch.observe(client, faults)?;
                 watch.report(fail);
             }
+            Step::ExpectStoredSecret { name, .. } => {
+                if faults.lock().secrets.present(name) {
+                    fail(format!(
+                        "expected stored secret {name:?} none, but it is still stored"
+                    ));
+                }
+            }
             Step::ExpectFetch { assertion, .. } => {
                 if let Some(why) = faults.lock().check_fetch(assertion) {
                     fail(why);
                 }
             }
             Step::ExpectNoRequests { .. } => {
-                let issued = take_requests(client)?;
+                let (issued, labels) = take_requests(client, Some(faults))?;
                 if !issued.is_empty() {
                     fail(format!(
                         "expected no HTTP requests, released {}",
-                        format_requests(&issued)
+                        format_requests(&issued, &labels)
                     ));
                     result.request_mismatches.push((step.span().line, issued));
                 }
@@ -1024,7 +1070,7 @@ fn run_lines(
                 method, url, body, ..
             } => {
                 let expected = crate::request_json::parse_expected(body.as_deref())?;
-                let issued = take_requests(client)?;
+                let (issued, labels) = take_requests(client, Some(faults))?;
                 if !crate::request_json::matches_request(method, url, expected.as_ref(), &issued)? {
                     let wanted = match body {
                         Some(b) => format!("exactly one {method} {url} {b}"),
@@ -1043,7 +1089,7 @@ fn run_lines(
                     };
                     fail(format!(
                         "expected {wanted}, released {}{body_hint}{unsent}",
-                        format_requests(&issued)
+                        format_requests(&issued, &labels)
                     ));
                     result.request_mismatches.push((step.span().line, issued));
                 }

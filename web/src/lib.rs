@@ -597,9 +597,10 @@ fn prepare_inner(
             pointer_local_insets |= projection::styles::reads_local_inset(text);
         }
     }
-    let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
-        input_error("Check the event_streams and web_live_markdown declarations in app.json"),
-    )?;
+    let mut replies =
+        live_replies::Replies::read(manifest, &readers_plan, map, options.development).map_err(
+            input_error("Check the event_streams and web_live_markdown declarations in app.json"),
+        )?;
     let mut readers = markup::row::Readers::inspect(&readers_plan, map, app, &mut replies)?;
     let mut app_module = app_data::esm::AppModule::default();
     let mut app_source_maps = recording
@@ -1234,7 +1235,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
-    if standalone && !census.unmapped_images.is_empty() {
+    if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {

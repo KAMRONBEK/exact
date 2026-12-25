@@ -4,6 +4,7 @@ use crate::census::Census;
 use crate::control_emission::pick;
 use crate::plan::Plan;
 use crate::projection::props;
+use exact_diag::Diagnostic;
 use exact_kernel_style::{NodeType, PropId};
 use std::collections::BTreeSet;
 
@@ -50,17 +51,96 @@ pub(crate) fn validate(id: PropId, value: Option<&str>) -> Result<(), String> {
     }
 }
 
-pub(crate) fn expression(plan: &Plan, id: PropId, value: String) -> Result<String, String> {
+fn origin(census: &Census) -> Option<String> {
+    let url = url::Url::parse(census.webpage_origin.as_deref()?).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.origin().ascii_serialization())
+}
+
+/// The refusal of a local preview that has no public address.
+pub(crate) fn unaddressed(plan: &Plan, census: &Census, source: &str) -> Option<Diagnostic> {
+    (owns(plan, census) && origin(census).is_none() && crate::assets::local_asset(source).is_some())
+        .then(|| {
+            crate::diagnostic::refusal(
+                crate::diagnostic::INPUT,
+                "A local head image needs app.origin, the public site address",
+                "Set app.origin in app.json or use an absolute image URL.",
+            )
+        })
+}
+
+/// Refuse a preview when any of its literals starts a path in `assets/`.
+pub(crate) fn admit(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &std::path::Path,
+    census: &mut Census,
+) {
+    for (site, node) in plan.view_nodes() {
+        if node.node_type != NodeType::Head as u8 {
+            continue;
+        }
+        let refusal = crate::plan::bindings(plan, &node)
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::HeadImage as u16)
+            .flat_map(|b| crate::assets::literals(plan, b.expr, node.arm))
+            .find_map(|source| unaddressed(plan, census, &source));
+        if let Some(mut refusal) = refusal {
+            refusal.range = crate::provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), refusal);
+        }
+    }
+}
+
+pub(crate) fn image(plan: &Plan, census: &Census, source: &str) -> String {
+    let path = crate::assets::url_for(plan, source);
+    match origin(census).filter(|_| owns(plan, census) && path.starts_with("/assets/")) {
+        Some(origin) => format!("{origin}{path}"),
+        None => path.into_owned(),
+    }
+}
+
+/// A preview from state can name a local file after publication. Without a
+/// site address, keep the image that the document already has.
+pub(crate) fn attribute(plan: &Plan, census: &Census, field: &str, value: &str) -> String {
+    let name = format!("'data-head-{field}'");
+    if field != "image" || value.starts_with('"') || !owns(plan, census) || origin(census).is_some()
+    {
+        return format!("{name}:{value}");
+    }
+    format!(
+        "...(s=>(s=/^\\/?(\\.\\/)*assets\\//.test(s)?document.head.querySelector('meta[property=\"og:image\"]')?.content:s)==null?{{}}:{{{name}:s}})({value})"
+    )
+}
+
+pub(crate) fn expression(
+    plan: &Plan,
+    census: &Census,
+    id: PropId,
+    value: String,
+) -> Result<String, String> {
     if !matches!(id, PropId::HeadCanonical | PropId::HeadImage) {
         return Ok(value);
     }
     if let Ok(url) = serde_json::from_str::<String>(&value) {
         validate(id, Some(&url))?;
+        if id == PropId::HeadImage {
+            return Ok(crate::resource::quote(&image(plan, census, &url)));
+        }
         Ok(value)
     } else {
         let mut rows = plan.facts.live_rows.borrow_mut();
         Ok(if id == PropId::HeadImage {
-            rows.image(&value)
+            let url = rows.image(&value);
+            if let Some(base) =
+                origin(census).filter(|_| owns(plan, census) && !plan.facts.asset_urls.is_empty())
+            {
+                let base = crate::resource::quote(&base);
+                format!("(s=>s.startsWith('/assets/')?{base}+s:s)({url})")
+            } else {
+                url
+            }
         } else {
             rows.href(&value)
         })

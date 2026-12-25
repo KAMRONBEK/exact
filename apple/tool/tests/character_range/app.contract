@@ -1,0 +1,20 @@
+component App:
+  state record = "none"
+  state count = 0
+  action inspect(e: PointerEvent):
+    let next = count + 1
+    count = next
+    record = `${next} ${e.characterRange?.start ?? -1} ${e.characterRange?.end ?? -1}`
+  action ignore:
+    record = "pressed"
+  view:
+    column width="100%" height="100%" padding-top=80 row-gap=12 font-size=20 align-items="flex-start" contextmenu=inspect:
+      text record testId="record"
+      text "🍵生の声を生かす👨‍👩‍👧é" contextmenu=inspect testId="plain"
+      text "מים" contextmenu=inspect testId="hebrew"
+      text "alpha beta" width=60 line-height="30px" contextmenu=inspect testId="wrapped"
+      text "one two three four" width=100 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" contextmenu=inspect testId="clipped"
+      text "a fig" font-family="Baskerville" contextmenu=inspect testId="ligature"
+      text "Read" role="button" press=ignore contextmenu=inspect testId="control"
+      text "生の" padding="10px 20px" contextmenu=inspect testId="padded"
+      column width=200 height=60 background-color="silver" testId="box"

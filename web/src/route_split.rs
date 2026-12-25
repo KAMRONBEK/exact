@@ -603,6 +603,12 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     );
     let sheet = sheet_selector(plan).filter(|_| !embed);
     let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
+    let sheet_not = sheet.map_or_else(String::new, |s| {
+        format!(":not(:has(+[data-route-top=true]{s}))")
+    });
+    // A covered page takes no room beside the page on top (LLP 1172.007.000 D6).
+    let flow = crate::output::page_in_flow(plan);
+    let cover = |selector: &str| pick(flow, crate::output::out_of_flow(plan, selector, true));
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {
@@ -616,16 +622,18 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
-        let sheet_not = sheet.map_or_else(String::new, |s| {
-            format!(":not(:has(+[data-route-top=true]{s}))")
-        });
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}"
+[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
+            cover(&format!("[data-route-top=false]:not([data-route-list]{sheet_ex})"))
         );
         for min_w in by_min.keys() {
+            let list = format!(
+                "[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}"
+            );
             let rule = format!(
-                "@container exact-split (width<{min_w}px){{[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}{{{LIST_COVER}}}}}"
+                "@container exact-split (width<{min_w}px){{{list}{{{LIST_COVER}}}{}}}",
+                cover(&list)
             );
             if embed {
                 style.push_str(&rule);
@@ -712,13 +720,15 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         return style;
     }
     // An explicitly visible child can paint and take focus inside a hidden ancestor.
-    let covered = "[data-route-list][data-route-top=false]";
+    let covered = format!("[data-route-list][data-route-top=false]{sheet_not}");
     let width_ex = pick(bound(plan), "[data-route-width],");
     let mut style = format!(
         "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}\
-@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}}}}}\
-[data-route-top=false]{{visibility:hidden}}"
+[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}\
+@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}}}\
+[data-route-top=false]{{visibility:hidden}}",
+        cover(&format!("[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex})")),
+        cover(&covered),
     );
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
@@ -915,6 +925,20 @@ pub(crate) fn append_cold_split_attrs(
 
 pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
     visit_key(selected_stack(plan, runner)?.first()?)
+}
+
+/// The views that a page shows as it opens, the list beside a split's detail page included.
+pub(crate) fn visible_views(
+    plan: &Plan,
+    page: &DevStyleSnapshot,
+) -> Vec<exact_core_engine::SsrViewId> {
+    let list = selected(plan).then(|| cold_root(plan, page)).flatten();
+    page.visible_views(|id, props| {
+        list.as_deref().is_some_and(|key| {
+            props.str(PropId::NavigationKey) == Some(key)
+                && (page.view_site(id)).is_some_and(|site| width(plan, site.0 as usize).is_some())
+        })
+    })
 }
 
 pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {

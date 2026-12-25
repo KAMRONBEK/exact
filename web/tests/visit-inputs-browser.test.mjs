@@ -25,7 +25,7 @@ beforeAll(async () => {
     input type="password" bind=secret aria-label="Password"
 `));
   const folders = {private: app};
-  for (const app of ['search', 'refresh', 'outlet', 'results']) folders[app] = join(fixtures, app);
+  for (const app of ['search', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
   for (const [app, folder] of Object.entries(folders)) {
     for (const mode of modes) servers[`${app}/${mode}`] = publish(folder, app, mode);
   }
@@ -202,6 +202,20 @@ each('results', '/results?q=sea', 'a screen without handlers asks with its initi
   await app.page.goto(new URL('/', app.page.url()).href);
   await app.click('open');
   await app.asks('sea', 'all');
+});
+
+each('child', '/', 'a child of the screen asks with the state of the screen', async app => {
+  await app.asks('all');
+  await app.fill('input-0', 'notes ');
+  await app.asks('all', 'notes');
+  await app.answer(1, 'Notes');
+  await app.answer(0, 'All');
+  await app.text('hits-0', 'Notes');
+  await app.click('push-0');
+  await app.asks('all', 'notes', 'second');
+  await app.page.goBack();
+  await app.text('hits-0', 'Notes');
+  await app.asks('all', 'notes', 'second');
 });
 
 each('refresh', '/', 'a refresh outside the page closes the gate of its request', async app => {

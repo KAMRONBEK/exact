@@ -51,3 +51,16 @@ fn rename_retirement() {
         );
     }
 }
+
+#[test]
+#[ignore = "opens two AppKit windows and records the element each suggests to VoiceOver"]
+fn default_focus() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "DefaultFocus",
+            include_str!("default-focus.contract"),
+            include_str!("DefaultFocusWindow.swift"),
+        );
+    }
+}

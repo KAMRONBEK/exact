@@ -273,7 +273,7 @@ export function staticPublication(dist) {
       const parts = patternShape(path);
       const key = JSON.stringify(parts);
       if (!parts.includes(null) && !paths.has(key)) paths.set(key, row);
-      shapes.push([parts, row]);
+      shapes.push([parts, row.redirect ? {...row, pattern: path} : row]);
     }
   }
   if (routed) inventoried(missing.document, 'The notfound document');
@@ -405,12 +405,16 @@ export function staticPublication(dist) {
     if (row.redirect) {
       const source = segments(row.pattern);
       const names = new Map(row.param_map?.split(',').map(pair => pair.split('=')));
-      const target = segments(row.redirect).map(part => {
-        if (!part.startsWith(':')) return part;
+      const target = [];
+      for (const part of segments(row.redirect)) {
+        if (!part.startsWith(':')) {
+          target.push(part);
+          continue;
+        }
         const value = parts[source.indexOf(':' + names.get(part.slice(1)))];
-        if (value === undefined) throw Error('Missing redirect mapping for ' + part);
-        return enc(value, b => !/[A-Za-z0-9._~-]/.test(String.fromCharCode(b)));
-      });
+        if (value === undefined) return {status: 404};
+        target.push(enc(value, b => !/[A-Za-z0-9._~-]/.test(String.fromCharCode(b))));
+      }
       return {status: row.status ?? 308, redirect: canonical('/' + target.join('/')) + search};
     }
     const {document: file} = row;

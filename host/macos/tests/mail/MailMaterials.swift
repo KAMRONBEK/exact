@@ -75,10 +75,9 @@
     for effect in [button, bar].compactMap({ $0 }) {
       precondition(effect.window == nil && effect.superview?.superview == nil)
     }
-    // A later owner can request different geometry, tint and interaction.
+    // A later owner can request different geometry and interaction.
     guard #available(macOS 26.0, *), let panel = bar as? NSGlassEffectView else { return }
     panel.superview?.frame = NSRect(x: 0, y: 0, width: 32, height: 16)
-    panel.tintColor = .systemRed
     panel.cornerRadius = 2
     #if compiler(>=6.4)
       if #available(macOS 27.0, *) { panel.effectIsInteractive = true }

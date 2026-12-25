@@ -134,14 +134,43 @@ final class CanvasHandoffTest {
         expect(presses.size() == 1, "next tap");
     }
 
+    private void sheetPress() {
+        presentSheetOverCoveredPage();
+        var viewport = new android.view.View(context);
+        viewport.setScreenLocForTest(7, 9);
+        canvas.setPressViewport$main(viewport);
+        canvas.setScreenLocForTest(47, 109);
+        list.setX(12);
+        list.setY(56);
+        freshTap();
+        owner(ACTION_DOWN, 300);
+        list.setParentId(4);
+        owner(ACTION_UP, 300);
+        expect(presses.equals(List.of("120.0,400.0,0,1,68.0,244.0", "120.0,400.0,0,2")),
+                "sheet and reparented press samples " + presses);
+    }
+
     private void detachBreaksClickCount() {
+        list.setX(12);
+        list.setY(56);
         freshTap();
         owner(ACTION_DOWN, 300);
         owner(ACTION_UP, 300);
         canvas.detachForTest();
         owner(ACTION_DOWN, 300);
         owner(ACTION_UP, 300);
-        expect(presses.equals(List.of("0,0,0,1", "0,0,0,2", "0,0,0,1")), "detach " + presses);
+        var ax = canvas.getAccessibilityNodeProvider();
+        expect(ax.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null), "accessible press");
+        owner(ACTION_DOWN, 300);
+        var up = MotionEvent.obtain(1, time += 20, ACTION_UP, 82, 302,
+                android.view.KeyEvent.META_SHIFT_ON | android.view.KeyEvent.META_ALT_ON);
+        up.setPointerIdForTest(7);
+        expect(canvas.onTouchEvent(up), "modified release");
+        up.recycle();
+        // An empty payload follows the ordinary press path, which supplies the zero record.
+        String first = "80.0,300.0,0,1,68.0,244.0";
+        expect(presses.equals(List.of(first, "80.0,300.0,0,2,68.0,244.0", first, "",
+                "82.0,302.0,5,1,70.0,246.0")), "press samples " + presses);
     }
 
     private void settled(float at) {
@@ -1275,6 +1304,7 @@ final class CanvasHandoffTest {
 
     static void run() {
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
+        new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);
         focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");
         new CanvasHandoffTest().detachBreaksClickCount();
@@ -1297,7 +1327,7 @@ final class CanvasHandoffTest {
         var pending = new CanvasHandoffTest();
         pending.registerSheet(false);
         LayoutPanTestKt.testScrollFlagBeforeSlop(pending.canvas, pending.scene);
-        pending.expect(pending.presses.equals(List.of("0,0,0,1")), "lost tap or accidental press on scroll loss");
+        pending.expect(pending.presses.equals(List.of("80.0,312.0,0,1,80.0,312.0")), "lost tap or accidental press on scroll loss");
         pending.expect(pending.commits.equals(List.of(29, 37, 29, 16)), "lost layout pan " + pending.commits);
         new CanvasHandoffTest().topListRetiresBeforeSlop(false);
         new CanvasHandoffTest().topListRetiresBeforeSlop(true);

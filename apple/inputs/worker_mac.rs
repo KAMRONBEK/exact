@@ -263,10 +263,15 @@ pub(super) fn apply_window(
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         } if exact_apple_session::PAGE_LINKED => {
-            return match core.loaded.engine.set_window_page(focused, kept, restores) {
+            return match core
+                .loaded
+                .engine
+                .set_window_page(focused, hidden, kept, restores)
+            {
                 Verdict::Accepted => core.run(),
                 other => other,
             };
@@ -317,9 +322,9 @@ worker_ffi! {
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_host_appkit)]
-    unsafe fn exact_worker_window_page(&mut session, focused: bool, kept: bool, restores: u16) -> i32 {
+    unsafe fn exact_worker_window_page(&mut session, focused: bool, hidden: bool, kept: bool, restores: u16) -> i32 {
         session.post_window("window page", (0, -1), |worker| {
-            worker.set_window_page(focused, kept, restores)
+            worker.set_window_page(focused, hidden, kept, restores)
         })
     }
 }

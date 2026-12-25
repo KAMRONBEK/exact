@@ -649,7 +649,7 @@ let seeded = 0, askedWork;
 const launchSeeds = {
   'launch-branch': ['?routeTop()[4][0]:"")', '?"":routeTop()[4][0])'],
   'launch-query': ['.get("q")', '.get("query")'],
-  'launch-encode': ['const encode=value=>urlEncode(String(value))', 'const encode=value=>urlEncode(urlEncode(String(value)))'],
+  'launch-encode': ['const urlEncode=text=>encodeURIComponent(text)', 'const urlEncode=text=>encodeURIComponent(encodeURIComponent(text))'],
   'launch-referrer': ["credentials:'omit',referrer}", "credentials:'omit',referrer:''}"],
   'launch-unencoded': ['const urlEncode=', 'const urlEncodeSeeded='],
   'launch-silent': [')send?.();}catch{', ')void send;}catch{'],

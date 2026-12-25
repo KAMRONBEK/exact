@@ -147,7 +147,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Products check even scalar bodies against the evaluator they link.
     // Charge every reference when a body is shared.
     let keep_codes = links.product.is_some() && links.body.admits.is_some();
-    let mut opcodes = [0; Opcode::ALL.len()];
+    let mut opcodes = [0; Opcode::WIRE_COUNT];
     let mut calls = [0; Stdlib::ALL.len()];
     let mut code_counts = KeyTable::<usize>::new();
     p.each_step_body(&mut |body| {
@@ -209,7 +209,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     for (op, n) in Opcode::ALL
         .into_iter()
-        .zip(opcodes)
+        .map(|op| (op, opcodes[op as usize]))
         .filter(|&(_, n)| n != 0)
     {
         record(&format!("opcode.{op:?}"), n);

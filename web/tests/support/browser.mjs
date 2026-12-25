@@ -6,8 +6,10 @@ import {tool} from '../../../tools/browser/paths.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
+let publisher;
+/** The publisher of this checkout. Cargo looks for changes only once, because that takes seconds. */
 export function webPublisher(configured) {
-  return configured ?? tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']);
+  return configured ?? (publisher ??= tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']));
 }
 
 /** The published file that `pattern` names, where `*` stands for the digest of its contents. */

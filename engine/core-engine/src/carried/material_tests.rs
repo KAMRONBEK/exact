@@ -101,6 +101,21 @@ fn auto_glass_spacing_selects_gap_by_display_for_grid_block_and_flex() {
 }
 
 #[test]
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+fn auto_glass_spacing_reads_the_systems_gap() {
+    let (mut engine, snap) = boot_engine(
+        r#"component App:
+  view:
+    row testId="bar" gap="-exact-system" glassGroup="auto":
+      box width=40 height=20
+      box width=40 height=20
+"#,
+    );
+    let bar = material_for_test_id(&mut engine, &snap, "bar");
+    assert_eq!((bar.group, bar.group_spacing), (1, 8.));
+}
+
+#[test]
 fn bound_negative_glass_spacing_treats_only_minus_one_as_auto() {
     let src = r#"component App:
   state sNegTwo = -2

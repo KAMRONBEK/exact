@@ -1,7 +1,7 @@
 check = "bun test modules/packages/clipboard/web/clipboard.test.mjs"
-measured_ms = 73
-budget_ms = 200
-readings_ms = [65, 65, 67, 73, 71]
+measured_ms = 158
+budget_ms = 400
+readings_ms = [158, 124, 135, 129, 125]
 
 builds = "Bun checks the clipboard adapter against the shared vectors."
 exclusive = ["build-directory"]

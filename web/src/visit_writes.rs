@@ -259,6 +259,7 @@ impl Graph {
         for (id, derive) in plan.derives.iter().enumerate() {
             let value = self.code(plan, derive.body, 0, self.scope(derive.owner), None)?;
             if self.numbers.is_none() || !finite_writes::derive_checked(plan, &derive) {
+                self.stop(plan, derive.ty, Site::Derive(id as u32), value);
                 self.edge(value, self.derives + id);
             }
         }

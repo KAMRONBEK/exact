@@ -92,7 +92,11 @@ fn only_a_value_that_arithmetic_can_make_infinite_is_checked() {
         ("names = names.concat([(total / count).toString()])", None),
     ] {
         let html = page(action, "run");
-        assert_eq!(html.contains("$finite("), check.is_some(), "{action}");
+        // The page also checks its own derive, `shared`.
+        let slots = ["stats", "best", "rows", "marks", "names"];
+        let stored = slots.map(|name| format!("{name:?})"));
+        let found = stored.iter().any(|check| html.contains(check));
+        assert_eq!(found, check.is_some(), "{action}");
         if let Some(check) = check {
             assert!(html.contains(&check), "{action}");
         }
@@ -101,9 +105,9 @@ fn only_a_value_that_arithmetic_can_make_infinite_is_checked() {
         "count = 1",
         "keep(Stats(average=total / count, label=\"\"))",
     );
-    assert!(argument.contains("$finite("));
+    assert!(argument.contains(r#""value")"#));
     let finite = page("count = 1", "keep(Stats(average=total, label=\"\"))");
-    assert!(!finite.contains("$finite("));
+    assert!(!finite.contains(r#""value")"#));
 }
 
 #[test]
@@ -144,7 +148,7 @@ component Press
 }
 
 #[test]
-fn a_route_that_checks_a_number_has_the_check_where_the_continuation_has_none() {
+fn a_route_that_checks_a_number_defines_the_check_or_takes_it_from_the_session() {
     let more: String = (0..8)
         .map(|i| format!("  extra{i} \"/extra{i}/:value{i}\" render=request\n"))
         .collect();
@@ -184,7 +188,11 @@ component Badge
     for (name, file) in &site.files {
         let text = String::from_utf8_lossy(file);
         if name.starts_with("regions/") && text.contains("$finite(") {
-            assert!(text.contains("function finite("), "{name}");
+            let taken = text
+                .split("}=$c")
+                .next()
+                .is_some_and(|names| names.contains("finite,"));
+            assert!(taken || text.contains("function finite("), "{name}");
             templates += 1;
         }
     }

@@ -11,34 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { acceptsHTML, appDocumentPath, webRequestURL } from '../../tools/browser/origin.mjs';
 import { acceptedEncodings, bodyDigest, COMPRESSIBLE, compressionCache, encodeNow, matchesETag } from './compression.mjs';
 import { openingAnswers } from './opening-answers.mjs';
+import CONTENT_TYPES from './content-types.json' with { type: 'json' };
 import { staticPublication } from './static-publication.mjs';
 
 const REGION_TEMPLATE = /^\/regions\/(?:[0-9a-f]{64}|[\w-]{43})\.js$/;
 const HASHED_ASSET = /^\/assets\/.+\.([0-9a-f]{12})(?:\.[a-z0-9]+)?$/i;
-
-const CONTENT_TYPES = {
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-  '.xml': 'application/xml',
-  '.wasm': 'application/wasm',
-  '.plan': 'application/vnd.exact.plan',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.ttf': 'font/ttf',
-  '.woff2': 'font/woff2',
-  '.ico': 'image/x-icon',
-};
 
 export function webContentType(route) {
   if (route === '/manifest.json') return 'application/manifest+json';

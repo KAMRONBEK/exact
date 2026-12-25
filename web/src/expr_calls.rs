@@ -40,6 +40,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Mul => Lowered("({0}*{1})"),
         O::Div => Lowered("({0}/{1})"),
         O::Rem => Lowered("({0}%{1})"),
+        O::CountScalars => Lowered("$scalars({0})"),
         O::Neg => Lowered("(-{0})"),
         O::Eq | O::Ne => Lowered("({0}==={1}) beside a scalar, else equal({0},{1})"),
         O::Lt => Lowered("({0}<{1})"),

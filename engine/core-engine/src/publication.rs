@@ -762,10 +762,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                     seen_text = true;
                 }
             }
+            let padding = computed_style
+                .as_deref()
+                .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
             if let Some(face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
+                padding.unwrap_or_default(),
                 first_text_style.as_deref(),
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),

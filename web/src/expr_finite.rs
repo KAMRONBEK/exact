@@ -94,6 +94,7 @@ impl Entry {
             O::Number
             | O::LoadIndex
             | O::CallFn
+            | O::CountScalars
             | O::Add
             | O::Sub
             | O::Mul

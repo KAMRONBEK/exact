@@ -62,24 +62,16 @@ export function validateNavigationUrl(raw, { allowedOrigins = [], allowHttpsOnly
   return parsed.toString();
 }
 
-const ASCII_WS = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
-const ASCII_WS_SPLIT = /[\t\n\f\r ]+/;
-
 function normalizeSandboxTokens(sandbox = DEFAULT_SANDBOX) {
   if (typeof sandbox !== "string") {
     throw new Error("unsafe iframe sandbox attribute: expected a string");
   }
-  const trimmed = sandbox.replace(ASCII_WS, "");
-  if (trimmed.length === 0) {
-    return [];
-  }
-  const tokens = trimmed
-    .split(ASCII_WS_SPLIT)
-    .map((t) => t.replace(/[A-Z]/g, (ch) => ch.toLowerCase()));
-  for (const token of tokens) {
-    if (FORBIDDEN_SANDBOX_TOKENS.has(token)) {
-      throw new Error(`unsafe iframe sandbox token refused: ${token}`);
-    }
+  // The HTML token list uses ASCII whitespace and ASCII case folding.
+  const normalized = sandbox.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+  const tokens = normalized.match(/[^\t\n\f\r ]+/g) ?? [];
+  const forbidden = tokens.find((token) => FORBIDDEN_SANDBOX_TOKENS.has(token));
+  if (forbidden) {
+    throw new Error(`unsafe iframe sandbox token refused: ${forbidden}`);
   }
   return tokens;
 }

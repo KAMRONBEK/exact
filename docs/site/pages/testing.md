@@ -49,6 +49,8 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 
 | Step | What it does |
 | --- | --- |
+| `stored secret "auth.token" "abc"` | Seeds a declared secret before launch. Use a made-up value. |
+| `expect stored secret "auth.token" none` | Checks that the secret is absent. |
 | `at "/notes/1"`, `before data` | Sets the launch URL or skips the wait for initial data. Put these lines at the start of the test. |
 | `prefer prefers-reduced-motion reduce` | Requests reduced motion. Use `no-preference` to clear the setting. |
 | `prefer prefers-color-scheme dark` | Sets the color scheme to `dark` or `light`. |
@@ -212,9 +214,36 @@ The same test runs in `exact test` and hostless `exact verify`. Each case
 has one isolated partition. Reloading in the case keeps its rows. Use
 separate cases for different identities. The fixture controls the
 account answer only. It does not contact a provider, switch stores or
-supply a bearer token. Use `answer fetch` for API data. Without an
-override, `exactAccount` returns signed out, `exactSignIn` returns
-cancelled and `exactSignOut` succeeds.
+supply a bearer token.
+
+To test a source that reads a secret in a header, put `stored secret`
+before `open` or the first interaction. Use a made-up value of at most
+64 KiB. Each hostless case has its own in-memory store. A reload keeps
+changes to that store. This test uses the same Notes app.
+
+```contract-test
+test "Sign out after loading the profile":
+  stored secret "auth.access_token" "abc"
+  answer fetch "http://127.0.0.1:8787/api/me" with 200 {"subject":"fixture"}
+  open "/"
+  expect fetch "http://127.0.0.1:8787/api/me" has header "Authorization"
+  expect request GET "http://127.0.0.1:8787/api/me"
+  tap "sign-out"
+  expect stored secret "auth.access_token" none
+```
+
+Use the name in `app.json`’s `auth.secret` or one declared with
+`secret.keep`. Seeding `auth.secret` makes `exactAccount` return
+`signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
+An explicit `answer call` takes precedence. By default `exactSignIn`
+returns cancelled and `exactSignOut` removes the account secret.
+
+Without the secret, the app sends nothing and its `failed` view appears.
+`expect no failures` accepts this refusal.
+
+The request stays local. A mismatch shows `Authorization <secret auth.access_token>`
+and omits the value. Run `exact check app.test.contract` to check the
+names. Use `exact test` without a browser or device for both secret steps.
 
 If `exact verify` reports `requests` as unknown and asks for a named
 failure view, give each failed call its own visible message and test ID.
