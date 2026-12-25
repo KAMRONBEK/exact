@@ -1,6 +1,6 @@
 //! Pages whose component draws its `children` twice.
 
-use super::{boot, snap_tree};
+use super::{boot, compare, snap_tree, Outcome};
 
 /// `Frame` draws its fill twice, and `Save` needs a copy of its action for each place. The
 /// fill beside it keeps the style, the bounds and the label of each place, as it does
@@ -78,6 +78,77 @@ component Scrolls(done: action):
             });
         assert_eq!(shared, inline, "{fill} in {places}");
         assert_eq!(shared.err().as_deref(), refusal, "{fill} in {places}");
+    }
+}
+
+/// Each place that draws a fill needs a copy of its own, so the calls to `Frame` stay inline.
+/// The cards beside them and in them still share one body.
+#[test]
+fn a_fill_drawn_twice_leaves_the_other_components_shared() {
+    let arms = "if wide:\n        row:\n          children\n      else:\n        children";
+    for places in [
+        arms,
+        "children\n      children",
+        "with style(color=\"#112233\"):\n        children\n      children",
+    ] {
+        let src = format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text `${{count}}`
+      Frame():
+        Save(done=add)
+        Card(name="in a frame")
+      Panel():
+        Save(done=add)
+      Frame():
+        text "plain"
+{}
+component Frame:
+  slot
+  state wide = false
+  action turn:
+    wide = !wide
+  view:
+    column:
+      button "turn" press=turn
+      {places}
+
+component Panel:
+  slot
+  view:
+    column:
+      Frame():
+        children
+
+component Save(done: action):
+  action send:
+    done()
+  view:
+    row role="group" aria-label="save":
+      button "Save" press=send
+
+component Card(name: string):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button name press=flip
+      if open:
+        text "Open"
+"#,
+            "      Card(name=\"beside\")\n".repeat(20),
+        );
+        let shared = contract::compile(&src).unwrap();
+        let bodies = shared.component_defs.iter().map(|def| shared.str(def.name));
+        assert_eq!(bodies.collect::<Vec<_>>(), ["Card"], "{places}");
+        let inline = contract::compile_inline(&src).unwrap();
+        let both = (Outcome::Accepted(shared), Outcome::Accepted(inline));
+        compare(places, both, &[]).unwrap();
     }
 }
 

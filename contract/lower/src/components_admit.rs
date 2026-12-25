@@ -1312,6 +1312,18 @@ pub(crate) fn prepare_with_expanded_tier(
             allowed_sites = None;
             continue;
         }
+        // `keep` without `names` and what needs them, or None when another try cannot differ.
+        let without = |names: &BTreeSet<&str>| {
+            let mut next = keep.clone();
+            next.retain(|name| !names.contains(name.as_str()));
+            if allow_frames {
+                crate::components_frames::prune_nested_dag(file, &mut next, &copied);
+            }
+            let mut dropped = keep.difference(&next).peekable();
+            let tries =
+                dropped.peek().is_some() && !dropped.any(|name| expanded.unexpanded.contains(name));
+            tries.then_some(next)
+        };
         match site_step(
             &contexts,
             body_sites,
@@ -1324,16 +1336,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 continue;
             }
             SiteStep::Inline { names, nested } => {
-                next_keep.retain(|name| !names.contains(name.as_str()));
-                if allow_frames {
-                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
-                }
-                let dropped = keep.difference(&next_keep);
-                if keep.len() == next_keep.len()
-                    || dropped
-                        .clone()
-                        .any(|name| expanded.unexpanded.contains(name))
-                {
+                let Some(next) = without(&names) else {
                     if let Some(cs) = census.as_deref_mut() {
                         cs.reject_all_unset(if nested {
                             "uncovered-body-site-fallback"
@@ -1342,9 +1345,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         });
                     }
                     return None;
-                }
+                };
                 if let Some(cs) = census.as_deref_mut() {
-                    for name in dropped {
+                    for name in keep.difference(&next) {
                         let why = if !names.contains(name.as_str()) {
                             "nested-dag-pruned"
                         } else if nested {
@@ -1355,7 +1358,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         cs.drop_candidate(name, why);
                     }
                 }
-                keep = next_keep;
+                keep = next;
                 allowed_sites = None;
                 continue;
             }
@@ -1372,10 +1375,21 @@ pub(crate) fn prepare_with_expanded_tier(
             return None;
         }
         let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
+            // A retained call holds its fill once, however many places draw it.
+            let names = crate::components_frames::draw_a_fill_twice(&file.components);
+            let next = without(&names);
             if let Some(cs) = census.as_deref_mut() {
-                cs.reject_all_unset("type-projection-fallback");
+                let why = "type-projection-fallback";
+                match &next {
+                    Some(next) => keep
+                        .difference(next)
+                        .for_each(|name| cs.drop_candidate(name, why)),
+                    None => cs.reject_all_unset(why),
+                }
             }
-            return None;
+            keep = next?;
+            allowed_sites = None;
+            continue;
         };
         return Some(Prepared {
             types,
