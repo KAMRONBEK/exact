@@ -841,7 +841,7 @@ pub(crate) fn script(
             .values()
             .for_each(|b| definitions.push_str(b));
     }
-    js.push_str(&runtime);
+    js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
         && !plan
             .regions
@@ -944,6 +944,7 @@ pub(crate) fn script(
     } else {
         &mut js
     };
+    row_hooks.hold = optional(panes, || crate::output::hold_size(plan, split));
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
         .unwrap_or_default();
@@ -1344,7 +1345,7 @@ pub(crate) fn script(
         }
     }
     tail::cold_links(plan, census, &mut head)?;
-    let encodes = tail::encodes(plan, launch, routed || standalone);
+    let encodes = tail::encodes(plan, page, launch, routed || standalone);
     let head_length = head.len();
     let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
     page.boot.root = activation.len() - head_length;

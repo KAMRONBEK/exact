@@ -1,0 +1,10 @@
+check = "cargo test -p exact-static-web --test feed --test products --test static_data_pages --test root --test form"
+measured_ms = 3257
+budget_ms = 6600
+readings_ms = [3174, 3189, 3106, 3172, 3257]
+
+gate = true
+
+paths = ["web/src", "web/Cargo.toml", "web/build.rs", "web/ratchets", "web/serve", "web/tests", "tools/browser/origin.mjs", "apps/web-fixture/feed", "apps/web-fixture/products", "apps/web-fixture/static-blog", "apps/web-fixture/form", "apps/hello/app.json"]
+
+reason = "Publishes a feed, products, static data pages, page roots and forms, with the refusals and the byte limits of each (LLP 1172.011)."

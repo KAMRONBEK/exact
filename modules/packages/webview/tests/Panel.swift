@@ -117,6 +117,21 @@ import enum ExactModules.ModuleCallError
     }
     try a.setProps(["src": base + "/next"])
     try await wait("corrected address") { web.title == "/next" && !web.isLoading }
+    _ = try await web.evaluateJavaScript(
+      """
+      const link = document.createElement("a")
+      link.download = "receipt.txt"
+      link.href = "/ordinary-download"
+      link.click()
+      """)
+    for path in ["/receipt", "/quoted"] {
+      let previous = reports.count
+      try a.setProps(["src": base + path])
+      try await wait("cancelled attachment") {
+        reports.dropFirst(previous).contains { $0.loading } && !web.isLoading
+      }
+      precondition(web.url?.path == "/next" && web.title == "/next")
+    }
     // `localhost` names the same server and another origin. The server fails if either request
     // reaches it.
     _ = try await web.callAsyncJavaScript(

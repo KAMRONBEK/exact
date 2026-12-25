@@ -122,7 +122,7 @@ fn main() {
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
-                "--has-press-detail" => plan.takes_mouse_record(),
+                "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),

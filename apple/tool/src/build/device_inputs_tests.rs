@@ -1083,6 +1083,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 collection: crate::selection::OriginCollection::Flat,
                 localized: false,
                 code: Default::default(),
+                system_spacing: false,
             },
             &Default::default(),
         ),

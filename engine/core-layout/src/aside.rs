@@ -60,6 +60,7 @@ impl CoreLayoutDriver {
         }
         for id in boxes {
             self.restyle_slot(id)?;
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(())
     }

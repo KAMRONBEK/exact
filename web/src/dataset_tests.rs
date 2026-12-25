@@ -4,6 +4,7 @@ impl Helper {
     pub(crate) fn example(self) -> Option<(&'static str, &'static str)> {
         Some(match self {
             Helper::Equal => ("equal", r#"( [count] == [1] ? "one" : "many" )"#),
+            Helper::CountScalars => ("$scalars", "Array.from(slug).length"),
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),

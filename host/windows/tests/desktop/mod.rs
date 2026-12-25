@@ -645,8 +645,8 @@ fn presented_hello_and_tally() {
     run(
         r##"component App:
   state on = false
-  action toggle():
-    on = !on
+  action toggle(e: MouseEvent):
+    on = e.detail != 2
   view:
     button(aria-label="Toggle", width=80, height=64, press=toggle):
       box(width=80, height=64, background-color=(on ? "#553377" : "#225544"))

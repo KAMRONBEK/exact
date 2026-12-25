@@ -18,6 +18,8 @@ pub(crate) struct Look {
     text: AtomicU32,
     contrast: Mutex<Option<Contrast>>,
     active: AtomicBool,
+    #[cfg(feature = "resident")]
+    pub(super) kept: resident::Kept,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
@@ -128,6 +130,12 @@ impl Look {
             let told = self.moved.swap(false, Ordering::AcqRel);
             display.host.follow_place(told)?;
             let active = self.active.load(Ordering::Acquire);
+            #[cfg(feature = "resident")]
+            let (kept, restores) = self.kept.now();
+            #[cfg(feature = "resident")]
+            if kept || !minimized {
+                return display.host.follow_kept(active, kept, restores);
+            }
             display.host.follow_window(active, minimized)?;
         }
         #[cfg(not(feature = "place"))]

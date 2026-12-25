@@ -337,7 +337,8 @@ fn stream_and_pages(
     let entry = app.path().join("app.contract");
     std::fs::write(&entry, STREAM_AND_PAGES).unwrap();
     let (compiled, map) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
-    let replies = crate::live_replies::Replies::read(&manifest, &Plan::new(&compiled), &map)?;
+    let replies =
+        crate::live_replies::Replies::read(&manifest, &Plan::new(&compiled), &map, false)?;
     Ok((compiled, replies))
 }
 

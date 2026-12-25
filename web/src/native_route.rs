@@ -605,17 +605,7 @@ pub(crate) fn prove(
     }
     let (mut owners, mut targets) = (BTreeMap::new(), BTreeSet::new());
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
-    let list = crate::routes::split::selected(plan)
-        .then(|| crate::routes::split::cold_root(plan, runner))
-        .flatten();
-    let visible_nodes = runner.visible_views(|id, props| {
-        list.as_deref().is_some_and(|key| {
-            props.str(PropId::NavigationKey) == Some(key)
-                && runner.view_site(id).is_some_and(|site| {
-                    crate::routes::split::width(plan, site.0 as usize).is_some()
-                })
-        })
-    });
+    let visible_nodes = crate::routes::split::visible_views(plan, runner);
     for &id in &visible_nodes {
         let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
@@ -744,6 +734,17 @@ pub(crate) fn prove(
                 });
             }
         }
+    }
+    let bindings = visible_sites
+        .iter()
+        .flat_map(|&site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr));
+    let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
+    if crate::texts::translated(plan, bindings.chain(regions))
+        && crate::texts::redraws(plan, url, runner)
+    {
+        return Proof::Refused(Reason::Unproved {
+            why: "translated text",
+        });
     }
     Proof::Static
 }

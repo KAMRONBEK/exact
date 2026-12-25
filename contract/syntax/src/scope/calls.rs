@@ -100,6 +100,15 @@ impl Rewriter<'_> {
             }
             return Ok(());
         }
+        if name == crate::ARRAY_FROM_LENGTH && self.scope.get(Kind::Call, "Array").is_some() {
+            return Err(SyntaxError {
+                id: "syntax-method-call",
+                message:
+                    "A declaration shadows `Array`. Rename it to use `Array.from(text).length`."
+                        .into(),
+                span,
+            });
+        }
         if let Some(seen) = self.seen.as_deref_mut() {
             seen.called.insert(name.clone());
         }

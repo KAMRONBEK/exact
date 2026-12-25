@@ -3,7 +3,6 @@ let /*delivery{*/ticket=0,/*}else{*//*}delivery*//*writes{*/sequence=0,/*}else{*
 function write(i,v){edits.push([i,v]);}
 /*delivery{*//*writes{*/function reconcile(index){for(const r of mutations[index].refresh)if(!mutations.some(m=>(m.active.length||m.waiting.length)&&m.refresh.includes(r)))forced.add(r);}/*}else{*//*}writes*//*}else{*//*}delivery*/
 /*delivery{*//*request.factory*//*}else{*//*}delivery*/
-/*delivery{*//*request.encode*//*}else{*//*}delivery*/
 /*delivery{*//*finite*/function scalar(value,type){if(typeof value!==type||(type==='number'&&!Number.isFinite(value)))throw Error('expected '+type+', got '+(value===null?'null':typeof value));return value;}/*}else{*//*finite*//*}delivery*/
 /*delivery{*/function array(value){if(!Array.isArray(value))throw Error('expected list, got '+typeof value);return value;}/*}else{*//*}delivery*/
 /*delivery{*/function field(value,name,decode){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));if(!Object.hasOwn(value,name))throw Error('field `'+name+'` is missing');try{return decode(value[name]);}catch(error){throw Error('field `'+name+'`: '+error.message);}}/*}else{*//*}delivery*/

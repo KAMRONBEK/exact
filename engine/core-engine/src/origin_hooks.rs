@@ -151,6 +151,31 @@ where
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn mouse_record(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        release: exact_engine_api::MouseRelease,
+    ) -> Value {
+        let scene = view.scene.snapshot();
+        let [x, y] = release.client.map(f64::from);
+        let offset = if let Some([u, v]) = release.border {
+            let [left, top] = scene.padding_edge(node);
+            [f64::from(u) - left, f64::from(v) - top]
+        } else {
+            let reader = session.reader();
+            scene
+                .press_offset(node, [x, y], |port| {
+                    view.numbers
+                        .resolve(&reader, port)
+                        .map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot))
+                })
+                .unwrap_or_default()
+        };
+        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+    }
+
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
         session: &Session<DATA, SELECT>,

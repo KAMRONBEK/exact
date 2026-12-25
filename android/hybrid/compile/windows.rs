@@ -72,7 +72,7 @@ impl Features {
         let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend(
-            plan.takes_mouse_record()
+            plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
         let localized = plan.locale.is_some();
@@ -96,7 +96,7 @@ impl Features {
             keyboard,
             field_scheme: scheme && keyboard,
             caret,
-            tap_positions: plan.uses_tap_positions(),
+            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),

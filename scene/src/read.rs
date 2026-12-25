@@ -78,6 +78,11 @@ impl Snapshot {
         &self.roots
     }
 
+    /// The padding edge in the displayed border box.
+    pub fn padding_edge(&self, node: u32) -> [f64; 2] {
+        self.row::<Paint>(node).map_or([0.; 2], |(paint, _)| [paint.left.into(), paint.top.into()])
+    }
+
     /// The node's parent; none for a root.
     pub fn parent(&self, node: u32) -> Option<u32> {
         self.parents.get(&node).copied()

@@ -23,6 +23,8 @@ mod extent_tests;
 pub use expr::{BinOp, Expr, TemplatePart, UnOp};
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// The complete scalar count expression. Dots keep it distinct from authored function names.
+pub const ARRAY_FROM_LENGTH: &str = "Array.from(...).length";
 /// Internal call encoding one row key as a segment of a private target path.
 pub const LOCAL_ID_KEY: &str = "local id key";
 /// Implicit component argument carrying the path to a private focus target.

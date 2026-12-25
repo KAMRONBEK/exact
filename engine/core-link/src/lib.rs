@@ -110,6 +110,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         live: plan.has_live_sources(),
         rereads: plan.has_http_context(),
         timeouts: plan.has_timeouts(),
+        scalars: plan.counts_scalars(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }

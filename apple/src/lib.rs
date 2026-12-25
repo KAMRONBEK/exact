@@ -1002,6 +1002,9 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+#[doc(hidden)]
+pub mod display;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]

@@ -142,3 +142,55 @@ fn order_is_code_unit_order() {
     assert_eq!(order("", "a"), Ordering::Less);
     assert_eq!(order("é", "é"), Ordering::Equal);
 }
+
+#[test]
+fn scalar_limit_preserves_spelling_and_utf16_operations() {
+    let edge = format!("{}𠮷", "a".repeat(499));
+    let source = format!(
+        r#"
+fn fits(text: string) -> bool = Array.from(text).length <= 500
+assert Array.from("").length === 0
+assert Array.from("𠮷").length === 1
+assert Array.from("か\u3099").length === 2
+assert Array.from("が").length === 1
+assert fits("{edge}") === true
+assert fits("{edge}x") === false
+assert "{edge}".length === 501
+assert "𠮷".split("").length === 2
+component App:
+  view:
+    text "ok"
+"#
+    );
+    assert!(contract::compile(&source).unwrap().scalar_counts.is_empty());
+}
+
+#[test]
+fn only_an_unshadowed_array_from_string_length_counts_scalars() {
+    for expr in [
+        "Array.from(s)",
+        "Array.from(s).join(\"\")",
+        "Array.from().length",
+        "Array.from(s, x => x).length",
+        "Array.from([s]).length",
+        "Array.from(1).length",
+        "Array.from(s).length()",
+        "s.from(s).length",
+    ] {
+        let source =
+            format!("component App:\n  state s = \"abc\"\n  view:\n    text ({expr}).toString()\n");
+        assert!(contract::compile(&source).is_err(), "{expr}");
+    }
+    let shadowed = r#"component App:
+  state Array = "abc"
+  view:
+    text Array.from(Array).length.toString()
+"#;
+    let param = "fn size(Array: string) -> number = Array.from(Array).length\n";
+    assert!(contract::compile(&format!(
+        "{param}component App:\n  view:\n    text size(\"abc\").toString()\n"
+    ))
+    .is_err());
+    assert!(contract::compile(shadowed).is_err());
+    contract::compile(&shadowed.replace("Array.from(Array)", "Array")).unwrap();
+}

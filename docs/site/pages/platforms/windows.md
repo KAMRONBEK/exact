@@ -82,6 +82,23 @@ In `app.json`, set the opening content size and the smallest size under `host.wi
 
 The app opens where the person last left it, and maximized if they left it so. Its title is `app.name` until a `head` in the app sets another.
 
+## Keep running without a window
+
+An app ends when the person closes its window. Set `keepRunning` to hide the window instead:
+
+```json
+{
+  "app": { "id": "com.example.capture", "name": "Capture" },
+  "host": { "windows": { "window": { "keepRunning": true } } }
+}
+```
+
+`hideWindow()` hides the window from an action. State, timers and requests go on while it is hidden, and `exactPage()` reads `visibilityState` as `"hidden"`.
+
+A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
+
+The check refuses `hideWindow()` in an app without `keepRunning`.
+
 ## What Windows shows
 
 | Area | Runs | Refused by the check |
@@ -93,7 +110,7 @@ The app opens where the person last left it, and maximized if they left it so. I
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, `symbol:` icons and static SVG | Animated vectors |
 | Motion | | Animations, transitions and `box-shadow` |
 | Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur` and `scrollIntoView` | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md) and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
 

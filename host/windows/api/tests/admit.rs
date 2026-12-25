@@ -271,12 +271,16 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         admit(&plan(&page), &App::default()).unwrap()
     };
     assert_eq!(runner("focus(\"a\")"), Runner::Plain);
-    assert_eq!(runner("blur()"), Runner::Standard);
+    for call in ["blur()", "focus()", "close()"] {
+        assert_eq!(runner(call), Runner::Standard, "{call}");
+    }
     let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
     assert_eq!(
         row,
         "Windows does not run `scrollIntoView` with these arguments yet."
     );
+    // Nobody could bring back the window of an app that does not keep running.
+    assert!(using("hideWindow()").contains("requires a primary window with keepRunning"));
     let window = using("reload()");
     assert_eq!(window, "Windows does not run the command `reload` yet.");
 }
@@ -352,6 +356,15 @@ fn a_window_reads_its_size_and_rejects_nonsense() {
     };
     let app = write(r#"{"width":400,"minWidth":500}"#).unwrap();
     assert_eq!((app.window.width, app.window.min_width), (500., 500.));
+    let kept = write(r#"{"keepRunning":true}"#).unwrap();
+    assert!(kept.window.keep_running && !app.window.keep_running);
+    let hides = plan("component App:\n  action go:\n    hideWindow()\n  view:\n    button press=go:\n      text \"Go\"\n");
+    assert_eq!(admit(&hides, &kept).unwrap(), Runner::Standard);
+    // A second start has to find the window, so the smallest program will not do.
+    assert_eq!(admit(&hello().1, &kept).unwrap(), Runner::Standard);
+    assert!(write(r#"{"keepRunning":"yes"}"#)
+        .unwrap_err()
+        .contains("boolean"));
     assert!(write(r#"{"width":0}"#).unwrap_err().contains("width"));
     assert!(write(r#"{"depth":3}"#).unwrap_err().contains("depth"));
 }

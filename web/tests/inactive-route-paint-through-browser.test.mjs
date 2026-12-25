@@ -185,6 +185,80 @@ ${rows('              ', 'Tab', 40)}`,
   },
 };
 
+// A panel without styles of its own follows the window again too.
+flows.bare = {
+  ...flows.tabs,
+  source: once(once(flows.tabs.source, 'column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:',
+    'section role="tabpanel" id=`panel-${t.name}`:'), 'flex=1 min-height=0 overflow-y', 'height=300 overflow-y')
+    .replace('gap=12', 'gap=12 padding=20'),
+};
+
+// Narrower than the split's 900 px the list is covered as well.
+flows.split = {
+  ...flows.stack,
+  source: `routes nav:
+  home "/" render=build:
+    far "/far" render=build
+  notfound render=build
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\` position="relative" padding=20:
+      text "Above"
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` navigationSplit=280 testId="home":
+            button "Go" press=go testId="go"
+            column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('              ', 'Inner', 40)}${rows('            ', 'Home', 60)}        if e.name == "far":
+          column navigationKey=\`\${e.id}\` testId="far":
+            button "Leave" press=leave testId="leave"
+            text "Far"
+`,
+};
+
+// The publisher gives the shared components of a declared split their keys.
+flows.declared = {
+  ...flows.stack,
+  source: `routes nav:
+  home "/" split Home width=280 minWidth=600 empty=Nothing render=build:
+    far "/far" Far render=build
+  notfound Nothing render=build
+component App:
+  provide:
+    go = go
+    leave = leave
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    main position="relative" padding=20:
+      text "Above"
+      outlet
+component Home:
+  inject:
+    go: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('        ', 'Inner', 40)}${rows('      ', 'Home', 60)}component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+component Nothing:
+  view:
+    text "Nothing"
+`,
+};
+
 // A page whose size changes under a modal before another page covers it.
 const underModal = `routes nav:
   home "/" render=build:
@@ -209,6 +283,14 @@ component App:
           column navigationKey=\`\${e.id}\` testId="far":
             text "Far"
 `;
+
+// A sheet leaves the list of a split visible in every window, also one that its route declares.
+const sheet = 'navigationPresentation="modal" navigationDetent="medium"';
+const underSheet = Object.fromEntries(Object.entries({
+  split: ['split', 'column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
+  declared: ['declared', 'column testId="far"', 'column navigationKey="far" testId="far" ' + sheet],
+  route: ['declared', 'far "/far" Far render=build', 'far "/far" modal detents="medium" Far render=build\n    other "/other" Far render=build'],
+}).map(([name, [flow, page, modal]]) => [name, once(flows[flow].source, page, modal)]));
 
 describe('web inactive-route paint-through refusal', () => {
   let temp, publisher, browser;
@@ -517,7 +599,7 @@ describe('web inactive-route paint-through refusal', () => {
   // when it returns.
   const frame = {viewport: {width: 390, height: 500}, readySignal: "!!get('home')"};
   const place = "[get('far').getBoundingClientRect().top + scrollY, get('far').offsetHeight, document.documentElement.scrollHeight]";
-  const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert]')) {
+  const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert],[data-route-top=false]')) {
     const panel = page.closest('[role=tabpanel]');
     (panel ?? page).remove();
   }`;
@@ -533,9 +615,9 @@ describe('web inactive-route paint-through refusal', () => {
       const top = await evaluate(place), under = await home();
       await press(close);
       const kept = [under, await home()].every(now => Bun.deepEquals(now, before)) && await evaluate('scrollY') === y;
-      await evaluate("get('home').parentElement.style.width = '300px'");
+      await evaluate("document.body.style.width = '300px'");
       const follows = (await home())[0] < before[0];
-      await evaluate("get('home').parentElement.style.width = ''");
+      await evaluate("document.body.style.width = ''");
       await press(open);
       await evaluate(removeCovered);
       return {alone: Bun.deepEquals(top, await evaluate(place)), kept, follows};
@@ -548,12 +630,47 @@ describe('web inactive-route paint-through refusal', () => {
         expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true, follows: true});
       const product = await publish(name, 'release', flow.source);
       const inFlow = html => html.replaceAll('position:fixed!important', '');
-      const unmeasured = html => once(html, 'width:${s.width}!important;height:${s.height}!important', '');
-      const stuck = html => html.replaceAll('if(row.inert&&node._box)', 'if(node._box)');
+      // The properties of a split bind nothing once its page is shown again.
+      const properties = name === 'split' || name === 'declared';
+      const unmeasured = html => once(html, '&&node._box)', '&&false)');
+      const stuck = html => once(html, 'if(row.inert&&node._box)', 'if(node._box)');
+      const unnamed = html => once(html, "style:'',", '');
       expect((await covered(product, flow, inFlow)).alone).toBe(false);
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
-      expect((await covered(product, flow, stuck)).follows).toBe(false);
+      if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
+      if (name === 'bare') expect((await covered(product, flow, unnamed)).follows).toBe(false);
     }, 60000);
+
+  test('a list keeps its place beside its detail in a wide window', async () => {
+    for (const [name, narrow] of [['split', 'width<900px'], ['declared', 'width<600px']])
+      for (const mode of modes) {
+        const product = await publish(name, mode, flows[name].source);
+        const beside = mutate => withPage(product, async ({evaluate}) => {
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          return evaluate("getComputedStyle(get('home')).position !== 'fixed' && get('home').offsetWidth === 280");
+        }, {...frame, viewport: {width: 1100, height: 500}, mutate});
+        expect(await beside(), `${name}/${mode}`).toBe(true);
+        expect(await beside(html => html.replaceAll(narrow, 'width>0px')), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
+
+  test('a list keeps its place under a sheet in a narrow window', async () => {
+    for (const [name, source] of Object.entries(underSheet))
+      for (const mode of modes) {
+        const product = await publish(`${name}-sheet`, mode, source);
+        const under = mutate => withPage(product, async ({evaluate}) => {
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          return evaluate(`(({position, clipPath, visibility}) => position !== 'fixed' && clipPath === 'none' && visibility === 'visible')(
+            getComputedStyle(get('home'))) && !!get('home').closest('[inert]')`);
+        }, {...frame, mutate});
+        expect(await under(), `${name}/${mode}`).toBe(true);
+        const everywhere = html => html.replace(/:not\(:has\(\+\[data-route-top=true\][^)]*\)\)/g, '')
+          .replace(/,:has\(\+\[data-route-top=true\][^)]*\)/g, '');
+        expect(await under(everywhere), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
 
   test('a page opened by its address stands where it would stand alone', async () => {
     for (const [name, {source, direct}] of Object.entries(flows))
@@ -583,7 +700,7 @@ describe('web inactive-route paint-through refusal', () => {
         return Bun.deepEquals(await home(), [300, true]);
       }, {...frame, mutate});
       expect(await latest(), mode).toBe(true);
-      expect(await latest(html => once(html, 'n._box=`', 'n._box??=`')), `${mode} seed`).toBe(false);
+      expect(await latest(html => once(html, "n._box='", "n._box??='")), `${mode} seed`).toBe(false);
     }
   }, 60000);
 });

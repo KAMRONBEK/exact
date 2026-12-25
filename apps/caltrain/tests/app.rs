@@ -3,7 +3,7 @@
 
 use exact_core_engine::CoreEngine;
 use exact_data_seam::{DataError, DataSource};
-use exact_engine_api::{Answered, Engine, Event, Question, Reply, Verdict};
+use exact_engine_api::{Answered, Deadlines, Engine, Event, Question, Reply, Verdict};
 use exact_plan::{Plan, Value};
 
 fn find_node(engine: &mut CoreEngine, test_id: &str) -> Option<u32> {
@@ -234,7 +234,19 @@ fn an_hour_away_on_the_live_clock_shows_the_time_after_one_tick() {
         .slot_by_name("seededEpoch")
         .and_then(Value::as_number)
         .unwrap();
+    // A device's clock: the app was suspended for an hour.
+    assert_eq!(
+        engine.live_clock(Box::new(|| 3_600_000.0)),
+        Verdict::Accepted
+    );
+    let before = engine.next_turn_index();
     advance(&mut engine, &mut data, 3_600_000.0);
+    let ticks = engine
+        .turns(before)
+        .iter()
+        .filter(|turn| turn.writes.iter().any(|write| write.slot == "nowMs"))
+        .count();
+    assert_eq!(ticks, 1, "one tick, not 3,600");
     assert_eq!(
         engine.slot_by_name("nowMs").and_then(Value::as_number),
         Some(epoch + 3_600_000.0)

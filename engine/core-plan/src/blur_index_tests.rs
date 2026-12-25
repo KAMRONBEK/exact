@@ -180,6 +180,7 @@ fn a_named_empty_prefix_does_not_raise_the_concatenation_bound() {
 #[test]
 fn an_empty_row_source_keeps_the_type_supplied_by_a_callback_or_match() {
     for (rows, guard) in [
+        (r#"[].map(x => "Lake")"#, "Array.from(name).length > 0"),
         (r#"[].map(x => "Lake")"#, r#"name == """#),
         (r#"[].map(x => x == "Lake")"#, "name"),
         (

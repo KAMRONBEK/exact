@@ -170,6 +170,8 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 ## Follow a declared stream
 
+For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
+
 The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.

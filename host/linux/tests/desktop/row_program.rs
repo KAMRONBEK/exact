@@ -1,6 +1,10 @@
 use super::*;
 
 fn rooms() -> Host {
+    rooms_with(false)
+}
+
+fn rooms_with(mouse: bool) -> Host {
     let rooms = (0..80)
         .map(|i| format!(r#""Room {i}""#))
         .collect::<Vec<_>>();
@@ -14,6 +18,13 @@ fn rooms() -> Host {
         button display="flex" press=choose(i) width="100%" height=48 flex-shrink=0 appearance="none" align-items="center" justify-content="center" background-color=(picked == i ? "#ff0000" : "#445566")
           text `Book ${room}` color="#fff" font-size=14 text-align="center"
 "##.replace("ROOMS", &rooms.join(", "));
+    let source = if mouse {
+        source
+            .replace("choose(n: number)", "choose(n: number, e: MouseEvent)")
+            .replace("picked = n", "picked = n + e.detail")
+    } else {
+        source
+    };
     let plan = contract::compile(&source).unwrap();
     Host::boot(plan, "/", (), (), (320, 192)).unwrap()
 }
@@ -750,5 +761,19 @@ fn assert_replay(make: fn() -> Host) {
         assert_eq!(view.fill(50), 0xff0000ff);
         assert_eq!(view.rows.at(50).name(), "Book Room 51");
         assert_eq!(view.rows.at(49).name(), "Book Room 50");
+    }
+}
+
+#[cfg(feature = "wayland-desktop")]
+#[test]
+fn seeded_pointer_aware_rows_keep_their_buttons() {
+    for mouse in [false, true] {
+        let frame = replies(rooms_with(mouse), [Action::End]).remove(0);
+        let (list, rows) = frame.controls.split_first().unwrap();
+        let program = list.port.as_ref().unwrap().program.as_ref().unwrap();
+        assert_eq!(
+            scroll::surface::matches_template(list.target, program, rows),
+            !mouse
+        );
     }
 }

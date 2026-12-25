@@ -563,9 +563,9 @@ Playback resumes on return.
 
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
-pause. `durationchange` gives the length. Both are in seconds. On iOS and
-the web, `fastSeek` moves an `audio` each time it runs and leaves a paused
-one paused. On the web it also moves a `video`:
+pause. `durationchange` gives the length. Both are in seconds. On the
+web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
+each time it runs and leaves a paused one paused:
 
 ```contract
 component App:

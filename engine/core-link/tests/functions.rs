@@ -64,3 +64,43 @@ component App:
     let decoded = exact_plan::Plan::decode(&bytes).unwrap();
     assert_eq!(decoded.encode(), bytes);
 }
+
+#[test]
+fn only_scalar_counts_link_the_string_iterator() {
+    for (receiver, selected) in [("Array.from(draft)", true), ("draft", false)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = ""
+  view:
+    text ({receiver}.length <= 500).toString()
+"#
+        ))
+        .unwrap();
+        assert_eq!(plan.scalar_counts.len(), usize::from(selected));
+        exact_core_link::DYNAMIC.admit(&plan).unwrap();
+        for links in [
+            exact_core_link::emit_appkit(&plan, false, false, true, true),
+            exact_core_link::emit_uikit(&plan, false, false, true, true),
+            exact_core_link::emit(&plan),
+        ] {
+            assert_eq!(links.unwrap().contains("op::count_scalars"), selected);
+        }
+    }
+}
+
+#[test]
+fn scalar_counts_guard_numeric_and_named_rotations() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "𠮷"
+  view:
+    column:
+      text "Turn" rotate=(Array.from(draft).length <= 500 ? 0 : 15)
+      text "Reset" rotate=(Array.from(draft).length <= 500 ? "none" : "15deg")
+"#,
+    )
+    .unwrap();
+    exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit_android(&plan).unwrap();
+}

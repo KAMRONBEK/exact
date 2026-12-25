@@ -18,6 +18,7 @@ public final class MotionEvent {
     private long eventTime;
     private int action;
     private int flags;
+    private int metaState;
     private int pointerId;
     private int secondId = -1;
     private float secondRawX;
@@ -44,7 +45,9 @@ public final class MotionEvent {
     }
 
     public static MotionEvent obtain(long downTime, long eventTime, int action, float x, float y, int metaState) {
-        return new MotionEvent(downTime, eventTime, action, x, y, x, y, InputDevice.SOURCE_TOUCHSCREEN);
+        MotionEvent event = new MotionEvent(downTime, eventTime, action, x, y, x, y, InputDevice.SOURCE_TOUCHSCREEN);
+        event.metaState = metaState;
+        return event;
     }
 
     public static MotionEvent obtain(MotionEvent o) {
@@ -52,6 +55,7 @@ public final class MotionEvent {
         if (o.recycled) throw new IllegalStateException("Copy after recycle");
         copy.pointerId = o.pointerId;
         copy.flags = o.flags;
+        copy.metaState = o.metaState;
         copy.setSecondForTest(o.secondId, o.secondRawX, o.secondRawY);
         copy.original = o.original == null ? o : o.original;
         copy.original.liveCopies++;
@@ -64,7 +68,7 @@ public final class MotionEvent {
         recycled = true;
     }
     public void setAction(int action) { this.action = action; }
-    public int getMetaState() { return 0; }
+    public int getMetaState() { return metaState; }
     public float getAxisValue(int axis) { return axis == 9 /* AXIS_VSCROLL */ ? wheelForTest : 0; }
     public int getAction() { return action; }
     public int getFlags() { return flags; }

@@ -38,15 +38,8 @@ fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     (out.len() == expected).then_some(out)
 }
 
-// Use the displayed border, even if the action changes the element's style.
-pub(super) fn padding_edge(scene: &exact_scene::Snapshot, node: u32) -> [f64; 2] {
-    scene
-        .row::<exact_scene::Paint>(node)
-        .map_or([0.; 2], |(paint, _)| [paint.left.into(), paint.top.into()])
-}
-
 pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
-    // Android supplies the count without an element point.
+    // Four-field samples carry only the window point, modifiers and count.
     let count = if value.matches(',').count() == 3 {
         4
     } else {
@@ -251,7 +244,7 @@ where
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let edge = if kind == NativeEvent::DoubleTap && !value.is_empty() {
-            padding_edge(self.view.scene.snapshot(), target.node)
+            self.view.scene.snapshot().padding_edge(target.node)
         } else {
             [0.; 2]
         };

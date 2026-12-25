@@ -1,0 +1,29 @@
+use Browser as reference-page from "@exact/webview"
+use article-pane from "local/reading-desk"
+
+component App:
+  state status = "Ready"
+  action report(value: string):
+    status = value
+  action capture:
+    article-pane.capture(target="article")
+  action inspect:
+    article-pane.inspect(target="article")
+  action hide:
+    article-pane.toggle(target="article")
+  action detach:
+    article-pane.float(target="article")
+  action focus:
+    article-pane.focus(target="article")
+  view:
+    column:
+      row:
+        button "Focus article" press=focus
+        button "Float or dock" press=detach
+        button "Show or hide" press=hide
+        button "Compare snapshot" press=capture
+        button "Toggle inspection" press=inspect
+      text status
+      row:
+        reference-page id="reference" src="http://127.0.0.1:8080/reference" width="48%" height=460
+        article-pane id="article" src="http://127.0.0.1:8080/article" onstatus=report width="48%" height=460

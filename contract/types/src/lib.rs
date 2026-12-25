@@ -268,6 +268,7 @@ pub struct Shapes {
     /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
     pub(crate) reads_character: Arc<AtomicBool>,
     track_list_maxima: bool,
+    shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
     /// Declarations refused without stopping the check: each field of an origin
     /// collection's row the origin cannot hold. A full check reports them with its own;
@@ -844,6 +845,13 @@ pub fn check_declarations(
         let ret = shapes.resolve_value_with(&f.ret, || format!("the result of `fn {}`", f.name))?;
         shapes.fns.insert(f.name.clone(), (params, ret));
     }
+    shapes.shadows_array = shapes.data("Array").is_some()
+        || shapes.fns.contains_key("Array")
+        || shapes.tagged_enums.contains_key("Array")
+        || shapes.declared.contains("Array")
+        || file
+            .vnext()
+            .is_some_and(|v| v.enum_vocabs.contains_key("Array"));
     for f in &file.fns {
         let (params, ret) = &shapes.fns[&f.name];
         let mut scope = Scope::default();

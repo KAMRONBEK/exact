@@ -355,6 +355,7 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
+                let mut undrawn = std::collections::BTreeSet::new();
                 let arms = if split || local_actions {
                     Some(route_arms.clone())
                 } else {
@@ -362,18 +363,22 @@ pub(crate) fn project(
                         .then(|| regions::own_selection(plan, &runner))
                         .flatten()
                         .or_else(|| {
-                            static_pages::live_route_arms(
+                            let (arms, others) = static_pages::live_route_arms(
                                 plan,
                                 &runner,
                                 live_page,
                                 options.development,
-                            )
+                                shared.routes,
+                            )?;
+                            undrawn = others;
+                            Some(arms)
                         })
                 };
                 let own_selection = arms.is_some();
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
                     projection_plan.facts.route_arms = arms;
+                    projection_plan.facts.undrawn_routes = undrawn;
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {

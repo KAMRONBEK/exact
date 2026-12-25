@@ -120,7 +120,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 
 pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
     match op {
-        Opcode::Neg | Opcode::Not => Some(1),
+        Opcode::Neg | Opcode::Not | Opcode::CountScalars => Some(1),
         Opcode::Eq | Opcode::Ne => Some(2),
         _ => js_binary_operator(op).map(|_| 2),
     }

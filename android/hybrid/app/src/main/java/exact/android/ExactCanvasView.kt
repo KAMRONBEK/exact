@@ -658,6 +658,7 @@ class ExactCanvasView(
     var isDarkMode: Boolean = false
     var passThroughUnclaimedTouches: Boolean = false
     var renderRootOverride: Int = 0
+    internal var pressViewport: View? = null
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var videoAncestorCheck: ((Int) -> Boolean)? = null
     var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
@@ -1339,7 +1340,8 @@ class ExactCanvasView(
                             !(DATE_PICKERS && scene.isPicker(downTargetId))
                         ) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
-                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, "0,0,0,$detail")
+                            val sample = gestures.pressSample(this, event, index, downTargetId, detail)
+                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
                         } else {
                             onPress(downTargetRev, downTargetId, downTargetGen)
                         }

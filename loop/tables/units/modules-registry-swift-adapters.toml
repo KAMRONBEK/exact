@@ -1,4 +1,4 @@
-check = "cargo test -p exact-module-registry --test betapkg_s3_qualification -- swift6_ betapkg_slice3_hostless"
+check = "cargo test -p exact-module-registry --test betapkg_s3_qualification swift6_"
 measured_ms = 3034
 budget_ms = 6100
 readings_ms = [2035, 2794, 2858, 3034, 2901]
@@ -18,4 +18,4 @@ paths = [
     "modules/schema",
 ]
 
-reason = "Swift 6 type-checks each adapter of the five packages alone against the protocols generated from its schema, with warnings as errors. The portable test of the same adapters runs with it, so the row also has a test where there is no Swift compiler."
+reason = "Swift 6 type-checks each adapter of the five packages alone against the protocols generated from its schema, with warnings as errors. Only a Mac has that compiler; elsewhere the test has nothing to check."

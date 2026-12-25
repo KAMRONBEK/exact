@@ -409,3 +409,26 @@ impl Native {
         button.imp().caption.borrow().as_ref().unwrap().1.clone()
     }
 }
+
+#[test]
+fn seeded_tap_counts_one_and_restarts_the_clicks() {
+    let mut tapped = aim::Tapped::default();
+    // GTK's own count and whether the press is a touch.
+    let presses = [
+        (1, false),
+        (2, false),
+        (3, true),
+        (4, true),
+        (5, false),
+        (6, false),
+        (1, false),
+        (2, false),
+        (1, true),
+        (1, false),
+        (2, false),
+    ];
+    assert_eq!(
+        presses.map(|(n, touch)| tapped.count(n, touch)),
+        [1, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2]
+    );
+}

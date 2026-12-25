@@ -28,6 +28,9 @@ pub struct Shell {
     pub minimum: (f64, f64),
     /// Where the window's last place is kept.
     pub place: Option<std::path::PathBuf>,
+    /// Hide the window where another app's would close.
+    #[cfg(feature = "resident")]
+    pub keep: bool,
     /// Runs on the engine thread after the first frame is on the display.
     pub opened: Option<Box<dyn FnOnce(Window) + Send + UnwindSafe>>,
 }
@@ -41,9 +44,10 @@ impl Window {
         Self(handle)
     }
 
-    /// Ask as the close button does, so the page can decline.
+    /// Ask as the close button does, so the page can decline. This also ends an app
+    /// that keeps running: Windows leaves the first number of `WM_CLOSE` at zero.
     pub fn close(self) {
-        unsafe { PostMessageW(self.0 as HWND, WM_CLOSE, 0, 0) };
+        unsafe { PostMessageW(self.0 as HWND, WM_CLOSE, 1, 0) };
     }
 }
 
@@ -53,33 +57,6 @@ pub fn alert(title: &str, text: &str) {
     let (title, text) = (wide(title), wide(text));
     let owner = std::ptr::null_mut();
     unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
-}
-
-/// Bring the visible window of another process forward. False when it has none.
-pub fn raise(process: u32) -> bool {
-    unsafe extern "system" fn find(hwnd: HWND, found: LPARAM) -> i32 {
-        // SAFETY: `raise` lends this pair until the enumeration returns.
-        let found = &mut *(found as *mut (u32, HWND));
-        let mut owner = 0;
-        GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner != found.0 || IsWindowVisible(hwnd) == 0 {
-            return 1;
-        }
-        found.1 = hwnd;
-        0
-    }
-    let mut found: (u32, HWND) = (process, std::ptr::null_mut());
-    unsafe {
-        EnumWindows(Some(find), &raw mut found as LPARAM);
-        if found.1.is_null() {
-            return false;
-        }
-        if IsIconic(found.1) != 0 {
-            ShowWindow(found.1, SW_RESTORE);
-        }
-        SetForegroundWindow(found.1);
-    }
-    true
 }
 
 /// Open a checked web address with the person's own program for it. That
@@ -284,6 +261,10 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
         port.tx.try_send(port.targets.capture(input)).is_ok()
     };
     let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+    #[cfg(feature = "resident")]
+    if let Some(answer) = super::resident::handle(port, message, w) {
+        return Some(answer);
+    }
     match message {
         WM_GETMINMAXINFO => {
             let (w, h) = outer(minimum, GetDpiForWindow(hwnd))?;

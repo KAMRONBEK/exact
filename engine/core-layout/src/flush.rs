@@ -183,6 +183,7 @@ impl CoreLayoutDriver {
         self.poll_releases();
         self.refresh_queries(slices).await?;
         self.refresh_tables()?;
+        system_spacing! { self.space_columns(text, slices).await?; }
         *self.measurer.borrow_mut() = text.clone();
         self.flush_dirty_buttons();
         self.summarize_measured_text(slices).await?;

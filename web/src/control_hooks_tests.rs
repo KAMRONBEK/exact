@@ -337,8 +337,7 @@ const REFERENCE: &Gated = &[
             &["controlDrop(node);"],
             &["controlDrop(child);"],
             &["function controlDrop("],
-            &["if(n._retired)return 'Dropped';"],
-            &["if(!n.isConnected||!r.contains(n))return 'Dropped';"],
+            &["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';"],
             &[
                 "if(r.contains(n))controlRepair(n);",
                 "if(r.contains(n)&&!(n._offer&&!run))controlRepair(n);",
@@ -429,7 +428,7 @@ const ADMITTED: &[Site] = &[
     (REMOVABLE, "controlDrop(child);", |_| true),
     (REMOVABLE, "function controlDrop(", |_| true),
     (REMOVABLE, "if(n._retired||!r.isConnected||!r.contains(n))return 'Dropped';", line),
-    (REMOVABLE, "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
+    (REMOVABLE, "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
     (REMOVABLE, "finally{if(!n._retired)controlRepair(n);}", line),
     (REMOVABLE, "if(r.contains(n))controlRepair(n);", |r| r.carrier == Multi),
     (REMOVABLE, "n._hold=false;if(!n._retired)controlRepair(n);}", line),

@@ -820,10 +820,10 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
-            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
+            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
             (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",

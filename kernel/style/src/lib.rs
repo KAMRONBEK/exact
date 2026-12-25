@@ -12,8 +12,8 @@
 extern crate alloc;
 
 pub use exact_schema::{
-    apple_symbol_name, bars, confirmation, detents, safe_area, symbol_path, symbol_path_in,
-    ControlKind, Icon, SymbolPath, SymbolSet,
+    apple_symbol_name, bars, confirmation, detents, safe_area, spacing, symbol_path,
+    symbol_path_in, ControlKind, Icon, SymbolPath, SymbolSet,
 };
 
 /// Grouped-list row box predicates re-exported from `exact-schema`.

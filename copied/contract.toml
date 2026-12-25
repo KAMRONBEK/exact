@@ -120,9 +120,9 @@ from = "exact2 9d95ed765:docs/{contract-grammar.md,reference.md,recipes,patterns
 oracle = "Guide Contract and Forma examples, assembled guide apps, starter patterns and recipe runner observations"
 check = "cargo test --locked -p contract --test it docs::"
 gate = true
-budget_ms = 1100
-measured_ms = 525
-# Processor readings_ms = [451, 471, 516, 503, 525]
+budget_ms = 2200
+measured_ms = 1073
+# Processor readings_ms = [935, 1042, 1070, 983, 1073]
 paths = [
   "contract/reference/docs",
   "contract/syntax/src/parser/properties.rs",

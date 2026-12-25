@@ -138,6 +138,8 @@ macro_rules! row_hooks {
 }
 
 row_hooks! {
+    /// Adds a covered page's size to its styles.
+    hold: String = String::new(),
     attrs: String = String::new(),
     artwork: &'static str = "",
     record: String = String::new(),
@@ -222,6 +224,7 @@ impl RowHooks {
                 ("press", self.press),
                 ("input", input),
                 ("mount", self.mount),
+                ("hold", &self.hold),
                 ("attrs", &self.attrs),
                 ("artwork", self.artwork),
                 ("record", &self.record),
@@ -260,6 +263,16 @@ impl RowHooks {
             ],
         )
     }
+}
+
+/// The parts of a runtime without their indentation and the empty lines that omitted parts leave.
+/// No string of a runtime spans lines.
+pub(crate) fn compact(runtime: &str) -> String {
+    let lines = runtime.lines().map(str::trim_start);
+    lines
+        .filter(|line| !line.is_empty())
+        .flat_map(|line| [line, "\n"])
+        .collect()
 }
 
 #[cfg(test)]

@@ -474,7 +474,7 @@ pub(super) fn transaction_with_requests(
     let source = crate::routes::select_template(source, "hydrate", keep_headers);
     if DELIVERY_MARKERS
         .iter()
-        .any(|marker| source.matches(marker).count() != 32)
+        .any(|marker| source.matches(marker).count() != 31)
     {
         return Err("Restore the delivery alternatives in the transaction template".into());
     }
@@ -1078,9 +1078,10 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         !plan.str(f.body).is_empty(),
     );
     for (i, (name, _)) in plan.fetch_parts(f.params).enumerate() {
+        plan.facts.route_encode.set(true);
         let _ = write!(
             out,
-            ".replaceAll({},encode(args[{i}]))",
+            ".replaceAll({},urlEncode(args[{i}]))",
             quote(&format!("{{{name}}}"))
         );
         if has_body {

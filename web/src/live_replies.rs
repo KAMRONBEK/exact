@@ -27,6 +27,7 @@ pub(crate) struct Replies {
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
+    sends: bool,
     // Baking an earlier app resource can change the request index of a stream.
     streams: BTreeMap<StrId, contract::ResolvedStream>,
 }
@@ -103,6 +104,11 @@ impl Replies {
     pub fn enabled(&self) -> bool {
         self.editor || !self.streams.is_empty() || !self.sites.is_empty()
     }
+    pub fn socket(&self, name: StrId) -> bool {
+        self.streams
+            .get(&name)
+            .is_some_and(|s| s.socket_url.is_some())
+    }
     // Keyed readers and editors follow the current document. Streams still
     // require a standalone entry with a single subscription lifetime.
     pub fn has_streams(&self) -> bool {
@@ -117,6 +123,7 @@ impl Replies {
         manifest: &serde_json::Value,
         plan: &Plan,
         map: &contract::SourceMap,
+        development: bool,
     ) -> Result<Self, String> {
         let mut result = Self::default();
         if let Some(value) = manifest.get("web_live_markdown") {
@@ -176,21 +183,55 @@ impl Replies {
                 .ok_or("web_styled_markdown must be a boolean")?
                 && result.editor;
         }
+        result.sends = plan
+            .fetches
+            .iter()
+            .any(|f| plan.str(f.method) == contract_syntax::SourceForm::Socket.word());
         let streams = map.event_streams()?;
         if !streams.is_empty() && crate::resource::sources::keyed(plan) {
             return Err("event_streams requires scalar resources".into());
         }
         for (name, spec) in streams {
             let stream = spec.resolve(plan, name)?;
+            if let Some(url) = stream.socket_url {
+                let url = url::Url::parse(plan.str(url)).map_err(|e| e.to_string())?;
+                let loopback = match url.host() {
+                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                    host => host == Some(url::Host::Domain("localhost")),
+                };
+                if url.scheme() == "ws" && !(development && loopback) {
+                    return Err(format!(
+                        "{name} needs wss:// outside a loopback development build"
+                    ));
+                }
+                let grants = crate::modules::grant_lines(manifest)
+                    .filter(|g| g.split_whitespace().next() == Some("net.websocket"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if exact_data_seam::grants::admitting(&grants, None, url.as_str()).is_none() {
+                    return Err(format!(
+                        "Add `net.websocket {}` to grants in app.json for `{name}`",
+                        url.origin().ascii_serialization()
+                    ));
+                }
+            }
             result.streams.insert(stream.resource, stream);
         }
         Ok(result)
     }
-    pub fn transport(&self, template: String, launch: bool) -> Result<String, String> {
+    pub fn transport(&self, mut template: String, launch: bool) -> Result<String, String> {
         if self.streams.is_empty() {
             return Ok(template);
         }
         crate::diagnostic::reject_if(launch, "Event streams cannot start as speculative requests")?;
+        if self.sends {
+            template.after("number:++sequence};", "bindSocket(head);")?;
+            template.before(
+                "/*request.send*/",
+                "if(entry.socket!==undefined){sendSocket(entry);continue;}",
+            )?;
+        }
         crate::active::events::replace_once(&template,"/*request.send*/",
             "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
     }
@@ -247,7 +288,8 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
                 })
             });
             js.push_str(&format!(
-                "{index}:{{idle:{},event:{event},open:{open},end:{end}}},",
+                "{index}:{{{}idle:{},event:{event},open:{open},end:{end}}},",
+                crate::control_emission::pick(stream.socket_url.is_some(), "socket:true,"),
                 stream.idle
             ));
         }
@@ -274,10 +316,39 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
         js.push_str(callbacks);
+        let sockets = replies.streams.values().any(|s| s.socket_url.is_some());
+        if replies.sends {
+            js.push_str("const socketTargets={");
+            for (i, fetch) in plan.fetches.iter().enumerate() {
+                if plan.str(fetch.method) == contract_syntax::SourceForm::Socket.word() {
+                    let owner = plan
+                        .resources
+                        .iter()
+                        .position(|r| r.source == fetch.url)
+                        .expect("checked socket owner");
+                    js.push_str(&format!("{i}:{owner},"));
+                }
+            }
+            js.push_str("};\n");
+        }
+        // The sections of `current` lie inside the others, so they are chosen first.
+        let current = reads_current(plan);
+        if sockets {
+            let socket =
+                crate::routes::select_template(include_str!("socket.js"), "current", current);
+            js.push_str(&crate::routes::select_template(
+                &socket,
+                "send",
+                replies.sends,
+            ));
+        }
+        let events =
+            crate::routes::select_template(include_str!("event_stream.js"), "current", current);
+        let events = crate::routes::select_template(&events, "socket", sockets);
         js.push_str(&crate::routes::select_template(
-            include_str!("event_stream.js"),
-            "current",
-            reads_current(plan),
+            &events,
+            "sse",
+            replies.streams.values().any(|s| s.socket_url.is_none()),
         ));
     }
     if replies.editor || !replies.sites.is_empty() {

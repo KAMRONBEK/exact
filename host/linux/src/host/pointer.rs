@@ -5,8 +5,54 @@
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
 use exact_core_engine::{CoreEngine, DataPath};
-use exact_engine_api::{Engine, Event, Verdict};
+use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(crate) struct Clicks {
+    target: Option<(u32, u32)>,
+    down: Option<(Instant, f32, f32)>,
+    pub(crate) count: u32,
+}
+
+impl Clicks {
+    pub(crate) fn begin(&mut self, target: Option<(u32, u32)>, x: f32, y: f32, at: Instant) {
+        let repeated = self.target == target
+            && self.down.is_some_and(|(last, u, v)| {
+                at.duration_since(last) < Duration::from_millis(400)
+                    && (x - u).abs() < 5.
+                    && (y - v).abs() < 5.
+            });
+        self.count = if repeated {
+            self.count.saturating_add(1)
+        } else {
+            1
+        };
+        self.target = target;
+        self.down = Some((at, x, y));
+    }
+}
+
+impl Held {
+    pub(crate) fn release(
+        self,
+        client: [f32; 2],
+        border: Option<[f32; 2]>,
+        detail: u32,
+    ) -> MouseRelease {
+        let modifiers = self.shift as u8
+            | (self.control as u8) << 1
+            | (self.alt as u8) << 2
+            | (self.meta as u8) << 3;
+        MouseRelease {
+            client,
+            border,
+            modifiers,
+            detail,
+        }
+    }
+}
 
 #[cfg(feature = "slider")]
 mod slider;
@@ -22,6 +68,7 @@ pub const TOUCH_SLOP: f32 = 8.0;
 pub(super) struct Contact {
     id: i32,
     down: (f32, f32),
+    last: (f32, f32),
     /// The control under the finger as it came down.
     target: Option<u32>,
     /// Once the finger has left the slop: the scroller it moves, and where it last was.
@@ -73,6 +120,9 @@ where
 
     /// Press `node` as the frame shows it.
     pub fn press(&mut self, node: u32) -> Result<(), String> {
+        if let Some(clicks) = &mut self.clicks {
+            clicks.target = None;
+        }
         self.press_with(node, Event::Press { node })
     }
 
@@ -84,7 +134,7 @@ where
         self.settle_from(true)
     }
 
-    fn press_with(&mut self, node: u32, event: Event) -> Result<(), String> {
+    pub(crate) fn press_with(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
         if !self.enabled(node) || self.inert(node) {
             return Ok(());
@@ -148,12 +198,23 @@ where
     /// to the control there, and is shown only on a field; a press on no control takes the
     /// focus from where it was.
     pub fn pointer_down(&mut self, x: f32, y: f32) -> Result<(), String> {
+        self.pointer_down_at(x, y, Instant::now())
+    }
+
+    /// `at` times the down for the click count.
+    pub fn pointer_down_at(&mut self, x: f32, y: f32, at: Instant) -> Result<(), String> {
         self.pointer_leave();
         #[cfg(feature = "pointing")]
         if self.grip_bar(x, y) {
             return self.settle();
         }
         self.pressed = self.hit(x, y);
+        if let Some(clicks) = &mut self.clicks {
+            let target = self
+                .pressed
+                .and_then(|id| Some((id, self.snapshot.item(id)?.node.generation)));
+            clicks.begin(target, x, y, at);
+        }
         self.aim(self.pressed);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
@@ -186,21 +247,18 @@ where
         }
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
-                let modifiers = held.shift as u8
-                    | (held.control as u8) << 1
-                    | (held.alt as u8) << 2
-                    | (held.meta as u8) << 3;
-                let event = Event::MousePress {
-                    node,
-                    x,
-                    y,
-                    modifiers,
-                };
-                self.activate(node, event)
+                self.activate(node, x, y, held)
+            }
+            Some(_) => {
+                if let Some(clicks) = &mut self.clicks {
+                    clicks.target = None;
+                }
+                Ok(())
             }
             #[cfg(feature = "dialogs")]
             None => self.release_outside(x, y),
-            _ => Ok(()),
+            #[cfg(not(feature = "dialogs"))]
+            None => Ok(()),
         }
     }
 
@@ -211,6 +269,11 @@ where
         #[cfg(feature = "slider")]
         if self.slider.take().is_some() {
             self.stale = true;
+        }
+        if self.pressed.is_some() {
+            if let Some(clicks) = &mut self.clicks {
+                clicks.target = None;
+            }
         }
         self.pressed = None;
         self.click_canceled = false;
@@ -255,9 +318,13 @@ where
     /// second, while the first is down, is not.
     pub fn touch_down(&mut self, id: i32, x: f32, y: f32) {
         let target = self.hit(x, y);
+        if let Some(clicks) = self.clicks.as_deref_mut() {
+            *clicks = Clicks::default();
+        }
         self.contact.get_or_insert(Contact {
             id,
             down: (x, y),
+            last: (x, y),
             target,
             pan: None,
         });
@@ -274,6 +341,8 @@ where
             None => {
                 let (dx, dy) = (x - contact.down.0, y - contact.down.1);
                 if dx.hypot(dy) <= self.slop {
+                    contact.last = (x, y);
+                    self.contact = Some(contact);
                     return Ok(());
                 }
                 let target = self.scroll_target(contact.down, -dy).map(|(node, _)| node);
@@ -302,7 +371,10 @@ where
         }
         self.aim(contact.target);
         match contact.target {
-            Some(node) => self.activate(node, Event::Press { node }),
+            Some(node) => {
+                let (x, y) = contact.last;
+                self.activate(node, x, y, Held::of(self.modifiers))
+            }
             None => self.settle(),
         }
     }
@@ -370,13 +442,23 @@ where
 
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to
     /// type on, the system's keyboard is put up for it.
-    fn activate(&mut self, node: u32, event: Event) -> Result<(), String> {
+    fn activate(&mut self, node: u32, x: f32, y: f32, held: Held) -> Result<(), String> {
         if self.enabled(node) && self.editable(node) {
             if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
             }
         } else if self.enabled(node) && self.pressable(node) {
-            return self.press_with(node, event);
+            let Some(clicks) = &self.clicks else {
+                return self.press(node);
+            };
+            let border = self
+                .presented()
+                .into_iter()
+                .flat_map(|f| &f.controls)
+                .find(|c| c.node == node)
+                .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
+            let release = held.release([x, y], border, clicks.count.max(1));
+            return self.press_with(node, release.press(node));
         }
         self.settle()
     }

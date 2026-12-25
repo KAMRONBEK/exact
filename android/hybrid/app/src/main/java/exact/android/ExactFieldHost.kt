@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -157,6 +158,19 @@ internal class ExactFieldHost(
         }
 
         private var connection: FieldConnection? = null
+        private var focusedAt = 0L
+
+        override fun onFocusChanged(focused: Boolean, direction: Int, previous: Rect?) {
+            if (focused) focusedAt = SystemClock.uptimeMillis() else connection?.undoBatch()
+            super.onFocusChanged(focused, direction, previous)
+        }
+
+        // Enter's release would move the focus. Submit owns it, and a press in another field is not ours.
+        override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+            val enter = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            return enter && (binding?.acceptsSubmit == true || event.downTime < focusedAt) || super.onKeyUp(keyCode, event)
+        }
+
         internal val inImeBatchEdit: Boolean get() = (connection?.depth ?: 0) > 0
 
         override fun bringPointIntoView(offset: Int): Boolean {
@@ -221,10 +235,24 @@ internal class ExactFieldHost(
             if (!inImeBatchEdit) onCompositionChanged?.invoke()
         }
 
-        private inner class FieldConnection(base: InputConnection) : InputConnectionWrapper(base, true) {
+        private inner class FieldConnection(private val base: InputConnection) : InputConnectionWrapper(base, true) {
             var depth = 0
+            private var before = ""
 
-            override fun beginBatchEdit() = super.beginBatchEdit().also { if (it) depth++ }
+            override fun beginBatchEdit() = super.beginBatchEdit().also { if (it && depth++ == 0) before = text.toString() }
+
+            // A keyboard may delete a word to write it again. Android drops the rest of the batch
+            // when the focus goes, so take its start back and send what still arrives nowhere.
+            fun undoBatch() {
+                if (depth == 0) return
+                if (text.toString() != before) text?.replace(0, length(), before)
+                depth = 0
+                base.closeConnection()
+                setTarget(BaseInputConnection(this@ExactEditText, true))
+                changed()
+                // Android can keep this connection if the focus comes straight back.
+                post { if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this@ExactEditText) }
+            }
 
             override fun endBatchEdit() = super.endBatchEdit().also {
                 if (depth > 0) depth--

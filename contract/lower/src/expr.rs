@@ -568,6 +568,11 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
+        compile(l, asm, text, scope, locals)?;
+        l.b.count_scalars(asm);
+        return Ok(Ty::Number);
+    }
     if let (contract_syntax::LOCAL_ID_KEY, [key]) = (name, args) {
         if compile(l, asm, key, scope, locals)? != Ty::String {
             asm.call(Stdlib::ToString);

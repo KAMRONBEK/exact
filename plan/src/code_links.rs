@@ -34,6 +34,9 @@ pub const TIMEOUTS: &str = ".with_timeouts()";
 /// Archive marker for request limits, after the marker for rereads.
 pub const TIMEOUT_SUFFIX: &str = "+timeouts";
 
+/// Archive marker for scalar counting, after the marker for request limits.
+pub const SCALAR_SUFFIX: &str = "+scalars";
+
 /// Final archive marker for repeated reads of a child derive.
 pub const SHARED_SUFFIX: &str = "+shared";
 
@@ -59,18 +62,21 @@ pub struct Archive {
     pub rereads: bool,
     /// Limit how long one request may take.
     pub timeouts: bool,
+    /// Count the scalars of a string.
+    pub scalars: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 6] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 7] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
             (&mut self.live, LIVE_SUFFIX),
             (&mut self.rereads, REREAD_SUFFIX),
             (&mut self.timeouts, TIMEOUT_SUFFIX),
+            (&mut self.scalars, SCALAR_SUFFIX),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
     }

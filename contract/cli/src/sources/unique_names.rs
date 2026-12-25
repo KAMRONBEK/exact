@@ -32,6 +32,14 @@ impl Loader<'_, '_> {
             .into_iter()
             .map(|name| (Kind::Call, name))
             .collect();
+        // A visible declaration shadows Array during rescoping. Keep hidden
+        // declarations from taking the receiver's name after files merge.
+        if owned_summaries
+            .iter()
+            .any(|s| s.called.contains(contract_syntax::ARRAY_FROM_LENGTH))
+        {
+            taken.insert((Kind::Call, "Array".into()));
+        }
         // Each file's local bindings: another file's `fn` or shape of one of
         // these names is renamed, or the binding's calls would reach it. A
         // members block's are its listing file's (LLP 1091.002 D4).

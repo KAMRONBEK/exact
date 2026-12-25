@@ -18,7 +18,12 @@ fn seeded_source_counter() {
     };
 
     let kotlin = crate::workspace().unwrap().join(android::KOTLIN);
-    for (signature, amount, counted) in [("", "1", false), ("(e: MouseEvent)", "e.detail", true)] {
+    for (signature, amount, counted) in [
+        ("", "1", false),
+        ("(e: MouseEvent)", "1", false),
+        ("(e: MouseEvent)", "e.detail", true),
+        ("(e: MouseEvent)", "e.clientX + e.offsetY", true),
+    ] {
         let plan = compile(&format!(
             r#"component Counter:
   state count = 0
@@ -33,6 +38,10 @@ fn seeded_source_counter() {
         let sources = features.kotlin_sources(&kotlin, app).unwrap();
         assert_eq!(
             features.link_flags.contains(&"--cfg=exact_press_detail"),
+            counted
+        );
+        assert_eq!(
+            sources.contains(&kotlin.join("gestures/TapPositions.kt")),
             counted
         );
         assert_eq!(

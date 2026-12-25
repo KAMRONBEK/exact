@@ -399,6 +399,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("texts", "key text"),
         ("locales", "name rtl format texts"),
         ("time_zones", "name rules"),
+        ("scalar_counts", ""),
     ].into_iter().map(|(table, fields)| (table, fields.to_string())).collect();
     assert_eq!(
         rows, classified,

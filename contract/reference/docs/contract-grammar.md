@@ -140,6 +140,13 @@ The function also works on macOS, Linux, standalone iOS builds and apps with
 their own Windows host. Android, tvOS, `exact check windows` and
 `exact build windows` refuse it.
 
+For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
+Unicode scalars without normalizing the string or building a list. `𠮷` counts
+as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
+`text.split("").length` still count UTF-16 code units. Contract accepts
+`Array.from` only with one string and an immediate `.length`. A local binding
+named `Array` takes precedence.
+
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
 locale (`"09:30" < "10:00"`, `"Z" < "a"`). `slice` and `replaceAll` work on code

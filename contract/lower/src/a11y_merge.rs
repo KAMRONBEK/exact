@@ -4,20 +4,19 @@
 //! - Refuses explicit `aria-label=` alongside `a11y-merge=true` (`lower-a11y-merge-conflict`).
 //! - Refuses non-bool literal `a11y-merge` (`lower-attr-value`).
 //! - Walks expanded descendants (`text`, `p`, `strong`, `em`, `time`, child `aria-label`/`alt`,
-//!   skipping `aria-hidden="true"` and `display="none"`), synthesizing `Expr::Ternary` for
-//!   `Node::When`, `Expr::Match` for `Node::Match`, and `Expr::EnumMatch` for `Node::MatchArms`
-//!   with empty-segment separator elision (never leaving a dangling `", "`).
+//!   skipping what a literal `aria-hidden` or `display="none"` hides), synthesizing
+//!   `Expr::Ternary` for `Node::When` and for an element hidden by an expression, `Expr::Match`
+//!   for `Node::Match`, and `Expr::EnumMatch` for `Node::MatchArms` with empty-segment
+//!   separator elision (never leaving a dangling `", "`).
 //! - Marks merged passive text leaves `aria-hidden="true"` without turning native buttons bare.
+//!   A control and a `label`, whose text names the control inside it, stay as written.
 //! - Refuses `Node::Each` (`lower-a11y-merge-dynamic-list`) and textless subtrees (`lower-a11y-merge-empty`).
 
+use crate::warnings::names::kind;
 use crate::{err, LowerError};
 use contract_syntax::ast::vnext::EnumMatchArm;
-use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, TemplatePart, UnOp};
 use std::collections::BTreeMap;
-
-const INTERACTIVE_TAGS: &[&str] = &[
-    "button", "link", "input", "textarea", "select", "details", "summary",
-];
 
 /// Fast check: does `nodes` contain any `a11y-merge` attribute at any depth?
 pub(crate) fn needs_pass(nodes: &[Node]) -> bool {
@@ -180,17 +179,22 @@ fn extract_node(
             span: el_span,
             ..
         } => {
-            if is_hidden_from_a11y(attrs) {
+            let visibility = a11y_visibility(attrs);
+            if matches!(&visibility, A11yVisibility::Hidden) {
                 return Ok(None);
             }
-            let interactive = INTERACTIVE_TAGS.contains(&tag.as_str())
-                || attrs.iter().any(|a| {
-                    a.name == "role"
-                        && matches!(
-                            &a.value,
-                            Expr::Str(r, _) if matches!(r.as_str(), "button" | "link" | "tab" | "menuitem" | "checkbox" | "switch" | "radio")
-                        )
-                });
+            let wrap = |expr: Option<Expr>| -> Option<Expr> {
+                match (expr, &visibility) {
+                    (Some(expr), A11yVisibility::Conditional(cond)) => Some(Expr::Ternary(
+                        Box::new(cond.clone()),
+                        Box::new(expr),
+                        Box::new(Expr::Str(String::new(), *el_span)),
+                        *el_span,
+                    )),
+                    (expr, _) => expr,
+                }
+            };
+            let interactive = tag == "label" || kind(tag, attrs).is_some();
             // Explicit child `aria-label` or `alt` takes precedence as this subtree's label.
             if let Some(lbl) = attrs
                 .iter()
@@ -198,9 +202,9 @@ fn extract_node(
                 .map(|a| a.value.clone())
             {
                 if !interactive {
-                    mark_aria_hidden(attrs, *el_span);
+                    mark_aria_hidden(attrs, children, *el_span);
                 }
-                return Ok(Some(lbl));
+                return Ok(wrap(Some(lbl)));
             }
             if matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time") {
                 let mut segs: Vec<Expr> = Vec::new();
@@ -214,15 +218,15 @@ fn extract_node(
                     return Ok(None);
                 }
                 if !interactive {
-                    mark_aria_hidden(attrs, *el_span);
+                    mark_aria_hidden(attrs, children, *el_span);
                 }
-                return Ok(join_parts(segs, *el_span));
+                return Ok(wrap(join_parts(segs, *el_span)));
             }
             if interactive {
                 // Interactive descendants stay accessible; read their text without hiding them.
-                return extract_nodes_readonly(children, *el_span, templates);
+                return Ok(wrap(extract_nodes_readonly(children, *el_span, templates)?));
             }
-            extract_nodes(children, *el_span, templates)
+            Ok(wrap(extract_nodes(children, *el_span, templates)?))
         }
         Node::When {
             cond,
@@ -369,23 +373,90 @@ fn extract_nodes_readonly(
     extract_nodes(&mut cloned, span, templates)
 }
 
-pub(super) fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {
-    attrs.iter().any(|a| {
-        (a.name == "aria-hidden"
-            && (matches!(&a.value, Expr::Str(s, _) if s == "true")
-                || matches!(&a.value, Expr::Bool(true, _))))
-            || (a.name == "display" && matches!(&a.value, Expr::Str(s, _) if s == "none"))
-    })
+#[derive(Clone)]
+pub(super) enum A11yVisibility {
+    Visible,
+    Hidden,
+    Conditional(Expr),
 }
 
-pub(super) fn mark_aria_hidden(attrs: &mut Vec<Attr>, span: Span) {
-    if !attrs.iter().any(|a| a.name == "aria-hidden") {
-        attrs.push(Attr {
+/// Whether an element is exposed to assistive tech statically or under a `display` /
+/// `aria-hidden` expression; conditional expressions are true when the element is visible.
+pub(super) fn a11y_visibility(attrs: &[Attr]) -> A11yVisibility {
+    let mut state = A11yVisibility::Visible;
+    for a in attrs {
+        let value = untyped(&a.value);
+        let next = match a.name.as_str() {
+            "aria-hidden" => match value {
+                Expr::Bool(true, _) => A11yVisibility::Hidden,
+                Expr::Bool(false, _) => A11yVisibility::Visible,
+                Expr::Str(s, _) if s == "true" => A11yVisibility::Hidden,
+                Expr::Str(_, _) => A11yVisibility::Visible,
+                other => A11yVisibility::Conditional(Expr::Unary(
+                    UnOp::Not,
+                    Box::new(other.clone()),
+                    a.span,
+                )),
+            },
+            "display" => match value {
+                Expr::Str(s, _) if s == "none" => A11yVisibility::Hidden,
+                Expr::Str(_, _) => A11yVisibility::Visible,
+                other => A11yVisibility::Conditional(Expr::Binary(
+                    BinOp::Ne,
+                    Box::new(other.clone()),
+                    Box::new(Expr::Str("none".into(), a.span)),
+                    a.span,
+                )),
+            },
+            _ => continue,
+        };
+        state = combine_visibility(state, next, a.span);
+    }
+    state
+}
+
+/// A component's argument keeps its parameter's type around the value.
+fn untyped(mut value: &Expr) -> &Expr {
+    while let Expr::Typed(inner, ..) = value {
+        value = inner;
+    }
+    value
+}
+
+fn combine_visibility(acc: A11yVisibility, next: A11yVisibility, span: Span) -> A11yVisibility {
+    match (acc, next) {
+        (A11yVisibility::Hidden, _) | (_, A11yVisibility::Hidden) => A11yVisibility::Hidden,
+        (A11yVisibility::Visible, other) | (other, A11yVisibility::Visible) => other,
+        (A11yVisibility::Conditional(a), A11yVisibility::Conditional(b)) => {
+            A11yVisibility::Conditional(Expr::Binary(BinOp::And, Box::new(a), Box::new(b), span))
+        }
+    }
+}
+
+/// Hide an element whose text another element's label carries. An expression would show it
+/// again, and a screen reader would read the text twice. The expression stays where it also
+/// hides or shows something a person presses.
+pub(super) fn mark_aria_hidden(attrs: &mut Vec<Attr>, children: &[Node], span: Span) {
+    let hidden = Expr::Str("true".into(), span);
+    let pressed = |attrs: &[Attr]| attrs.iter().any(|a| a.name == "press");
+    let keeps = pressed(attrs)
+        || Node::walk(children).any(|n| match n {
+            Node::Element { tag, attrs, .. } => pressed(attrs) || kind(tag, attrs).is_some(),
+            Node::Use { .. } => true,
+            _ => false,
+        });
+    match attrs.iter_mut().find(|a| a.name == "aria-hidden") {
+        Some(a) => match untyped(&a.value) {
+            Expr::Bool(..) | Expr::Str(..) => {}
+            _ if keeps => {}
+            _ => a.value = hidden,
+        },
+        None => attrs.push(Attr {
             name: "aria-hidden".into(),
-            value: Expr::Str("true".into(), span),
+            value: hidden,
             span,
             written: false,
-        });
+        }),
     }
 }
 
@@ -520,5 +591,31 @@ pub(super) fn join_two(left: Expr, right: Expr, separator: &str, span: Span) -> 
                 span,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_expression_wraps_the_merged_label_in_a_visibility_ternary() {
+        let src = "component App:\n  state shown = false\n  view:\n    column a11y-merge=true:\n      text \"Question\"\n      text \"Answer\" display=(shown ? \"flex\" : \"none\")\n";
+        let mut file = contract_syntax::parse(src).unwrap();
+        lower_a11y_merge(&mut file.components[0].view).unwrap();
+        let label = Node::walk(&file.components[0].view)
+            .find_map(|n| match n {
+                Node::Element { attrs, .. } => attrs
+                    .iter()
+                    .find(|a| a.name == "aria-label")
+                    .map(|a| &a.value),
+                _ => None,
+            })
+            .expect("synthesized aria-label");
+        let printed = format!("{label:?}");
+        assert!(
+            printed.contains("Ternary") && printed.contains("shown"),
+            "expected a conditional label keyed on `shown`, got {printed}"
+        );
     }
 }

@@ -1,0 +1,5 @@
+{
+  "app": { "id": "example.readingroom", "name": "Reading Room" },
+  "packages": ["@exact/webview", "local/reading-desk"],
+  "grants": ["webview.download", "webview.upload", "webview.snapshot", "webview.inspect"]
+}

@@ -872,6 +872,17 @@ fn lower_checked(
                         ..entry(primitive(i.op, &args, scalar), true)
                     })
                 }
+                Opcode::CountScalars => {
+                    let arg = pop(&mut stack)?;
+                    if let Some(text) = arg.value.as_ref().and_then(Value::as_str) {
+                        known(Value::Number(exact_core_eval::strings::scalar_length(text)))
+                    } else {
+                        Helper::CountScalars.require(plan);
+                        let mut count = entry(primitive(i.op, &[arg], true), true);
+                        count.scalar_text = true;
+                        Some(count)
+                    }
+                }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
                     let mut value = if op == Opcode::Concat {
@@ -958,6 +969,7 @@ fn lower_checked(
                         && id == 1
                         && plan.mutations.is_empty()
                         && plan.resource_pages.is_empty()
+                        && !plan.facts.replies.has_streams()
                     {
                         return Err("resource failure message is host-specific".into());
                     }

@@ -10,6 +10,9 @@ description = "The account link: sign-in, the account sources and one account's 
 # The crate has no doc tests; its checks are its unit and integration tests.
 doctest = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)'] }
+
 [dependencies]
 exact-auth-oauth = { path = "../oauth" }
 exact-collection-door = { path = "../../engine/api/collections" }

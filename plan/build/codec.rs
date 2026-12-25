@@ -327,7 +327,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
             t.name, t.name, t.name
         );
     }
-    for t in &schema.tables {
+    for t in schema.tables.iter().filter(|t| !t.fields.is_empty()) {
         let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
         let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
         for f in &t.fields {
@@ -568,7 +568,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
             t.name, t.name
         );
     }
-    for t in &schema.tables {
+    for t in schema.tables.iter().filter(|t| !t.fields.is_empty()) {
         let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
         let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
         for f in &t.fields {
@@ -887,6 +887,19 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
             w,
             "                {i} if (ADMITTED & (1u128 << {i})) != 0 => {{"
         );
+        if row == 0 {
+            let _ = writeln!(
+                w,
+                "                    if n != 1 {{ return Err(PlanError::BadCount(count)); }}"
+            );
+            let _ = writeln!(
+                w,
+                "                    {}.push({p}Row {{}});
+                }}",
+                t.name
+            );
+            continue;
+        }
         let _ = writeln!(
             w,
             "                    if n.checked_mul({row}).is_none() {{ s.fail(PlanError::BadCount(count), ()); continue; }}"
@@ -1140,6 +1153,9 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     for t in &schema.tables {
         let i = t.wire_id;
         let _ = writeln!(w, "        if (ADMITTED & (1u128 << {i})) != 0 {{");
+        if t.fields.is_empty() {
+            let _ = writeln!(w, "            if self.{0}.len() > 1 {{ return Err(PlanError::BadCount(self.{0}.len() as u32)); }}", t.name);
+        }
         let rows = if t.name == "bindings" {
             "validation_rows()"
         } else {

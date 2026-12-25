@@ -14,7 +14,7 @@ const RETIRE_LAUNCH: &str = "launch.retire();launch=null;";
 pub(crate) fn attach_launch(startup: bool) -> String {
     // Adoption pairs the root's children with view rows before the retirement microtask.
     const ATTACH: &str = "const launchScript=r.exactLaunchScript;delete r.exactLaunchScript;let launch=launchScript.exactLaunch;launchScript.remove();";
-    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,encode,formatters,fetchRequest,requestArgs}=launch;";
+    const SHARE: &str = "const {routeRows,paramNames,routeURL,routePathname,urlEncode,formatters,fetchRequest,requestArgs}=launch;";
     if startup {
         format!("{ATTACH}{SHARE}")
     } else {
@@ -261,7 +261,7 @@ pub(crate) fn document(
         helpers
     };
     let html = format!(
-        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const encode=value=>urlEncode(String(value)),formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
+        "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
     );
     let preconnect = origins
         .into_iter()
@@ -760,7 +760,6 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
-    let encode = pick(!launch, "const encode=value=>encodeURIComponent(String(value)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());");
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
@@ -847,7 +846,6 @@ pub(crate) fn wire_transport(
     let mut source = source.to_owned();
     source.patch_all(&[
         ("/*request.factory*/", prepare.as_str()),
-        ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
         ("/*request.startup*/", deferred),
         ("/*request.grant*/", grant),

@@ -190,6 +190,12 @@ pub(super) struct HostConfig {
     pub(super) measure: MeasurePoints,
     #[cfg(exact_host_appkit)]
     pub(super) text_scale: alloc::rc::Rc<core::cell::Cell<f32>>,
+    /// The display's pixels to a point.
+    #[cfg(all(
+        target_vendor = "apple",
+        not(any(exact_host_appkit, exact_no_system_spacing))
+    ))]
+    pub(super) display_scale: f32,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
     #[cfg(exact_tier2_text)]
@@ -216,6 +222,11 @@ impl HostConfig {
             measure,
             #[cfg(exact_host_appkit)]
             text_scale: alloc::rc::Rc::new(core::cell::Cell::new(1.)),
+            #[cfg(all(
+                target_vendor = "apple",
+                not(any(exact_host_appkit, exact_no_system_spacing))
+            ))]
+            display_scale: 1.,
             #[cfg(exact_tier2_text)]
             tier2_driver: None,
             #[cfg(exact_tier2_text)]
@@ -242,6 +253,11 @@ impl HostConfig {
         host.text_scale.set(self.text_scale.get());
         Self {
             facts: self.facts.clone(),
+            #[cfg(all(
+                target_vendor = "apple",
+                not(any(exact_host_appkit, exact_no_system_spacing))
+            ))]
+            display_scale: self.display_scale,
             platform_dark: self.platform_dark,
             #[cfg(exact_button_metrics)]
             buttons: self.buttons.clone(),
@@ -301,6 +317,14 @@ impl HostConfig {
         }
         inputs.native_button_sizing = self.native_button_sizing;
         inputs.border_grid = self.border_grid;
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        {
+            #[cfg(exact_host_appkit)]
+            let pixels = self.text_scale.clone();
+            #[cfg(not(exact_host_appkit))]
+            let pixels = alloc::rc::Rc::new(core::cell::Cell::new(self.display_scale));
+            inputs.pixels = Some(pixels);
+        }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
             #[cfg(exact_markdown_runs)]

@@ -4,6 +4,7 @@ use crate::control_emission::{choose, pick};
 use crate::regions::Edit;
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
+use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{Code, LocalesRow, Opcode};
 use std::collections::BTreeMap;
 
@@ -36,6 +37,21 @@ pub(crate) fn translated(plan: &Plan, shown: impl Iterator<Item = Code>) -> bool
         });
     }
     found
+}
+
+/// Whether the page at `url` draws something else for a reader of another language than `page`,
+/// which has the base language. A component or a loop can draw a text that its caller translated.
+pub(crate) fn redraws(plan: &Plan, url: &str, page: &DevStyleSnapshot) -> bool {
+    let drawn = |page: &DevStyleSnapshot| -> Vec<_> {
+        let views = crate::routes::split::visible_views(plan, page);
+        let nodes = views.into_iter().filter_map(|id| page.view_node(id));
+        nodes.map(|n| (n.node_type, n.props.clone())).collect()
+    };
+    let base = drawn(page);
+    plan.locales.iter().skip(1).any(|row| {
+        plan.boot_in(url, row)
+            .map_or(true, |page| drawn(&page) != base)
+    })
 }
 
 fn slot(plan: &Plan) -> Option<usize> {

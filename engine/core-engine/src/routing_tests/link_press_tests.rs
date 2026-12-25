@@ -143,9 +143,12 @@ component App:
             let node = h.node("literal");
             let click = Event::MousePress {
                 node,
-                x: 0.,
-                y: 0.,
-                modifiers: 0,
+                release: exact_engine_api::MouseRelease {
+                    client: [0., 0.],
+                    border: None,
+                    modifiers: 0,
+                    detail: 1,
+                },
             };
             assert_eq!(h.engine.post(click), Verdict::Queued);
             assert_eq!(h.engine.run(), Verdict::Dropped, "click {case}");

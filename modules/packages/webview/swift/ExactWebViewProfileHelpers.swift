@@ -19,7 +19,8 @@ public func exactPartitionUUID(appId: String, partitionId: String) throws -> UUI
     else {
       throw ModuleCallError.invalidArgument(
         field: label,
-        detail: "identifier must be 1..=128 safe ASCII characters without leading/trailing `.` or `..`"
+        detail:
+          "identifier must be 1..=128 safe ASCII characters without leading/trailing `.` or `..`"
       )
     }
   }
@@ -29,13 +30,7 @@ public func exactPartitionUUID(appId: String, partitionId: String) throws -> UUI
   // Set RFC 4122 version 5 / variant 1 bits.
   bytes[6] = (bytes[6] & 0x0F) | 0x50
   bytes[8] = (bytes[8] & 0x3F) | 0x80
-  let tuple: uuid_t = (
-    bytes[0], bytes[1], bytes[2], bytes[3],
-    bytes[4], bytes[5], bytes[6], bytes[7],
-    bytes[8], bytes[9], bytes[10], bytes[11],
-    bytes[12], bytes[13], bytes[14], bytes[15]
-  )
-  return UUID(uuid: tuple)
+  return NSUUID(uuidBytes: bytes) as UUID
 }
 
 /// An app's persistent partitions, persisted across launches because WebKit cannot

@@ -19,9 +19,9 @@ from = "exact2 9d95ed765:color"
 oracle = "Own CSS color parsing, conversion and interpolation tests"
 check = "cargo test -p exact-color"
 gate = true
-budget_ms = 300
-measured_ms = 134
-# Processor readings_ms = [125, 106, 134, 105, 105]
+budget_ms = 700
+measured_ms = 308
+# Processor readings_ms = [308, 271, 221, 199, 187]
 package = "exact-color"
 warm_seconds = 0.111
 

@@ -244,6 +244,7 @@ selection_flags! {
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: false,
         switch_control: false,
+        system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
         localized: false from plan.locale.is_some(),

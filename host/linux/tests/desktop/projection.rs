@@ -270,6 +270,8 @@ fn seeded_bare_caption_changes_keep_one_button() {
         .unwrap();
     c.kind = Kind::Pressable;
     c.role = Role::Button;
+    // A programmatic click on a pointer-aware button has no release sample.
+    c.meta.mouse_press = true;
     c.group = false;
     c.runs.clear();
     c.name.clear();

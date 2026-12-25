@@ -62,6 +62,31 @@ impl Shapes {
     }
 }
 
+pub(super) fn scalar_count(
+    text: &Expr,
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
+    if scope.lookup("Array").is_some() || shapes.shadows_array {
+        return err(
+            "type-argument",
+            "This `Array` has no `.from(…)` method. Rename the binding to use `Array.from(text).length`.",
+            span,
+        );
+    }
+    let ty = infer(text, scope, shapes)?;
+    if !ty.is_string() {
+        return crate::err_for_type(
+            &ty,
+            "type-argument",
+            format!("`Array.from(text).length` expects a string, given `{ty}`. Use `.length` directly for a list."),
+            text.span(),
+        );
+    }
+    Ok(Ty::Number)
+}
+
 /// `x.length`: a list's or text's count, or the `length` field of a record
 /// whose shape declares one. A site read both ways (no program whose names
 /// all have declared types writes one) is refused rather than written out

@@ -595,7 +595,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         kind: EventKind,
         payload: Option<Value>,
         now: Option<f64>,
-        mouse: Option<&dyn Fn() -> Value>,
+        mouse: Option<&dyn Fn(&Self) -> Value>,
         composing: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
@@ -603,7 +603,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
-                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read())))?
+                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read(s))))?
             } else {
                 s.invocation(target, kind, payload)?
             };

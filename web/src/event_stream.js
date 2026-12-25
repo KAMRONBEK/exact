@@ -13,7 +13,11 @@ async function startEvents(entry,spec){
   }
   try {
     arm();
-    const headers=new Headers(request.headers);
+    /*socket{*/if(spec.socket){
+      await readSocket(entry,spec,controller.signal,current,publish,arm);
+      return;
+    }
+    /*}else{*//*}socket*//*sse{*/const headers=new Headers(request.headers);
     headers.set('Accept','text/event-stream');
     const response=await fetch(request.url,{method:'GET',headers,signal:controller.signal,
       cache:'no-store',credentials:'omit',redirect:'error'});
@@ -72,7 +76,7 @@ async function startEvents(entry,spec){
       }
       arm();
     }
-  }catch(error){
+/*}else{*//*}sse*/  }catch(error){
     failure=expired?['timeout','Stream idle','']:['error',error.message,''];
   }finally{
     clearTimeout(timeout);

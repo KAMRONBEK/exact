@@ -7,6 +7,8 @@ fn every_session_target_is_in_the_selected_compiled_route() {
     let session = manifest("forma-workload", "session.toml");
     let lab = contract::compile_path_mapped(&apps().join("duo-lab/app.contract")).unwrap();
     let map: serde_json::Value = serde_json::from_str(&lab.1.json(&lab.0.encode())).unwrap();
+    // Rows only read, so rows on one route share one boot.
+    let mut booted = std::collections::HashMap::new();
     let mut url = "/";
     for row in session["step"]
         .as_array()
@@ -18,13 +20,15 @@ fn every_session_target_is_in_the_selected_compiled_route() {
             url = next;
         }
         let app = row["app"].as_str().unwrap();
-        let plan = if app == "duo-lab" {
-            lab.0.clone()
-        } else {
-            starter_plan()
-        };
-        let e = boot(plan, if app == "duo-lab" { url } else { "/" });
-        let r = snap(&e);
+        let route = if app == "duo-lab" { url } else { "/" };
+        let r = booted.entry((app, route)).or_insert_with(|| {
+            let plan = if app == "duo-lab" {
+                lab.0.clone()
+            } else {
+                starter_plan()
+            };
+            snap(&boot(plan, route))
+        });
         let active_panel = match url {
             "/arrangement" => "panel-arrangement",
             "/panes" => "panel-panes",
@@ -49,21 +53,21 @@ fn every_session_target_is_in_the_selected_compiled_route() {
         };
         if let Some(target) = row.get("reader").and_then(toml::Value::as_str) {
             assert!(
-                in_selected_panel(view(&r, target)),
+                in_selected_panel(view(r, target)),
                 "{} reader {target} is hidden at {url}",
                 row["id"]
             );
         }
         if let Some(target) = row.get("node").and_then(toml::Value::as_str) {
             assert!(
-                in_selected_panel(view(&r, target)),
+                in_selected_panel(view(r, target)),
                 "{} target {target} is hidden at {url}",
                 row["id"]
             );
         }
         if let Some(targets) = row.get("related_nodes").and_then(toml::Value::as_array) {
             for target in targets {
-                assert!(in_selected_panel(view(&r, target.as_str().unwrap())));
+                assert!(in_selected_panel(view(r, target.as_str().unwrap())));
             }
         }
         if let Some(component) = row.get("component").and_then(toml::Value::as_str) {

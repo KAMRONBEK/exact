@@ -425,6 +425,31 @@ impl FontStart {
         Ok(())
     }
 }
+/// The line height in points that the system gives the text style that sets the size, as bits.
+/// Zero without a text style. A column can leave the line to the font, so `FontStart` has no
+/// line height then. Only `-exact-system` reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemLine(#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))] u32);
+
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+impl ComputedStyle {
+    /// The line height that the system gives the text style of the text, and the one that a text
+    /// style gives its line box. An inherited one stays with a size that is no text style's. A
+    /// `line-height` of its own leaves neither.
+    pub fn system_lines(&self) -> [Option<f32>; 2] {
+        let start = self.text.start;
+        if !matches!(
+            start.leading_kind,
+            LeadingKind::Fallback | LeadingKind::Shorthand
+        ) {
+            return [None; 2];
+        }
+        let line = f32::from_bits(self.system_line.0);
+        let size = self.text.size(self.font_size);
+        [(line != 0.).then_some(line), start.line_height(size)]
+    }
+}
+
 #[cfg(any(test, exact_material_type))]
 impl BodyFont {
     /// Android reports each distinct Material size and line height in dp with the window.
@@ -460,6 +485,15 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
     let measured: Option<(f32, f32)> = None;
     let size = measured.map_or_else(|| ramp(&row.sizes, body.points()), |(size, _)| size);
     style.set_font_points(size.min(cap))?;
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    {
+        let ratio = if cfg!(exact_host_appkit) {
+            f32::from_bits(row.leading[MAC_COLUMN])
+        } else {
+            ramp(&row.ios_pitches, body.points()) / size
+        };
+        style.system_line = SystemLine((ratio * size.min(cap)).to_bits());
+    }
     style.inherits &= !2;
     if shorthand {
         style.inherits &= !(32 | 64);

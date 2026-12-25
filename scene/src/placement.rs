@@ -43,6 +43,34 @@ impl crate::Tables {
     }
 }
 
+impl crate::Snapshot {
+    /// Undo the displayed placement, including each ancestor's scroll in its own axes.
+    pub fn press_offset(
+        &self,
+        node: u32,
+        [x, y]: [f64; 2],
+        mut travel: impl FnMut(u32) -> [f64; 2],
+    ) -> Option<[f64; 2]> {
+        let path: Vec<_> = std::iter::successors(Some(node), |&n| self.parent(n)).collect();
+        let mut map = Placement::at(0., 0.);
+        for id in path.into_iter().rev() {
+            let item = &self.item(id)?.node;
+            map = self.sides.placement(Some(map), item, [0.; 2])?;
+            if id != node && item.flags & crate::flag::SCROLLS != 0 {
+                let [dx, dy] = travel(id);
+                map.shift(-dx, -dy);
+            }
+        }
+        let [a, b, c, d] = map.axes;
+        let det = a * d - b * c;
+        let [ox, oy] = map.origin;
+        let (u, v) = (x - ox, y - oy);
+        let [left, top] = self.padding_edge(node);
+        let offset = [(u * d - v * c) / det - left, (v * a - u * b) / det - top];
+        offset.iter().all(|n| n.is_finite()).then_some(offset)
+    }
+}
+
 /// Keep the local axes until the reader asks for a bounding box. Taking
 /// bounds at each ancestor would inflate a child under opposite rotations.
 #[derive(Clone, Copy)]
@@ -52,7 +80,6 @@ pub struct Placement {
 }
 
 impl Placement {
-    #[cfg(exact_native)]
     fn at(x: f64, y: f64) -> Self {
         Self { origin: [x, y], axes: [1., 0., 0., 1.] }
     }

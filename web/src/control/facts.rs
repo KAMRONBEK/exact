@@ -123,7 +123,7 @@ impl Hooks {
         }
         let gone = pick(
             self.removable,
-            "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';",
+            "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';",
         );
         format!("{gone}{}", self.blocked())
     }

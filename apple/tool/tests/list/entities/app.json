@@ -1,0 +1,5 @@
+{
+  "name": "Library",
+  "app": { "id": "dev.exact.library", "name": "Library" },
+  "packages": ["local/library", "local/probe"]
+}

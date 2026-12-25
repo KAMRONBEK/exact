@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { join, resolve } from 'node:path';
 import { sections } from '../constants/navigation.ts';
+import { recipePages } from '../constants/recipes.ts';
 import citations from './llp-citations.json';
 import {
   AUTO_GENERATED_MAIN_SOURCES,
@@ -12,6 +13,7 @@ import {
   stripPublishedBanner,
   validatePublishedNavSource,
 } from '../tools/public-hygiene.ts';
+import { recipeProblems } from '../tools/recipes.ts';
 
 const SITE = resolve(import.meta.dir, '..');
 const DOCS = resolve(SITE, '..');
@@ -225,5 +227,14 @@ describe('published Exact Docs hygiene', () => {
       }
     }
     expect(failures).toEqual([]);
+  });
+
+  test('every recipe opens with the title and the lead that the site requires', () => {
+    const problems = recipePages.flatMap(({ source }) => {
+      const [title, next] = stripPublishedBanner(readFileSync(resolveNavFile(source), 'utf8')).split(/\n{2,}/);
+      const lead = /^(?:\*\*Targets\*\*|```)/.test(next) ? '' : next.replace(/\s+/g, ' ');
+      return recipeProblems(title.replace(/^# /, ''), lead).map(problem => `${source}: ${problem}`);
+    });
+    expect(problems).toEqual([]);
   });
 });

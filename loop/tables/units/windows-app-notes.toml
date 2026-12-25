@@ -1,0 +1,8 @@
+check = "cargo test -p exact-windows-app --features script,modules --test saved seeded_notes_keeps_an_edit_of_its_sample_rows"
+measured_ms = 396
+budget_ms = 800
+readings_ms = [396, 342, 368, 291, 312]
+
+gate = true
+paths = ["apps/notes"]
+reason = "Notes, packed as the Windows program loads it, keeps an edit after it is closed. A change to the Windows program runs this test in windows-app."

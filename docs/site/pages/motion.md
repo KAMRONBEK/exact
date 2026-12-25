@@ -298,7 +298,7 @@ component Welcome:
 
 ## Locate a press
 
-On the web, iOS and macOS, a `press` action can read where the finger or pointer lifted.
+On the web, iOS, Android, macOS, Linux and Windows, a button's `press` action can read the release point and click count.
 
 ```contract
 component Chart:
@@ -310,16 +310,16 @@ component Chart:
       y = e.offsetY
   view:
     column:
-      button press=place aria-label="Reading activity" width="15rem" height="8rem" scale=1.25:
+      button press=place aria-label="Reading activity" width="15rem" height="8rem":
         text "Chart"
       text `${x}, ${y}`
 ```
 
 The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. On macOS, an inline link uses the box enclosing its visible text. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
 
-A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`.
+The first mouse click gives `detail` 1 and a double click gives 2 on the second release. On Linux, a touch tap gives 1 and ends any mouse click sequence. A key or assistive activation such as TalkBack gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing.
 
-Use a button in the page for position-sensitive actions. On iOS, `exact check` refuses reads of the offsets and `detail` on native controls that can send a press without a touch, including switches, toolbar items and alert buttons. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
+Use a button in the page for position-sensitive actions. On iOS and Android, `exact check` refuses reads of the offsets and `detail` on native alert buttons. On iOS this also applies to controls such as switches and toolbar items. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
 
 ## Gestures
 

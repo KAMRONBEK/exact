@@ -209,6 +209,8 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         }
         Ok(())
     };
+    let message = SourceForm::Socket.word();
+    let socket = decl.is_socket();
     let serving = decl.lines.iter().any(|l| l.key == "origin");
     let mut method = None;
     for line in &decl.lines {
@@ -229,6 +231,15 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
             }
         }
         match key {
+            key if key == message => {
+                if let Some(target) = decl.socket_target() {
+                    // The socket method addresses a declared source by name.
+                    fetch.url = target.to_owned();
+                    method = Some(message.into());
+                } else {
+                    bad("Name the stream source after `socket`, as in `socket book`.".into());
+                }
+            }
             "origin" => {
                 if one().as_deref() != Some(exact_plan::Plan::SERVING_ORIGIN) {
                     bad("Use `origin serving` with a root-relative URL, or write an absolute URL without an origin line.".into());
@@ -239,7 +250,14 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    match (grant(&url, serving), template(&url, false)) {
+                    let destination = if socket && !serving {
+                        // Both transports use the same authority syntax and default ports.
+                        let http = url.to_ascii_lowercase().replacen("ws", "http", 1);
+                        origin(&http).map(|o| o.replacen("http", "ws", 1))
+                    } else {
+                        grant(&url, serving)
+                    };
+                    match (destination, template(&url, false)) {
                         (Ok(o), Ok(())) => fetch.origin = o,
                         (Err(why), _) | (_, Err(why)) => bad(why),
                     }
@@ -256,9 +274,11 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     let lower = field.to_ascii_lowercase();
                     if !token(field) {
                         bad(format!("`{field}` is not a header name"));
+                    } else if socket && (lower != "sec-websocket-protocol" || !token(value)) {
+                        bad(format!("WebSocket cannot set `{field}` here. Use one Sec-WebSocket-Protocol token for a subprotocol or a single-use ticket in the URL for authentication."));
                     } else if FORBIDDEN.contains(&lower.as_str())
                         || lower.starts_with("proxy-")
-                        || lower.starts_with("sec-")
+                        || (!socket && lower.starts_with("sec-"))
                     {
                         bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
@@ -329,11 +349,19 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 at,
             )),
             other => bad(format!(
-                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live` and `timeout`"
+                "`{other}` is no line of a `source`: it takes `url`, `socket`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live` and `timeout`"
             )),
         }
     }
-    if !seen.contains_key("url") {
+    if seen.contains_key(message) {
+        if fetch.body != "json"
+            || seen.keys().any(|k| *k != message && *k != "body")
+            || !fetch.headers.is_empty()
+        {
+            let why = format!("Use only `socket` and `body json` on `{name}`. Remove `url`, `method`, `header` and other HTTP options.");
+            errors.push(fail("source-line", why, decl.span));
+        }
+    } else if !seen.contains_key("url") {
         errors.push(fail(
             "source-line",
             format!("`source {name}` needs a `url` line"),
@@ -593,6 +621,13 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             };
+            if decl.socket_target().is_some() && shape != Ty::Bool {
+                let why = format!(
+                    "A socket send returns true when accepted. Declare `{name}` with `-> bool`."
+                );
+                errors.push(fail("source-line", why, decl.span));
+                continue;
+            }
             let Some((used, answers)) = sources.get(name) else {
                 continue;
             };
@@ -629,7 +664,9 @@ impl crate::Lowerer<'_> {
             };
             let same = used.len() == params.len()
                 && used.iter().zip(&params).all(|(u, d)| fits(u, d))
-                && answers == &shape;
+                && (answers == &shape
+                    || decl.is_socket()
+                        && matches!(answers, Ty::Option(inner) if **inner == shape));
             if !same {
                 let list = |ts: &[Ty]| {
                     ts.iter()

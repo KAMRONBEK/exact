@@ -1,0 +1,29 @@
+use article-selection from "local/library"
+use entity-probe from "local/probe"
+
+component App:
+  state articles: string[100] = range(100).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 2 ? "C" : `Article ${i}`)
+  state selected: string[100]? = some([])
+  state offset = 0
+  state answer = "-"
+  derive keys = match selected { case some(ids) => ids, case none => [] }
+  action jump(y: number):
+    offset = y
+  action request:
+    entity-probe.request(target="probe")
+  action receive(value: string):
+    answer = `Answer ${offset} [${value}]`
+  view:
+    column padding=24 gap=8:
+      text `Selected [${keys.join(",")}]` testId="selected"
+      text answer testId="answer"
+      column position="relative":
+        list virtualized=true bind=selected height=290 estimated-item-height=48 scrollTop=offset testId="articles":
+          for article in articles key=article:
+            button article height=48 testId=article
+        article-selection keys=keys position="absolute" inset=0 pointer-events="none"
+      row gap=12:
+        button "Away" press=jump(3200) testId="away"
+        button "Top" press=jump(0) testId="top"
+        button "Request" press=request testId="request"
+      entity-probe id="probe" answered=receive width=1 height=1
