@@ -513,16 +513,6 @@ fn relaunched(data: &Path) -> Vec<String> {
     second.titles()
 }
 
-/// Sequence A: two adds admitted and shown while the first edit waits at the door. The close
-/// begins; as its wait begins the first reaches the writer and commits, which posts the
-/// second, and the door holds that past the end. One edit is unsaved: the second.
-fn sequence_a() -> (Option<u64>, Duration, Option<Waited>, Vec<String>) {
-    let (session, path, _data) = fresh();
-    session.sequence_a();
-    let (count, took, waited) = session.close();
-    (count, took, waited, relaunched(&path))
-}
-
 /// One wait, whole, not two: the close, timed from before it was sent, took the wait and
 /// less than the real one; the end pumped the writer `pumps` times, once for each answer it
 /// delivered and once for the wait that ran out, where a second wait pumps again.
@@ -538,110 +528,75 @@ fn waited_once(took: Duration, waited: Option<Waited>, pumps: usize) {
 
 #[test]
 fn sequence_a_counts_the_second_edit_unsaved() {
-    let (count, took, waited, rows) = sequence_a();
-    println!("sequence A: unsaved {count:?}, close took {took:?}, end waited {waited:?}, relaunch shows {rows:?}");
-    assert_eq!(count, Some(1), "the close counts the second edit unsaved");
-    waited_once(took, waited, 2);
-    assert_eq!(rows, ["first"], "the first is saved and the second is not");
-}
-
-/// The close's reply carries the checkpoint of the record's last turn: the end delivers the
-/// first edit's commit to the engine without recording a turn, so it is the one the close
-/// found.
-#[test]
-fn the_close_carries_the_records_last_checkpoint() {
-    let (session, _, _data) = fresh();
+    let (session, path, _data) = fresh();
     session.sequence_a();
-    let found = session.client.checkpoint();
-    session.gate.arm(|_| {});
-    let closed = session.client.call(Op::Close);
-    assert!(matches!(closed, Ok(Answer::Unsaved { .. })), "{closed:?}");
-    let after = session.client.checkpoint();
-    println!("checkpoint: found {found}, after the end {after}");
-    assert_eq!(after, found, "the end records no turn");
-}
-
-/// Two adds while the door holds the first edit through the whole end: the second was
-/// admitted and never posted, and both are unsaved.
-#[test]
-fn an_edit_admitted_and_never_posted_is_counted() {
-    let (session, path, _data) = fresh();
-    session.queue_two();
+    let checkpoint = session.client.checkpoint();
     let (count, took, waited) = session.close();
-    println!("both held: unsaved {count:?}, close took {took:?}, end waited {waited:?}");
-    assert_eq!(count, Some(2));
-    waited_once(took, waited, 1);
-    assert_eq!(relaunched(&path), Vec::<String>::new());
-}
-
-/// Sequence B: one add, shown, its edit posted and unanswered through the end.
-#[test]
-fn sequence_b_counts_the_unanswered_edit() {
-    let (session, path, _data) = fresh();
-    session.hold_add("only");
-    let shown = session.shown("only");
+    assert_eq!(count, Some(1), "the close counts the second edit unsaved");
     assert_eq!(
-        (session.gate.holding(), shown),
-        (1, 2),
-        "the row, and the draft"
+        session.client.checkpoint(),
+        checkpoint,
+        "the end records no turn"
     );
-    let (count, took, waited) = session.close();
-    println!("sequence B: unsaved {count:?}, close took {took:?}, end waited {waited:?}");
-    assert_eq!(count, Some(1));
-    waited_once(took, waited, 1);
-    assert_eq!(relaunched(&path), Vec::<String>::new());
+    waited_once(took, waited, 2);
+    assert_eq!(relaunched(&path), ["first"]);
 }
 
-/// Hold the door and add `titles`, each shown; the end's first pump does `at_end`. The
-/// close's count, and the titles a relaunch shows.
-fn closed_after(titles: &[&str], at_end: impl FnOnce(&mut Closing)) -> (Option<u64>, Vec<String>) {
-    let (session, path, _data) = fresh();
-    session.gate.hold();
-    for title in titles {
-        session.add(title);
-        assert_eq!(session.listed(title), 1, "{title}'s row is shown");
+#[test]
+fn a_close_counts_held_edits_but_not_a_committed_edits_read() {
+    let cases: [(fn(&Served), u64, &[&str]); 3] = [
+        (
+            |session| {
+                session.hold_add("only");
+                assert_eq!(session.gate.holding(), 1);
+                assert_eq!(session.shown("only"), 2, "the row and the draft");
+            },
+            1,
+            &[],
+        ),
+        (Served::queue_two, 2, &[]),
+        (|session| session.hold_commit_read("saved"), 0, &["saved"]),
+    ];
+    for (arrange, unsaved, rows) in cases {
+        let (session, path, _data) = fresh();
+        arrange(&session);
+        let (count, took, waited) = session.close();
+        assert_eq!(count, Some(unsaved), "saved {rows:?}");
+        waited_once(took, waited, 1);
+        assert_eq!(relaunched(&path), rows);
     }
-    session.gate.arm(at_end);
-    let (count, took, waited) = session.close();
-    println!("{titles:?}: unsaved {count:?}, close took {took:?}, end waited {waited:?}");
-    (count, relaunched(&path))
 }
 
-/// The writer refuses the first of two shown adds as the end begins, which releases the
-/// second, and the writer commits it: the refused one is counted, the second is saved.
 #[test]
-fn a_refusal_during_the_end_is_counted_beside_a_commit_it_released() {
-    let (count, rows) = closed_after(&["first", "second"], |c| {
-        c.refuse = true;
-        c.release = true;
-    });
-    assert_eq!(count, Some(1), "the refused first is unsaved");
-    assert_eq!(rows, ["second"]);
-}
-
-/// The writer refuses the first of two shown adds as the end begins; the second is posted
-/// and held past the end: both are counted.
-#[test]
-fn a_refusal_during_the_end_and_an_unanswered_edit_count_two() {
-    let (count, rows) = closed_after(&["first", "second"], |c| c.refuse = true);
-    assert_eq!(
-        count,
-        Some(2),
-        "the refused first and the unanswered second"
-    );
-    assert_eq!(rows, Vec::<String>::new());
-}
-
-/// The first of two shown adds commits as the end begins; the door gives the second's post
-/// back, which refuses it: it is counted.
-#[test]
-fn a_post_given_back_during_the_end_is_counted() {
-    let (count, rows) = closed_after(&["first", "second"], |c| {
-        c.pass = true;
-        c.give_back = true;
-    });
-    assert_eq!(count, Some(1), "the second, given back");
-    assert_eq!(rows, ["first"]);
+fn close_counts_both_edits_by_what_the_writer_saves() {
+    let cases: [(fn(&mut Closing), &[&str]); 3] = [
+        (
+            |end| {
+                end.refuse = true;
+                end.release = true;
+            },
+            &["second"],
+        ),
+        (|end| end.refuse = true, &[]),
+        (
+            |end| {
+                end.pass = true;
+                end.give_back = true;
+            },
+            &["first"],
+        ),
+    ];
+    for (at_end, saved) in cases {
+        let (session, path, _data) = fresh();
+        session.queue_two();
+        for title in ["first", "second"] {
+            assert_eq!(session.listed(title), 1, "{title}'s row is shown");
+        }
+        session.gate.arm(at_end);
+        let (count, _, _) = session.close();
+        assert_eq!(count, Some(2 - saved.len() as u64), "saved {saved:?}");
+        assert_eq!(relaunched(&path), saved);
+    }
 }
 
 /// An add refused before the close began was shown rolled back: the close counts none.
@@ -788,20 +743,6 @@ fn a_request_during_the_end_is_refused_at_once() {
         "the end did not wait out its wait: {waited:?}"
     );
     assert_eq!(relaunched(&path), ["only"]);
-}
-
-/// The add commits before the close, and the window read its commit demands is held through
-/// the end. The read is not an edit: the count is 0 and the close answers `Closed`. A limit:
-/// the end still waits for the read's answer, its whole wait when none comes.
-#[test]
-fn a_close_after_a_commit_with_its_read_held_counts_none() {
-    let (session, path, _data) = fresh();
-    session.hold_commit_read("saved");
-    let (count, took, waited) = session.close();
-    println!("read held: unsaved {count:?}, close took {took:?}, end waited {waited:?}");
-    assert_eq!(count, Some(0));
-    waited_once(took, waited, 1);
-    assert_eq!(relaunched(&path), ["saved"]);
 }
 
 /// Every edit answered before the close: none unsaved, and the end does not wait: it never

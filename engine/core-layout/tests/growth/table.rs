@@ -154,7 +154,7 @@ intern_calc | calc | layout/api/src/incremental.rs:357
 write | queued | layout/api/src/job.rs:1040
 write | column-c | layout/api/src/fragment.rs:997
 start | column-c | layout/api/src/fragment.rs:997
-write | depth refusal:u | layout/api/src/style.rs: n.epoch = turn;
+write | depth refusal:u | layout/api/src/style/slots.rs: n.epoch = turn;
 start | refusal | layout/api/src/style/admission.rs:192
 LayoutCheckpoints::poll | refusal | layout/api/src/style/admission.rs:192
 txn_remove_begin | depth refusal:u | layout/api/src/style/undo.rs: n.deps.replace(old, new);
@@ -163,7 +163,7 @@ txn_reparent | depth refusal:u | layout/api/src/style/undo.rs: while let Some(a)
 txn_remove_begin | * | layout/api/src/style/order.rs:90
 txn_reparent | * | layout/api/src/style/order.rs:90
 rollback_txn | grid-t | layout/api/src/style.rs:649
-rollback_txn | depth refusal:u | layout/api/src/style.rs: n.deps.replace(walk.old, walk.new);
+rollback_txn | depth refusal:u | layout/api/src/style/slots.rs: n.deps.replace(walk.old, walk.new);
 rollback_txn | * | layout/api/src/style/order.rs:90
 commit_txn | grid-t | layout/api/src/incremental.rs:59
 txn_set_style | grid-t | layout/api/src/style.rs:649

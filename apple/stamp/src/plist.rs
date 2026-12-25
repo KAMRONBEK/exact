@@ -121,6 +121,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "origin.plan",
     "vectors.bin",
     "font-stacks.json",
+    "default.metallib",
     "launch.exls",
     "fixtures.json",
     "canvas-drawers.json",

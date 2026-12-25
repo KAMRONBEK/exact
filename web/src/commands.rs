@@ -4,6 +4,7 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
+use crate::routes::select_template;
 use exact_plan::{ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
@@ -920,15 +921,9 @@ pub(crate) fn wire(
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
-            let dialog =
-                crate::routes::select_template(include_str!("focus-dialog.js"), "exits", exits);
-            let dialog =
-                crate::routes::select_template(&dialog, "close-dialog", selection.close_dialog);
-            script.push_str(&crate::routes::select_template(
-                &dialog,
-                "scoped-dialog",
-                scoped,
-            ));
+            let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
+            script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
                 && !selection.ordered()
                 && (plan.facts.unscoped_dialog.get()
@@ -973,18 +968,14 @@ pub(crate) fn wire(
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
-            let references = crate::routes::select_template(
-                &crate::routes::select_template(
-                    include_str!("mounted-references.js"),
-                    "exits",
-                    exits,
-                ),
+            let references = select_template(
+                &select_template(include_str!("mounted-references.js"), "exits", exits),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
-            let references = crate::routes::select_template(&references, "covered", covers);
+            let references = select_template(&references, "covered", covers);
             let names = idref::field::names(plan);
-            let references = crate::routes::select_template(&references, "form", names.is_some());
+            let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
         if selection.seek {
@@ -1002,9 +993,8 @@ pub(crate) fn wire(
                         && first_style(plan, &node, StyleId::UserSelect)
                             .is_some_and(|b| literal_string(plan, b.expr) == Some("text"))
                 });
-            let popover =
-                crate::routes::select_template(include_str!("popover.js"), "selection", selectable);
-            let popover = crate::routes::select_template(&popover, "context", selection.context);
+            let popover = select_template(include_str!("popover.js"), "selection", selectable);
+            let popover = select_template(&popover, "context", selection.context);
             script.push_str(&if selection.context {
                 crate::events::compact_script(&popover)
             } else {
@@ -1073,15 +1063,14 @@ pub(crate) fn wire(
         if data_module {
             runtime = module_turn(&runtime)?;
         }
-        let mut turn =
-            crate::routes::select_template(include_str!("focus-turn.js"), "module", data_module);
+        let mut turn = select_template(include_str!("focus-turn.js"), "module", data_module);
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
         let kept = activated && scrolls_placed(plan);
-        let turn = crate::routes::select_template(&turn, "kept", kept);
-        let turn = crate::routes::select_template(&turn, "covered", covers);
-        script.push_str(&crate::routes::select_template(
+        let turn = select_template(&turn, "kept", kept);
+        let turn = select_template(&turn, "covered", covers);
+        script.push_str(&select_template(
             &turn,
             "commit-blur",
             plan.facts.route_blur.get(),

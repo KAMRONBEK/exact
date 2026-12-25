@@ -34,6 +34,7 @@ impl Helper {
             Helper::ZoneNames => ("$namedOffset", "utcOffsetAt(count, slug)"),
             Helper::Shortcut => ("$shortcut", "formatShortcut(slug)"),
             Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
+            Helper::DateRange => ("$dateRange", r#"formatDateRange(slug, slug, "medium")"#),
             Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),
             Helper::Time => ("$time", r#"formatTime(count, 60, "short")"#),
             Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),

@@ -175,4 +175,40 @@ import AppKit
   precondition(strip.wheelState.latchedToSelf && !second.wheelState.latchedToSelf)
   wheel(.cancelled)
   precondition(!strip.wheelState.latchedToSelf)
+
+  let parentCount = second.wheels.count
+  let stripCount = strip.wheels.count
+  for policy: UInt32 in [1, 2] {
+    strip.overscrollY = policy
+    wheel(.began)
+    wheel(.changed, y: -12)
+    wheel(.changed, x: -12)
+    wheel(.ended)
+    wheel(nil, y: -8, momentum: .begin)
+    wheel(nil, momentum: .end)
+    wheel(nil, y: -8)
+    precondition(second.wheels.count == parentCount && strip.wheels.count == stripCount)
+    // AppKit shows its scrollers for resting fingers and needs the end of that rest.
+    wheel(.mayBegin)
+    wheel(.cancelled)
+    precondition(
+      strip.wheels.suffix(2).map(\.phase) == [.mayBegin, .cancelled],
+      "a held gesture took the end of a later rest")
+    strip.wheels.removeLast(2)
+  }
+  wheel(.began, x: 10)
+  wheel(.ended)
+  precondition(second.wheels.count == parentCount + 2, "horizontal edge stopped chaining")
+  strip.updateExtent(CGSize(width: 600, height: 400))
+  for policy: UInt32 in [1, 2] {
+    strip.overscrollY = policy
+    precondition(strip.verticalScrollElasticity == (policy == 1 ? .automatic : .none))
+    wheel(.began, y: 10)
+    wheel(.ended)
+  }
+  precondition(strip.wheels.count == stripCount + 4, "scrollable child lost its native gesture")
+  strip.resetForRecycle(oldId: 32, newId: 34, host: nil)
+  precondition(strip.verticalScrollElasticity == .automatic)
+  wheel(nil, y: 10)
+  precondition(second.wheels.count == parentCount + 3, "recycled view kept containment")
 }

@@ -98,7 +98,7 @@ impl Jobs {
                 continue;
             };
             #[cfg(feature = "data-actor")]
-            if self.actor.name == call.source {
+            if self.actor.sources.find(&call.source).is_some() {
                 answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }

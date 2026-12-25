@@ -613,6 +613,20 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(vp3.scale, np3.scale, "scale parity")
     assertClose(vp3.rotationDeg, np3.rotationDeg, "rotationDeg parity")
 
+    // A transition or a press replaces the authored opacity while it runs.
+    transforms.getValue(2).opacityOverride = 0.4f
+    val fading = 0.4f * 0.95f * 0.9f
+    val fadingVideo = ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf)
+    val fadingView = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)
+    // Nothing paints the page behind a video.
+    assertClose(vp3.alpha, fadingVideo!!.alpha, "a video in a fading box")
+    assertClose(fading, fadingView!!.alpha, "a native view in a fading box")
+    val plan = resolveNativeBackdropPlan(nvScene, 3, transformFor = tf)
+    assertClose(fading, plan.containerAlpha, "the backdrop of a native view in a fading box")
+    transforms.getValue(2).opacityOverride = 0f
+    val unseen = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)?.alpha ?: 0f
+    requireHybridTrue(unseen > 0f && unseen < 0.002f) { "a fade from zero keeps the widget: $unseen" }
+
     for (culledId in intArrayOf(4, 5, 6)) {
         requireHybridEquals(
             null,

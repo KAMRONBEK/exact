@@ -961,3 +961,47 @@ component App:
     assert_eq!(engine.set_split_width(2, 420), Verdict::Accepted);
     assert_eq!(widths(&engine), [240, 420, 340]);
 }
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn vertical_overscroll_follows_the_scrollport_even_without_travel() {
+    let plan = compile(
+        r#"component App:
+  state edge = "contain"
+  action change:
+    edge = edge == "contain" ? "none" : "auto"
+  view:
+    column:
+      button "Change" press=change testId="change"
+      scroll testId="outer" height=200 order=-1 overscroll-behavior-y=edge:
+        list testId="nested" height=80 overscroll-behavior-y="contain":
+          text "One"
+      scroll testId="other" height=100:
+        text "Two"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(400., 800.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let node = node_id(&mut engine, "change");
+    let ids = ["outer", "nested", "other"].map(|name| node_id(&mut engine, name));
+    for expected in [1, 2, 0] {
+        let values = ids.map(|id| {
+            scene
+                .row::<exact_scene::ScrollExtent>(id)
+                .map_or(0, |(row, _)| row.overscroll_y)
+        });
+        assert_eq!(values, [expected, 1, 0]);
+        assert!(
+            node_frame(&mut engine, &scene, "outer").1
+                < node_frame(&mut engine, &scene, "change").1
+        );
+        if expected == 0 {
+            break;
+        }
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+}

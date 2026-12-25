@@ -10,10 +10,8 @@ fn the_mutation_entrys_example_does_what_its_text_says() {
     let reply =
         "text (match added { case some(r) => \"held\", case none => \"\" }) testId=\"reply\"";
     let example = format!("{example}      {reply}\n");
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), example).unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
+    let out = run_fixture(
+        &example,
         r#"answer fetch "https://items.example/items" with 200 {"ok": true}
 test "a reply calls then":
   tap "add"
@@ -32,8 +30,6 @@ test "the last reply stays while a send is pending":
   expect disabled "add"
   expect text "reply" == "held"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }

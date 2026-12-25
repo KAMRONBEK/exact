@@ -6,7 +6,7 @@ function cacheTrack(cache){
   function save(key,value){if(cacheUndo){const old=cache.get(key);if(old!==value)cacheUndo.push([old===undefined?remove:set,key,old])}}
   return cache
 }
-function cacheRefuse(){if(cacheUndo)for(const [undo,key,value]of cacheUndo.reverse())undo(key,value);cacheUndo=null}/*}else{*//*}journal*//*commit-blur{*/
+function cacheRefuse(){/*leaves{*/leafClear();/*}else{*//*}leaves*//*viewport{*/viewportRollback();/*}else{*//*}viewport*/if(cacheUndo)for(const [undo,key,value]of cacheUndo.reverse())undo(key,value);cacheUndo=null}/*}else{*//*}journal*//*commit-blur{*/
 function routeFieldEvent(e,run){
   /*journal{*/if(!cacheUndo||routeBlur.field!==e.target||routeBlur.undo)return run(e);
   /*leaves{*/const pending=leafPaint;

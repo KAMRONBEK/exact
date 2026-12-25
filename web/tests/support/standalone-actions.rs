@@ -811,7 +811,7 @@ fn standalone_action_updates_timestamp_bindings_with_and_without_a_route() {
     compare_routes(
         crate::expr_tests::days::TIMESTAMP_BUTTON,
         &[
-            "time", "date", "weekday", "short", "month", "brief", "narrow",
+            "time", "date", "weekday", "short", "month", "brief", "range", "narrow",
         ],
     );
 }

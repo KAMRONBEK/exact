@@ -22,13 +22,14 @@ pub(super) struct Placement {
     pub(super) planner: Planner,
     /// Edits not yet in the scene. Keep the issued total unchanged until publication.
     displacement: f64,
-    /// All passes for one edit use the same visible keys and their original tops.
-    pub(super) shown: Option<Rc<[(Rc<str>, f64)]>>,
-    /// How far another visible row moved beyond the majority in a mixed edit.
+    /// All passes for one edit use the same keys and their original tops. The
+    /// rows within a viewport of the visible ones are marked false.
+    pub(super) shown: Option<Rc<[(Rc<str>, f64, bool)]>>,
+    /// How far another of those rows moved beyond the reader's own shift.
     /// The host can settle there if the reader moved before delivery.
     other: Cell<f64>,
-    /// The next publication carries a mixed edit.
-    mixed: Cell<bool>,
+    /// The next publication moves or removes a row.
+    pub(super) moves: Cell<bool>,
     /// The request the last projection carried.
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
@@ -46,6 +47,15 @@ pub(super) struct Placement {
     #[cfg(all(exact_android_canvas, exact_android_placement))]
     // The first value is a baseline. An absent value can later become a write.
     requested_top: Option<Option<u32>>,
+}
+
+/// Where an edit leaves the window.
+pub(super) struct Restored {
+    pub(super) offset: f64,
+    /// How far the reading row moved. Zero for a reader who follows the end.
+    pub(super) shift: f64,
+    /// How far the rows on screen moved, also at a followed end.
+    pub(super) displacement: f64,
 }
 
 impl Placement {
@@ -85,11 +95,16 @@ impl Placement {
     }
 
     pub(super) fn unapplied(&self) -> f64 {
-        self.planner.unapplied() + self.staged()
+        if self.planner.follows() {
+            0.
+        } else {
+            self.planner.unapplied() + self.staged()
+        }
     }
 
     pub(super) fn reveal(&mut self, nearest: bool) {
         self.shown = None;
+        self.moves.set(false);
         self.other.set(0.);
         self.revealed = true;
         self.directed = true;
@@ -109,20 +124,18 @@ impl List {
             || self.placement.shown.is_some()
             || self.placement.revealed
             || self.placement.planner.host_offset().is_none()
-            || at <= 0.
-            || (self.follow_anchor() && self.placement.planner.pinned())
         {
             return;
         }
         let Some((port, ..)) = self.port else { return };
-        let rows = index.band(at, at + port).filter_map(|i| {
+        let visible = index.band(at, at + port);
+        let near = index.band((at - port).max(0.), at + 2. * port);
+        let rows = near.filter_map(|i| {
             if index.height(i)? == 0. {
                 return None;
             }
-            Some((
-                index.held_key(i)?,
-                index.prefix(i)? - self.placement.staged(),
-            ))
+            let top = index.prefix(i)? - self.placement.staged();
+            Some((index.held_key(i)?, top, visible.contains(&i)))
         });
         self.placement.shown = Some(rows.collect());
     }
@@ -134,31 +147,44 @@ impl List {
         port: f64,
         anchor: &crate::lists::index::Anchor,
         resolve: impl FnOnce(usize) -> Option<usize>,
-    ) -> Result<(f64, f64), IndexError> {
-        let Some(rows) = &self.placement.shown else {
-            return index.restore_anchor(anchor, port, resolve);
-        };
-        let shifts = rows
-            .iter()
-            .filter_map(|(key, top)| Some(index.prefix(index.position(key)?)? - top));
-        let common = exact_scroll_placement::visible_shift(shifts.clone());
-        let other = shifts
-            .clone()
-            .map(|by| by - common)
-            .find(|by| by.abs() > 1. / 64.);
-        // A plain edit keeps the other shift of an unanswered mixed edit.
-        let Placement {
-            mixed, other: kept, ..
-        } = &self.placement;
-        if other.is_some() || mixed.get() {
-            kept.set(other.unwrap_or(0.));
-        }
-        mixed.set(other.is_some() || shifts.count() < rows.len());
-        let shift = common - self.placement.staged();
-        Ok((
-            (at + shift).clamp(-index.leading(), index.max_offset(port)),
+    ) -> Result<Restored, IndexError> {
+        let restored = |(offset, shift)| Restored {
+            offset,
             shift,
-        ))
+            displacement: shift,
+        };
+        let Some(rows) = &self.placement.shown else {
+            return index.restore_anchor(anchor, port, resolve).map(restored);
+        };
+        let shifts = rows.iter().filter_map(|(key, top, visible)| {
+            Some((index.prefix(index.position(key)?)? - top, *visible))
+        });
+        let staged = self.placement.staged();
+        // A reader at the start stays there. The host decides for one who left.
+        let common = if at <= 0. {
+            staged
+        } else {
+            let visible = shifts.clone().filter(|&(_, visible)| visible);
+            exact_scroll_placement::visible_shift(visible.map(|(by, _)| by))
+        };
+        if shifts.clone().any(|(by, _)| by.abs() > 1. / 64.) || shifts.clone().count() < rows.len()
+        {
+            self.placement.moves.set(true);
+        }
+        // A plain edit keeps the other shift of an unanswered mixed edit.
+        let mut others = shifts.map(|(by, _)| by - common);
+        if let Some(other) = others.find(|by| by.abs() > 1. / 64.) {
+            self.placement.other.set(other);
+        }
+        let shift = common - staged;
+        if anchor.follows_end {
+            return Ok(Restored {
+                displacement: shift,
+                ..restored(index.restore_anchor(anchor, port, resolve)?)
+            });
+        }
+        let offset = (at + shift).clamp(-index.leading(), index.max_offset(port));
+        Ok(restored((offset, shift)))
     }
 
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
@@ -178,7 +204,8 @@ impl List {
             && (planner.gesture_epoch().is_some()
                 || planner.pending().is_some()
                 || at != (self.offset + self.index.borrow().leading()).max(0.));
-        (end || self.placement.unapplied() != 0.).then_some(at)
+        let moves = self.placement.unapplied() != 0. || self.placement.other.get() != 0.;
+        (end || moves).then_some(at)
     }
 
     // When both ends grow, the translated clip can be far from both
@@ -192,8 +219,8 @@ impl List {
         let Some(at) = self.deferred_offset() else {
             return Ok([0..0, 0..0, 0..0]);
         };
-        let shift = self.placement.unapplied();
         let planner = &self.placement.planner;
+        let shift = planner.carried() + self.placement.staged();
         let travel = height.max(planner.published_viewport());
         let shown = if TRANSLATED && (travel > height || (shift != 0. && planner.from_end())) {
             index.window_band(at + shift - index.leading(), height, [travel; 2])?
@@ -356,12 +383,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 end_measured: list.len() == 0
                     || (list.port.is_some() && end_measured(&index, height)),
             };
-            // A zero majority here can become nonzero before delivery. A
-            // fresh sequence also distinguishes this edit from a retry.
+            // The reader can see other rows at delivery than Core knows now.
+            // Every edit that moves a row near them needs the host's vote.
             list.placement.shown = None;
-            let vote = list.placement.mixed.take()
-                && list.placement.planner.translating()
-                && list.placement.staged() == 0.;
+            let vote = list.placement.moves.take();
             list.placement.planner.set_pixel(pixel);
             list.placement.planner.turn_with_vote(
                 Turn {

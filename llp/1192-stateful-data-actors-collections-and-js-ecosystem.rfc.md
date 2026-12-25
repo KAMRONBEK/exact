@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1192/apple-session-actor` | One Apple source keeps its realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
+| `1192/apple-session-actor` | The declared Apple sources share one realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
 | `1192/stateful-actor-wire-v2` | `data/actor-api/` and generated table `engine/wire/tables/actor_v2.toml` govern stateful data actors with stream sequencing, credit bounds, `DecodeBudget`, ordering keys, durable `op_id`/`Unknown` recovery, cancellation at `Engine::deliver`, and binary transferable framing (D1). | — | unmeasured |
 | `1192/collection-vertical-slice` | Retired (`store/collection-slice/` is retired per LLP 1207 D4): effective-row overlay and durable outbox moved above the collection into `sync/` (LLP 1203 D1; in-engine versions superseded), rekey on confirmation is not needed while keys are drawn on the client (LLP 1203.000), secondary orders and counted prefixes are not owed by `store/collection` (LLP 1203 D1), and the resident bound and `Overflowed` state are deferred with no beta app consumer (D2). | — | unmeasured |
 | `1192/web-storage-bakeoff-gate` | Retired (superseded by LLP 1207 D4): Exact's own byte store ships on every platform behind `store/api` (browser Format 1 on web, native Format 2 on devices), with `store/sqlite` kept only as the native measurement yardstick and power-cut rig arm (D2). | — | unmeasured |
@@ -31,13 +31,16 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
-#### One Apple source per session between navigation resets
+#### One Apple actor per session between navigation resets
 
 The beta waiver pending owner ratification covers standalone iOS and macOS
 development apps. In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming exactly one Contract app source exported by `app.ts`.
-The worker selects by source name. Every other export keeps the fresh
-realm per call required by LLP 1208 D3, even in the same bytecode file.
+`sources` array naming one or more Contract app sources exported by `app.ts`.
+The worker selects by source name and runs all of them in one realm, so a
+read sees what a write left in module state. Every other export keeps the
+fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
+A session has one actor. Separate lists would need a rule for the order of
+calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime

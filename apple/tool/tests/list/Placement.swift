@@ -154,7 +154,7 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
   func hasGesture() -> Bool { listGestureHook(view, 7, snapshot.mounted!.generation) }
   func place(_ sequence: UInt32, kind: UInt32 = 0, run: UInt32 = 1) {
     view.snapshot!.row = ExactSceneScrollPlacement(
-      sequence: sequence, kind: kind, input_epoch: 0, run: run)
+      sequence: sequence, kind: kind, input_epoch: 0, run: kind == 0 ? 0 : run)
     noteListPlacementsHook(view, Revision())
     applyListPlacementsHook(view)
   }

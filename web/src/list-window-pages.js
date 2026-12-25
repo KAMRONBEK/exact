@@ -11,9 +11,9 @@ function windowPageRows(view,keyFn,emit,site,nodeKey,regionId){
   let bytes=table.bytes;
   const src=[],raw=[],delta=new Map(),chunk={start,src,raw};
   for(let i=start;i<length;i++){
-    const item=/*control.page-item*/,key=keyFn(item,site);
+    const item=/*indexed{*/[view.at(i),i]/*}else{*/view.at(i)/*}indexed*/,key=keyFn(item,site);
     bytes+=24+(typeof key==='string'?pageSize(key,null).bytes:0);
-    if(bytes>/*control.key-budget*/)throw Error('ValueTooLarge');
+    if(bytes>/*list.key-budget*/)throw Error('ValueTooLarge');
     const id=JSON.stringify(key);
     const ordinal=delta.get(id)??counts.get(id)??0;
     delta.set(id,ordinal+1);
@@ -40,12 +40,12 @@ function windowPageRows(view,keyFn,emit,site,nodeKey,regionId){
     return before._page===table&&before._parent===parentKey?before.length:0;
   };
   // Old windows keep their length and captured site. Only accessed positions need stubs.
-  /*control.lazy-prefix*/
+  /*qualified{*/const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';/*}else{*/const pre='r'+regionId+':';/*}qualified*/
   return new Proxy(rows,{get(out,k){
     if(k in out||typeof k!=='string')return out[k];
     const i=Number(k);
     if(!Number.isInteger(i)||i<0||i>=length)return;
     const page=i<start?entries[i]:chunk,j=i-page.start,rk=page.raw[j];
-    return out[i]={key:/*control.lazy-key*/,_i:j,_w:{src:page.src,raw:page.raw,emit,site}};
+    return out[i]={key:nodeKey+pre+/*qualified{*/JSON.stringify(rk)+']]'/*}else{*/rk/*}qualified*/,_i:j,_w:{src:page.src,raw:page.raw,emit,site}};
   }});
 }

@@ -134,7 +134,7 @@ internal fun resolveNativeBackdropPlan(
     val gtSelf = transformFor(nodeId)
     val nodeW = node.shownWidth
     val nodeH = gtSelf.heightOr(node.shownHeight)
-    val selfAlpha = (selfAlphaOverride ?: (node.opacity * (gtSelf?.opacity ?: 1f))).coerceIn(0f, 1f)
+    val selfAlpha = (selfAlphaOverride ?: gtSelf.mountedOpacity(node.opacity)).coerceIn(0f, 1f)
     if (selfAlpha <= 0f || nodeW <= 0f || nodeH <= 0f || (gtSelf != null && gtSelf.scale <= 0f)) {
         return NativeViewProjection.BackdropPlan(containerAlpha = 0f, contentAlpha = 0f)
     }
@@ -146,7 +146,7 @@ internal fun resolveNativeBackdropPlan(
     var cur = if (rootOverride != 0 && nodeId == rootOverride) 0 else node.parentId
     while (cur != 0 && depth < MAX_SCENE_DEPTH) {
         val anc = scene.nodes[cur] ?: break
-        val a = (anc.opacity.coerceIn(0f, 1f) * (transformFor(cur)?.opacity ?: 1f).coerceIn(0f, 1f))
+        val a = transformFor(cur).mountedOpacity(anc.opacity).coerceIn(0f, 1f)
         if (a <= 0f) return NativeViewProjection.BackdropPlan(containerAlpha = 0f, contentAlpha = 0f)
         chain[depth] = cur
         alphas[depth] = a

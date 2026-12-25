@@ -123,8 +123,7 @@ pub(super) fn build(
         && options.map.is_none()
         && map
             .admitted_manifest()
-            .and_then(|(m, _)| m.data_actor())
-            .is_none();
+            .is_none_or(|(m, _)| m.data_actor().is_empty());
     let request = json!({
         "stateless_native": stateless_native,
         "app_dir": parent(module),

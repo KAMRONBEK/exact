@@ -1161,7 +1161,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let redirects = plan.facts.blur_redirects();
     let authored = crate::regions::redirects(plan);
     let blur = crate::active::focused_field(plan, redirects && authored);
-    let blurs = !blur.is_empty();
     let parameters = |r: &RoutesRow| codec::parameterized(plan.str(r.pattern));
     let mut parents = plan.routes.iter().filter_map(|row| row.parent);
     let captured_parent = parents.any(|id| parameters(&plan.routes[id.0 as usize]));
@@ -1199,9 +1198,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let embed = plan.facts.embed_non_doc.get();
     // The fragment of the page around an embedded app must not decide a guard.
     let guarded = !plan.route_guards.is_empty();
-    let own_hash = embed && guarded;
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
-    let source = source.replace("/*own-hash*/", pick(own_hash, &own));
+    let source = source.replace("/*own-hash*/", pick(embed && guarded, &own));
     let source = select_template(&source, "embed", embed);
     let waits = options.data_module && (redirects || guarded);
     let source = split_hooks(&source, waits);
@@ -1217,7 +1215,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let native = ops.shorten || plan.facts.development;
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
-    let source = select_template(&source, "field-blur", blurs);
+    let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
@@ -1238,7 +1236,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
     let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
     let source = select_template(&source, "route-gates", !plan.resources.is_empty());
-    let source = select_template(&source, "route-delivery", !options.deferred_local);
+    let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
+    let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
     let autofocus = plan.facts.route_options.client_shell
         && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus);
@@ -1252,15 +1251,13 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "id-queries", has_id_queries);
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
-    let has_guards = !plan.route_guards.is_empty();
     // A guard drops the refused visit before it opens the page that it names.
-    let back = ops.back || split::has_route_modal(plan) || has_guards;
+    let back = ops.back || split::has_route_modal(plan) || guarded;
     let source = select_template(&source, "back", back);
-    let source = select_template(&source, "guards", has_guards);
-    let asks = !sources::guard_sources(plan).is_empty();
-    let source = select_template(&source, "asks", asks);
-    let source = select_template(&source, "local-fence", has_guards && ops.reset);
-    let source = select_template(&source, "auth-fence", has_guards);
+    let source = select_template(&source, "guards", guarded);
+    let source = select_template(&source, "asks", !sources::guard_sources(plan).is_empty());
+    let source = select_template(&source, "local-fence", guarded && ops.reset);
+    let source = select_template(&source, "auth-fence", guarded);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));

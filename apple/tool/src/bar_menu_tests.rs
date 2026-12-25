@@ -170,6 +170,67 @@ component App:
 }
 
 #[test]
+fn a_header_selects_the_bar_of_each_page_that_uikit_presents() {
+    let selects = |root: &str, page: &str, header: &str| {
+        let header = header.replace('\n', "\n          ");
+        let (_, plan) = compile_ios_plan(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  action close:
+    nav = back(nav)
+  view:
+    main {root}
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` {page}:
+          {header}
+          text "Body"
+"#
+        ));
+        crate::selection::headers::presented(&plan)
+    };
+    let close = r#"header:
+  button press=close aria-label="Close":
+    image "symbol:close"
+  h2 "Settings""#;
+    let title = "header:\n  h1 \"Settings\"";
+    let key = "navigationKey=`${top(nav).id}`:";
+    let named = key.replace(':', " navigationBack=\"back\":");
+    let sheet = "navigationPresentation=\"modal\" position=\"absolute\" inset=0";
+    for header in [
+        close,
+        &close.replace("button", "button id=\"back\""),
+        title,
+        "header:\n  h2 \"Not Found\"",
+        "if e.name == \"home\":\n  header:\n    h1 \"Settings\"",
+    ] {
+        for (root, page) in [(key, ""), (key, sheet), (&*named, ""), (&*named, sheet)] {
+            assert!(selects(root, page, header), "{root} {page} {header}");
+        }
+    }
+    // An author can give a page the test id of the page that Contract adds.
+    for header in [close, "header:\n  h2 \"Not Found\""] {
+        assert!(selects(key, "testId=\"not-found\"", header), "{header}");
+    }
+    let missing = "header:\n  h2 \"Missing\"\ncolumn:\n  h1 \"None\" testId=\"not-found-title\"";
+    assert!(selects(key, "testId=\"not-found\"", missing));
+
+    let shared = format!("{key}\n      header:\n        h1 \"Shared\"");
+    for (root, header) in [
+        // Without a navigation root, UIKit has no bar.
+        (":", close),
+        // UIKit presents the pages of a root, not the root.
+        (&*shared, "text \"Above\""),
+        // The page that Contract adds for an unknown address has a header too.
+        (key, "text \"Above\""),
+        (key, &format!("text \"Above\"\n{title}")),
+        (key, "header appearance=\"none\":\n  h1 \"Settings\""),
+    ] {
+        assert!(!selects(root, "", header), "{root} {header}");
+    }
+}
+
+#[test]
 fn bar_menu_needs_a_local_target_and_actionable_rows() {
     let source = BAR_MENU;
     let (dir, plan) = compile_ios_plan(source);

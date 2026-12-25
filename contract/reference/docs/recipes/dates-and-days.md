@@ -87,14 +87,18 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   in minutes. Keep the spelling and punctuation of these standalone names.
 - For calendar columns, use `formatDate(key, 0, "weekday-short")`.
   December 24, 2026 gives `Thu` in English, `Do` in German and `木` in Japanese.
-- The web, macOS and Windows print standalone month and weekday names in the
-  selected language. If the app has a strings table that formats differently
+- Show a streak with `formatDateRange(first, last, "medium")`. It prints
+  `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
+  `Dec 29, 2026 – Jan 4, 2027`.
+- The web, iOS, macOS and Windows print standalone month and weekday names in
+  the selected language. If the app has a strings table that formats differently
   from `en-US`, such as `de`, the web refuses every other `formatDate` style
-  (including `"iso"`), as well as `formatDay`, `formatTime` and `formatNumber`.
-- With such a table, iOS, Android and Linux refuse every `formatDate`,
-  `formatDay`, `formatTime` and `formatNumber` call, including `"iso"`. To
-  translate the names there, remove those calls, put the names in the strings
-  tables and read them with `t`, as in
+  (including `"iso"`), as well as `formatDateRange`, `formatDay`, `formatTime`
+  and `formatNumber`.
+- With such a table, Android and Linux refuse every `formatDate`,
+  `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` call,
+  including `"iso"`. To translate the names there, remove those calls, put the
+  names in the strings tables and read them with `t`, as in
   `month == 12 ? t("december") : t("november")`.
 - For a weekly chart, show `formatDate(key, 0, "weekday-narrow")` and set
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For

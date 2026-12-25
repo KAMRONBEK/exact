@@ -96,9 +96,10 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                     seek |= args[1] == 7 && plan.str(StrId(args[0] as u32)) == "scrollIntoView";
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
-                    Some(FormatDate | FormatNumber | ToFixed | FormatDecimal | FormatDay) => {
-                        format = true
-                    }
+                    Some(
+                        FormatDate | FormatDateRange | FormatNumber | ToFixed | FormatDecimal
+                        | FormatDay,
+                    ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
                         | QuerySelectorAll,
@@ -529,7 +530,7 @@ pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
     alert_default, bare_field, date_picker, field_submit, field_without_value, growing_textarea,
     header_default, markdown_editor, password_field, prompt_fields, search_field, spaced_field,
-    textarea,
+    textarea, textarea_input,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -1086,7 +1087,7 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 mod bars;
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls,
+    search_controls, uikit_search,
 };
 use bars::{is_header, projects_bar};
 pub(crate) use bars::{leading_titles, prominent_header_button, uikit_navigation_chrome};

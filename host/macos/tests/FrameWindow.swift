@@ -2,6 +2,17 @@ extension MacWakeHost {
   var activeTimer: DispatchSourceTimer? { timer }
 }
 
+// A timer does not report its leeway, so this shadows the method of Dispatch that sets it.
+nonisolated(unsafe) var leeways: [DispatchTimeInterval] = []
+extension DispatchSourceTimer {
+  func schedule(
+    deadline: DispatchTime, repeating interval: DispatchTimeInterval, leeway: DispatchTimeInterval
+  ) {
+    leeways.append(leeway)
+    schedule(deadline: deadline, repeating: Double.infinity, leeway: leeway)
+  }
+}
+
 // Hold callbacks across invalidation so a stale delivery is deterministic.
 final class CADisplayLink: NSObject {
   let target: NSObject
@@ -32,8 +43,18 @@ final class FrameWindow: NSWindow {
 }
 
 final class SessionView {
-  let clock = MacWakeHost(framePaced: true)
-  var window: NSWindow?
+  let clock: MacWakeHost
+  var leeway = 0.0
+  init(framePaced: Bool = true) { clock = MacWakeHost(framePaced: framePaced) }
+  private var attached: NSWindow?
+  var windowReads = 0
+  var window: NSWindow? {
+    get {
+      windowReads += 1
+      return attached
+    }
+    set { attached = newValue }
+  }
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var links: [CADisplayLink] = []
   var next: Double? = 0
@@ -62,6 +83,7 @@ func queryAppDeadline(
   let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   guard host.draining, let next = host.next else { return false }
   at = next
+  leeway = host.leeway
   host.arms += 1
   token = OpaquePointer(raw)
   return true
@@ -170,4 +192,44 @@ MainActor.assumeIsolated {
     precondition(host.arms == 0)
   }
   precondition(pending.isCancelled && host.clock.activeTimer == nil)
+
+  for paced in [true, false] {
+    let timerHost = SessionView(framePaced: paced)
+    timerHost.window = window
+    timerHost.next = macHostNowMs() + 60_000
+    timerHost.leeway = 6_000
+    window.show(true)
+    leeways = []
+    timerHost.take()
+    let clock = timerHost.clock
+    let source = clock.activeTimer!
+    precondition(leeways == [.milliseconds(500)], "visible minute timer")
+    window.show(false)
+    window.show(true)
+    precondition(leeways.dropFirst() == [.seconds(6), .milliseconds(500)])
+    timerHost.leeway = 100
+    window.show(false)
+    window.show(true)
+    precondition(leeways.dropFirst(3) == [.milliseconds(100), .milliseconds(100)])
+    precondition(clock.activeTimer === source && timerHost.arms == 1 && timerHost.wakes == 0)
+    if macCoreOffMain && !paced {
+      timerHost.next = 0
+      timerHost.take()
+      timerHost.draining = false
+      let deadline = Date().addingTimeInterval(5)
+      while timerHost.wakes == 0 && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      window.show(false)
+      window.show(true)
+      precondition(timerHost.wakes == 1 && clock.activeTimer === source && !source.isCancelled)
+      timerHost.draining = true
+    }
+    timerHost.next = nil
+    timerHost.take()
+    precondition(source.isCancelled && timerHost.arms == 0)
+    let reads = timerHost.windowReads
+    timerHost.take()
+    precondition(timerHost.windowReads == reads, "a turn without a deadline looks at the window")
+  }
 }

@@ -355,6 +355,13 @@ fn provider_files(
         {
             tree_inputs(&dir, &name, consulted, 0, target)?;
         }
+        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
+            let path = child(&dir, &name)?;
+            if !path.is_file() {
+                return Err(format!("invalid Metal input {name:?}"));
+            }
+            consulted.insert(path);
+        }
         if target == Target::Android
             && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
         {

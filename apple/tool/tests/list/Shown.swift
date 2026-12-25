@@ -40,15 +40,14 @@
       print("scroll", mainAxis(scroll).offset, mainAxis(scroll).maximum, 1, 0)
     case "scene":
       snapshot.header.revision += 1
-      snapshot.row =
+      let row =
         word.count == 3
         ? nil
         : ExactSceneScrollPlacement(
           sequence: UInt32(word[3])!, kind: UInt32(word[4])!, input_epoch: UInt32(word[5])!,
           run: UInt32(word[6])!, total: Float(word[7])!)
-      if let incoming = snapshot.row {
-        captureListPlacementsHook(view, Revision(scroll_placements: [incoming]))
-      }
+      captureListPlacementsHook(view, Revision(scroll_placements: row.map { [$0] } ?? []))
+      snapshot.row = row
       readWrappers()
       view.noteListPlacements([7])
       layout()

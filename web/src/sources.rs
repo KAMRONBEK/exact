@@ -7,6 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::expr::request_expr;
 use crate::plan::Plan;
+use crate::routes::select_template;
 use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
 #[path = "sources_pages.rs"]
@@ -301,7 +302,14 @@ fn spent(
         crate::admission::clock::enabled(plan) && reuse,
         "/*clock.release*/",
     );
-    let scan = choose(read_only(plan), "", "scan(true);schedule();");
+    let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
+    let scan = if read_only(plan) {
+        ""
+    } else if crate::tx_opt::newest_only_no_resources(plan, plan.facts.development) {
+        "schedule();"
+    } else {
+        "scan(true);schedule();"
+    };
     // Only the turn restores the enclosing turn's jobs. The account fence
     // calls release() without a snapshot.
     let jobs = pick(
@@ -325,7 +333,7 @@ fn spent(
         )?;
         "forced=owed;"
     } else {
-        "forced.clear();"
+        pick(!bare, "forced.clear();")
     };
     // A refused recovery changes nothing. Its handler and the next queued send wait for the
     // next accepted turn, which schedules them.
@@ -373,11 +381,11 @@ fn spent(
         });
     } else if plan.fetches.is_empty() {
         runtime.push_str(sync);
-        runtime.push_str(if reuse {
-            "try{gates();prepared=view();commitView();release()}catch(cause){console.error(cause)}return verdict='Accepted'"
+        if let Some(gates) = recovery_gates {
+            runtime.push_str(&format!("try{{{gates}prepared=view();commitView();release()}}catch(cause){{console.error(cause)}}return verdict='Accepted'"));
         } else {
-            "try{prepared=view();commitView()}catch(cause){console.error(cause)}return verdict='CommitRefused'"
-        });
+            runtime.push_str("try{prepared=view();commitView()}catch(cause){console.error(cause)}return verdict='CommitRefused'");
+        }
     } else if reuse || instances.ordinary || instances.keeps() || late {
         // Keyed gates speculatively gather refreshed families after the spent
         // mutation has settled.
@@ -467,9 +475,7 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         runtime.push_str("};\n");
     }
     let failure = include_str!("http-failure.js");
-    runtime.push_str(&crate::routes::select_template(
-        failure, "refusal", fallback,
-    ));
+    runtime.push_str(&select_template(failure, "refusal", fallback));
     Ok(runtime)
 }
 
@@ -588,32 +594,16 @@ pub(crate) fn wire(
     late: bool,
     development: bool,
 ) -> Checked<String> {
-    if read_only(plan) {
-        // A resource owns at most one pending request. Check its slot directly.
-        runtime.patch(
-            "const wanted=[...resources.map(r=>r.active).filter(Boolean),...mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number)];",
-            "const wanted=[...resources.map(r=>r.active).filter(Boolean)];",
-        )?;
-        // A live read's own ask is wanted without being the slot's active request.
-        if !crate::live_reads::enabled(plan) {
-            runtime.patch(
-                "const wanted=[...resources.map(r=>r.active).filter(Boolean)];",
-                "const wanted=resources.map(r=>r.active).filter(Boolean);",
-            )?;
-            runtime.patch(
-                "!wanted.includes(entry)",
-                "resources[entry.resource]?.active!==entry",
-            )?;
-        }
-    }
     let context = plan.has_http_context();
+    let bare = crate::tx_opt::no_resources(plan, development);
     // Scalar routes can use the same URL checks on the first turn and in recovery.
     let routed_reads = crate::routes::activated(plan, development)
         && plan.resource_pages.is_empty()
         && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
-        && !plan.facts.worlds.enabled();
+        && !plan.facts.worlds.enabled()
+        && !bare;
     let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {
         let head = "function gates(){";
@@ -657,7 +647,7 @@ pub(crate) fn wire(
             gates.before(update, reuse)?;
         }
         replace_section(&mut runtime, head, GATES_END, &gates)?;
-    } else {
+    } else if !bare {
         runtime = scalar_gate_rows(plan, runtime)?;
     }
     runtime = platform_wire(plan, runtime)?;
@@ -680,7 +670,7 @@ pub(crate) fn wire(
     }
     if inputs {
         crate::expr::Helper::Equal.require(plan);
-        runtime = crate::routes::select_template(&runtime, "reread", context);
+        runtime = select_template(&runtime, "reread", context);
     }
     if context {
         runtime.after(
@@ -721,7 +711,8 @@ pub(crate) fn wire(
         || !plan.resource_pages.is_empty()
         || crate::routes::fence_calls(plan)
         || read_only(plan) && retry_turn(plan);
-    let gates = reuse.then_some(choose(routed_reads, "routeGates();", "gates();"));
+    let gates = pick(!bare, choose(routed_reads, "routeGates();", "gates();"));
+    let gates = reuse.then_some(gates);
     runtime = spent(plan, runtime, gates, instances, late)?;
     // Replaying a failed read through apply also runs the development log.
     let handled = if development && reuse && crate::expr::Helper::InvalidLength.needed(plan) {

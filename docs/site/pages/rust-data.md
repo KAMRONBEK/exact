@@ -16,7 +16,7 @@ There are two forms, and an app uses one of them:
 
 Android and iOS can pass `exact check` for data that nothing answers there, so build and run the app before you rely on it.
 
-On iOS, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-an-ios-provider-in-rust).
+On iOS, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-an-ios-provider-in-rust). On Linux and Windows, a resource or a mutation can call [a module in Rust](../../@main/modules/AUTHORING.md#implement-the-same-member-on-each-host) too, but the module cannot add crates of its own. On Linux, an app with such a module cannot also use fixed answers or live queries.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 

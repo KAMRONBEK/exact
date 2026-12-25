@@ -39,11 +39,11 @@ function startSend(m, head) {
     if (error?.cause !== 'refused' && error?.cause !== 'error') throw error;
     const failure = [error.cause, sourceNames[head.source] + ': ' + error.message, ''];
     /*refresh{*/reconcile(head.mutation);/*}else{*//*}refresh*/
-    if (conclude(m, head.number)) m.failure = failure;
+    /*owners{*/if (!observed(m, head)) return;/*}else{*//*}owners*/if (conclude(m, head.number)) m.failure = failure;
     /*handlers{*/recordReply(m, failure);/*}else{*//*}handlers*/
     return;
   }
-  m.failure = null;
+  /*owners{*/if (observed(m, head)) /*}else{*//*}owners*/m.failure = null;
   m.active.push(head);
 }
 /*}else{*//*}preparation*/

@@ -373,10 +373,11 @@ extension FrameObserver {
   }
 
   @MainActor func pressBarItem(_ name: String, _ nav: UINavigationController?) throws {
-    guard let items = nav?.topViewController?.navigationItem.rightBarButtonItems,
-      let item = items.first(where: { $0.title == name && $0.isEnabled }),
+    let page = nav?.topViewController
+    let items = (page?.navigationItem.rightBarButtonItems ?? []) + (page?.toolbarItems ?? [])
+    guard let item = items.first(where: { $0.title == name && $0.isEnabled }),
       let action = item.primaryAction
-    else { throw NSError(domain: "missing trailing bar action: \(name)", code: 1) }
+    else { throw NSError(domain: "missing trailing or bottom bar action: \(name)", code: 1) }
     action.performWithSender(item, target: nil)
   }
 
@@ -416,6 +417,14 @@ extension FrameObserver {
         self?.walk[checkpoint]["css"] = result
       }
     }
+  }
+
+  /// Whether the window has yet to take the shape that a step asked for.
+  @MainActor func isTurning(_ window: UIWindow, _ step: [String: String]) -> Bool {
+    guard let turn = step["toolbar-search"], turn == "portrait" || turn == "landscape",
+      CACurrentMediaTime() - walkStart < 5
+    else { return false }
+    return (window.bounds.width > window.bounds.height) != (turn == "landscape")
   }
 
   @MainActor func moveWalkScroll(
@@ -458,6 +467,23 @@ extension FrameObserver {
       // UIKit decides whether to use the bottom toolbar when search attaches.
       item.preferredSearchBarPlacement = .stacked
       if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
+    }
+    if let change = step["toolbar-search"], let window = h.window,
+      let search = h.navigation.values.first?.topViewController?.navigationItem.searchController
+    {
+      switch change {
+      case "portrait", "landscape":
+        let turn: UIInterfaceOrientationMask = change == "portrait" ? .portrait : .landscapeRight
+        window.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: turn))
+      case "cancel":
+        search.searchBar.delegate?.searchBarCancelButtonClicked?(search.searchBar)
+        search.isActive = false
+      default:
+        let field = search.searchBar.searchTextField
+        field.becomeFirstResponder()
+        field.setMarkedText(
+          change, selectedRange: NSRange(location: change.utf16.count, length: 0))
+      }
     }
     if let value = step["scroll"], let scroll {
       let inset = scroll.adjustedContentInset
@@ -593,6 +619,7 @@ extension FrameObserver {
     {
       reading["toolbarHidden"] = nav.isToolbarHidden
       reading["tools"] = nav.topViewController?.toolbarItems?.map { $0.title ?? "" }
+      reading["toolsEnabled"] = nav.topViewController?.toolbarItems?.map(\.isEnabled)
     }
     if steps.first?["check-search"] != nil,
       let nav = h.navigation.values.first(where: {
@@ -601,6 +628,18 @@ extension FrameObserver {
       let item = nav.topViewController?.navigationItem, let search = item.searchController
     {
       let field = search.searchBar.searchTextField
+      func editors(_ view: UIView) -> Int {
+        view.subviews.reduce(view is UISearchTextField ? 1 : 0) { $0 + editors($1) }
+      }
+      reading["searchEditors"] = editors(window)
+      reading["windowSize"] = [window.bounds.width, window.bounds.height]
+      reading["searchMark"] = field.markedTextRange.flatMap { field.text(in: $0) } ?? ""
+      reading["searchText"] = field.text
+      if #available(iOS 17.0, *) {
+        reading["toolFrames"] = nav.topViewController?.toolbarItems?.map {
+          rect($0.frame(in: window) ?? .zero)
+        }
+      }
       reading["searchStacked"] = item.searchBarPlacement == .stacked
       reading["searchHides"] = item.hidesSearchBarWhenScrolling
       reading["searchController"] = String(describing: ObjectIdentifier(search))

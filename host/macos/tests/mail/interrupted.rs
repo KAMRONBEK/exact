@@ -27,6 +27,7 @@ component App:
   state picks = 0
   state inputs = 0
   state note = ""
+  state report = ""
   state rich = ""
   state copies = ""
   state query = ""
@@ -42,12 +43,15 @@ component App:
   action ask(value: string):
     query = value
     inputs = inputs + 1
-  action jot(value: string):
+  action jot(value: string, e: InputEvent):
+    let data = match e.data { case some(s) => s, case none => "-" }
+    report = `${e.inputType}[${data}]${e.selectionStart};`
     note = value
     inputs = inputs + 1
   action ended(data: string):
     ends = ends + 1
-  action pick:
+  action pick(e: InputEvent):
+    report = report + `move[${e.value}]${e.selectionStart};`
     picks = picks + 1
   action settle(value: string):
     later = value
@@ -73,6 +77,7 @@ component App:
               text "Cover"
             text(loose, testId="heard")
             text(note, testId="noted")
+            text(report, testId="report")
             text(query, testId="asked")
             text(`${ends}`, testId="ends")
             text(`${picks}`, testId="picks")

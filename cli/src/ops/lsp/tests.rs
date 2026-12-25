@@ -161,7 +161,8 @@ fn each_suggested_attribute_checks_on_a_host() {
             | "transition"
             | "transform"
             | "grid-template-columns"
-            | "grid-template-rows" => "\"none\"",
+            | "grid-template-rows"
+            | "text-fit" => "\"none\"",
             _ => match tags::attr(name) {
                 Some(AttrTarget::Styles([r, ..])) if vocab::takes_roles(*r) => "\"red\"",
                 Some(AttrTarget::Styles([r, ..])) if !vocab::authored_names(*r).is_empty() => {

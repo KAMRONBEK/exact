@@ -246,6 +246,12 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
         )
         .unwrap();
     }
+    // Another build of a shared library is one fault, however many classes it has.
+    run(dir, "jar", &["uf", "Leaf.jar", "Leaf.java"]);
+    sdk(dir, "two");
+    let err = stage_android_native_views(&plan, &root, &dir.join("split")).unwrap_err();
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("SDK pins for example:Leaf"), "{err}");
     let tampered = root.join("modules/one/android/SDK/repo/example/Leaf/1/Leaf-1.jar");
     fs::copy(dir.join("Scan.jar"), tampered).unwrap();
     let err = stage_android_native_views(&plan, &root, &dir.join("bad")).unwrap_err();
@@ -704,7 +710,10 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
       E: queries (line=7)
           E: package (line=8)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.store"
+      E: permission (line=8)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.app.PRIVATE"
       E: application (line=9)
+        A: http://schemas.android.com/apk/res/android:appComponentFactory(0x0101057a)="example.Factory"
           E: provider (line=10)
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
             A: http://schemas.android.com/apk/res/android:authorities(0x01010018)="example.sync"
@@ -716,9 +725,12 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
                   E: action (line=14)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
 "#;
+    assert!(component_tree("      E: permission (line=2)\n").0.is_some());
     let (digest, host) = component_tree(tree);
     assert!(
-        host.contains("example.store") && !host.contains("example.sync"),
+        host.contains("example.store")
+            && !host.contains("example.sync")
+            && !host.contains("PRIVATE"),
         "{host}"
     );
     let marker = release_class(b"app", None, None, digest, &Default::default(), None);
@@ -745,6 +757,8 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
         "DUMP",
         "INSTALL",
         "example.store",
+        "PRIVATE",
+        "Factory",
     ] {
         assert!(verify(&tree.replace(field, "changed")).is_err(), "{field}");
     }
@@ -762,7 +776,8 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
     let approval = root.join("android/AndroidManifest.xml");
     fs::create_dir(root.join("android")).unwrap();
     let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-        <application android:supportsRtl="true">
+        <permission android:name="${applicationId}.PRIVATE" android:protectionLevel="signature"/>
+        <application android:supportsRtl="true" android:appComponentFactory="sdk.Init">
           <provider android:name="androidx.startup.InitializationProvider" android:exported="false"
             android:authorities="${applicationId}.sync">
             <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
@@ -816,6 +831,8 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
     assert!(manifest.contains(r#"android:supportsRtl="true""#));
     assert!(manifest.contains(&format!(r#"android:authorities="{package}.sync""#)));
     assert!(manifest.contains(&format!(r#"android:host="{package}.login""#)));
+    assert_eq!(manifest.matches(&format!("{package}.PRIVATE")).count(), 2);
+    assert!(manifest.contains(r#"android:appComponentFactory="sdk.Init""#));
     let tree = linked_manifest(&out, &package);
     let (digest, _) = component_tree(&tree);
     assert!(digest.is_some());

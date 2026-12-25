@@ -222,6 +222,12 @@ fn hourly_with_no_linux_rows_exits_successfully_without_a_record() {
     assert_eq!(reason, "check-failed: --tier takes hourly, daily or all, not \"weekly\"");
     assert!(!cache.exists() && !root.path().join("target/ran-linux").exists());
     let hourly = tier("hourly");
-    assert!(hourly.status.success(), "{hourly:?}");
-    assert!(cache.join("hourly").is_dir() && root.path().join("target/ran-linux").exists());
+    let ran = root.path().join("target/ran-linux").exists();
+    // A dispatch needs 32 GiB free, which the machine of a gate can lack.
+    if String::from_utf8_lossy(&hourly.stdout).contains("check-failed: hourly-disk-space: ") {
+        assert!(!hourly.status.success() && !ran, "{hourly:?}");
+    } else {
+        assert!(hourly.status.success(), "{hourly:?}");
+        assert!(ran && cache.join("hourly").is_dir());
+    }
 }

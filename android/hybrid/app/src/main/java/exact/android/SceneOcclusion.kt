@@ -7,10 +7,8 @@ internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Bo
     return color ushr 24 >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
 }
 
-internal fun GestureController.TransformState?.occlusionAlpha(node: SceneNode, forAccessibility: Boolean): Float {
-    val opacity = if (forAccessibility) node.opacity else opacityOr(node.opacity)
-    return opacity * (this?.opacity ?: 1f)
-}
+internal fun GestureController.TransformState?.occlusionAlpha(node: SceneNode, forAccessibility: Boolean): Float =
+    if (forAccessibility) node.opacity * (this?.opacity ?: 1f) else drawnOpacity(node.opacity)
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node

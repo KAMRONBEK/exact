@@ -35,6 +35,9 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
                 return None;
             }
             let (data, cycle) = plan.format_data(locale)?;
+            if f == Stdlib::FormatDateRange {
+                return locale::format_date_range(args, data);
+            }
             return locale::formatting(f, args, data, cycle);
         }
     }
@@ -52,6 +55,7 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             )))
         }
         Stdlib::FormatDate => format_date(args),
+        Stdlib::FormatDateRange => format_date_range(args),
         Stdlib::FormatDay => format_day(args),
         Stdlib::FormatNumber => format_number(args),
         Stdlib::ToFixed => fixed(args),
@@ -113,6 +117,37 @@ fn name_index(wall: f64, month: bool) -> usize {
     }
 }
 
+/// `formatDateRange(start, end, style)` in `en-US`.
+fn format_date_range(args: &[Value]) -> Option<Value> {
+    let (style, years) = match style(args, 2)? {
+        "medium" => (Style::Medium, Style::Medium),
+        "month-year" => (Style::MonthYear, Style::MonthYear),
+        "month-day" => (Style::MonthDay, Style::Medium),
+        _ => return None,
+    };
+    let Some((from, to, apart)) = range(args) else {
+        return Some(Value::str(""));
+    };
+    let mut out = match (apart, style) {
+        (Apart::Same, _) | (Apart::Days, Style::MonthYear) => {
+            return Some(Value::str(&date(to, style)));
+        }
+        (Apart::Months, Style::MonthYear) => {
+            MONTHS[civil(day_index(from)).1 as usize - 1].to_owned()
+        }
+        (Apart::Days | Apart::Months, _) => date(from, Style::MonthDay),
+        (Apart::Years, _) => date(from, years),
+    };
+    out.push_str(" – ");
+    match apart {
+        // Without the month's three letters and a space.
+        Apart::Days => out.push_str(&date(to, style)[4..]),
+        Apart::Years => out.push_str(&date(to, years)),
+        _ => out.push_str(&date(to, style)),
+    }
+    Some(Value::str(&out))
+}
+
 /// `formatDay(then, now, utcOffset, mode)` in `en-US`.
 pub(super) fn format_day(args: &[Value]) -> Option<Value> {
     let mode = match style(args, 3)? {
@@ -154,6 +189,32 @@ fn date_wall(input: &Value, offset: f64) -> Option<f64> {
     wall_ms(0.0, offset)?;
     let days = iso_day(input.as_str()?)?;
     Some(days as f64 * 86_400_000.0)
+}
+
+/// The largest field in which two dates differ.
+#[derive(Clone, Copy, PartialEq)]
+enum Apart {
+    Same,
+    Days,
+    Months,
+    Years,
+}
+
+/// The midnights of `formatDateRange`'s two day keys, unless one is invalid.
+fn range(args: &[Value]) -> Option<(f64, f64, Apart)> {
+    let day = |i: usize| date_wall(args.get(i)?, 0.0);
+    let (from, to) = (day(0)?, day(1)?);
+    let ((y, m, d), (year, month, day)) = (civil(day_index(from)), civil(day_index(to)));
+    let apart = if y != year {
+        Apart::Years
+    } else if m != month {
+        Apart::Months
+    } else if d != day {
+        Apart::Days
+    } else {
+        Apart::Same
+    };
+    Some((from, to, apart))
 }
 
 /// A `formatDate` style.

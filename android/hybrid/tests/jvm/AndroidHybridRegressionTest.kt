@@ -252,7 +252,7 @@ object AndroidHybridRegressionTest {
     }
 
     private fun testUnboxedFieldDispatch() {
-        for (name in listOf("onDispatchText", "onDispatchSubmit")) {
+        for (name in listOf("onDispatchText", "onDispatchEnd")) {
             val dispatch = ExactFieldHost::class.java.getDeclaredField(name).type
             val params = dispatch.declaredMethods.single { it.name == "invoke" }.parameterTypes
             check(params[0] == Int::class.java && params[1] == Long::class.java &&

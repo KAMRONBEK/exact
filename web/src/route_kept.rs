@@ -1,4 +1,4 @@
-use crate::control_emission::optional;
+use crate::control_emission::{optional, select_template};
 use crate::events::Template;
 use crate::{
     expr::Scope,
@@ -225,14 +225,14 @@ pub(crate) fn scope_key(plan: &Plan) -> Result<(String, bool), String> {
 
 pub(super) fn session(plan: &Plan, source: &str, dev: bool) -> Result<String, String> {
     let (fingerprint, own) = scope_key(plan)?;
-    let source = super::select_template(source, "kept-prune", dev && own);
-    let source = super::select_template(&source, "owner-kept", own);
+    let source = select_template(source, "kept-prune", dev && own);
+    let source = select_template(&source, "owner-kept", own);
     let app_key = crate::route_window::app_id_hash(plan, plan.facts.app_id.as_deref());
     let source = source.replace("/*app.key*/", &app_key);
     Ok(format!(
         "const scopeKey=\"{}\";{}",
         fingerprint,
-        super::select_template(&source, "kept-work", dev && own)
+        select_template(&source, "kept-work", dev && own)
     ))
 }
 
@@ -294,21 +294,19 @@ pub(super) fn instances(
         .enumerate()
         .map(|(position, slot)| (slot.index, position))
         .collect::<BTreeMap<_, _>>();
-    let source = super::select_template(
-        include_str!("route-instances.js"),
-        "mixed-kept",
-        slots.ordinary,
-    );
-    let source = super::select_template(&source, "owner-kept", slots.keeps());
+    let graph = plan.facts.binding_graph.get();
+    let source = select_template(include_str!("route-instances.js"), "graph", graph);
+    let source = select_template(&source, "mixed-kept", slots.ordinary);
+    let source = select_template(&source, "owner-kept", slots.keeps());
     if !slots.keeps() {
         return source;
     }
-    let runtime = super::select_template(include_str!("route-kept.js"), "kept-work", dev);
-    let runtime = super::select_template(&runtime, "startup", startup);
-    let runtime = super::select_template(&runtime, "kept-initializer", delayed);
-    let runtime = super::select_template(&runtime, "kept-bindings", plan.facts.binding_graph.get());
+    let runtime = select_template(include_str!("route-kept.js"), "kept-work", dev);
+    let runtime = select_template(&runtime, "startup", startup);
+    let runtime = select_template(&runtime, "kept-initializer", delayed);
+    let runtime = select_template(&runtime, "kept-bindings", graph);
     let bounds = restore_bounds(plan, &slots.kept);
-    let runtime = super::select_template(&runtime, "kept-bounds", !bounds.is_empty());
+    let runtime = select_template(&runtime, "kept-bounds", !bounds.is_empty());
     let bounds = optional(!bounds.is_empty(), || {
         format!("function keptBounds(row){{{bounds}return row;}}")
     });

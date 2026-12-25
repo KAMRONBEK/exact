@@ -1141,10 +1141,53 @@ mod suspension_carrier;
 #[path = "suspension_wake_tests.rs"]
 mod suspension_wake;
 
+#[cfg(all(feature = "plain-scroll", not(exact_apple_canvas)))]
+#[path = "tests/plain_scroll.rs"]
+mod plain_scroll;
 #[path = "tests/turn_retention.rs"]
 mod turn_retention;
 #[cfg(all(exact_native, not(exact_apple_canvas)))]
 mod window_dialogs;
+
+#[cfg(not(exact_apple_canvas))]
+pub(crate) const INVALID_SCROLL_REPORTS: [(f64, f64); 7] = [
+    (70., -1.),
+    (f64::NAN, 90.),
+    (70., f64::INFINITY),
+    (f64::INFINITY, 90.),
+    (70., f64::NAN),
+    (f64::NEG_INFINITY, 90.),
+    (70., f64::NEG_INFINITY),
+];
+
+#[cfg(any(exact_native, all(feature = "plain-scroll", not(exact_apple_canvas))))]
+fn present_scroller(session: &mut SelectedSession) -> (Acknowledgement, Target) {
+    let revision = session.take().unwrap_or_else(|| {
+        panic!(
+            "initial revision: {}",
+            String::from_utf8_lossy(session.error_output())
+        )
+    });
+    let header = revision.header;
+    let mut snapshot = exact_scene::Snapshot::default();
+    snapshot.apply(&revision).unwrap();
+    let ack = Acknowledgement::new(header.session, header.revision, header.generation);
+    assert_eq!(
+        session.engine().unwrap().acknowledge(ack),
+        Verdict::Accepted
+    );
+    let Ok(Answered::Node(Some(node))) = session.engine().unwrap().sync(Question::Find {
+        test_id: "scroller".into(),
+    }) else {
+        panic!("scroller was not mounted");
+    };
+    let target = exact_scene::Target::new(
+        header.revision,
+        node,
+        snapshot.item(node).unwrap().node.generation,
+    );
+    (ack, target)
+}
 
 #[test]
 #[cfg(exact_native)]
@@ -1190,34 +1233,10 @@ fn scroll_observation_uses_active_dialog_generation() {
         )
     };
     let session = unsafe { &mut *raw.cast::<SelectedSession>() };
-    let revision = session.take().unwrap_or_else(|| {
-        panic!(
-            "initial revision: {}",
-            String::from_utf8_lossy(session.error_output())
-        )
-    });
-    let header = revision.header;
+    let (ack, target) = present_scroller(session);
     assert!(
-        header.generation >= 2,
-        "dialog commands must select generation >= 2, got {}",
-        header.generation
-    );
-    let mut snapshot = exact_scene::Snapshot::default();
-    snapshot.apply(&revision).unwrap();
-    let ack = Acknowledgement::new(header.session, header.revision, header.generation);
-    assert_eq!(
-        session.engine().unwrap().acknowledge(ack),
-        Verdict::Accepted
-    );
-    let Ok(Answered::Node(Some(node))) = session.engine().unwrap().sync(Question::Find {
-        test_id: "scroller".into(),
-    }) else {
-        panic!("scroller was not mounted");
-    };
-    let target = exact_scene::Target::new(
-        header.revision,
-        node,
-        snapshot.item(node).unwrap().node.generation,
+        ack.generation >= 2,
+        "dialog commands must advance the generation"
     );
     let turns_before = session.engine().unwrap().next_turn_index();
     assert!(
@@ -1231,8 +1250,11 @@ fn scroll_observation_uses_active_dialog_generation() {
     assert_eq!(turns.last().unwrap().verdict, Verdict::Accepted);
     unsafe { exact_session_free(raw) };
 
-    // The plain reference entry is absent from standalone iOS builds.
-    #[cfg(not(any(exact_apple_canvas, target_os = "ios")))]
+    // A standalone iOS build has the plain entry only with the `plain-scroll` feature.
+    #[cfg(all(
+        not(exact_apple_canvas),
+        any(not(target_os = "ios"), feature = "plain-scroll")
+    ))]
     {
         let mut engine = exact_apple_session::core_engine(
             &plan,
@@ -1247,42 +1269,17 @@ fn scroll_observation_uses_active_dialog_generation() {
         .unwrap();
         assert!(engine.select_dialog_commands().unwrap());
         let mut plain = exact_apple_session::Session::prepared::<true>(engine).unwrap();
-        let revision = plain.take().expect("initial revision");
-        let header = revision.header;
-        assert!(header.generation >= 2);
-        let mut snapshot = exact_scene::Snapshot::default();
-        snapshot.apply(&revision).unwrap();
-        assert_eq!(
-            plain.engine().unwrap().acknowledge(Acknowledgement::new(
-                header.session,
-                header.revision,
-                header.generation,
-            )),
-            Verdict::Accepted
-        );
-        let Ok(Answered::Node(Some(node))) = plain.engine().unwrap().sync(Question::Find {
-            test_id: "scroller".into(),
-        }) else {
-            panic!("scroller was not mounted");
-        };
-        let target = exact_scene::Target::new(
-            header.revision,
-            node,
-            snapshot.item(node).unwrap().node.generation,
-        );
+        let (ack, target) = present_scroller(&mut plain);
+        assert!(ack.generation >= 2);
         let turns_before = plain.engine().unwrap().next_turn_index();
         let raw = (&mut plain as *mut exact_apple_session::Session).cast();
+        #[cfg(not(feature = "plain-scroll"))]
+        use crate::entries::exact_session_scrolled;
+        #[cfg(feature = "plain-scroll")]
+        use plain_scroll::exact_session_scrolled;
         assert!(
             unsafe {
-                crate::entries::exact_session_scrolled(
-                    raw,
-                    header.session,
-                    header.generation,
-                    &target,
-                    50.0,
-                    100.,
-                    false,
-                )
+                exact_session_scrolled(raw, ack.session, ack.generation, &target, 50., 100., false)
             },
             "plain scroll failed"
         );

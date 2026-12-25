@@ -192,6 +192,7 @@ roster! {
         FormatDecimal => format_decimal,
         FormatShortcut => format_shortcut,
         FormatDate => format_date,
+        FormatDateRange => format_date_range,
         FormatNumber => format_number,
         FormatDay => format_day,
     }
@@ -353,6 +354,9 @@ impl Args<'_> {
     }
     fn format_date(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDate)
+    }
+    fn format_date_range(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::FormatDateRange)
     }
     fn format_number(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatNumber)

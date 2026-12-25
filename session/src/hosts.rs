@@ -875,6 +875,17 @@ pub(crate) struct Running {
     edit_serial: Arc<AtomicU64>,
 }
 
+pub(crate) fn check_name(name: &str, remedy: &str) -> Result<(), Refused> {
+    let mut parts = Path::new(name).components();
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(()),
+        _ => Err(Refused::new(
+            Code::NoHost,
+            format!("a host name must be one directory component; {remedy}"),
+        )),
+    }
+}
+
 impl Running {
     /// A target names an existing host's publication; a read never launches a host.
     pub fn why_build(&mut self, subject: &str) -> Result<api::Why, String> {
@@ -954,16 +965,7 @@ impl Running {
     }
 
     fn carrier(&mut self, name: &str) -> Result<&mut Held, Refused> {
-        let mut parts = Path::new(name).components();
-        if !matches!(
-            (parts.next(), parts.next()),
-            (Some(std::path::Component::Normal(_)), None)
-        ) {
-            return Err(Refused::new(
-                Code::NoHost,
-                "a host name must be one directory component; use a name such as web#detail",
-            ));
-        }
+        check_name(name, "use a name such as web#detail")?;
         if !self.held.contains_key(name) {
             let failed = |e| Refused::new(Code::NoHost, format!("`{name}` did not launch: {e}"));
             let carrier = name.split('#').next().unwrap_or(name);

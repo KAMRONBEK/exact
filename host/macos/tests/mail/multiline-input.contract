@@ -1,0 +1,57 @@
+component App:
+  state rows = range(40)
+  state draft = ""
+  state log = ""
+  state other = ""
+  state order = ""
+  state count = 0
+  state loud = ""
+  state caps = ""
+  state size = 0
+  state rich = "hello"
+  state moves = ""
+  action bold(value: string, e: InputEvent):
+    rich = value
+    let data = match e.data { case some(s) => s, case none => "-" }
+    moves = moves + `${e.inputType}[${data}]${e.selectionStart}:${e.selectionEnd};`
+  action observe(e: InputEvent):
+    if e.value == "**hello**":
+      moves = moves + `${e.selectionStart}:${e.selectionEnd};`
+  action typeLetter(value: string, e: InputEvent):
+    other = value
+    let next = count + 1
+    count = next
+    if next <= 2:
+      order = order + `${e.inputType}[${e.value}]${e.selectionStart};`
+  action moved(e: InputEvent):
+    if count <= 2 && e.value != "":
+      order = order + `move[${e.value}]${e.selectionStart};`
+  action shout(value: string, e: InputEvent):
+    loud = value.toUpperCase()
+    let data = match e.data { case some(s) => s, case none => "-" }
+    size = data.length
+    if data.length < 9:
+      caps = caps + `${e.inputType}[${data}]${e.selectionStart};`
+  action shouted(e: InputEvent):
+    if e.value != "" && e.value.length < 9:
+      caps = caps + `move[${e.value}]${e.selectionStart};`
+  action edit(value: string, e: InputEvent):
+    draft = value
+    let data = match e.data { case some(s) => s, case none => "-" }
+    log = log + `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`
+  view:
+    column:
+      textarea testId="editor" aria-label="Message" value=draft input=edit width=240 height=80
+      textarea testId="both" aria-label="Notes" value=other input=typeLetter selectionchange=moved width=240 height=60
+      textarea testId="selection" aria-label="Preview" value="abc" selectionchange=moved width=240 height=60
+      textarea testId="rich" aria-label="Rich" value=rich input=bold selectionchange=observe markup="markdown" width=220 height=60
+      text moves testId="moves"
+      textarea testId="loud" aria-label="Shout" value=loud input=shout selectionchange=shouted width=240 height=60
+      text log testId="log"
+      text caps testId="caps"
+      text `${size}` testId="size"
+      text order testId="order"
+      text `${count}` testId="count"
+      list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
+        for i in rows key=i:
+          text `Row ${i}` height=40

@@ -37,19 +37,29 @@ let macLaunchAppearance: NSAppearance? = {
   }
 }()
 
-/// A misspelled flag would otherwise run the app without the report or picture it asked for.
-private func refuseUnknownMacFlag() {
-  let known = [
-    "probe", "probe-wait-ms", "snapshot-png", "script", "background", "exit-after-probe",
-    "settings-dir", "appearance", "control-socket", "fixtures", "origin-dir",
+/// A misspelled flag, or a report flag with no report, would otherwise run the app without what
+/// it asked for.
+private func refuseMacFlags() {
+  let reporting = [
+    "probe", "probe-wait-ms", "snapshot-png", "script", "exit-after-probe", "settings-dir",
   ].map { "--exact-" + $0 }
-  let unknown = CommandLine.arguments.first { $0.hasPrefix("--exact-") && !known.contains($0) }
-  guard let unknown else { return }
-  let nearest = known.max {
-    unknown.commonPrefix(with: $0).count < unknown.commonPrefix(with: $1).count
+  let known =
+    reporting
+    + ["background", "appearance", "control-socket", "fixtures", "origin-dir"]
+    .map { "--exact-" + $0 }
+  let args = CommandLine.arguments
+  if let unknown = args.first(where: { $0.hasPrefix("--exact-") && !known.contains($0) }) {
+    let nearest = known.max {
+      unknown.commonPrefix(with: $0).count < unknown.commonPrefix(with: $1).count
+    }
+    fputs("exact-macos: unknown flag \(unknown). The nearest is \(nearest!).\n", stderr)
+    exit(EXIT_FAILURE)
   }
-  fputs("exact-macos: unknown flag \(unknown). The nearest is \(nearest!).\n", stderr)
-  exit(EXIT_FAILURE)
+  let report = args.drop { $0 != "--exact-probe" }.dropFirst().first ?? ""
+  if report.isEmpty || report.hasPrefix("--"), let flag = args.first(where: reporting.contains) {
+    fputs("exact-macos: \(flag) needs a report. Provide --exact-probe <report.json>.\n", stderr)
+    exit(EXIT_FAILURE)
+  }
 }
 
 extension ExactWindow {
@@ -156,29 +166,22 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
     started = true
-    refuseUnknownMacFlag()
+    refuseMacFlags()
     installSigtermHandler()
-    guard launchParts.start() else {
-      macDeliveryRefused()
-      exit(EXIT_FAILURE)
-    }
+    guard launchParts.start() else { refuseLaunch() }
     if !macAccessory {
       installStandardMenuBar()
       installMacDocumentCommands()
     }
     if !macosUsesOrigin {
       guard let bundledPlan else {
-        launchParts.stop()
-        fputs("exact-macos: cannot read Resources/plan.bin. Rebuild the app.\n", stderr)
-        exit(EXIT_FAILURE)
+        refuseLaunch("exact-macos: cannot read Resources/plan.bin. Rebuild the app.\n")
       }
       planData = loadMacLaunchPlan(self, embedded: Data(referencing: bundledPlan))
     }
     if macosHasMultiWindow && !macosUsesOrigin {
       guard let handle = createMacExactApp(planData) else {
-        NSLog("Could not create the shared window application")
-        NSApp.terminate(nil)
-        return
+        refuseLaunch("exact-macos: cannot open Resources/plan.bin. Rebuild the app.\n")
       }
       self.appHandle = handle
     }
@@ -192,10 +195,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // The store can open while AppKit builds the window. The engine needs
     // the attached view's backing scale and safe area before it can open.
     let earlyView = macOpensStore ? makeView() : nil
-    if let earlyView, !startMacCalls(earlyView, planData) {
-      NSApp.terminate(nil)
-      return
-    }
+    if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch() }
     let win = ExactWindow(
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
@@ -217,6 +217,14 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       NSApp.activate(ignoringOtherApps: true)
       CATransaction.flush()
     }
+  }
+
+  /// `NSApp.terminate` would report success.
+  @MainActor private func refuseLaunch(_ reason: String = "") -> Never {
+    launchParts.stop()
+    macDeliveryRefused()
+    fputs(reason, stderr)
+    exit(EXIT_FAILURE)
   }
 
   func releasePrimaryWindow(_ closed: NSWindow) {

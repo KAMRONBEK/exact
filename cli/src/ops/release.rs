@@ -833,8 +833,10 @@ fn build_android(
             .arg(app)
             .arg("--out")
             .arg(&apk)
-            .args(["--profile", flavor, "--core"])
+            .args(["--profile", flavor, "--core", "--steps"])
             .envs(exact_android_tool::builder_java()?)
+            // Show the steps as they start. Standard output carries only the result.
+            .stdout(std::io::stderr())
             .output()
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {

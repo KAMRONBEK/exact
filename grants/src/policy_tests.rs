@@ -96,6 +96,9 @@ fn parses_canonical_v1_schema_and_resolves_cleanly() {
     assert!(resolved.allows_capability_binding("@example/sdk@2.1.0", "exact:http"));
     assert!(!resolved.allows_capability_binding("@example/sdk@2.1.0", "exact:fs"));
     assert!(resolved.allows_capability_binding("app", "exact:mod/haptics"));
+    assert!(resolved.allows_capability_binding("app", "exact:secrets"));
+    assert!(!resolved.allows_capability_binding("app", "exact:secret"));
+    assert!(!resolved.allows_capability_binding("pure-helper@1.0.0", "exact:secrets"));
     assert!(!resolved.allows_capability_binding("pure-helper@1.0.0", "exact:http"));
 }
 

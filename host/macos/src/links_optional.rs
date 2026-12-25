@@ -541,6 +541,7 @@ struct MacSectionHeaders {
   scroll.host = host
   let extent: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
   scroll.reportAxis = extent?.report_axis ?? 0
+  scroll.overscrollY = extent?.overscroll_y ?? 0
 "#,
         optional(selected.refresh, "  MacRefreshControl.sync(scroll, id, snapshot)\n"),
         optional(selected.scroll_policy, r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)

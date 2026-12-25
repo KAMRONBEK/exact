@@ -38,6 +38,7 @@
 //! | `monthDay` | `formatDate`'s `"month-day"` (`{ month: "short", day: "numeric" }`): a template, then its month names |
 //! | `time2Digit`, `time2Digit12`, `time2Digit23` | `formatTime`'s `"2-digit"` (`{ hour: "2-digit", minute: "2-digit" }`), as `time`: a locale's own pattern and day periods, not the short time's hour padded |
 //! | `weekdaysNarrow`, `months`, `monthsShort`, `weekdaysShort` | Standalone names, January or Sunday first. Unused fields are empty and trailing empty fields are omitted. |
+//! | `ranges` | `formatDateRange`'s forms, only when it is used: `"medium"`, `"month-year"` and `"month-day"`, each for two dates in one month, in one year and in two years; a template for the first date and one for the second, with the month names of the style |
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -89,7 +90,7 @@ pub(crate) fn time_zones(
 }
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 42] = [
+pub const FIELDS: [&str; 43] = [
     "digits",
     "decimal",
     "group",
@@ -132,18 +133,21 @@ pub const FIELDS: [&str; 42] = [
     "months",
     "monthsShort",
     "weekdaysShort",
+    "ranges",
 ];
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct DateFields {
     narrow: bool,
     pub styles: u8,
+    pub ranges: bool,
 }
 
 impl DateFields {
     const ALL: Self = Self {
         narrow: true,
         styles: (1 << exact_plan::DATE_STYLES.len()) - 1,
+        ranges: true,
     };
 
     pub fn select(&mut self, style: &str) {
@@ -226,8 +230,10 @@ pub fn record(tag: &str) -> String {
 fn record_for(tag: &str, selected: DateFields) -> String {
     let fields = fields(lookup(tag).unwrap_or("en"));
     let mut out = String::new();
-    let optional = FIELDS.len() - 1 - exact_plan::DATE_STYLES.len();
-    let mask = selected.styles << 1 | u8::from(selected.narrow);
+    let ranges = 1 + exact_plan::DATE_STYLES.len();
+    let optional = FIELDS.len() - 1 - ranges;
+    let mask =
+        u8::from(selected.ranges) << ranges | selected.styles << 1 | u8::from(selected.narrow);
     let count = optional + (u8::BITS - mask.leading_zeros()) as usize;
     for (i, name) in FIELDS[..count].iter().enumerate() {
         if i > 0 {

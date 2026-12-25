@@ -116,6 +116,29 @@ fn bitmask_cascade_and_mount_memo_match_fresh_styles_and_invalidate() {
 }
 
 #[test]
+fn order_and_overscroll_keep_separate_wire_slots() {
+    use StylePropId as P;
+    assert_eq!((P::ORDER.0, P::OVERSCROLL_BEHAVIOR_Y.0), (101, 102));
+    for (prop, value, enabled) in [
+        (P::ORDER, StyleValue::Integer(1), cfg!(exact_item_order)),
+        (
+            P::OVERSCROLL_BEHAVIOR_Y,
+            StyleValue::Keyword(2),
+            cfg!(any(not(exact_core_product), exact_host_appkit)),
+        ),
+    ] {
+        let ir = StyleIr::compile(&[rule(prop, value)]);
+        assert_eq!(ir.is_ok(), enabled);
+        if let Ok(ir) = ir {
+            assert_eq!(
+                StyleIr::decode(&ir.encode().unwrap()).unwrap().rules,
+                ir.rules
+            );
+        }
+    }
+}
+
+#[test]
 fn length_ramp_wire_checks_the_row_and_property() {
     let value = StyleValue::LengthRamp(0);
     let ir = StyleIr::compile(&[rule(StylePropId::WIDTH, value)]).unwrap();

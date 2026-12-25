@@ -406,9 +406,7 @@ pub(crate) fn fixed_markup(
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == NodeType::Image as u8
-                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code))
+            artwork::redraws(plan, id, &node)
                 || crate::plan::bindings(plan, &node).any(|b| {
                     (b.kind == exact_plan::BindingKind::Prop
                         && matches!(
@@ -835,7 +833,9 @@ pub(crate) fn expression_scoped(
             };
         }
     }
-    if id == PropId::ImageSource && artwork::dynamic(plan, code) {
+    if id == PropId::ImageSource
+        && artwork::dynamic(plan, &plan.node(exact_plan::NodesId(site as u32)))
+    {
         plan.facts.live_rows.borrow_mut().symbols = true;
         return artwork::live_source(plan, site, code, scope, retained()?);
     }

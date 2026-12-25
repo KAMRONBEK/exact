@@ -376,6 +376,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
             include_str!("PaintFixture.swift"),
+            include_str!("SceneFixture.swift"),
             include_str!("HotPathParity.swift"),
         ]
         .join("\n"),

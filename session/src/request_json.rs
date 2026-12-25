@@ -27,13 +27,10 @@ pub enum Body {
 
 impl Body {
     pub fn parse(input: &str) -> Result<Self, Error> {
-        let mut p = Parser {
-            bytes: input.as_bytes(),
-            pos: 0,
-        };
-        let value = p.value(0)?;
-        p.ws();
-        if p.pos != p.bytes.len() {
+        let mut parser = Parser { rest: input };
+        let value = parser.value(0)?;
+        parser.ws();
+        if !parser.rest.is_empty() {
             return Err(Error::Invalid(
                 "trailing characters after JSON value".into(),
             ));
@@ -43,19 +40,20 @@ impl Body {
 }
 
 struct Parser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+    rest: &'a str,
 }
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     fn ws(&mut self) {
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
+        self.rest = self.rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    }
+
+    fn take(&mut self, prefix: &str) -> bool {
+        let Some(rest) = self.rest.strip_prefix(prefix) else {
+            return false;
+        };
+        self.rest = rest;
+        true
     }
 
     fn value(&mut self, depth: u32) -> Result<Body, Error> {
@@ -65,150 +63,116 @@ impl<'a> Parser<'a> {
             ));
         }
         self.ws();
-        let &b = self
-            .bytes
-            .get(self.pos)
+        let byte = *self
+            .rest
+            .as_bytes()
+            .first()
             .ok_or_else(|| Error::Invalid("EOF while parsing a JSON value".into()))?;
-        match b {
-            b'{' => self.object(depth),
-            b'[' => self.array(depth),
-            b'"' => self.string().map(|s| Body::Scalar(Value::String(s))),
+        match byte {
+            b'{' => {
+                let mut fields = BTreeMap::new();
+                self.members("}", "object", |parser| {
+                    if !parser.rest.starts_with('"') {
+                        return Err(Error::Invalid("expected string key in JSON object".into()));
+                    }
+                    let key = parser.string()?;
+                    if fields.contains_key(&key) {
+                        return Err(Error::Invalid(format!("duplicate JSON member {key:?}")));
+                    }
+                    parser.ws();
+                    if !parser.take(":") {
+                        return Err(Error::Invalid("expected ':' after JSON object key".into()));
+                    }
+                    fields.insert(key, parser.value(depth + 1)?);
+                    Ok(())
+                })?;
+                Ok(Body::Object(fields))
+            }
+            b'[' => {
+                let mut items = Vec::new();
+                self.members("]", "array", |parser| {
+                    items.push(parser.value(depth + 1)?);
+                    Ok(())
+                })?;
+                Ok(Body::Array(items))
+            }
+            b'"' => Ok(Body::Scalar(Value::String(self.string()?))),
             b'-' | b'0'..=b'9' => self.number(),
-            b't' => self.literal(b"true", Value::Bool(true)),
-            b'f' => self.literal(b"false", Value::Bool(false)),
-            b'n' => self.literal(b"null", Value::Null),
+            b't' if self.take("true") => Ok(Body::Scalar(Value::Bool(true))),
+            b'f' if self.take("false") => Ok(Body::Scalar(Value::Bool(false))),
+            b'n' if self.take("null") => Ok(Body::Scalar(Value::Null)),
+            b't' | b'f' | b'n' => Err(Error::Invalid("invalid JSON literal".into())),
             _ => Err(Error::Invalid(format!(
                 "unexpected byte {:?} in JSON",
-                b as char
+                byte as char
             ))),
         }
     }
 
-    fn literal(&mut self, word: &[u8], val: Value) -> Result<Body, Error> {
-        if self.bytes.get(self.pos..self.pos + word.len()) == Some(word) {
-            self.pos += word.len();
-            Ok(Body::Scalar(val))
-        } else {
-            Err(Error::Invalid("invalid JSON literal".into()))
+    fn members(
+        &mut self,
+        end: &str,
+        kind: &str,
+        mut read: impl FnMut(&mut Self) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.rest = &self.rest[1..];
+        self.ws();
+        if self.take(end) {
+            return Ok(());
+        }
+        loop {
+            read(self)?;
+            self.ws();
+            if self.take(end) {
+                return Ok(());
+            }
+            if !self.take(",") {
+                return Err(Error::Invalid(format!(
+                    "expected ',' or '{end}' in JSON {kind}"
+                )));
+            }
+            self.ws();
         }
     }
 
     fn string(&mut self) -> Result<String, Error> {
-        let start = self.pos;
-        self.pos += 1;
         let mut escaped = false;
-        while let Some(&b) = self.bytes.get(self.pos) {
-            self.pos += 1;
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-                    .map_err(|e| Error::Invalid(e.to_string()))?;
-                return serde_json::from_str::<String>(raw)
-                    .map_err(|e| Error::Invalid(e.to_string()));
+        for (index, byte) in self.rest.bytes().enumerate().skip(1) {
+            if byte == b'"' && !escaped {
+                let (raw, rest) = self.rest.split_at(index + 1);
+                self.rest = rest;
+                return serde_json::from_str(raw).map_err(|e| Error::Invalid(e.to_string()));
             }
+            escaped = !escaped && byte == b'\\';
         }
         Err(Error::Invalid("unterminated JSON string".into()))
     }
 
+    fn digits(&mut self, part: &str) -> Result<(), Error> {
+        let rest = self.rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if rest.len() == self.rest.len() {
+            return Err(Error::Invalid(format!("invalid JSON {part}")));
+        }
+        self.rest = rest;
+        Ok(())
+    }
+
     fn number(&mut self) -> Result<Body, Error> {
-        let start = self.pos;
-        if self.bytes.get(self.pos) == Some(&b'-') {
-            self.pos += 1;
+        let start = self.rest;
+        self.take("-");
+        if !self.take("0") {
+            self.digits("number")?;
         }
-        match self.bytes.get(self.pos) {
-            Some(b'0') => self.pos += 1,
-            Some(b'1'..=b'9') => {
-                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
-            }
-            _ => return Err(Error::Invalid("invalid JSON number".into())),
+        if self.take(".") {
+            self.digits("fraction")?;
         }
-        if self.bytes.get(self.pos) == Some(&b'.') {
-            self.pos += 1;
-            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return Err(Error::Invalid("invalid JSON fraction".into()));
+        if self.take("e") || self.take("E") {
+            if !self.take("+") {
+                self.take("-");
             }
-            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
+            self.digits("exponent")?;
         }
-        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
-            self.pos += 1;
-            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return Err(Error::Invalid("invalid JSON exponent".into()));
-            }
-            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        decimal(raw)
-    }
-
-    fn array(&mut self, depth: u32) -> Result<Body, Error> {
-        self.pos += 1;
-        self.ws();
-        let mut items = Vec::new();
-        if self.bytes.get(self.pos) == Some(&b']') {
-            self.pos += 1;
-            return Ok(Body::Array(items));
-        }
-        loop {
-            items.push(self.value(depth + 1)?);
-            self.ws();
-            match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
-                    self.pos += 1;
-                    return Ok(Body::Array(items));
-                }
-                _ => return Err(Error::Invalid("expected ',' or ']' in JSON array".into())),
-            }
-        }
-    }
-
-    fn object(&mut self, depth: u32) -> Result<Body, Error> {
-        self.pos += 1;
-        self.ws();
-        let mut fields = BTreeMap::new();
-        if self.bytes.get(self.pos) == Some(&b'}') {
-            self.pos += 1;
-            return Ok(Body::Object(fields));
-        }
-        loop {
-            self.ws();
-            if self.bytes.get(self.pos) != Some(&b'"') {
-                return Err(Error::Invalid("expected string key in JSON object".into()));
-            }
-            let key = self.string()?;
-            if fields.contains_key(&key) {
-                return Err(Error::Invalid(format!("duplicate JSON member {key:?}")));
-            }
-            self.ws();
-            if self.bytes.get(self.pos) != Some(&b':') {
-                return Err(Error::Invalid("expected ':' after JSON object key".into()));
-            }
-            self.pos += 1;
-            let val = self.value(depth + 1)?;
-            fields.insert(key, val);
-            self.ws();
-            match self.bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    return Ok(Body::Object(fields));
-                }
-                _ => return Err(Error::Invalid("expected ',' or '}' in JSON object".into())),
-            }
-        }
+        decimal(&start[..start.len() - self.rest.len()])
     }
 }
 

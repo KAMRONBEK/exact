@@ -242,6 +242,7 @@ admission! {
         ("style.direction", Style(P::DIRECTION)),
         ("style.display", Style(P::DISPLAY)),
         ("style.pointer_events", Style(P::POINTER_EVENTS)),
+        ("style.overscroll_behavior_y", Style(P::OVERSCROLL_BEHAVIOR_Y)),
         ("style.scrollbar_width", Style(P::SCROLLBAR_WIDTH)),
         ("style.scroll_padding_top", Style(P::SCROLL_PADDING[0])),
         ("style.scroll_padding_right", Style(P::SCROLL_PADDING[1])),

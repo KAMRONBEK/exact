@@ -60,7 +60,7 @@ delivery_assets() {
 # The library is the same for every app: it holds no part of a plan.
 delivery_library() {
     [ "$has_delivery" = 1 ] || return 0
-    echo "[2c/6] Building libexact_delivery.so for delivery.json..."
+    echo "[2c/6] Building libexact_delivery.so for delivery.json..." >&3
     printf '{\n  global:\n    Java_exact_android_DeliveryNative_*;\n  local:\n    *;\n};\n' > "$stage/delivery.map"
     delivery_map="$root/target/android/delivery.map"
     if ! cmp -s "$stage/delivery.map" "$delivery_map"; then

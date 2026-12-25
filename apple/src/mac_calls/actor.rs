@@ -20,28 +20,41 @@ use std::sync::{
 /// Retain only the epoch of outgoing actor calls. A reply can already be in
 /// the receiver when the host resets navigation or another reply triggers a reset.
 pub(super) struct Issued {
-    source: &'static str,
-    epochs: BTreeMap<u64, u64>,
+    sources: Sources,
+    epochs: BTreeMap<u64, (u64, &'static str)>,
+}
+
+/// The sources that share the actor, as the build recorded them: one name a line.
+#[derive(Clone, Copy)]
+pub(super) struct Sources(pub &'static str);
+
+impl Sources {
+    pub fn find(self, source: &str) -> Option<&'static str> {
+        self.0.lines().find(|name| *name == source)
+    }
 }
 
 impl Issued {
-    pub fn new(source: &'static str) -> Self {
+    pub fn new(sources: Sources) -> Self {
         Self {
-            source,
+            sources,
             epochs: BTreeMap::new(),
         }
     }
 
     pub fn record(&mut self, calls: &Batch, epoch: u64) {
-        for call in calls.iter().filter(|c| c.source == self.source) {
-            self.epochs.insert(call.capability.info().ticket, epoch);
+        for call in calls {
+            if let Some(name) = self.sources.find(&call.source) {
+                self.epochs
+                    .insert(call.capability.info().ticket, (epoch, name));
+            }
         }
     }
 
     pub fn settle(&mut self, ticket: u64, epoch: u64, reply: Reply) -> Reply {
         match self.epochs.remove(&ticket) {
-            Some(issued) if issued != epoch => {
-                Runtime::unavailable(&format!("{}: [js:retired]", self.source))
+            Some((issued, name)) if issued != epoch => {
+                Runtime::unavailable(&format!("{name}: [js:retired]"))
             }
             _ => reply,
         }
@@ -85,17 +98,17 @@ impl Lease {
     }
 }
 
-/// One declared source in a session. No VM is allocated until the first call.
+/// The declared sources of a session in one realm. No VM is allocated until the first call.
 pub(super) struct Actor {
-    pub name: &'static str,
+    pub sources: Sources,
     scope: Scope,
     pub vm: IbexActorRuntime,
     digest: [u8; 32],
-    calls: BTreeMap<u64, (ActorTicket, Ticket)>,
+    calls: BTreeMap<u64, (ActorTicket, Ticket, String)>,
 }
 
 impl Actor {
-    pub fn new(name: &'static str, scope: Scope, bytes: &[u8]) -> Result<Self, String> {
+    pub fn new(sources: Sources, scope: Scope, bytes: &[u8]) -> Result<Self, String> {
         let vm = IbexActorRuntime::new(
             EngineConfig::default(),
             scope.epoch,
@@ -104,7 +117,7 @@ impl Actor {
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {
-            name,
+            sources,
             scope,
             vm,
             digest: Sha256::digest(bytes).into(),
@@ -129,7 +142,7 @@ impl Actor {
         if !lease.current() || !Arc::ptr_eq(&lease.0.generation, &self.scope.generation) {
             return vec![(
                 cap,
-                Runtime::unavailable(&format!("{}: [js:retired]", self.name)),
+                Runtime::unavailable(&format!("{}: [js:retired]", call.source)),
             )];
         }
         let info = cap.info();
@@ -140,14 +153,17 @@ impl Actor {
             runtime_generation: info.generation,
         });
         let token = self.vm.instance();
-        let result = self.vm.start_local_call(&token, app, self.name, &call.args);
+        let result = self
+            .vm
+            .start_local_call(&token, app, &call.source, &call.args);
         match result {
             Ok(ticket) => {
-                self.calls.insert(ticket.id, (ticket, cap.clone()));
+                self.calls
+                    .insert(ticket.id, (ticket, cap.clone(), call.source));
             }
             Err(error) => {
                 let mut answers = self.drain(token, cap.clone(), lease, dispatch);
-                answers.push((cap, Reply::Called(Err(error.to_call_failure(self.name)))));
+                answers.push((cap, Reply::Called(Err(error.to_call_failure(&call.source)))));
                 return answers;
             }
         }
@@ -202,7 +218,7 @@ impl Actor {
 
     pub fn answers(&mut self) -> Answers {
         for (instance, error) in self.vm.take_diagnostics() {
-            eprintln!("{} {:?}: {error}", self.name, instance.identity());
+            eprintln!("dataActor {:?}: {error}", instance.identity());
         }
         let mut answers = Vec::new();
         for (ticket, reply) in self.vm.take_replies() {
@@ -216,12 +232,12 @@ impl Actor {
             self.scope.invalidate();
             self.vm.retire();
             self.vm.take_replies();
-            let failure = Runtime::unavailable(&format!("{}: invalid actor ticket", self.name));
-            answers.extend(
-                std::mem::take(&mut self.calls)
-                    .into_values()
-                    .map(|(_, cap)| (cap, failure.clone())),
-            );
+            answers.extend(std::mem::take(&mut self.calls).into_values().map(
+                |(_, cap, source)| {
+                    let message = format!("{source}: invalid actor ticket");
+                    (cap, Runtime::unavailable(&message))
+                },
+            ));
             break;
         }
         answers

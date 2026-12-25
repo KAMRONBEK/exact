@@ -358,6 +358,10 @@ pub struct Extended {
 const HORIZONTAL_SCROLL: u8 = 1 << 7;
 // Taking the bottom edge can leave a fitted route’s frame unchanged.
 const IGNORES_BOTTOM: u8 = 1 << 6;
+// These bits belong to typography and pointer events on the layout wire.
+// Keep the vertical boundary policy here only for native change detection.
+const OVERSCROLL_Y: u8 = 3 << 2;
+const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y;
 
 impl Extended {
     #[cfg(exact_native)]
@@ -372,7 +376,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
-            || self.edge_flags & (HORIZONTAL_SCROLL | IGNORES_BOTTOM) != 0
+            || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
     }
@@ -380,7 +384,7 @@ impl Extended {
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | (self.edge_flags & !(HORIZONTAL_SCROLL | IGNORES_BOTTOM))
+            | (self.edge_flags & !EXTRA_EDGES)
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6

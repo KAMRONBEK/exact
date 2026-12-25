@@ -67,6 +67,12 @@ pub(super) fn product(
             publication == Publication::Stateless,
         )?;
         if publication == Publication::Actor {
+            if b.secrets.is_some() {
+                return Err(BuildError::new(
+                    "contract-ts-admission",
+                    "dataActor cannot load `exact:secrets`. Remove the import from the actor entry.",
+                ));
+            }
             if b.fetch.is_some() {
                 return Err(BuildError::new(
                     "contract-ts-admission",

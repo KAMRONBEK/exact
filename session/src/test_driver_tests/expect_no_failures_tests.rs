@@ -4,10 +4,7 @@ const NO_FAILURES: &str = "expected no failures, but ";
 
 /// The failures each test in `tests` reports against `app`, by name.
 pub(super) fn reported(app: &str, tests: &str) -> Vec<(String, Vec<String>)> {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    let outcome = run_fixture(app, tests);
     let rows = failures(&outcome);
     assert!(!rows.is_empty(), "{:?}", outcome.findings);
     rows

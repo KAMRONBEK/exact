@@ -1278,7 +1278,9 @@ impl WorkerSession {
                     cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
                 }
                 exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
-                exact_scene::NativeEvent::RangeReplacement => cfg!(exact_mac_replacements),
+                exact_scene::NativeEvent::RangeReplacement => {
+                    cfg!(exact_mac_replacements) || (cfg!(exact_mac_selection) && request == 0)
+                }
                 _ => false,
             },
             _ => false,

@@ -393,6 +393,21 @@
       "description": "Resolve dynamic ID references against unique targets in the mounted web app.",
       "x-ios-impact": "metadata-only"
     },
+    "web_image_templates": {
+      "type": "object",
+      "description": "Map image names to local, sized SVG or PNG files for full color and template tint.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*(?![\\s\\S])",
+        "not": {"const": "__proto__"},
+        "x-hint": "Choose an image name such as badge or icons/badge."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^assets/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(svg|png)(?![\\s\\S])",
+        "x-hint": "Image templates need a local SVG or PNG under assets/."
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "web_tooltips": {
       "type": "object",
       "description": "Presentation of delayed manual tooltips in the web document.",
@@ -1204,7 +1219,7 @@
       "x-ios-impact": "native-binary"
     },
     "dataActor": {
-      "description": "Keep one app.ts source in a private realm until navigation resets or the session ends.",
+      "description": "Keep the named app.ts sources together in one private realm until navigation resets or the session ends.",
       "type": "object",
       "additionalProperties": false,
       "required": ["scope", "sources"],
@@ -1213,7 +1228,7 @@
         "sources": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
       },

@@ -45,6 +45,7 @@ const QUERIES: &[&str] = &[
     "--has-paragraphs",
     "--has-popovers",
     "--has-press-detail",
+    "--has-press-feedback",
     "--has-progress",
     "--has-reduced-motion",
     "--has-root-settings",
@@ -122,6 +123,7 @@ fn main() {
                 }
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
+                "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),

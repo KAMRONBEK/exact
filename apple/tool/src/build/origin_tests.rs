@@ -1052,6 +1052,47 @@ component App:
 }
 
 #[test]
+fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
+    let routes = "routes nav:\n  home \"/\"\n";
+    let bar = r#"role="toolbar" toolbarPlacement="bottom""#;
+    let authored = r#"role="toolbar" toolbarPlacement="bottom" appearance="none""#;
+    let window = r#"role="toolbar" toolbarPlacement="window""#;
+    let search = r#"input type="search" aria-label="Find""#;
+    let text = r#"input type="text" aria-label="Find""#;
+    let nested = format!("row:\n          {search}");
+    let definition = format!("component Find:\n  view:\n    {search}\n");
+    for (routes, row, field, selected) in [
+        (routes, bar, search, true),
+        (routes, bar, "Find()", true),
+        (routes, bar, &nested, false),
+        (routes, bar, text, false),
+        (routes, authored, search, false),
+        (routes, window, search, false),
+        (routes, r#"toolbarPlacement="bottom""#, search, false),
+        ("", bar, search, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "{routes}component App:\n  view:\n    main navigationBack=\"back\":\n      row {row}:\n        {field}\n{definition}"
+        ))
+        .unwrap();
+        assert!(!crate::selection::header_search(&plan));
+        let mut sources = vec![];
+        let mut hooks = super::swift_hooks::SwiftHooks {
+            field: true,
+            window_host: true,
+            ..Default::default()
+        };
+        hooks.select_editors(crate::selection::uikit_search(&plan), true, &mut sources);
+        for file in ["HeaderSearch.swift", "SearchFont.swift"] {
+            let linked = sources.iter().any(|p| p.ends_with(file));
+            assert_eq!(linked, selected, "{file}: {row}: {field}");
+        }
+        let keyboard = super::swift_hooks::owner_policy(&plan).owner_keyboard;
+        assert_eq!(keyboard, selected, "{row}: {field}");
+    }
+}
+
+#[test]
 fn search_and_arrangement_share_one_pane_controller_when_needed() {
     for search in [false, true] {
         for arranged in [false, true] {

@@ -9,6 +9,7 @@ import {dialogStaging} from './dialog-staging.mjs';
 import {popoverStack, stack} from './popover-stack.mjs';
 import {interceptPublication} from '../caltrain-home/support.mjs';
 import {handoff} from './handoff.mjs';
+import {inlineDevelopment} from '../support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
@@ -44,9 +45,12 @@ beforeAll(async () => {
       const file = Bun.file(join(out, path.endsWith('/') ? path + 'index.html' :
         path.includes('.') ? path : path + '/index.html'));
       if (!await file.exists()) return new Response(null, {status: 404});
-      if (!failures.includes(fixture) || !path.endsWith('/')) return new Response(file);
-      const plain = await file.text(), seed = new URL(request.url).searchParams.get('seed');
-      const html = seed === 'native' ? plain : failureProbe(plain, fixture, mode, seed);
+      if (!path.endsWith('/')) return new Response(file);
+      // The seeds edit the document, so it holds the development script itself.
+      const plain = inlineDevelopment(out, await file.text());
+      const seed = new URL(request.url).searchParams.get('seed');
+      const html = !failures.includes(fixture) || seed === 'native' ? plain :
+        failureProbe(plain, fixture, mode, seed);
       return new Response(html, {headers: {'content-type': 'text/html'}});
     }});
     sites.set(fixture + '/' + mode, site);
@@ -741,7 +745,7 @@ async function detachedPopoverRollback(page, url, mode) {
     popoverOpen: trace.popoverOpenAfter,
   };
   const expected = {dialogOpen: false, popoverOpen: true};
-  // A patch can leave stale text at 1. Two accepted advances must reach 2 from the saved count.
+  // Two accepted advances must reach 2 from the saved count.
   const recovery = await recover(page, before);
   const next = await recover(page, {count: recovery.count});
   return {before: expected, after, extra: {recovery: recovery.fromSavedCount, next: next.count === '2'},
@@ -752,7 +756,7 @@ const detachedPopover = 'releaseDialogs detached popover restored after dom roll
 add(detachedPopover, 'popover', detachedPopoverRollback);
 const abortGuard = '_df=null;dialogBusy=0;dialogCommands=_dc;';
 add(detachedPopover + ' rejects a stuck dialog guard', 'popover', detachedPopoverRollback, modes, {
-  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
+  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next', 'recovery'],
 });
 
 popoverStack(add, {ready, draft, recover, settled, developmentVerdict, modes});
@@ -1260,7 +1264,8 @@ function failureProbe(html, fixture, mode, seed) {
     ${seed === 'leak-window' ? 'window.rail.style.height=1+window.rail.offsetHeight+"px";' : ''}
     globalThis.startLate=false;
     (globalThis.failures??=[]).push({before,after:${rows},result,deliveryError,
-      pending:mutations.map(m=>m.pending),forced:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
+      pending:typeof mutations==='undefined'?[]:mutations.map(m=>m.pending),
+      forced:typeof forced==='undefined'?[]:[...forced]${late ? ',late:[initialized,read().at(-1)]' : ''}
       ${viewport ? ',sameRegions:regions.length===viewportRegions.size&&regions.every(([key,row])=>viewportRegions.get(key)===row)' : ''}
       ${viewport ? ',sameMeasurements:measurements===JSON.stringify(measured()),measured:JSON.parse(measurements).filter(row=>row[1]).length' : ''}
       ${countViewport ? ',counts:takeCounts()' : ''}});

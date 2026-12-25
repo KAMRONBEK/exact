@@ -6,6 +6,7 @@
 use super::*;
 use crate::lists::{directional_lead, jumps_window, WindowTarget, QUIET_MARGIN};
 
+mod reveal;
 mod window;
 
 const APPKIT_OPENING_RESERVE: f64 = 0.125;
@@ -255,7 +256,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .is_some())
     }
 
-    /// Return the mounted wrapper, materializing a distant list window when needed.
+    /// Return the mounted wrapper, materializing a distant list window when needed. An explicit
+    /// offset counts from its top. One that ends far outside the row counts from the row there.
     pub fn reveal_row(
         &mut self,
         list_id: &str,
@@ -264,7 +266,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         outer: Option<&Value>,
         offset: Option<f64>,
         smooth: bool,
-    ) -> Result<Option<SlotId>, ActionError> {
+    ) -> Result<Option<(SlotId, Option<f64>)>, ActionError> {
         let how = if smooth { Seek::Smooth } else { Seek::Instant };
         self.seek_row(list_id, key, block, outer, offset, how)
     }
@@ -323,84 +325,74 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         outer: Option<&Value>,
         offset: Option<f64>,
         how: Seek,
-    ) -> Result<Option<SlotId>, ActionError> {
+    ) -> Result<Option<(SlotId, Option<f64>)>, ActionError> {
         let force = how == Seek::Prepared;
-        // An explicit offset counts from the row's top, whatever the block says.
-        let (block, offset) = offset.map_or((block, 0.), |offset| ("start", offset));
         let Some((slot, list, pos)) = self.locate_row(list_id, key, outer) else {
             return Ok(None);
         };
-        let canvas = cfg!(exact_android_canvas) && !force;
-        let nearest = !force && block == "nearest";
-        // AppKit can move between reports. Use the prepared row position,
-        // excluding the pending anchor movement that this reveal cancels.
-        let appkit_start = (cfg!(exact_host_appkit) && nearest && !self.hostless_lists())
-            .then(|| list.offset - list.placement.unapplied());
-        let target = |session: &Self, offset: f64| {
-            let list = session.list(slot)?;
-            let index = list.index.borrow();
-            let port = session.core.scroll_port(slot)?;
-            let top = index.prefix(pos)? + f64::from(port.padding[0]);
-            let max_offset = physical_max(&index, &port);
-            if !top.is_finite() || !max_offset.is_finite() {
-                return None;
-            }
-            let end = top + index.height(pos)? - f64::from(port.height);
-            let align = |at: f64| at.clamp(top.min(end), top.max(end));
-            let target = match block {
-                "center" => (top + end) / 2.,
-                "end" => end,
-                "nearest" if let Some(at) = appkit_start => align(at + index.leading()),
-                "nearest" if canvas || session.hostless_lists() => align(list.observed_offset),
-                // The presenter leaves the clip alone when the row is in view or spans it.
-                "nearest" => align(list.offset + index.leading()),
-                _ if force => top + offset,
-                // An offset past an estimated row must not keep that row from mounting.
-                _ => top + offset.clamp(-f64::from(port.height), index.height(pos)?),
-            };
-            Some(target.clamp(0., max_offset))
-        };
+        // Whoever moves the window without a host aligns the row at its start.
+        let raw = force && !matches!(block, "center" | "end" | "nearest");
+        let offset = offset.or(raw.then_some(0.));
+        let nearest = !force && offset.is_none() && block == "nearest";
+        let start = self.clip_start(list);
         let mounted = |list: &List| {
             list.mounted
                 .iter()
                 .find(|m| m.child == Child::Row(pos))?
                 .slot
         };
+        let target = |session: &Self| {
+            let list = session.list(slot)?;
+            let index = list.index.borrow();
+            let port = session.core.scroll_port(slot)?;
+            let top = index.prefix(pos)? + f64::from(port.padding[0]);
+            let height = index.height(pos)?;
+            let Some(offset) = offset else {
+                let margins = mounted(list).map_or([0.; 2], |row| session.clearance(row, true));
+                return session.landing(slot, block, start, [top, top + height], margins);
+            };
+            if force || index.range_measured(pos..pos + 1) {
+                return session.reach(slot, top + offset);
+            }
+            // An offset past an estimated row must not keep that row from mounting.
+            session.reach(slot, top + offset.clamp(-f64::from(port.height), height))
+        };
         let prepared = !force && self.window_preparation(slot).is_none();
+        let port = self.core.scroll_port(slot).map_or(0., |port| port.height);
         // A paint-only change can invalidate the measurements while the
         // laid-out rows still cover every clip in the quiet interval.
-        let quiet =
-            appkit_start.is_some() && list.remeasure && self.window_quiet_interval(slot).is_some();
-        let (Some(target_offset), Some((list, _))) = (target(self, offset), self.window_mut(slot))
-        else {
+        let quiet = nearest
+            && start.is_some()
+            && list.remeasure
+            && self.window_quiet_interval(slot).is_some();
+        let (Some(at), Some((list, _))) = (target(self), self.window_mut(slot)) else {
             return Ok(None);
         };
         list.placement.reveal(nearest);
         // The presenter aligns the laid-out wrapper. If rows above it still
         // carry estimates, its report would count their height changes again.
-        if prepared && (!list.remeasure || quiet) {
-            if let (Some(row), Some(first)) = (mounted(list), list.mounted_row_indices().next()) {
-                // A smooth reveal reports on its way, which brings in the rows it passes.
-                // An instant one moves the clip before the next report.
-                let index = list.index.borrow();
-                if (quiet || index.range_measured(first..pos + 1))
-                    && (how == Seek::Smooth || list.fills_port_at(&index, target_offset))
-                {
-                    return Ok(Some(row));
-                }
-            }
+        let index = list.index.borrow();
+        let first = list.mounted_row_indices().next();
+        // A smooth reveal reports on its way, which brings in the rows it passes.
+        // An instant one moves the clip before the next report.
+        let glides = how == Seek::Smooth && list.glides_to(start, at, port);
+        let stands = prepared
+            && (!list.remeasure || quiet)
+            && mounted(list).is_some()
+            && first.is_some_and(|first| quiet || index.range_measured(first..pos + 1))
+            && (glides || list.fills_port_at(&index, at));
+        drop(index);
+        if force && !self.hostless_lists() {
+            self.report_window(slot, at)?;
+        } else if !stands {
+            self.settle_window(slot, target)?;
         }
-        if !force || self.hostless_lists() {
-            self.settle_window(slot, |session| target(session, offset))?;
-            // New measurements can leave the row outside a window prepared past its top.
-            // The host needs the row to carry the command out.
-            if offset != 0. && self.list(slot).and_then(mounted).is_none() {
-                self.settle_window(slot, |session| target(session, 0.))?;
-            }
-        } else {
-            self.report_window(slot, target_offset)?;
+        if let Some(row) = self.list(slot).and_then(mounted) {
+            return Ok(Some((row, offset)));
         }
-        Ok(self.list(slot).and_then(mounted))
+        // The host needs a mounted row to carry the command out.
+        let shown = target(self).filter(|_| !force && offset.is_some());
+        Ok(shown.and_then(|at| self.row_at(slot, at)))
     }
 
     pub fn hostless_lists(&self) -> bool {
@@ -420,13 +412,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         target: impl Fn(&Self) -> Option<f64>,
     ) -> Result<(), ActionError> {
+        let mut last = None;
         for _ in 0..10_000 {
             let Some(at) = target(self) else {
                 return Ok(());
             };
             let frame = self.measure_window(id, at, WindowTarget::Prepare(None))?;
             if frame.measured && !self.hostless_lists() {
-                return Ok(());
+                // The heights measured on the way can move the target off these rows.
+                let fills = |list: &List, at| list.fills_port_at(&list.index.borrow(), at);
+                let landing = target(self).zip(self.list(id));
+                if last == Some(at) || landing.is_none_or(|(at, list)| fills(list, at)) {
+                    return Ok(());
+                }
+                last = Some(at);
             }
             if frame.measured && target(self) == Some(frame.offset) {
                 self.observe_native_offset(id, frame.offset);
@@ -917,18 +916,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
+            let restored =
+                next.restore_edit(&index, offset - previous_leading, height, &anchor, Some)?;
             if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
+            } else if matches!(target, WindowTarget::NativeEnd { .. }) {
+                // Use the restored row to select the next window. Sending its
+                // displacement to AppKit would override the end on release.
+                next.offset = restored.offset;
             } else {
-                let restored =
-                    next.restore_edit(&index, offset - previous_leading, height, &anchor, Some)?;
-                if matches!(target, WindowTarget::NativeEnd { .. }) {
-                    // Use the restored row to select the next window. Sending its
-                    // displacement to AppKit would override the end on release.
-                    next.offset = restored.0;
-                } else {
-                    next.apply_anchor(restored);
-                }
+                next.apply_anchor(restored);
             }
             if report {
                 next.observed_offset = (next.offset + leading).max(0.);

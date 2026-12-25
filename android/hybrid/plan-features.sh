@@ -43,6 +43,7 @@ plan_answers \
     --has-paragraphs \
     --has-popovers \
     --has-press-detail \
+    --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
     --has-root-settings \
@@ -111,6 +112,7 @@ read -r \
     has_paragraphs \
     has_popovers \
     has_press_detail \
+    has_press \
     has_progress \
     has_reduced_motion \
     has_root_settings \

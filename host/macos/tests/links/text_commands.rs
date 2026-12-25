@@ -106,6 +106,36 @@ fn macos_paragraph_selection_requires_a_selectable_owner() {
 }
 
 #[test]
+fn macos_multiline_input_links_only_for_a_textarea_record() {
+    for (params, record) in [
+        ("value: string", false),
+        ("value: string, e: InputEvent", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  action edit(index: number, {params}):
+    draft = value
+  action editLine(value: string, e: InputEvent):
+    draft = value
+  view:
+    column:
+      input input=editLine aria-label="Title"
+      textarea value=draft input=edit(1) aria-label="Draft"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Edit"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class MacInputArea:"), record);
+        assert_eq!(selected.archive_plan.selection_events, record);
+        assert!(
+            !selected.field_selection && !selected.document_selection && !selected.replace_text
+        );
+    }
+}
+
+#[test]
 fn macos_replacement_input_links_only_for_a_trailing_record() {
     for (params, record) in [
         ("value: string", false),

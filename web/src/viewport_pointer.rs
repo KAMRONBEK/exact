@@ -155,7 +155,8 @@ fn declaration(
 impl Sheet {
     /// CSS selects the initial styles even if another expression needs the
     /// viewport at activation. Only a presentation-only plan retires the reads.
-    pub fn lower_media_styles(&mut self, plan: &mut exact_plan::Plan) {
+    /// `templates` keeps tints live, as in `lower`.
+    pub fn lower_media_styles(&mut self, plan: &mut exact_plan::Plan, templates: bool) {
         use std::fmt::Write;
 
         if !plan
@@ -182,6 +183,7 @@ impl Sheet {
                 if exact_plan::bytecode::is_literal(plan, plan.code(binding.expr))
                     || style == StyleId::Direction
                     || (style == StyleId::TextColor && !plan.axes.is_empty())
+                    || style == StyleId::TintColor && templates
                     || !styles::STYLES.iter().any(|(id, ..)| *id == style)
                     || size && (node.node_type != NodeType::View as u8 || node.arm.is_some())
                 {
@@ -449,7 +451,8 @@ pub(crate) fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
     }
 }
 
-pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
+/// `templates` keeps tints live, because a tinted template needs more than a color.
+pub(crate) fn lower(plan: &mut exact_plan::Plan, templates: bool) -> Sheet {
     let mut sheet = Sheet::default();
     if !declared(plan) {
         return sheet;
@@ -476,6 +479,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             };
             if !styles::STYLES.iter().any(|(id, ..)| *id == style)
                 || style == StyleId::TextColor && !plan.axes.is_empty()
+                || style == StyleId::TintColor && templates
             {
                 continue;
             }
@@ -716,7 +720,7 @@ mod sizes {
     fn sheet(source: &str) -> Sheet {
         let mut plan = contract::compile(source).unwrap();
         let mut sheet = Sheet::default();
-        sheet.lower_media_styles(&mut plan);
+        sheet.lower_media_styles(&mut plan, false);
         sheet
     }
 

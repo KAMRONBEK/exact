@@ -29,6 +29,9 @@ pub(crate) fn load_admitted(
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
     let EntrySource { key, text } = source;
+    if let Some(target) = target {
+        cx.page_target = Some(target.to_owned());
+    }
     let mut loader = Loader::new(cx, source_root, path, path.to_path_buf(), text, key);
     loader.manifest_root = app;
     loader.sources.admission_root = crate::module_targets::relative_source_root(app, source_root)
@@ -736,7 +739,7 @@ impl Loader<'_, '_> {
             }
         }
         if let Some(module) = data_module.filter(|_| primary) {
-            if let Err(errors) = self.load_data_packages(module, target) {
+            if let Err(errors) = self.load_data_packages(module, target, Some(manifest)) {
                 self.edge_errors.extend(errors);
             }
         }

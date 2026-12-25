@@ -9,8 +9,10 @@ mod android;
 mod support;
 
 use std::collections::BTreeSet;
+use std::process::Command;
 
 use exact_diag::catalog::{Entry, ENTRIES};
+use exact_diag::Diagnostic;
 use exact_op::{Envelope, Verdict};
 use serde_json::Value;
 use support::{validate, Scratch};
@@ -68,6 +70,27 @@ fn schema_for(envelope: &Envelope) -> Value {
     }
 }
 
+/// The one finding of a command that needs the built binary, and where its envelope breaks its
+/// schema.
+fn built(
+    command: &mut Command,
+    verb: &str,
+    id: &str,
+    verdict: Verdict,
+) -> (Diagnostic, Vec<String>) {
+    let output = command.output().unwrap();
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(verdict.exit_code()), "{json}");
+    assert_eq!(json["verdict"], verdict.word());
+    assert_eq!(json["findings"].as_array().unwrap().len(), 1, "{json}");
+    let record: Diagnostic = serde_json::from_value(json["findings"][0].clone()).unwrap();
+    assert_eq!(record.id, id);
+    let op = exact_cli::operation(verb).unwrap();
+    assert!(op.refusals.iter().any(|listed| listed.name == id));
+    let errors = validate(&exact_cli::schema::output(op), &json);
+    (record, errors)
+}
+
 fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<String> {
     let name = entry.id.name;
     let mut failures = Vec::new();
@@ -105,7 +128,7 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
         let (stream, error) = text.trim().split_once('\n').unwrap_or(("stdout", ""));
         (exact_cli::output_failed(stream, error), None)
     } else if input(entry, "missing-sdk").is_some() || input(entry, "android-stderr").is_some() {
-        let mut build = std::process::Command::new(env!("CARGO_BIN_EXE_exact"));
+        let mut build = Command::new(env!("CARGO_BIN_EXE_exact"));
         build.args(["build", "android", "--json"]);
         let (scratch, verdict) = if let Some(stderr) = input(entry, "android-stderr") {
             let core = serde_json::json!({
@@ -171,17 +194,8 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             (scratch, Verdict::Environment)
         };
         build.current_dir(&scratch.0);
-        let output = build.output().unwrap();
-        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(verdict.exit_code()));
-        assert_eq!(json["verdict"], verdict.word());
-        assert_eq!(json["findings"].as_array().unwrap().len(), 1);
-        let record: exact_diag::Diagnostic =
-            serde_json::from_value(json["findings"][0].clone()).unwrap();
-        assert_eq!(record.id, name);
-        let op = exact_cli::operation("build").unwrap();
-        assert!(op.refusals.iter().any(|id| id.name == name));
-        failures.extend(validate(&exact_cli::schema::output(op), &json));
+        let (record, errors) = built(&mut build, "build", name, verdict);
+        failures.extend(errors);
         emitted.insert(("build".into(), name.into()));
         (record, None)
     } else if let Some(host) = input(entry, "signing-unavailable") {
@@ -238,6 +252,26 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             ("modules/probe/ios/Probe.swift", b""),
         ]),
     ]);
+    // These verbs start a session, which is a process of the built binary.
+    if name == "check.finding" {
+        let app = Scratch::new(&[
+            (
+                "app.contract",
+                b"component App:\n  view:\n    text \"Hi\"\n",
+            ),
+            ("app.test.contract", b"test \"greets\":\n  tapp \"send\"\n"),
+        ]);
+        let exact = |verb: &str| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+            command.current_dir(&app.0).args([verb, "--json"]);
+            command
+        };
+        for verb in ["test", "verify"] {
+            failures.extend(built(&mut exact(verb), verb, name, Verdict::Findings).1);
+            emitted.insert((verb.into(), name.into()));
+        }
+        exact("close").output().unwrap();
+    }
     // A fixture's files hold no link.
     #[cfg(unix)]
     let linked = (name == "fix.io-failed").then(|| {

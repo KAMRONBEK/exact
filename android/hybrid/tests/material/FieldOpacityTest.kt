@@ -28,7 +28,7 @@ class FieldOpacityTest {
     )
     private val fields = ExactFieldHost(
         activity, activity.packageName, page, scene, canvas, onDispatchText = { _, _, _, _, _, _ -> },
-        onDispatchSubmit = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
+        onDispatchEnd = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
     )
 
     private fun node(id: Int, parent: Int, what: Int) = SceneNode(id).apply {

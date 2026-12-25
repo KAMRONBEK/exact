@@ -51,10 +51,10 @@ final class GestureSessionHost {
   private var deadlineTimer: Timer?
   let onCommit: ((UInt64, UInt32, String) -> Void)?
   weak var sessionView: SessionView?
-  /// The button around the touched element. UIKit gives a control no touch that lands on a view
-  /// with a gesture inside it, so the bridge follows the touch and presses the button.
+  /// The buttons around touched elements, by touch. UIKit gives a control no touch that lands on a
+  /// view with a gesture inside it, so the bridge follows the touch and presses the button.
   private var outer:
-    (button: UIControl, bridge: ExactGestureBridge, touch: ObjectIdentifier, start: CGPoint)?
+    [ObjectIdentifier: (button: UIControl, bridge: ExactGestureBridge, start: CGPoint)] = [:]
   var reorder = ReorderState()
 
   private init(_ host: SessionView) {
@@ -143,51 +143,57 @@ final class GestureSessionHost {
   }
 
   func holdOuter(_ button: UIControl, _ touch: UITouch, by bridge: ExactGestureBridge) {
-    releaseOuter(outer?.button)
-    outer = (button, bridge, ObjectIdentifier(touch), touch.location(in: nil))
+    // Two gestures inside each other get the same touch. The first of them holds the button.
+    guard outer[ObjectIdentifier(touch)]?.button !== button else { return }
+    releaseOuter(button)
+    outer[ObjectIdentifier(touch)] = (button, bridge, touch.location(in: nil))
     button.isHighlighted = true
     button.sendActions(for: .touchDown)
   }
 
   /// `holder` is the button or the bridge that holds it.
-  func releaseOuter(_ holder: AnyObject?) {
-    guard let held = outer, holder === held.button || holder === held.bridge else { return }
-    outer = nil
-    held.button.isHighlighted = false
-    held.button.sendActions(for: .touchCancel)
+  func releaseOuter(_ holder: AnyObject) {
+    for (touch, held) in outer where holder === held.button || holder === held.bridge {
+      outer[touch] = nil
+      held.button.isHighlighted = false
+      held.button.sendActions(for: .touchCancel)
+    }
   }
 
   func followOuter(_ touches: Set<UITouch>, _ event: UIEvent) {
-    guard let (button, _, id, start) = outer,
-      let touch = touches.first(where: { ObjectIdentifier($0) == id })
-    else { return }
-    let scrolls = sequence(first: button as UIView, next: \.superview)
-      .compactMap { $0 as? UIScrollView }
-    let point = touch.location(in: nil)
-    // `ScrollPressTracking` has the same limit.
-    if scrolls.contains(where: \.isDragging)
-      || !scrolls.isEmpty && hypot(point.x - start.x, point.y - start.y) > 22
-    {
-      return releaseOuter(button)
+    for touch in touches {
+      guard let (button, _, start) = outer[ObjectIdentifier(touch)] else { continue }
+      let scrolls = sequence(first: button as UIView, next: \.superview)
+        .compactMap { $0 as? UIScrollView }
+      let point = touch.location(in: nil)
+      // `ScrollPressTracking` has the same limit.
+      if scrolls.contains(where: \.isDragging)
+        || !scrolls.isEmpty && hypot(point.x - start.x, point.y - start.y) > 22
+      {
+        releaseOuter(button)
+        continue
+      }
+      let inside = button.point(inside: touch.location(in: button), with: event)
+      guard inside != button.isHighlighted else { continue }
+      button.isHighlighted = inside
+      button.sendActions(for: inside ? .touchDragEnter : .touchDragExit)
     }
-    let inside = button.point(inside: touch.location(in: button), with: event)
-    guard inside != button.isHighlighted else { return }
-    button.isHighlighted = inside
-    button.sendActions(for: inside ? .touchDragEnter : .touchDragExit)
   }
 
   func pressOuter(_ touches: Set<UITouch>, _ event: UIEvent) {
     followOuter(touches, event)
-    guard let (button, _, id, _) = outer, touches.contains(where: { ObjectIdentifier($0) == id })
-    else { return }
-    guard button.isHighlighted, button.isEnabled, button.window != nil else {
-      return releaseOuter(button)
-    }
-    outer = nil
-    button.isHighlighted = false
-    for target in button.allTargets.map(\.base) {
-      for action in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
-        button.sendAction(Selector(action), to: target, for: event)
+    for touch in touches {
+      guard let (button, _, _) = outer[ObjectIdentifier(touch)] else { continue }
+      guard button.isHighlighted, button.isEnabled, button.window != nil else {
+        releaseOuter(button)
+        continue
+      }
+      outer[ObjectIdentifier(touch)] = nil
+      button.isHighlighted = false
+      for target in button.allTargets.map(\.base) {
+        for action in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
+          button.sendAction(Selector(action), to: target, for: event)
+        }
       }
     }
   }
@@ -315,6 +321,7 @@ final class GestureSessionHost {
     closeReorder()
     bridges.removeAll()
     touches.removeAll()
+    outer.removeAll()
     guard let ptr = raw else { return }
     raw = nil
     exact_gesture_session_free(ptr)

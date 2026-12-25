@@ -118,6 +118,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
        - Else if `.exact/simulator` names one of the booted candidates, select it.
        - Else return `Selection::Ambiguous(booted)`: on a TTY, `exact dev` opens the interactive picker; non-interactive callers receive `dev.refused` listing each booted simulator and `--sim <udid|name>`.
      - If 0 iPhones are booted: prefer the UDID remembered in `.exact/simulator` if still eligible, else the newest iOS runtime's `iPhone-*-Pro` model, else the newest available iPhone.
+- `exact dev ios` selects the device before it builds the web preview, so a refusal comes at once.
 - Interactive launches save the device selected by `--sim`, `EXACT_SIM` or the picker. Write `<udid>\n` to `<app>/.exact/simulator` atomically by renaming a temporary file.
 - **Lifecycle, window raising, and launch:**
   - Boot shut-down simulator via `simctl boot <udid>` + `simctl bootstatus <udid> -b`.

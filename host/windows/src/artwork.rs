@@ -22,6 +22,8 @@ pub struct Artwork {
     pub pictures: BTreeMap<String, Vec<u8>>,
     symbols: BTreeMap<String, Record>,
     vectors: BTreeMap<u32, Record>,
+    /// Decodes the HEIC and AVIF stills of the network and the app's folder.
+    pub codec: crate::Codec,
     /// Where the app's modules save, which `app:/data/` names.
     #[cfg(feature = "own-pictures")]
     pub folder: Option<std::path::PathBuf>,
@@ -45,6 +47,7 @@ impl Artwork {
             pictures,
             symbols: records(symbols)?,
             vectors: records(vectors)?,
+            codec: Default::default(),
             #[cfg(feature = "own-pictures")]
             folder: None,
         })
@@ -122,7 +125,7 @@ pub(crate) fn pictures(
     let mut own = artwork
         .folder
         .clone()
-        .map(|folder| crate::own_pictures::Files::new(folder, _wake));
+        .map(|folder| crate::own_pictures::Files::new(folder, artwork.codec.clone(), _wake));
     let painter = Painter {
         artwork: artwork.clone(),
         local: sizes.clone(),

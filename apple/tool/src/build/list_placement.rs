@@ -5,7 +5,7 @@ use super::*;
 /// Concrete overloads that outrank the no-op stubs in the applier and the reports.
 pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func enableListPlacement(_ session: UnsafeMutableRawPointer) { let scale = UITraitCollection.current.displayScale; exact_session_place_lists(session, scale > 0 ? 1 / Double(scale) : 0) }
-@MainActor @inline(__always) func captureListPlacementsHook(_ view: SessionView, _ revision: Revision) { for row in revision.scroll_placements where row.kind == 1 { view.captureListRows(row.node, row.sequence) } }
+@MainActor @inline(__always) func captureListPlacementsHook(_ view: SessionView, _ revision: Revision) { for row in revision.scroll_placements { view.captureListRows(row) } }
 @MainActor @inline(__always) func noteListPlacementsHook(_ view: SessionView, _ revision: Revision) { view.noteListPlacements(revision.presented) }
 @MainActor @inline(__always) func listSizeHook(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) -> CGSize { view.listSize(scroll, id, size) }
 @MainActor @inline(__always) func stageListPlacementsHook(_ view: SessionView) { view.applyListPlacements(staging: true) }

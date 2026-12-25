@@ -87,6 +87,51 @@ fn inline_formats_join_a_format_the_selection_partly_covers() {
     );
 }
 
+/// Three tildes strike nothing, and at the start of a line they open a code block.
+#[test]
+fn a_literal_tilde_beside_a_strike_stays_apart_from_its_marker() {
+    for (before, after) in [
+        ("|~a~ b|", "~~\\|~a~ b|~~"),
+        ("x |~a~ b|", "x ~~\\|~a~ b|~~"),
+        ("|b ~a~| c", "~~|b ~a\\~|~~ c"),
+        ("|~|", "~~\\|~|~~"),
+        ("~|a|", "\\~~~|a|~~"),
+        ("|a|~ b", "~~|a|~~\\~ b"),
+        ("- |~~a|", "- ~~\\|~\\~a|~~"),
+        ("|~b ~~a~~|", "~~\\|~b a|~~"),
+        ("|~a\n~b|", "~~\\|~a~~\n~~\\~b|~~"),
+        ("~|", "\\~~~|~~"),
+        ("|~a", "~~|~~\\~a"),
+    ] {
+        let struck = run(before, Command::Strike);
+        assert_eq!(struck, after, "{before:?}");
+        let source = before.replace('|', "");
+        assert_eq!(
+            run(&struck, Command::Strike).replace('|', ""),
+            source.replace("~~a~~", "a"),
+            "{before:?} back"
+        );
+    }
+    // The strike in a link's label comes first among the formats.
+    let linked = "|~~a~~[~~b~~](u)~~\\~c~~|";
+    assert_eq!(run(linked, Command::Strike), "|a[b](u)~c|");
+    // Two selections part the tilde between them once.
+    let struck = run_ranges("[a]~[b]", &Command::Strike);
+    assert_eq!(struck, "~~[a]~~\\~~~[b]~~");
+    assert_eq!(run_ranges(&struck, &Command::Strike), "[a]~[b]");
+    // An escaped tilde and one in code need no other backslash.
+    for (before, after) in [
+        ("|\\~a|", "~~|\\~a|~~"),
+        ("\\~|a|", "\\~~~|a|~~"),
+        ("|`~a`|", "~~|`~a`|~~"),
+        ("`x |~a| y`", "`x ~~|~a|~~ y`"),
+    ] {
+        assert_eq!(run(before, Command::Strike), after, "{before:?}");
+    }
+    // Without their backslashes these would open a code block.
+    assert_eq!(run("~~|\\~\\~\\~a|~~", Command::Strike), "|\\~\\~\\~a|");
+}
+
 #[test]
 fn joining_keeps_soft_breaks_inside_the_original_format() {
     for (before, command, after, unwrapped) in [

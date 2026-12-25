@@ -1,7 +1,6 @@
 use super::*;
 
 fn run(style: &str, content: &str) -> exact_op::Outcome {
-    let dir = Dir::fresh().unwrap();
     let source = format!(
         r##"component App:
   state name = ""
@@ -14,17 +13,18 @@ fn run(style: &str, content: &str) -> exact_op::Outcome {
       text "Hello" testId="hello"
 {content}"##
     );
-    std::fs::write(dir.0.join("app.contract"), source).unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        "test \"opens\":\n  type \"name\" \"Ada\"\n  expect state name == \"Ada\"\n  expect text \"hello\" == \"Hello\"\n",
+    run_fixture(
+        &source,
+        r#"test "opens":
+  type "name" "Ada"
+  expect state name == "Ada"
+  expect text "hello" == "Hello"
+"#,
     )
-    .unwrap();
-    exact_test(&dir.0, "app.test.contract")
 }
 
 #[test]
-fn a_style_only_a_host_paints_does_not_stop_the_tests() {
+fn supported_layout_and_host_paint_styles_let_the_test_run() {
     let field = "      input type=\"text\" aria-label=\"Ink\" caret-color=\"#123456\"\n";
     let turned = "      svg width=12 height=12 transform=\"scale(0.8)\":\n        circle r=2\n";
     // No portable session takes a mask, so this app runs with UIKit's rules.
@@ -36,6 +36,7 @@ fn a_style_only_a_host_paints_does_not_stop_the_tests() {
     let clip = r#"clip-path="circle(4px)""#;
     for (style, content) in [
         ("", field),
+        ("order=1", ""),
         ("caret-color=ink", field),
         (r##"text-shadow="0 1px 2px #000000""##, field),
         (r##"outline="2px solid #000000""##, field),

@@ -899,8 +899,7 @@ fn runtime_for(
         out.push_str("if(row.event[1]==='Frame'){");
         out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
         out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})");
-        out.push_if(!hooks.after_scroll.is_empty(), ";");
-        out.push_str(hooks.after_scroll);
+        out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
         out.push_str("},{passive:true});return;}");
     }
     out.push_if(

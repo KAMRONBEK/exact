@@ -1,0 +1,12 @@
+check = "cargo test -p exact-apple-inputs --features plain-scroll --lib plain_scroll"
+measured_ms = 661
+budget_ms = 1400
+readings_ms = [661, 459, 449, 534, 499]
+
+gate = true
+
+package = "exact-apple-inputs"
+
+paths = ["apple/transport/carrier.rs", "apple/inputs", "apple/include/Session.h", "apple/src", "engine/cost/fixtures/rows.contract"]
+
+reason = "Call the four plain scroll hooks by their C names. The default input suite builds without them."

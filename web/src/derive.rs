@@ -1,5 +1,5 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
-use crate::control_emission::optional;
+use crate::control_emission::{optional, select};
 use crate::events::Template;
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
@@ -16,29 +16,16 @@ pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
 }
 
-pub(crate) const RUNTIME: &str = include_str!("derive.js");
-
-pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> Result<String, String> {
-    let mut code = RUNTIME.to_owned();
-    let identity = "const identity=id+'|'+key,";
-    // The unscoped range runtime has no owner path or retirement journal.
-    if root_only {
-        code.patch(identity, "const identity=id,")?;
-        return Ok(code);
-    }
-    if journal {
-        code.patch(
-            "const deriveCache=new Map();",
-            "const deriveCache=cacheTrack(new Map());",
-        )?;
-    }
-    if scoped {
-        code.patch(
-            "const identity=id+'|'+key,old=deriveCache.get(identity);",
-            "const identity=id+'|'+key;scopeUse('d',identity);const old=deriveCache.get(identity);",
-        )?;
-    }
-    Ok(code)
+pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> String {
+    select(
+        include_str!("derive.js"),
+        &[
+            // The unscoped range runtime has no owner path or retirement journal.
+            ("root", root_only),
+            ("journal", journal && !root_only),
+            ("scoped", scoped && !root_only),
+        ],
+    )
 }
 
 fn field_view(flat: PageProjection) -> String {

@@ -28,13 +28,14 @@ flat: xs.flat() -> T[]
 first: first(xs) -> T?
 formatShortcut: formatShortcut(chord) -> string
 formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
-formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
+formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
+formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34"; literal digits)
-formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
-indexOf: s.indexOf(x) -> number  (-1 for none)
+indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
 length: s.length -> number  (text or list)
@@ -50,7 +51,7 @@ slice: s.slice(start, end?) -> text|list
 select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 split: text.split(sep) -> string[]
-t: t("key", name=value) -> string  (localized)
+t: t("key", name=value) -> string
 toFixed: (literal digits)
 toString: x.toString() -> string
 utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?

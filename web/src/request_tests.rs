@@ -860,7 +860,7 @@ theme
 
 #[test]
 fn published_assets_and_metadata_survive_removing_the_sources() {
-    let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          text id font-family=\"Book\" color=\"#123456\"");
+    let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          image \"badge\" alt=\"Badge\" width=16 height=16 -exact-tint-color=\"#654321\"\n          text id font-family=\"Book\" color=\"#123456\"");
     let source = source.replace(
         "main navigationKey",
         r##"main background-color="#102a43" navigationKey"##,
@@ -880,7 +880,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         dir.path().join("app.json"),
         MANIFEST.replace(
             "{\"name\"",
-            "{\"lang\":\"fr\",\"userInterfaceStyle\":\"dark\",\"name\"",
+            "{\"lang\":\"fr\",\"userInterfaceStyle\":\"dark\",\"web_image_templates\":{\"badge\":\"assets/picture.svg\"},\"name\"",
         ),
     )
     .unwrap();
@@ -925,6 +925,8 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         "body{background-color:#102a43ff",
         "#345678",
         "#abcdef",
+        "--exact-template:#654321",
+        "<image href=",
         &assets[0],
         &assets[1],
     ] {

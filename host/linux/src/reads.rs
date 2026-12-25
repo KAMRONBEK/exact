@@ -19,7 +19,7 @@ struct Read {
 enum Answer {
     Data(HttpAnswer),
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    Png(Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>),
+    Picture(Box<dyn FnOnce(Option<Vec<u8>>) + Send>),
 }
 
 #[derive(Clone)]
@@ -33,13 +33,10 @@ impl Reads {
         Self::workers(&agent(), 4, 16, response)
     }
 
-    /// Fetch and decode a still. False means the URL is refused or the queue is full.
+    /// Fetch a still for `answer` to decode on the worker. False means the URL is refused
+    /// or the queue is full.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub fn picture(
-        &self,
-        url: String,
-        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    pub fn picture(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         exact_linux_api::read_url(&url)
             && self
                 .0
@@ -53,7 +50,7 @@ impl Reads {
                     ))]
                     body: None,
                     limit: None,
-                    answer: Answer::Png(answer),
+                    answer: Answer::Picture(answer),
                 })
                 .is_ok()
     }
@@ -95,8 +92,8 @@ impl Reads {
                             feature = "web-reads",
                             all(target_os = "linux", feature = "reads")
                         ))]
-                        Answer::Png(done) => done(match read() {
-                            Reply::Response { body, .. } => exact_linux_api::raster(&body).ok(),
+                        Answer::Picture(done) => done(match read() {
+                            Reply::Response { body, .. } => Some(body),
                             _ => None,
                         }),
                     }
@@ -115,7 +112,8 @@ impl Http for Reads {
         url: String,
         answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
     ) -> bool {
-        self.picture(url, answer)
+        let decode = |bytes: Vec<u8>| exact_linux_api::raster(&bytes).ok();
+        self.picture(url, Box::new(move |bytes| answer(bytes.and_then(decode))))
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
@@ -197,7 +195,7 @@ impl Reads {
             match job.answer {
                 Answer::Data(data) => data.give(refused("HTTP read queue unavailable")),
                 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-                Answer::Png(_) => (),
+                Answer::Picture(_) => (),
             }
         }
     }

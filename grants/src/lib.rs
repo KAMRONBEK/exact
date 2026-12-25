@@ -508,7 +508,7 @@ impl GrantSet {
     }
 
     /// Canonical virtual capability specifiers (`exact:http`, `exact:ws`, `exact:fs`,
-    /// `exact:sqlite`, `exact:kv`, `exact:secret`, `exact:env`, `exact:mod/<name>`)
+    /// `exact:sqlite`, `exact:kv`, `exact:secrets`, `exact:env`, `exact:mod/<name>`)
     /// enabled by this grant set.
     pub fn capability_specifiers(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
@@ -537,7 +537,7 @@ impl GrantSet {
                     out.insert("exact:kv".into());
                 }
                 Grant::SecretKeep(_) => {
-                    out.insert("exact:secret".into());
+                    out.insert("exact:secrets".into());
                 }
                 Grant::EnvRead(_) => {
                     out.insert("exact:env".into());

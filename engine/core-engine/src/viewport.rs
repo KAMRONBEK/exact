@@ -1300,12 +1300,21 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         2
     };
+    // A scrollport without travel can still stop a gesture from reaching its parent.
+    let overscroll_y = extended.map_or(0, |e| e.overscroll_y());
     let publish = |sides: &mut Sides, width, height| {
-        if dismissal != 0 || report_axis != 0 || drag_start || width > 0. || height > 0. {
+        if dismissal != 0
+            || report_axis != 0
+            || drag_start
+            || overscroll_y != 0
+            || width > 0.
+            || height > 0.
+        {
             let row = ScrollExtent::new(node, width, height, dismissal, report_axis);
             #[cfg(exact_native)]
             let row = ScrollExtent {
                 drag_start: drag_start.into(),
+                overscroll_y: overscroll_y.into(),
                 ..row
             };
             side(sides, row);

@@ -208,11 +208,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     let run = |args: &[&str]| {
         let mut cmd = Command::new(&host.executable);
         cmd.current_dir(root)
-            .args([
-                "--exact-background",
-                "--exact-exit-after-probe",
-                "--exact-control-socket",
-            ])
+            .args(["--exact-background", "--exact-control-socket"])
             .arg(&socket)
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
@@ -244,7 +240,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[png, "shot.png"], probe);
     let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
     refuse(&misspelled, "The nearest is --exact-snapshot-png.");
-    let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
+    let (status, diagnostic) = run(&[probe, "report", png, "shot.png", "--exact-exit-after-probe"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert!(probe_texts(&json).iter().any(|s| s.contains("Hello world")));
@@ -822,9 +818,12 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         fs::write(&report, b"previous").unwrap();
         let mut cmd = Command::new(&product.executable);
         cmd.current_dir(root)
-            .args(["--exact-background", "--exact-exit-after-probe"])
+            .arg("--exact-background")
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
+        if expected.is_ok() {
+            cmd.arg("--exact-exit-after-probe");
+        }
         if press {
             cmd.args(["--exact-script", "press:inc"]);
         }

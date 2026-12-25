@@ -267,6 +267,23 @@ fn unused_implementations_stay_out_of_the_target_record_and_changed_libraries_re
 }
 
 #[test]
+fn a_changed_shader_or_header_requires_a_new_binary() {
+    let app = App::new();
+    for name in ["apple/Wave.metal", "ios/Dots.h"] {
+        let file = format!("modules/scanner/{name}");
+        let record = |text: &str| {
+            app.file(&file, text);
+            release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).unwrap()
+        };
+        let first = record("// first");
+        assert!(first.check(&record("// first")).is_ok());
+        assert!(first.check(&record("// second")).is_err(), "{name}");
+    }
+    fs::create_dir(app.0.join("modules/scanner/ios/Blur.metal")).unwrap();
+    assert!(release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).is_err());
+}
+
+#[test]
 fn imported_interfaces_are_validated_even_without_a_provider() {
     let app = App::new();
     app.file(

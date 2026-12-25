@@ -4,6 +4,9 @@ use std::path::Path;
 
 #[path = "../tests/support/bun.rs"]
 pub(crate) mod bun;
+#[path = "../tests/support/forms.rs"]
+mod forms;
+pub(crate) use forms::form;
 
 struct Mono;
 impl exact_engine_api::StyledPlatform for Mono {

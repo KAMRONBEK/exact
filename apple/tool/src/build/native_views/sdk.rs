@@ -15,6 +15,7 @@ pub(super) struct Graph {
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
+    pub(super) shaders: BTreeSet<PathBuf>,
 }
 
 pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -163,7 +164,29 @@ impl Graph {
                 format!("{} needs SDK/<LibraryName>/Package.swift", provider.display()));
             unique(&mut self.packages, &package, "Swift package")?;
         }
+        for dir in [provider, &provider.with_file_name("apple")] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                if name.ends_with(".metal") && !name.starts_with('.') {
+                    reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+                    self.shaders.insert(path);
+                }
+            }
+        }
         self.resources(&provider.join("Resources"))
+    }
+
+    /// Compile the library that `makeDefaultLibrary()` opens.
+    pub(super) fn shade(&self, bundle: &Path, sdk: &str, triple: &str) -> Result<(), String> {
+        return_if!(self.shaders.is_empty() => Ok(()));
+        let (_, system) = triple.split_once('-').ok_or("invalid Apple triple")?;
+        let target = format!("air64-{system}");
+        let library = bundle.join("default.metallib").display().to_string();
+        let mut args = strings(&["--sdk", sdk, "metal", "-target", &target, "-o", &library]);
+        args.extend(self.shaders.iter().map(|path| path.display().to_string()));
+        run("xcrun", &args)?;
+        Ok(())
     }
 
     fn resources(&mut self, dir: &Path) -> Result<(), String> {

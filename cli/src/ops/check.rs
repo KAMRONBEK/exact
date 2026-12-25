@@ -34,7 +34,7 @@ fn check_standalone(
 ) -> Result<Option<Diagnostic>, String> {
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
-            || m.data_actor().is_some()
+            || !m.data_actor().is_empty()
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
     }) else {
@@ -81,7 +81,7 @@ fn check_standalone(
         if !windows_build {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        if manifest.data_actor().is_some() && (!windows_build || flag("plan")) {
+        if !manifest.data_actor().is_empty() && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
@@ -201,7 +201,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
     if hosts.is_empty()
-        && (manifest.data_actor().is_some()
+        && (!manifest.data_actor().is_empty()
             || manifest.frame_health_core()
             || manifest.json.get("controls").is_some()
             || manifest.json["share_target"].get("handle").is_some())

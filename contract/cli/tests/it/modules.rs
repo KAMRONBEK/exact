@@ -552,3 +552,95 @@ component App:
         }
     }
 }
+
+#[test]
+fn secrets_check_the_entry_grants_and_account_reservations_at_each_call() {
+    let app = crate::diagnostics::App::new("secrets");
+    let path = app.write(
+        "app.contract",
+        r#"source profile() -> string:
+  url "https://api.example.test/me"
+  header "Authorization" "Bearer {secret:session}"
+component App:
+  resource answer = probe() as shape string else empty()
+  view:
+    text answer
+"#,
+    );
+    app.write(
+        "app.json",
+        include_str!("../../../tests/fixtures/account/app.json"),
+    );
+    app.write(
+        "app.ts",
+        r#"export const grants = `secret.keep totp.entries
+secret.keep session
+secret.hold temporary
+secret.keep auth.access_token`;
+export { probe } from "./keys";"#,
+    );
+    let mut session = contract::CompileSession::default();
+    for op in ["read", "write", "remove"] {
+        for (name, reason) in [
+            ("session", "secret-name-header"),
+            ("auth.access_token", "auth.secret"),
+            ("temporary", "secret.hold"),
+            ("other", "secret.keep"),
+        ] {
+            let extra = if op == "write" { ", '[]'" } else { "" };
+            let keys = app.write(
+                "keys.ts",
+                &format!(
+                    r#"import {{ {op} as useKey }} from "exact:secrets";
+export async function probe() {{
+  await useKey("{name}"{extra});
+  return "ok";
+}}"#
+                ),
+            );
+            let errors = session
+                .check_target(&path, None, &mut Default::default())
+                .err()
+                .expect(name);
+            let e = &errors[0];
+            assert_eq!(e.file.as_deref(), Some(keys.as_path()), "{e:?}");
+            assert_eq!(e.span.line, 3, "{e:?}");
+            assert!(e.id == reason || e.message.contains(reason), "{e:?}");
+        }
+    }
+}
+
+#[test]
+fn secrets_are_refused_at_the_import_on_each_shipping_host() {
+    let app = crate::diagnostics::App::new("secret-target");
+    let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
+    app.write(
+        "app.ts",
+        "export const grants = 'secret.keep totp.entries';\nexport { probe } from './keys';",
+    );
+    let keys = app.write(
+        "keys.ts",
+        r#"function local(read: Function) { read("other"); }
+import * as keys from "exact:secrets";
+export async function probe() { return await keys.read("totp.entries") ?? ""; }"#,
+    );
+    let mut session = contract::CompileSession::default();
+    assert!(session
+        .check_target(&path, None, &mut Default::default())
+        .is_ok());
+    for &host in contract::MODULE_TARGETS {
+        let errors = session
+            .check_target(&path, Some(host), &mut Default::default())
+            .err()
+            .expect(host);
+        let e = &errors[0];
+        assert_eq!(e.file.as_deref(), Some(keys.as_path()), "{e:?}");
+        assert_eq!(e.span.line, 2, "{e:?}");
+        assert!(
+            e.message.contains(host)
+                && e.message.contains("exact:secrets")
+                && e.message.contains("Remove"),
+            "{e:?}"
+        );
+    }
+}

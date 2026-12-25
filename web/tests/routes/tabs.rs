@@ -130,14 +130,16 @@ fn comparison(browser: bool) {
     ] {
         seeds[name] = tabs_seed(&site, &built.result["files"], dir.path(), name, &changes);
     }
-    seeds
-        .as_object_mut()
-        .unwrap()
-        .extend(kept_seeds(&site, &built.result["files"], dir.path()));
+    seeds.as_object_mut().unwrap().extend(kept_seeds(
+        &site,
+        &built.result["files"],
+        dir.path(),
+        false,
+    ));
     let release = if browser {
         let site = dir.path().join("release");
         let built = super::publish(TABS, &site, false);
-        json!({"site":site,"seeds":kept_seeds(&site, &built.result["files"], &site),
+        json!({"site":site,"seeds":kept_seeds(&site, &built.result["files"], &site, true),
             "reloads":["covered-reloads","background-reloads"]})
     } else {
         json!(null)
@@ -172,7 +174,14 @@ fn kept_seeds(
     site: &std::path::Path,
     files: &serde_json::Value,
     root: &std::path::Path,
+    release: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
+    // The release pages of one site share these two functions.
+    let reload = if release {
+        "if(nav===start.router)for(const [id] of (0,$.keptVisits)())(0,$.keptLoad)(id);"
+    } else {
+        "if(nav===start.router)for(const [id] of keptVisits())keptLoad(id);"
+    };
     [
         (
             "redo-initializes",
@@ -182,13 +191,7 @@ fn kept_seeds(
             "fallback-initializes",
             vec![("keptLoad(visit[0],saved[0]);", "void visit;")],
         ),
-        (
-            "reload-initializes",
-            vec![(
-                "if(nav===start.router)for(const [id] of keptVisits())keptLoad(id);",
-                "",
-            )],
-        ),
+        ("reload-initializes", vec![(reload, "")]),
         (
             "reload-keeps-root",
             vec![

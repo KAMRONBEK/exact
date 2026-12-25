@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn seeded_stored_settings_precede_initializers_and_reload_keeps_edits() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state draft = "" persist
   state tags: string[1] = [] persist
@@ -41,17 +39,13 @@ test "fresh install":
   reload
   expect state draft == ""
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
 fn a_record_survives_reload_and_can_be_stored_before_a_test() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"type Game = { title: string, by: option<string> }
 component App:
   state games: Game[4] = [] persist
@@ -68,9 +62,7 @@ test "records":
   reload
   expect state told == "old me,new nobody"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -154,9 +146,7 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 
 #[test]
 fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instant() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"type Clock = { epochAtZero: number, utcOffset: number, timeZone: string }
 component App:
   resource wall = exactTime() as shape Clock
@@ -205,9 +195,7 @@ test "unconfigured":
   reload
   expect text "clock" == "10 0 UTC"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "6 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -277,9 +265,7 @@ test "collection setting":
 
 #[test]
 fn seeded_preferences_reach_the_first_view_and_follow_the_test_through_reload() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string, width: number, keyboardHeight: number }
 type Page = { visibilityState: string, hasFocus: bool, persisted: bool, restores: number }
 component App:
@@ -296,10 +282,6 @@ component AtLaunch(reduced: bool):
   view:
     text (initial ? "Still" : "Moving") testId="launch"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"prefer prefers-color-scheme dark
 
 test "motion and text size":
@@ -348,9 +330,7 @@ test "unknown name":
   expect layout "unit" width == 17
   prefer unknown banana
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "7 tests, 4 failed", "{:?}", out.findings);
     let rows = failures(&out);
     for (row, word) in rows[3..]

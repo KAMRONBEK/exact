@@ -43,38 +43,27 @@ fn edits_not_saved(left: &api::Ended) -> Vec<Diagnostic> {
         0 => format!("{} s", left.within_ms / 1000),
         _ => format!("{} ms", left.within_ms),
     };
+    let verb = if left.refused == 1 { "was" } else { "were" };
     let ways = [
         (
             left.refused,
-            ("was", "were"),
-            "refused by the collection's writer".to_string(),
+            format!("{verb} refused by the collection's writer"),
             "The app's data holds none of them.",
         ),
         (
             left.unconfirmed,
-            ("", ""),
             "may or may not be saved: the writer could not confirm".into(),
             "Open the app again to see which its data holds.",
         ),
         (
             unanswered,
-            ("", ""),
             format!("had no answer from the collection's writer within {within}"),
             "The app's data holds none of them, unless the writer finished one as it stopped.",
         ),
     ];
-    let finding = |(count, verb, what, lost): (usize, (&str, &str), String, &str)| {
-        let (edits, verb) = if count == 1 {
-            ("edit", verb.0)
-        } else {
-            ("edits", verb.1)
-        };
-        let verb = if verb.is_empty() {
-            String::new()
-        } else {
-            format!("{verb} ")
-        };
-        let message = format!("{count} {edits} the app took {verb}{what}");
+    let finding = |(count, what, lost): (usize, String, &str)| {
+        let edits = if count == 1 { "edit" } else { "edits" };
+        let message = format!("{count} {edits} the app took {what}");
         let title = format!("Read the rule for {}", ids::SESSION_REFUSED.name);
         let explain = ["exact", "explain", ids::SESSION_REFUSED.name];
         let fix = Fix::command(title, Applicability::None, explain);

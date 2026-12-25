@@ -517,6 +517,7 @@ fn set(
         | K::PlaceholderColor
         | K::PointerEvents
         | K::ScrollbarWidth
+        | K::OverscrollBehaviorY
         | K::ScrollSnapType
         | K::ScrollSnapStop
         | K::ScrollSnapAlign
@@ -625,7 +626,11 @@ fn set(
             }
             _ => return None,
         },
-        K::ScrollbarWidth | K::ScrollSnapType | K::ScrollSnapStop | K::ScrollSnapAlign => {
+        K::ScrollbarWidth
+        | K::OverscrollBehaviorY
+        | K::ScrollSnapType
+        | K::ScrollSnapStop
+        | K::ScrollSnapAlign => {
             let RowValue::Enum(word) = patch.get(id) else {
                 return None;
             };

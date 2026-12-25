@@ -19,6 +19,6 @@ internal var ExactFieldHost.FieldBinding.submitAfterBatch: Boolean
     set(value) {}
 internal val ExactFieldHost.FieldBinding.hasMark: Boolean get() = false
 internal fun ExactFieldHost.finishComposition(
-    binding: ExactFieldHost.FieldBinding, submit: Boolean = false, flush: String? = null,
+    binding: ExactFieldHost.FieldBinding, end: FieldEnd? = null,
 ) = false
 internal fun InputConnection.observeAttributes(changed: () -> Unit) = this

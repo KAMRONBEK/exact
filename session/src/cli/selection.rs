@@ -258,20 +258,15 @@ mod tests {
         };
         let inspect = |edited: Option<&str>| {
             let subject = subject(&request, &client)?;
-            let lookup::SiteResult {
-                file,
-                site,
-                sources,
-                ..
-            } = lookup::site(&request, &client, &subject, false)?;
-            assert!(site.contract_revision.is_some());
+            let observed = lookup::site(&request, &client, &subject, false)?;
+            assert!(observed.site.contract_revision.is_some());
             if let Some(edited) = edited {
                 std::fs::write(app.path().join("app.contract"), edited).unwrap();
             }
-            super::super::lookup::inspection(&request, &client, &file, &site, &subject, &sources)
+            lookup::inspection(&request, &client, &subject, observed)
         };
         let result = inspect(None).unwrap();
-        assert_eq!(result.styles[0]["property"], "row_gap");
+        assert_eq!(result.result["styles"][0]["property"], "row_gap");
         let edited = source.replace("gap=8", "top=8");
         assert_eq!(edited.len(), source.len());
         let refused = inspect(Some(&edited)).unwrap_err();

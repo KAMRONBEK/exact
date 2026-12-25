@@ -80,6 +80,10 @@ component App:
 }
 
 fn host(session: u64, source: &str) -> Host {
+    host_sharing(session, source, "count")
+}
+
+fn host_sharing(session: u64, source: &str, sources: &'static str) -> Host {
     let plan = plan();
     let code = compile_module("app.ts", source).unwrap().bytes;
     let mut engine =
@@ -88,7 +92,7 @@ fn host(session: u64, source: &str) -> Host {
     let batch = engine.take_calls();
     assert_eq!(batch.len(), 2);
     let scope = actor::Scope::default();
-    let actor = actor::Actor::new("count", scope.clone(), &code).unwrap();
+    let actor = actor::Actor::new(actor::Sources(sources), scope.clone(), &code).unwrap();
     assert_eq!(actor.vm.live_vm_count(), 0);
     let runtime = Runtime {
         http: Default::default(),
@@ -181,6 +185,40 @@ fn seeded_data_actor_isolates_sibling_and_scope() {
 }
 
 #[test]
+fn seeded_data_actor_sources_share_one_realm() {
+    const SOURCES: &str = "count\nplain";
+    let mut h = host_sharing(1, SOURCE, SOURCES);
+    let batch = h.batch.clone();
+    let mut run = |lease| {
+        let replies = h.jobs.start(&mut h.runtime, batch.clone(), lease);
+        replies.into_iter().map(|(_, r)| r).collect::<Vec<_>>()
+    };
+    assert_eq!(run(h.scope.capture()), [value(1.), value(2.)]);
+    assert_eq!(run(h.scope.capture()), [value(3.), value(4.)]);
+    let stale = h.scope.capture();
+    h.scope.advance(1);
+
+    // Each caller learns its own source, whether its call was queued or already answered.
+    let mut issued = actor::Issued::new(actor::Sources(SOURCES));
+    issued.record(&batch, 0);
+    let settled = batch
+        .iter()
+        .map(|c| issued.settle(c.capability.info().ticket, 1, value(5.)));
+    for (reply, call) in run(stale)
+        .into_iter()
+        .chain(settled)
+        .zip(batch.iter().cycle())
+    {
+        let Reply::Called(Err(error)) = reply else {
+            panic!("{} outlived the reset", call.source)
+        };
+        assert_eq!(error.message, format!("{}: [js:retired]", call.source));
+    }
+    assert!(h.jobs.actor.reset(h.scope.clone()).is_empty());
+    assert!(matches!(h.invoke(1, "next").as_slice(), [(_, r)] if *r == value(1.)));
+}
+
+#[test]
 fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
     use std::time::Duration;
     unsafe extern "C" fn notify(_: *mut c_void, _: bool) {}
@@ -207,7 +245,7 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
             bytes,
             String::new(),
             wake,
-            "count",
+            actor::Sources("count"),
         )
         .unwrap();
         if let Some(nested) = late.take() {
@@ -367,7 +405,7 @@ export function ordinary(step) { return step * 10 + (++count); }
             module.bytes.clone(),
             String::new(),
             wake,
-            "countCalls",
+            actor::Sources("countCalls"),
         )
         .unwrap();
         (Session::prepared::<true>(engine).unwrap(), worker, rx)

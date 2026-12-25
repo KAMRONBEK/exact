@@ -14,6 +14,9 @@ path = "lib.rs"
 default = ["captured-carrier"]
 captured-carrier = []
 worker-haptics = []
+# Export the four Session.h scroll hooks for a host library that opens plain sessions
+# itself. That library supplies the rest of Session.h it calls.
+plain-scroll = []
 clipboard-writer = ["exact-apple-session/clipboard-writer"]
 ibex-carrier = ["exact-apple-session/ibex-carrier"]
 

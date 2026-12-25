@@ -164,6 +164,7 @@ helpers! {
     CalendarDiff => include_str!("calendar-diff.js"),
     Shortcut => include_str!("format-shortcut.js"),
     Date => include_str!("format-date.js"),
+    DateRange => include_str!("format-date-range.js"),
     Weekday => concat!(
         "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
         "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
@@ -267,6 +268,7 @@ pub(crate) fn call_form(
         Stdlib::FormatDate => Some(Date),
         Stdlib::FormatShortcut if known(0).is_some() => None,
         Stdlib::FormatShortcut => Some(Shortcut),
+        Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
@@ -294,7 +296,7 @@ impl Helpers {
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
             ZoneNames => self.with(UtcOffsetAt),
-            Weekday | Month | DateName => self.with(Date),
+            Weekday | Month | DateName | DateRange => self.with(Date),
             _ => self,
         }
     }

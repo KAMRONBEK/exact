@@ -545,17 +545,18 @@ open class ExactActivity : AudioActivity() {
                     settleField(h, rev, nodeId, gen, accepted, onSettled)
                 }
             },
-            onDispatchSubmit = { nodeId, rev, gen, flushText, secure, onSettled ->
+            onDispatchEnd = { nodeId, rev, gen, end, secure, onSettled ->
                 checkInputFrame()
                 owner.post {
                     val h = sessionHandle
                     val ready = h != 0L &&
-                        (flushText == null || Native.text(h, rev, nodeId, gen, flushText, secure, nowMs()))
-                    val accepted = ready && try {
+                        (!end.edit || Native.text(h, rev, nodeId, gen, end.value, secure, nowMs())) &&
+                        (!end.change || Native.nativeEvent(h, rev, nodeId, gen, changeEvent(secure), end.value, nowMs()))
+                    val accepted = ready && (!end.submit || try {
                         Native.submit(h, rev, nodeId, gen, nowMs())
                     } catch (_: UnsatisfiedLinkError) {
                         false
-                    }
+                    })
                     settleField(h, rev, nodeId, gen, accepted, onSettled)
                 }
             },
@@ -1462,6 +1463,7 @@ open class ExactActivity : AudioActivity() {
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
         const val NATIVE_EVENT_FOCUS = 4
         const val NATIVE_EVENT_BLUR = 5
+        const val NATIVE_EVENT_CHANGE = 20
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
 
         fun shouldSyncFieldText(

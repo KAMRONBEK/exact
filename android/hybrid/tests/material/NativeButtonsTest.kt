@@ -273,7 +273,7 @@ class NativeButtonsTest {
         bar.children = intArrayOf(back.id, name.id, share.id)
         val fields = ExactFieldHost(
             activity, activity.packageName, page, scene, canvas, onDispatchText = { _, _, _, _, _, _ -> },
-            onDispatchSubmit = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
+            onDispatchEnd = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
         )
         fields.sync(darkMode = false)
         update()

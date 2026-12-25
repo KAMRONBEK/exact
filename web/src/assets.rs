@@ -117,6 +117,7 @@ pub(crate) struct Collected {
     pub warnings: Vec<exact_diag::Diagnostic>,
     pub files: BTreeMap<String, Vec<u8>>,
     pub fingerprints: Cache,
+    pub templates: BTreeMap<String, crate::projection::props::artwork::Symbol>,
     pub reads: usize,
     pub hashed: usize,
 }
@@ -933,14 +934,18 @@ pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
     manifest: Option<&serde_json::Value>,
+    templates: &serde_json::Value,
     installed: Option<&Cache>,
     emit: bool,
     resolve: &mut crate::ResolveInput,
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
+    // Only an image reads a template name, which can look like a path. Its choices are
+    // walked apart from those of a video.
+    let template = |source: &str| templates.get(source).is_some();
     let mut computed = BTreeSet::new();
-    let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
+    let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
             let is_media_src = binding.id == PropId::Src as u16
@@ -954,16 +959,21 @@ pub(crate) fn collect(
             {
                 continue;
             }
+            let named = templates.is_object() && binding.id == PropId::ImageSource as u16;
             match crate::lowering::text(plan, binding.expr) {
+                Ok(Some(source)) if named && template(&source) => {}
                 Ok(Some(source)) => sources.push(source),
                 _ => {
-                    dynamic_seeds.push((binding.expr, node.arm));
+                    dynamic_seeds[usize::from(named)].push((binding.expr, node.arm));
                     if is_media_src {
                         continue;
                     }
                     let value = crate::bindings::initial(plan, binding.expr);
-                    if let Some((name, _)) =
-                        value.as_ref().and_then(Value::as_str).and_then(local_asset)
+                    if let Some((name, _)) = value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .filter(|source| !named || !template(source))
+                        .and_then(local_asset)
                     {
                         computed.insert(name.to_owned());
                     }
@@ -971,8 +981,20 @@ pub(crate) fn collect(
             }
         }
     }
-    if !dynamic_seeds.is_empty() {
-        sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
+    for (named, seeds) in dynamic_seeds.iter().enumerate() {
+        if !seeds.is_empty() {
+            // A path can carry a query that the walk leaves out, so a file of that name counts.
+            sources.extend(
+                dynamic_asset_sources(plan, seeds)
+                    .into_iter()
+                    .filter(|source| {
+                        named == 0
+                            || !template(source)
+                            || local_asset(source)
+                                .is_some_and(|(name, _)| resolve(&app.join(name)).is_ok())
+                    }),
+            );
+        }
     }
     let fonts: BTreeSet<_> = plan
         .faces
@@ -1073,6 +1095,19 @@ pub(crate) fn collect(
     let mut add = |result: &mut Collected, name: &str| collect(result, name, true);
     if let Some(m) = manifest {
         head::emit(plan, m, &mut result, &mut add)?;
+    }
+    for (name, value) in templates.as_object().into_iter().flatten() {
+        let file = value
+            .as_str()
+            .expect("the manifest admits local template paths");
+        add(&mut result, file)?;
+        let asset = &result.fingerprints[file];
+        let dims = asset
+            .dims
+            .flatten()
+            .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
+        let art = crate::projection::props::artwork::template(&asset.published_path, dims);
+        result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {
         add(&mut result, &file)?;

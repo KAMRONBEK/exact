@@ -1,5 +1,7 @@
 use exact_static_web::{build, Build};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
+#[path = "support/forms.rs"]
+mod forms;
 
 fn write(dir: &Path, rel: &str, body: &str) {
     let p = dir.join(rel);
@@ -615,7 +617,7 @@ component App:
     );
 
     // A recycled button loses both explicitly cleared and omitted attributes.
-    let reuse_js = include_str!("../src/list-window-reuse.js");
+    let reuse_js = forms::form(include_str!("../src/list-window-reuse.js"), &[]);
     run_bun(&format!(
         r#"
         const r = {{ contains: () => true }};

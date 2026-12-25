@@ -446,7 +446,7 @@ fn build_at(
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
-        let search = enabled(selection::header_search);
+        let search = enabled(selection::uikit_search);
         own.config.bar_menus |= reloadable;
         own.config.arrangement = owner.arrangement || owner.route_bar;
         flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())
@@ -464,7 +464,6 @@ fn build_at(
             sources.swift(preferences, "swift/ViewportPreferences");
             sources.push(fold_sdk_source(&sdk)?);
         }
-        sources.swift(flags.nav_chrome, "swift/Chrome");
         own.config.leading_titles =
             flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
         sources.swift(own.config.leading_titles, "swift/LeadingTitle");
@@ -585,6 +584,11 @@ fn build_at(
             || hooks.needs_native_hints(&plan)
             || own.config.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+        // The native engine takes each header out of its page, and an observer selects it too.
+        flags.nav_chrome |=
+            (native_hints || own.config.geometry_observers) && selection::headers::presented(&plan);
+        native_hints |= flags.nav_chrome;
+        sources.swift(flags.nav_chrome, "swift/Chrome");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");
@@ -736,6 +740,7 @@ fn build_at(
         ) && !is_resident
             && origin.is_none()
             && !main_thread_host
+            && !flags.nav_chrome
             && !owner.element_scroll
             && !canvas
             && !companion

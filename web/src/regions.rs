@@ -42,6 +42,12 @@ pub(crate) use name_guards::{
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) enum SiteKey {
+    Bare,
+    Qualified,
+    Repeated,
+}
+
 pub(crate) struct Document {
     pub activation: std::ops::Range<usize>,
     pub shape_bytes: usize,
@@ -52,7 +58,7 @@ pub(crate) struct Document {
     pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
-    pub sites: BTreeMap<exact_plan::NodesId, bool>,
+    pub sites: BTreeMap<exact_plan::NodesId, SiteKey>,
     pub covered: bool,
     pub pattern_shell: bool,
     pub deferred_href: bool,

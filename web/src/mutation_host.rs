@@ -1,8 +1,10 @@
 //! The development host runtime: the host template of a development page, its reply hook,
 //! and the omitted-style and member-target hooks it places in that template.
 use super::*;
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, pick, select};
 use crate::events::Template;
+use crate::routes::select_template;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
@@ -116,11 +118,9 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         )?;
     }
     let components = !plan.component_uses.is_empty();
-    let callers = |t| {
-        crate::routes::select_template(t, "mounted-caller", components && census.session_selection)
-    };
-    let style_js = crate::routes::select_template(
-        &crate::routes::select_template(
+    let callers = |t| select_template(t, "mounted-caller", components && census.session_selection);
+    let style_js = select_template(
+        &select_template(
             &callers(include_str!("host-dev-style.js")),
             "selection",
             census
@@ -142,16 +142,12 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     } else {
         "  mounted:sites=>[...r.querySelectorAll('[data-site]')]."
     });
-    let mount = crate::routes::select_template(
+    let mount = select_template(
         include_str!("host-dev-mount.js"),
         "slot-frames",
         !plan.keyed_fills().is_empty(),
     );
-    runtime.push_str(&crate::routes::select_template(
-        &mount,
-        "component-frames",
-        components,
-    ));
+    runtime.push_str(&select_template(&mount, "component-frames", components));
     runtime.push_str(&host_reply(include_str!("host-dev-end.js"), reply_cause)?);
     runtime.push_if(
         census.session_selection,
@@ -285,126 +281,115 @@ pub(super) fn checkpoint(
     )
 }
 
-pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) -> String {
-    // Host-managed pages and writes that can land later need the scheduler.
-    let scheduled = managed
-        || !plan.mutation_failures.is_empty()
-        || crate::admission::auth::declared(plan)
-        || sources::queued(plan)
-        || plan.mutations.iter().any(|m| m.then.is_some());
-    request_template(include_str!("mutation.js"), writes, scheduled)
+/// The transaction of one page. `mutation.js` holds every form of each piece.
+pub(super) fn page_request_template(
+    plan: &Plan,
+    development: bool,
+    delivery: bool,
+    [managed, bare, draft, preparation, hydrate]: [bool; 5],
+) -> String {
+    let writes = delivery && !sources::read_only(plan);
+    let handlers = delivery && !plan.mutation_failures.is_empty();
+    let owners = !plan.conditional_mutations().is_empty();
+    let newest = delivery && crate::tx_opt::newest_only_no_resources(plan, development);
+    let numeric = plan.fetches.iter().any(|f| {
+        let params = &plan.sources[f.source.0 as usize].params;
+        params
+            .iter()
+            .any(|p| plan.type_(plan.source_params[p.0 as usize].ty).kind == TypeKind::Number)
+    });
+    // The extended decoders replace these two whole.
+    let decodes = |used: &Cell<bool>| !bare || used.get() || sources::extended(plan);
+    let needs = |choice: &str| match choice {
+        "hydrate" => hydrate,
+        "trace" => development,
+        "finite-args" => numeric && crate::resource::guarded(plan, None),
+        "forced" => development || delivery && !bare,
+        "draft" => draft,
+        "decode-scalar" => decodes(&plan.facts.scalar_decoder),
+        "decode-array" => decodes(&plan.facts.array_decoder),
+        "resources" => !bare,
+        "owners" => owners,
+        "handlers" => handlers,
+        "preparation" => delivery && preparation,
+        "queues" => !newest,
+        "mixed" => writes && !bare,
+        "reads" => !writes || !bare,
+        // A live read's own ask is wanted without being the slot's active request.
+        // Any other resource owns at most one pending request.
+        "live" => crate::live_reads::enabled(plan),
+        // Host-managed pages and writes that can land later need the scheduler.
+        "scheduled" => {
+            writes
+                && (managed
+                    || handlers
+                    || crate::admission::auth::declared(plan)
+                    || sources::queued(plan)
+                    || plan.mutations.iter().any(|m| m.then.is_some()))
+        }
+        "writes" => writes,
+        _ => unreachable!("transaction choice {choice}"),
+    };
+    let mut template = request_template(include_str!("mutation.js"), needs).replace(
+        "/*landing.limit*/0",
+        &exact_plan_analysis::TIMER_FIRE_LIMIT.to_string(),
+    );
+    // Each decoded failure is a fresh record. Its identity lets the handler acknowledge
+    // that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
+    if delivery && (handlers || preparation) {
+        let choices = [
+            ("handlers", handlers),
+            ("refresh", !plan.resources.is_empty()),
+            ("owners", owners),
+            ("preparation", preparation),
+        ];
+        template.push_script(&select(include_str!("mutation-failures.js"), &choices));
+    }
+    // Detached sends keep their transport tickets and refresh obligations. Only
+    // sends from the current mount can publish a result, run a handler or be cancelled.
+    if owners {
+        let owners = include_str!("mutation-owners.js");
+        template.push_str(&crate::events::compact_script(owners));
+    }
+    template
 }
 
-// Each decoded failure is a fresh record. Its identity lets the handler acknowledge
-// that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
-pub(super) fn failure_actions(
-    template: &mut String,
-    handlers: bool,
-    preparation: bool,
-    resources: bool,
-) -> Checked<()> {
-    use crate::routes::select_template;
-    if handlers {
-        template.patch_all(&[
-            (
-                "if(success&&mutation.then)mutation.due=sample();",
-                "recordReply(mutation,answer.failure);",
-            ),
-            ("result=turn(m.then);", "result=runReply(m);"),
-            (
-                "if(hidden)return verdict='Accepted';",
-                "if(hidden||!r.isConnected)return verdict='Accepted';",
-            ),
-        ])?;
-        // A chain of synchronous failures can keep just one completion outstanding.
-        template.after(
-            "pumping=true;",
-            &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
-        )?;
-        template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
-        template.before(
-            "if(mutation.mode==='queue'",
-            "if(mutation.completed?.length>=64)throw Error('completion queue full');",
-        )?;
-        template.patch(
-            "mutation.active.length>=64",
-            "mutation.active.length+(mutation.completed?.length||0)>=64",
-        )?;
-        template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
-    }
-    if preparation {
-        // A synchronous preparation failure changes status. Wait until the action
-        // has read its snapshot, then prepare every send in statement order.
-        template.patch_all(&[
-            ("function send(", "function prepareSend("),
-            (
-                "/*mode.body*/",
-                "try{/*mode.body*/for(const args of sends)prepareSend(...args);}finally{sends.length=0;}",
-            ),
-            ("head.request=requestFor(source,args);", ""),
-            ("mutation.active.push(head);", "startSend(mutation,head);"),
-            (
-                "m.failure=null;head.request=requestFor(head.source,head.args);m.active.push(head);",
-                "startSend(m,head);",
-            ),
-            ("if(m.active.some(e=>!e.capability))m.failure=null;", ""),
-        ])?;
-    }
-    let script = select_template(include_str!("mutation-failures.js"), "handlers", handlers);
-    let script = select_template(&script, "refresh", resources);
-    template.push_script(&select_template(&script, "preparation", preparation));
-    Ok(())
+/// Selects the forms that `needs` names. A choice stands before each one that contains it.
+fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
+    let choices = [
+        "hydrate",
+        "trace",
+        "finite-args",
+        "forced",
+        "draft",
+        "decode-scalar",
+        "decode-array",
+        "resources",
+        "owners",
+        "handlers",
+        "preparation",
+        "queues",
+        "mixed",
+        "live",
+        "scheduled",
+        "writes",
+        "reads",
+    ];
+    select(source, &choices.map(|choice| (choice, needs(choice))))
 }
 
-// Detached sends keep their transport tickets and refresh obligations. Only
-// sends from the current mount can publish a result, run a handler or be cancelled.
-pub(super) fn mutation_owners(template: &mut String, preparation: bool) -> Checked<()> {
-    template.patch_all(&[
-        (
-            "m.pending=!!(m.active.length||m.waiting.length);",
-            "m.pending=mutationPending(m);",
-        ),
-        (
-            "if(mutation.active.length)ended.add(index);mutation.active=[];",
-            "withdraw(mutation);if(mutation.active.length>=64)throw Error('too many outstanding writes');",
-        ),
-        (
-            "if(conclude(mutation,entry.number))",
-            "if(observed(mutation,entry)&&conclude(mutation,entry.number))",
-        ),
-    ])?;
-    template.after(
-        "if(success){for(const r of mutation.refresh)forced.add(r);}",
-        "if(!observed(mutation,entry))return;",
-    )?;
-    if preparation {
-        template.before(
-            "if (conclude(m, head.number))",
-            "if (!observed(m, head)) return;",
-        )?;
-        template.before(
-            "m.failure = null;m.active.push(head);",
-            "if (observed(m, head)) ",
-        )?;
-    } else {
-        template.patch(
-            "m.active.some(e=>!e.capability)",
-            "m.active.some(e=>!e.capability&&observed(m,e))",
-        )?;
-    }
-    let owners = include_str!("mutation-owners.js");
-    template.push_str(&crate::events::compact_script(owners));
-    Ok(())
-}
-
-pub(super) fn request_template(source: &str, writes: bool, scheduled: bool) -> String {
-    let source = crate::routes::select_template(source, "scheduled", writes && scheduled);
-    crate::routes::select_template(&source, "writes", writes)
+/// The transaction with every record and queue, for a page that sends writes or only reads.
+fn whole_template(source: &str, writes: bool) -> String {
+    request_template(source, |choice| match choice {
+        "draft" | "hydrate" | "live" | "owners" | "handlers" | "preparation" => false,
+        "mixed" | "scheduled" | "writes" => writes,
+        _ => true,
+    })
 }
 
 fn reference_transaction(source: &str, local: bool, writes: bool) -> Checked<String> {
     transaction_with_requests(
-        &reply_recovery(&request_template(source, writes, true), true, false)?,
+        &reply_recovery(&whole_template(source, writes), true, false)?,
         local,
         false,
         crate::routes::requests::Transport {
@@ -471,14 +456,13 @@ pub(super) fn transaction_with_requests(
     keep_headers: bool,
     drawing_runtime: Option<(&str, bool)>,
 ) -> Checked<String> {
-    let source = crate::routes::select_template(source, "hydrate", keep_headers);
     if DELIVERY_MARKERS
         .iter()
         .any(|marker| source.matches(marker).count() != 31)
     {
         return Err("Restore the delivery alternatives in the transaction template".into());
     }
-    let source = crate::drawing::turn(&source, drawing_runtime)?;
+    let source = crate::drawing::turn(source, drawing_runtime)?;
     let mut source = crate::routes::requests::wire_transport(
         &source,
         launch,
@@ -489,7 +473,7 @@ pub(super) fn transaction_with_requests(
     if local {
         source.patch(crate::resource::sources::GATES_END, "")?;
     }
-    Ok(crate::routes::select_template(&source, "delivery", !local))
+    Ok(select_template(&source, "delivery", !local))
 }
 
 const LARGE_TABLE: usize = 128 * 1024;
@@ -637,16 +621,12 @@ pub(super) fn inspector_sites(json: String) -> String {
 pub(super) fn route_turn(
     plan: &Plan,
     mut runtime: String,
-    local: bool,
+    [local, bare]: [bool; 2],
     keep_rows: bool,
 ) -> Checked<String> {
-    let (prepare_hook, gates) = if local {
-        ("/*route.prepare*/", "")
-    } else if crate::resource::sources::keyed(plan) {
-        ("gates();", "gates();")
-    } else {
-        ("gates();", "routeGates();")
-    };
+    if !local && !bare && !sources::keyed(plan) {
+        runtime.patch("gates();", "routeGates();")?;
+    }
     let commit = crate::routes::commit_body(plan, true);
     if plan.facts.route_options.slide {
         runtime.before("const saved=snapshot();", "slideFlush();")?;
@@ -654,7 +634,6 @@ pub(super) fn route_turn(
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     let hold = crate::output::hold_pages(plan);
-    runtime.patch(prepare_hook, gates)?;
     if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
     {
         // Only the enclosing turn can release requests, timers and persisted writes.
@@ -731,82 +710,6 @@ pub(super) fn route_turn(
         ),
     ])?;
     Ok(runtime)
-}
-
-// Queue writes on a single draft. A refused view still restores the original slots.
-pub(super) fn draft(runtime: &str) -> Checked<String> {
-    let mut runtime = runtime.to_owned();
-    runtime.patch("edits.push([i,v]);", "edits[i]=v;")?;
-    runtime.patch(";edits=[];", ";edits=read();")?;
-    runtime.patch(
-        "for(const [i,v]of edits)applyWrite(i,v);",
-        "restore(edits);",
-    )?;
-    Ok(runtime)
-}
-
-/// Remove what this page never reads from its turn, or count the work of a development turn.
-pub(super) fn trim(
-    plan: &Plan,
-    runtime: String,
-    development: bool,
-    local: bool,
-) -> Checked<String> {
-    let numeric = plan.fetches.iter().any(|f| {
-        plan.sources[f.source.0 as usize]
-            .params
-            .iter()
-            .any(|p| plan.type_(plan.source_params[p.0 as usize].ty).kind == TypeKind::Number)
-    });
-    let strip_finite = !(crate::resource::guarded(plan, None) && numeric);
-    let runtime = if !development && local && plan.resources.is_empty() && plan.mutations.is_empty()
-    {
-        runtime
-            .replace(",forced=new Set()", "")
-            .replace("forced=new Set();", "")
-            .replace("forced.clear();", "")
-    } else {
-        runtime
-    };
-    if development {
-        let runtime = crate::turn_work::instrument(runtime)?;
-        Ok(if strip_finite {
-            replace_many(&runtime, &[("args.forEach(finite);", "")], false).unwrap_or(runtime)
-        } else {
-            runtime
-        })
-    } else {
-        let runtime = crate::turn_work::report(plan, runtime)?;
-        // Retire entries now to keep release scans O(live) (LLP 1247.002 D1).
-        const RELEASE_PAIRS: &[(&str, &str)] = &[
-            (",capabilities=[],work=[],cancelled=[],deliveries=[]", ""),
-            ("capabilities.push(capability);", ""),
-            ("cancelled.push(entry.capability.ticket);", ""),
-            ("work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});", ""),
-            ("function complete(capability,reply){const result=deliver(capability,reply);deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});return result;}", "const complete=deliver;"),
-            ("deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});", ""),
-            ("function complete(capability,reply){const result=deliver(capability,reply);return result;}", "const complete=deliver;"),
-            ("defer=false,", ""),
-            ("defer?'Accepted':", ""),
-            ("hidden||defer||pumping", "hidden||pumping"),
-            (
-                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){entry.status='Cancelled';",
-                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
-            ),
-            ("entry.status='Consumed';", "book.delete(capability);"),
-            (
-                "for(const entry of book.values())if(entry.status==='Pending'){entry.status='OwnerGone';",
-                "for(const entry of book.values())if(entry.status==='Pending'){book.delete(entry.capability);",
-            ),
-            ("args.forEach(finite);", ""),
-        ];
-        Ok(replace_many(
-            &runtime,
-            &RELEASE_PAIRS[..RELEASE_PAIRS.len() - usize::from(!strip_finite)],
-            false,
-        )
-        .unwrap_or(runtime))
-    }
 }
 
 /// Notes which sources of the guards have answered (`routeSettled`), before a turn asks the guards.

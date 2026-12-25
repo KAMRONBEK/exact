@@ -332,7 +332,8 @@ To provide fallback preferences before AppKit starts, conform to
 Stored preferences win. To let a pending save finish after quit approval, conform
 to `ExactQuitDelay` and return the remaining seconds from
 `static func quitDelay() -> TimeInterval`. The host waits for the longest request,
-up to one second. A save timer must run in AppKit’s modal loop during that wait.
+up to one second. A save timer must run in AppKit’s modal loop during that wait. It also
+[tells a quit from a closed window](../../../../docs/site/pages/platforms/macos.md#tell-a-quit-from-a-closed-window).
 
 Resource sources are regular files or directories relative to the app. Destinations
 are relative to `Contents` and must start with `Resources/`. Choose distinct paths

@@ -493,7 +493,11 @@ pub enum BundleContribution {
         launch_mode: Option<String>,
         theme: Option<String>,
     },
-    AndroidSupportsRtl,
+    /// An attribute of the application element, such as its layout direction.
+    AndroidApplication {
+        attribute: String,
+        value: String,
+    },
     AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,

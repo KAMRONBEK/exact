@@ -156,7 +156,7 @@ impl Worker {
         bytecode: Vec<u8>,
         library: String,
         wake: Wake,
-        #[cfg(feature = "data-actor")] source: &'static str,
+        #[cfg(feature = "data-actor")] sources: actor::Sources,
     ) -> Result<Self, String> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
@@ -170,7 +170,7 @@ impl Worker {
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(source, initial, &bytecode) else {
+                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode) else {
                     wake.post(true);
                     return;
                 };
@@ -256,7 +256,7 @@ impl Worker {
             http: Default::default(),
             waiting: 0,
             #[cfg(feature = "data-actor")]
-            issued: actor::Issued::new(source),
+            issued: actor::Issued::new(sources),
             #[cfg(feature = "data-actor")]
             scope,
             #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         library,
         wake,
         #[cfg(feature = "data-actor")]
-        option_env!("EXACT_DATA_ACTOR").unwrap_or(""),
+        actor::Sources(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
     )
     .map_or(std::ptr::null_mut(), |worker| {
         Box::into_raw(Box::new(worker)).cast()

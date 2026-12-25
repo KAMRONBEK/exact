@@ -51,6 +51,59 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 }
 ```
 
+### What a relaunch opens
+
+A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+
+- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
+- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
+- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+### Tell a quit from a closed window
+
+A quit calls `destroy()` on the [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) of each open window and then closes the windows, as if a person had closed each one. A module that remembers which windows were open has to tell the two apart.
+
+Add the module's name to [`launch`](#give-each-window-one-subscription) in `app.json` and conform its launch type to `ExactQuitDelay`. The host calls `quitDelay()` once the quit can no longer be cancelled, before the first `destroy()`. Post a notification there, and return 0 to add no wait.
+
+```swift modules/desk/apple/launch/DeskLaunch.swift
+import Foundation
+
+enum DeskLaunch: ExactQuitDelay {
+  static func launch() throws -> () -> Void { {} }
+
+  static func quitDelay() -> TimeInterval {
+    NotificationCenter.default.post(name: Notification.Name("DeskWillQuit"), object: nil)
+    return 0
+  }
+}
+```
+
+The module compiles apart from the launch type, so they share only the notification's name.
+
+```swift modules/desk/macos/Desk.swift
+import ExactAppModules
+import Foundation
+
+final class DeskModule: ExactModule {
+  private var quitting = false
+
+  required init(context: ExactModuleContext) {
+    super.init(context: context)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(willQuit), name: Notification.Name("DeskWillQuit"), object: nil)
+  }
+
+  @objc private func willQuit() { quitting = true }
+
+  override func destroy() {
+    guard !quitting else { return }
+    // A person closed this window. Forget it here.
+  }
+}
+```
+
+`NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
@@ -161,14 +214,14 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 | Flag | What it does |
 | --- | --- |
-| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
 | `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
 | `--exact-background` | Runs without showing a window. |
 | `--exact-exit-after-probe` | Quits after the report is written. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
-If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1.
+If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
 
 ### Wait for a control
 

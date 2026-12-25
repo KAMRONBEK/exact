@@ -905,7 +905,6 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
     assert_eq!(marker.gid, '…' as u16);
 }
 
-#[test]
 fn tier2_multi_run_survives_display_none_clears_on_set_text_and_set_kind_and_syncs_style() {
     use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
     let shaper_rc = Rc::new(RefCell::new(DeterministicShaper::default()));

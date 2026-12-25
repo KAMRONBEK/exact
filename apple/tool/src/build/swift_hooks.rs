@@ -635,7 +635,6 @@ struct HistoryPop {
         }
         methods! { out;
             self.appearance, "style(_ id: UInt32)";
-            self.appearance, "refreshAppearance()";
             self.appearance, "mountOrder(_ roots: [UInt32]) -> [UInt32]", "snapshot?.subtree(roots) ?? []";
         }
         super::world::emit_view_hooks(out, self);

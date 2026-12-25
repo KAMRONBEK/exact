@@ -3,9 +3,7 @@ use super::*;
 /// A test reaches a limit by moving the clock (LLP 1162.002).
 #[test]
 fn a_request_reaches_its_limit_when_the_test_moves_the_clock() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"type Item = { title: string }
 api items:
   url "https://items.example"
@@ -28,10 +26,6 @@ component App:
       text (pending(added) ? "pending" : "ready") testId="state"
       button "Add" press=add testId="add"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"answer fetch "https://items.example/items" with 200 {"title":"a"}
 test "a held reply is late once the limit has passed":
   defer send added
@@ -46,8 +40,6 @@ test "a held reply is late once the limit has passed":
   tap "add"
   expect text "note" == "saved"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }

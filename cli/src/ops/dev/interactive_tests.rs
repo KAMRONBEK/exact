@@ -389,7 +389,8 @@ fi
     let app = meter();
     let root = app.path();
     let mut runner = IosRunner::new(root.to_owned());
-    runner.launch(Some(&sim), false, &mut None).unwrap();
+    let host = runner.choose(Some(&sim), false, None).unwrap();
+    runner.stamp_and_launch(host).unwrap();
     let entry = root.join("app.contract");
     fs::write(
         &entry,

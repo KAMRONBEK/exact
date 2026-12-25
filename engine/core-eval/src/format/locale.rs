@@ -83,6 +83,8 @@ enum Field {
 }
 
 const FIELD_COUNT: usize = Field::Time2Digit23Periods as usize + 1;
+/// After the standalone names.
+const RANGES: usize = FIELD_COUNT + 1 + exact_plan::DATE_STYLES.len();
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -215,6 +217,48 @@ pub fn date_names<'a>(data: &'a str, style: &str) -> Option<&'a str> {
     data.split('\u{1e}').nth(field)
 }
 
+fn record(data: &str) -> Record<'_> {
+    Record {
+        rest: data.split('\u{1e}'),
+        parsed: 0,
+        fields: [""; FIELD_COUNT],
+    }
+}
+
+/// `formatDateRange` from the record `data`. Only a product that calls it links this.
+pub(super) fn format_date_range(args: &[Value], data: &str) -> Option<Value> {
+    use Field as F;
+    let (first, own) = match args.get(2)?.as_str()? {
+        "medium" => (0, (F::Medium, F::MediumNames)),
+        "month-year" => (3, (F::MonthYear, F::MonthYearNames)),
+        "month-day" => (6, (F::MonthDay, F::MonthDayNames)),
+        _ => return None,
+    };
+    let (mut r, mut out) = (record(data), Buf([0; 64], 0, None));
+    if let Some((from, to, apart)) = super::range(args) {
+        let forms = data.split('\u{1e}').nth(RANGES)?;
+        let form = match apart {
+            super::Apart::Same => "",
+            _ => forms.split('\u{1f}').nth(first + apart as usize - 1)?,
+        };
+        if form.is_empty() {
+            write_date(&mut r, to, own, &mut out);
+        } else {
+            let (digits, names) = (r.digits(), r.get(own.1));
+            for (template, wall) in form.split('\u{1d}').zip([from, to]) {
+                let names = if template.contains("{R}") {
+                    // After the nine forms, the months that a range names otherwise than a date.
+                    forms.splitn(10, '\u{1f}').nth(9)?
+                } else {
+                    names
+                };
+                fill_into(&digits, template, wall, names, "", &mut out);
+            }
+        }
+    }
+    Some(Value::str(out.as_str()))
+}
+
 /// A localized entry's value from the record `data`, in the hour cycle
 /// `cycle` forces; `None` where [`super::formatting`] would refuse.
 pub(super) fn formatting(
@@ -224,11 +268,7 @@ pub(super) fn formatting(
     cycle: Option<&str>,
 ) -> Option<Value> {
     use Field as F;
-    let mut r = Record {
-        rest: data.split('\u{1e}'),
-        parsed: 0,
-        fields: [""; FIELD_COUNT],
-    };
+    let mut r = record(data);
     let num = |i: usize| args.get(i).and_then(Value::as_number);
     let style = |i: usize| args.get(i).and_then(Value::as_str);
     let mut out = Buf([0; 64], 0, None);
@@ -447,7 +487,7 @@ fn fill_into(
             "K" | "KK" => push_u32(digits, hour % 12, field.len(), out),
             "k" | "kk" => push_u32(digits, (hour + 23) % 24 + 1, field.len(), out),
             "m" | "mm" => push_u32(digits, minute, field.len(), out),
-            "N" => out.push_str(names.split('\u{1f}').nth(month as usize - 1).unwrap_or("")),
+            "N" | "R" => out.push_str(names.split('\u{1f}').nth(month as usize - 1).unwrap_or("")),
             "E" => {
                 let idx = 12 + (days + 4).rem_euclid(7) as usize;
                 out.push_str(names.split('\u{1f}').nth(idx).unwrap_or(""));

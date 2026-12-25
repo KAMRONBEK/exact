@@ -1270,7 +1270,7 @@ fn reveal_seeks_only_the_addressed_outer_row_and_preserves_loaded_neighbors() {
         let row = s.reveal_row("feed", &key, block, Some(outer), None, false);
         row.unwrap()
     };
-    let row = reveal(&mut s, 77., "end", &folder).unwrap();
+    let (row, _) = reveal(&mut s, 77., "end", &folder).unwrap();
     assert!(s.reader().get(row).is_some());
     assert_eq!(s.window_position(first), before);
     let after = s.window_position(second);

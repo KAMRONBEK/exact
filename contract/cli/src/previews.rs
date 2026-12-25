@@ -665,7 +665,7 @@ fn stub_params_for_action(
     Vec::new()
 }
 
-fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
+pub(crate) fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
     match ty {
         Ty::Number => Some(TypeExpr::Named("number".into(), span)),
         Ty::String => Some(TypeExpr::Named("string".into(), span)),
@@ -675,11 +675,17 @@ fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
             Box::new(ty_to_type_expr(inner, span)?),
             span,
         )),
+        Ty::BoundedList(inner, bound) => Some(TypeExpr::BoundedList(
+            Box::new(ty_to_type_expr(inner, span)?),
+            std::num::NonZeroU32::new(*bound)?,
+            span,
+        )),
         Ty::Option(inner) => Some(TypeExpr::Option(
             Box::new(ty_to_type_expr(inner, span)?),
             span,
         )),
         Ty::Enum(vals) => Some(TypeExpr::Enum(vals.clone(), span)),
+        Ty::Id(name, carrier) => Some(TypeExpr::Id(name.clone(), *carrier, span)),
         _ => None,
     }
 }

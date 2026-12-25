@@ -50,7 +50,7 @@ internal inline fun SceneState.scrollByWheel(
         val node = hit.scrollerAt(index, this, step.axis) ?: continue
         if (if (step.across) !node.canScrollX else !node.canScrollY) continue
         val from = if (step.across) node.scrollX else node.scrollY
-        val to = (from + step.px / density).coerceIn(0f, scrollLimit(node, step.across))
+        val to = (from + step.px / density).coerceIn(scrollStart(node, step.across), scrollLimit(node, step.across))
         if (to == from) continue
         move(node, to)
         return true

@@ -63,6 +63,8 @@ pub struct DialogHostState {
     /// Dirty flag set when a revision touched any dialog, dialog part, or text/node inside a
     /// mounted alert subtree, so unrelated edits skip rebuilding `DialogTail` (`P1`).
     pub(crate) projection_dirty: bool,
+    /// The top dialog, and the field in it whose last text the app refused.
+    pub(crate) refused_text: Option<(u32, u32)>,
     /// Modal route groups shown in a sheet, lowest first, and every page of theirs.
     pub(crate) routes: Vec<crate::route_sheets::RouteSheet>,
     pub(crate) route_pages: BTreeSet<u32>,
@@ -108,6 +110,21 @@ pub struct DialogTail {
 }
 
 impl DialogHostState {
+    /// Remember whether the app took the text that a person left in a field.
+    pub(crate) fn note_text(&mut self, snapshot: &Snapshot, node: u32, accepted: bool) {
+        if !accepted {
+            // A field behind the dialog can also refuse its text.
+            let mut around = core::iter::successors(Some(node), |&node| snapshot.parent(node));
+            if let Some(&(dialog, _)) = self.open.last() {
+                if around.any(|node| node == dialog) {
+                    self.refused_text = Some((dialog, node));
+                }
+            }
+        } else if self.refused_text.is_some_and(|(_, field)| field == node) {
+            self.refused_text = None;
+        }
+    }
+
     pub fn is_open(&self, node: u32) -> bool {
         self.open.iter().any(|&(id, _)| id == node)
     }
@@ -286,6 +303,7 @@ impl DialogHostState {
             self.popovers.remove(&target);
         }
         self.open.push((target, item.node.generation));
+        self.refused_text.take_if(|(dialog, _)| *dialog == target);
         self.projection_dirty = true;
         true
     }
@@ -942,11 +960,16 @@ impl crate::Session {
         if self.dialogs.open.last().map(|&(id, _)| id) != Some(owner) {
             return false;
         }
-        if !self.snapshot.accepts_target(&exact_scene::Target::new(
-            revision,
-            action_node,
-            generation,
-        )) {
+        // The action would read other text than the person sees. Cancel does not read it.
+        let refused = self.dialogs.refused_text.take();
+        let unread = part.style != 1 && refused.is_some_and(|(dialog, _)| dialog == owner);
+        if unread
+            || !self.snapshot.accepts_target(&exact_scene::Target::new(
+                revision,
+                action_node,
+                generation,
+            ))
+        {
             self.dialogs.pending_tail_sync = true;
             return false;
         }

@@ -16,6 +16,25 @@ pub struct Component {
     pub filters: Vec<String>,
 }
 
+impl Component {
+    pub fn xml(&self) -> String {
+        let mut xml = format!(r#"<{} android:name="{}""#, self.element, self.name);
+        for (key, value) in &self.attributes {
+            xml.push_str(&format!(r#" android:{key}="{value}""#));
+        }
+        xml.push('>');
+        for (key, value) in &self.metadata {
+            xml.push_str(&format!(
+                r#"<meta-data android:name="{key}" android:value="{value}"/>"#
+            ));
+        }
+        for filter in &self.filters {
+            xml.push_str(filter);
+        }
+        xml + &format!("</{}>", self.element)
+    }
+}
+
 /// `base` with the permissions and manifest fragments `contributions` declare. A
 /// permission `base` already requests is skipped, and so is a fragment whose path and text
 /// both equal one already merged. Fragment paths are package-relative, so two packages may
@@ -33,7 +52,7 @@ pub fn assemble_android_manifest<'a>(
     let mut permissions = BTreeSet::new();
     let mut merged = BTreeSet::new();
     let mut components = String::new();
-    let mut rtl = false;
+    let mut application = String::from("<application");
     let mut features = String::new();
     let mut queries = String::new();
     for contribution in contributions {
@@ -81,28 +100,20 @@ pub fn assemble_android_manifest<'a>(
                 }
                 components.push_str("/>");
             }
-            BundleContribution::AndroidSupportsRtl => rtl = true,
-            BundleContribution::AndroidComponent(Component {
-                element,
-                name,
-                attributes,
-                metadata,
-                filters,
-            }) => {
-                components.push_str(&format!(r#"<{element} android:name="{name}""#));
-                for (key, value) in attributes {
-                    components.push_str(&format!(r#" android:{key}="{value}""#));
-                }
-                components.push('>');
-                for (key, value) in metadata {
-                    components.push_str(&format!(
-                        r#"<meta-data android:name="{key}" android:value="{value}"/>"#
-                    ));
-                }
-                for filter in filters {
-                    components.push_str(filter);
-                }
-                components.push_str(&format!("</{element}>"));
+            BundleContribution::AndroidApplication { attribute, value } => {
+                application.push_str(&format!(r#" android:{attribute}="{value}""#));
+            }
+            BundleContribution::AndroidComponent(component)
+                if component.element == "permission" =>
+            {
+                features.push_str(&component.xml());
+                features.push_str(&format!(
+                    r#"<uses-permission android:name="{}"/>"#,
+                    component.name
+                ));
+            }
+            BundleContribution::AndroidComponent(component) => {
+                components.push_str(&component.xml());
             }
             BundleContribution::AndroidManifestFragment { path, xml }
                 if merged.insert((path.as_str(), xml.as_str())) =>
@@ -128,12 +139,8 @@ pub fn assemble_android_manifest<'a>(
     if !queries.is_empty() {
         out.push_str(&format!("<queries>{queries}</queries>"));
     }
-    if rtl {
-        out.push_str(r#"<application android:supportsRtl="true""#);
-        out.push_str(&base[open + "<application".len()..close]);
-    } else {
-        out.push_str(&base[open..close]);
-    }
+    out.push_str(&application);
+    out.push_str(&base[open + "<application".len()..close]);
     out.push_str(&components);
     out.push_str(&base[close..]);
     Ok(out)

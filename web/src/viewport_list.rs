@@ -428,14 +428,6 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     }
     Ok(source)
 }
-pub(crate) fn rollback(bindings: &str) -> Checked<String> {
-    crate::active::events::replace_once(
-        bindings,
-        "function cacheRefuse(){",
-        "function cacheRefuse(){viewportRollback();",
-    )
-}
-
 pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
     runtime.after("const saved=snapshot();", "viewportBegin();")?;
     // A drawing turn closes the journal in its finally block.
@@ -958,7 +950,7 @@ viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.e
                 format!(
                     "{}{}{runtime}{check}",
                     crate::bindings::EQUALITY,
-                    crate::bindings::RUNTIME
+                    crate::bindings::tests::plain_runtime()
                 )
             },
             &[
@@ -1045,7 +1037,7 @@ if(!Object.is(back.children[0].x,0)||back.children[3]!==mixed.children[5])throw 
             format!(
                 "{}{}{RUNTIME}{src}{check}",
                 crate::bindings::EQUALITY,
-                crate::bindings::RUNTIME
+                crate::bindings::tests::plain_runtime()
             )
         };
         check_edits(
@@ -1152,7 +1144,5 @@ if(see(all,1).children[3]===start.children[3])throw Error('retired');
                 crate::resource::sources::wire(&plan, s, &Default::default(), false, false)
             });
         }
-        let bindings = crate::bindings::runtime(false).unwrap();
-        check_anchor(&bindings, "function cacheRefuse(){", |s| rollback(&s));
     }
 }

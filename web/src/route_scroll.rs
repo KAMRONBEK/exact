@@ -306,6 +306,31 @@ pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
     pick(scroll_kinds(plan).is_empty(), part) + "'manual'"
 }
 
+/// A scalar script can leave before the first patch writes the row keys.
+/// Follow mounted parents across component and slot boundaries.
+pub(crate) fn mounted_path_keys(
+    plan: &Plan,
+    runner: &exact_core_engine::DevStyleSnapshot,
+    scrollers: &[usize],
+) -> std::collections::BTreeSet<exact_core_engine::SsrViewId> {
+    let mut keys = std::collections::BTreeSet::new();
+    for view in crate::routes::split::visible_views(plan, runner) {
+        let Some(site) = runner.view_site(view) else {
+            continue;
+        };
+        if scrollers.binary_search(&(site.0 as usize)).is_err() {
+            continue;
+        }
+        let path = std::iter::successors(Some(view), |&id| runner.view_node(id)?.parent);
+        for id in path {
+            if runner.view_occurrences(id).next().is_none() || !keys.insert(id) {
+                break;
+            }
+        }
+    }
+    keys
+}
+
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
 /// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {

@@ -131,6 +131,11 @@ impl CompiledModule {
         append_fetch_grants(lines, &mut self.bytes);
         self
     }
+
+    pub fn with_secret_grants(mut self, lines: &[String]) -> Self {
+        grants::append_lines(grants::SECRET_TAG, lines, &mut self.bytes);
+        self
+    }
 }
 
 /// Typed containment or execution fault from a native JS engine.

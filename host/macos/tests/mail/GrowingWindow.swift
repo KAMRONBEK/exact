@@ -30,6 +30,9 @@ extension ExactMacAppDelegate {
       let fixed = host.views[find("fixed")!] as? SceneTextAreaScroll
     else { fatalError("missing field") }
     let area = scroll.textArea
+    precondition(
+      area.accessibilityIdentifier() == "draft" && scroll.accessibilityIdentifier() != "draft",
+      "the text area carries its testId, not the scroll view around it")
     func press(_ name: String) {
       precondition(host.performAccessiblePress(find(name)!))
     }

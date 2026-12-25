@@ -4,6 +4,7 @@ use crate::native_views::{
     stage_android_native_views,
 };
 
+mod approvals;
 mod rules;
 
 #[test]

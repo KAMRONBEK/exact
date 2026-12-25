@@ -1,6 +1,6 @@
 // The index holds measured deviations from the estimate.
-function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,scrollTarget){
-  /*control.pitch-binding*/ {rail,pitch,queue,port,node}=state;
+function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTarget,/*}direct-width*/signal,scrollTarget){
+  /*resize-pitch{*/let/*}else{*/const/*}resize-pitch*/ {rail,pitch,queue,port,node}=state;
   let rows=[],width,invalid=false,anchor;
   /*window-kept{*/let visit,heights;
   function useVisit(){
@@ -13,12 +13,12 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   }
   useVisit();state.reuse=heights.size;
   /*}else{*/const heights=new Map();/*}window-kept*/
-  const tree=new Map(),pending=new Map(),dirty=new Set();/*control.fresh-heights*/
-  state.markKeys=positions=>{/*control.retire-approach*/for(const i of positions)dirty.add(i);};
-  const reset=()=>{invalid=true;pending.clear();/*control.reset-approach*/queue();};
+  const tree=new Map(),pending=new Map(),dirty=new Set();/*fresh{*/const fresh=new Set();/*}else{*//*}fresh*/
+  state.markKeys=positions=>{/*measured-end{*/if(positions.length){state.a=null;state.y=port.scrollTop;}/*}else{*//*}measured-end*/for(const i of positions)dirty.add(i);};
+  const reset=()=>{invalid=true;pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
   state.resize=entries=>{
     for(const {target:slot,contentRect:{width:next,height}} of entries){
-      if(slot===/*control.width-target*/){
+      if(slot===/*direct-width{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}else{*/widthTarget/*}direct-width*/){
         /*window-kept{*/if((heights.width??next)!==next)reset();
         if(!invalid)heights.width=next;
         /*}else{*/if(width!==undefined&&width!==next)reset();/*}window-kept*/
@@ -43,7 +43,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   const measure=slot=>{observer.unobserve(slot);observer.observe(slot);};
   /*window-image{*/
   // A load or failure can leave the slot at zero without triggering a resize.
-  const waiting=/*control.image-guard*/new WeakSet();
+  const waiting=/*either-rows{*/state.imageRows&&/*}else{*//*}either-rows*/new WeakSet();
   if(waiting)for(const type of ['load','error'])rail.addEventListener(type,event=>{
     if(event.target.localName!=='img')return;
     const slot=event.composedPath().find(node=>node.parentElement===rail);
@@ -67,7 +67,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     const delta=/*sections{*/size(i,to)-size(i,from)/*}else{*/(to??pitch)-(from??pitch)/*}sections*/;
     if(!delta)return false;
     for(i++;i<=state.next.length;i+=i&-i){
-      /*control.work-add*/
+      /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
       tree.set(i,(tree.get(i)||0)+delta);
     }
     return true;
@@ -75,7 +75,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   function deviationAt(i){
     let y=0;
     for(;i>0;i-=i&-i){
-      /*control.work-sum*/
+      /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
       y+=tree.get(i)||0;
     }
     return y;
@@ -84,14 +84,14 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   state.rowAt=y=>{
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
-      /*control.work-search*/
+      /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
       const j=i+step,cost=(tree.get(j)||0)+step*pitch;
       if(j<=rows.length&&cost<=y){y-=cost;i=j;}
     }
     return i;
   };
   state.revise=(next,key,d,actual)=>{
-    /*control.apply-pitch*//*window-kept{*/
+    /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*window-kept{*/
     let reuse;
     if(rows!==next&&visit!==routeTop()[0]){
       useVisit();reuse=!invalid&&heights.width===width;
@@ -119,13 +119,13 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     if(invalid){
       if(actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
-      tree.clear();/*control.clear-fresh*//*window-kept{*/
+      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*window-kept{*/
       heights.width=width;
       // Equal row keys can have different heights in another visit of the same list.
       if(reuse)for(const [k,h] of heights){
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);
-      }else /*}else{*//*}window-kept*/heights.clear();/*control.reset-rail*/
+      }else /*}else{*//*}window-kept*/heights.clear();/*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
       state.slots.forEach(measure);
     }
     const before=rows.length,after=next.length;
@@ -139,26 +139,26 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
       if(value)tree.set(i,value);
     }
     for(const i of dirty){
-      /*control.work-reindex*/
+      /*work{*/node.windowRowWork.reindexed++;/*}else{*//*}work*/
       const oldKey=rows[i]?.key,newKey=next[i]?.key;
       if(oldKey===newKey)continue;
       adjust(i,heights.get(oldKey),heights.get(newKey));
-      if(!state.keys.has(oldKey))/*control.forget-height*/
+      if(!state.keys.has(oldKey))/*fresh{*/{/*}else{*//*}fresh*/heights.delete(oldKey);/*fresh{*/fresh.delete(oldKey);}/*}else{*//*}fresh*/
     }
-    /*control.indexed-rows*/rows=next;
+    /*window-kept{*/state.indexed=/*}else{*//*}window-kept*/rows=next;
     dirty.clear();
     for(const [key,height] of pending){
       const i=state.keys.get(key);
       if(i===undefined)continue;
-      /*control.work-measure*/
+      /*work{*/node.windowRowWork.measurements++;/*}else{*//*}work*/
       changed=adjust(i,heights.get(key),height)||changed;
-      heights.set(key,height);/*control.record-fresh*/
+      heights.set(key,height);/*fresh{*/fresh.add(key);/*}else{*//*}fresh*/
     }
     pending.clear();
     return changed;
   };
   state.restore=(offset,d,placing)=>{
-    /*control.work-anchor*/
+    /*work{*/node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;/*}else{*//*}work*/
     /*window-element{*/
     if(travel){
       // A correction during the browser's animation can stop it mid-list.
@@ -185,16 +185,15 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     return offset+Math.min(depth,Math.max(0,/*sections{*/extent/*}else{*/(h??pitch)/*}sections*/-1))-d;
   };
   state.move=offset=>{
-    /*control.work-correct*/
-    /*control.travel-before*/
-    /*control.scroll-owner*/
+    /*work{*/node.windowRowWork.corrections=(node.windowRowWork.corrections??0)+1;/*}else{*//*}work*/
+    /*list.scroll-to*/
     // Use the accepted position because the browser can clamp or round the write.
-    /*control.save-travel*/
+    /*measured-end{*/state.y=port.scrollTop;/*}else{*//*}measured-end*/if(anchor)anchor.y=/*measured-end{*/state.y/*}else{*/port.scrollTop/*}measured-end*/;
   };
-  state.measured=key=>/*control.measured-keys*/.has(key);
+  state.measured=key=>/*fresh{*/fresh/*}else{*/heights/*}fresh*/.has(key);
   // Empty rows touching either edge stay mounted so a new image can give them height.
   state.empty=i=>heights.get(rows[i].key)===0;
-  /*control.approached*/state.observer=observer;
+  /*measured-end{*/state.near=(h,m,c)=>{/*work{*/const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;/*}else{*//*}work*/const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;};/*}else{*//*}measured-end*/state.observer=observer;
   const options={passive:true,signal};
   /*window-element{*/
   let travel;
@@ -217,7 +216,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     queue();
   },options);
   scrollTarget.addEventListener('pointerdown',()=>{anchor=undefined;state.pressed=true;},options);
-  /*control.focus-reset*/
+  /*pins{*/node.addEventListener('focusin',()=>{anchor=undefined;},{signal});/*}else{*//*}pins*/
   for(const name of ['pointerup','pointercancel','dragend'])addEventListener(name,()=>{
     if(state.pressed){state.pressed=false;queue();}
   },options);

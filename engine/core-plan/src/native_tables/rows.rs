@@ -229,10 +229,12 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     }
     row.correction_off |= u32::from(read(PropId::Autocorrect)?.as_deref() == Some("off"));
     row.spelling_off |= u32::from(read(PropId::Spellcheck)?.as_deref() == Some("false"));
-    let off = |prop: PropId| u32::from(props.flag(prop as u16) == Some(false));
-    row.substitutions_off = off(PropId::SmartQuotes)
-        | off(PropId::SmartDashes) << 1
-        | off(PropId::TextReplacement) << 2;
+    // Markdown is source: three hyphens are a divider, and a long dash is not.
+    let typed = row.markdown == 0;
+    let off = |prop: PropId, on| u32::from(!props.flag(prop as u16).unwrap_or(on));
+    row.substitutions_off = off(PropId::SmartQuotes, typed)
+        | off(PropId::SmartDashes, typed) << 1
+        | off(PropId::TextReplacement, true) << 2;
     Ok(())
 }
 

@@ -345,7 +345,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
             };
             let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
             let block = block.as_str().unwrap_or("start");
-            let row = session
+            let (row, offset) = session
                 .reveal_row(
                     name.as_str()?,
                     key,
@@ -355,6 +355,10 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                     smooth,
                 )
                 .ok()??;
+            let position = match offset {
+                Some(offset) => RevealPosition::Offset((offset as f32).to_bits()),
+                None => position,
+            };
             (RevealTarget::Row(row), position)
         }
         _ => return None,
@@ -494,7 +498,7 @@ where
                     SetWindowOpacity(opacity.to_bits())
                 }
                 (name, args) => {
-                    let command = if name == "scrollIntoView" {
+                    let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
                         // Revealing a row can move its window without a scene edit.
                         self.view.forget_frames();
                         reveal(session, args)
@@ -513,20 +517,46 @@ where
     /// AppKit instead needs the pending end to answer it at the clip's offset.
     pub(super) fn prepare_host_commands(&mut self) {
         self.collect_host_commands(None);
-        #[cfg(all(exact_native, target_os = "ios"))]
-        if const { exact_core_plan::PLACES && SELECT & exact_core_plan::WINDOWS != 0 } {
-            if self.view.places_lists.is_none() {
-                return;
+        if const { !Self::HOST_REVEALS || SELECT & exact_core_plan::WINDOWS == 0 }
+            || cfg!(exact_android_canvas)
+        {
+            return;
+        }
+        // The last reveal decides where the clips rest.
+        let (mut targets, mut last) = (None, None);
+        for command in &self.window.pending_host_commands {
+            let Reveal(target, position) = command else {
+                continue;
+            };
+            let RevealTarget::Element(id) = target else {
+                last = None;
+                continue;
+            };
+            let by_id = targets.get_or_insert_with(|| {
+                let lists = self.session.as_ref().map(|s| s.virtualized_list_slots());
+                let any = lists.is_some_and(|lists| !lists.is_empty());
+                any.then(|| self.command_targets()).unwrap_or_default()
+            });
+            let Some(slot) = by_id.get(id).map(|target| target.slot) else {
+                continue;
+            };
+            #[cfg(all(exact_native, target_os = "ios"))]
+            if let (true, Some(_), Some(session)) = (
+                exact_core_plan::PLACES,
+                self.view.places_lists,
+                self.session.as_mut(),
+            ) {
+                session.reveal_list_ancestors(slot);
             }
-            let mut targets = None;
-            for command in &self.window.pending_host_commands {
-                if let Reveal(RevealTarget::Element(id), _) = command {
-                    let by_id = targets.get_or_insert_with(|| self.command_targets());
-                    if let (Some(session), Some(target)) = (self.session.as_mut(), by_id.get(id)) {
-                        session.reveal_list_ancestors(target.slot);
-                    }
-                }
-            }
+            last = Some((slot, *position));
+        }
+        if let (Some((slot, RevealPosition::Align { block, smooth, .. })), Some(session)) =
+            (last, self.session.as_mut())
+        {
+            let block = ["start", "center", "end", "nearest"][usize::from(block)];
+            // If the list refuses the rows it needs there, the clip still moves and its report
+            // asks for them again.
+            let _ = session.prepare_reveal(slot, block, smooth);
         }
     }
 

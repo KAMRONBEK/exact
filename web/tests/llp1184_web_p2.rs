@@ -1313,7 +1313,7 @@ component Far:
     for own in [
         "node.scrollTo({top:offset,",
         "node.scrollTo({left,top,",
-        "n.scrollTo({top,",
+        "n.scrollTo({top:",
         "(port===node?node:{scrollTo:__noop}).scrollTo(",
         "__noop(left,top)",
     ] {

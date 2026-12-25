@@ -1161,3 +1161,52 @@ component Editor:
         assert_eq!(helper.contains("ended.add"), refreshes, "{sent}");
     }
 }
+
+/// Only the loop over resources can skip a module read, so a page without one has no gate row.
+#[test]
+fn a_page_that_only_writes_through_its_module_publishes_a_script_that_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, out) = (dir.path().join("app"), dir.path().join("out"));
+    std::fs::create_dir(&app).unwrap();
+    let lines = (0..52)
+        .map(|line| format!("      text \"Line {line}\"\n"))
+        .collect::<String>();
+    let source = format!(
+        r#"component App:
+  state sends = 0
+  mutation saved as shape string
+  action save:
+    send saved = resolveText(sends.toString())
+    sends = sends + 1
+  view:
+    column:
+      button "Save" press=save
+      text (match saved {{ case some(reply) => reply, case none => "empty" }})
+{lines}"#
+    );
+    for (name, content) in [
+        (
+            "app.json",
+            include_str!("../../apps/web-fixture/data/app.json"),
+        ),
+        (
+            "app.ts",
+            "export function resolveText(text: string) { return text }",
+        ),
+        ("app.contract", &source),
+    ] {
+        std::fs::write(app.join(name), content).unwrap();
+    }
+    let page = crate::tests::publish(&app, &out);
+    assert!(page.contains("function deliver(") && !page.contains("function gates("));
+    crate::tests::run_js(&format!(
+        r#"let scripts=0;
+for(const [,attributes,script] of {}.matchAll(/<script([^>]*)>([^]*?)<\/script>/g)){{
+  if(!script||/type=/.test(attributes))continue;
+  new Function(script);
+  scripts++;
+}}
+if(!scripts)throw Error('no inline script');"#,
+        crate::resource::quote(&page)
+    ));
+}

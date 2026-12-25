@@ -21,6 +21,31 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "bottom tools must appear once below a page with a hidden title",
         ),
         (
+            "$0.search ? searchToolbarItem(bar) : makeBarItem($0)",
+            "makeBarItem($0)",
+            "search must stand between the bottom actions",
+        ),
+        (
+            "item.search || (itemsByNode",
+            "(itemsByNode",
+            "an unchanged search must leave the toolbar items alone",
+        ),
+        (
+            "search ? 1 << 6 : row.flags",
+            "row.flags",
+            "an unchanged search must leave the toolbar items alone",
+        ),
+        (
+            "$0.search ? searchToolbarItem(bar) != nil :",
+            "!$0.search &&",
+            "a toolbar that draws only search must show",
+        ),
+        (
+            "$0.search ? searchToolbarItem(bar) != nil :",
+            "$0.search ||",
+            "a toolbar must hide when only spacers are left",
+        ),
+        (
             "nav.setNavigationBarHidden(hidden, animated: animated)",
             "nav.setNavigationBarHidden(hidden, animated: false)",
             "pop left the Back button over the root",
@@ -36,8 +61,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "navigation raised the document above native scroll chrome",
         ),
         (
-            "barButton.applyFace(id, in: s, host: self)",
-            "_ = id",
+            "tintColor = ink.map { host.packedControlColour($0.light, $0.dark) }",
+            "",
             "symbol item lost its authored foreground",
         ),
         (

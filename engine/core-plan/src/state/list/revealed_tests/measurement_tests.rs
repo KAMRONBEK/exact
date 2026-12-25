@@ -195,7 +195,7 @@ fn a_keyed_reveal_counts_prepended_heights_once() {
         s.publish_list(id, PLACEMENT_PIXEL, false);
         s.action(ActionsId(0), &[Value::Number(count)]).unwrap();
         s.publish_list(id, PLACEMENT_PIXEL, false);
-        let row = s
+        let (row, _) = s
             .reveal_row("chat", &Value::Number(10.), "start", None, None, false)
             .unwrap()
             .unwrap();

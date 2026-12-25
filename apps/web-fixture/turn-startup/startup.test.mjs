@@ -7,6 +7,7 @@ import { parseAst } from 'rolldown/parseAst';
 import { cdpBrowser, suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { tool } from '../../../tools/browser/paths.mjs';
 import { fixtureDeadlineMs } from '../../../web/tests/support/browser.mjs';
+import { inlineDevelopment } from '../../../web/tests/support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const ids = size => Array.from({ length: size }, (_, i) => `activation-${i}`);
@@ -43,7 +44,7 @@ function publish(app, mode, output, publisher = explicitPublisher ||
   if (mode === 'development') args.push('--dev');
   const result = Bun.spawnSync([publisher,...args], {cwd:root});
   expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
-  return readFileSync(join(output,'index.html'),'utf8');
+  return inlineDevelopment(output, readFileSync(join(output,'index.html'),'utf8'));
 }
 
 beforeAll(async () => {
@@ -909,11 +910,13 @@ function counted(html, seed) {
     expect(matches).toHaveLength(1);
     return matches[0];
   }
-  const body = name => only(nodes.filter(n => n.type === 'FunctionDeclaration' && n.id?.name === name)).body;
-  const kept = body('kept'), patch = body('patch');
+  const functions = nodes.filter(n => n.type === 'FunctionDeclaration');
+  const kept = only(functions.filter(n => n.id?.name === 'kept')).body;
   edits.push([kept.start+1,'globalThis.rowWork && rowWork.visits++;']);
-  const loop = only([...syntax(patch)].filter(n => n.type === 'ForOfStatement' &&
-    n.right.name === 'rows' && n.body.type === 'BlockStatement'));
+  // A page that defers turns during a patch does the work in `patchRows`.
+  const patches = functions.filter(n => /^patch(Rows)?$/.test(n.id?.name));
+  const loop = only(patches.flatMap(patch => [...syntax(patch)]).filter(n =>
+    n.type === 'ForOfStatement' && n.right.name === 'rows' && n.body.type === 'BlockStatement'));
   edits.push([loop.body.start+1,'globalThis.rowWork && rowWork.patches++;']);
   if (seed) {
     const hit = only([...syntax(kept)].filter(n => n.type === 'IfStatement' &&

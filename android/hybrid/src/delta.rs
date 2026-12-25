@@ -305,6 +305,8 @@ impl Session {
             mark_rows!(system_bars, MASK_META_STR);
             #[cfg(all(exact_native, any(feature = "box-shadows", not(target_os = "android"))))]
             mark_rows!(shadows, MASK_META_STR);
+            #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
+            mark_rows!(press_feedback, MASK_META_STR);
             mark_rows!(paints, MASK_PAINT);
             mark_rows!(colours, MASK_TEXT_STYLE);
             mark_rows!(fonts, MASK_TEXT_STYLE);
@@ -464,6 +466,8 @@ impl Session {
                         any(feature = "box-shadows", not(target_os = "android"))
                     ))]
                     Some(Table::BoxShadow) => MASK_META_STR,
+                    #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
+                    Some(Table::PressFeedback) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
@@ -1058,6 +1062,12 @@ impl Session {
                 if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
                     buf.push(0x20);
                     push_floats(&mut buf, [s.top, s.right, s.bottom, s.left]);
+                }
+                #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
+                if let Some((press, _)) = self.snapshot.row::<exact_scene::PressFeedback>(id) {
+                    buf.push(0x10 | press.flags as u8);
+                    push_floats(&mut buf, [press.opacity, press.scale]);
+                    push_u32(&mut buf, rgba_to_argb(shade(press.bg_light, press.bg_dark)));
                 }
                 crate::fields::encode_field_hints(
                     &mut buf,

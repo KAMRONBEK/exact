@@ -725,11 +725,10 @@ test('cold slot handoff preserves the committed count on first navigation', asyn
     expect(await page.getByTestId('one').count(), mode).toBe(0);
     await page.getByTestId('add').click();
     expect(await page.getByTestId('one').textContent(), mode).toBe('One');
-    let refusal;
     if (mode === 'release') {
       const refuse = route => route.fulfill({status: 503});
       await page.route('**/regions/*.js', refuse);
-      refusal = await page.evaluate(async () => {
+      const refusal = await page.evaluate(async () => {
         try { await navigation.navigate('/shop').finished; }
         catch (error) { return error.message; }
       });
@@ -777,7 +776,6 @@ test('cold slot handoff preserves the committed count on first navigation', asyn
       await page.getByTestId('shop').click();
       expect(await page.getByTestId('shop-count').textContent()).toBe('Shop 7');
       expect(await page.getByTestId('one').count()).toBe(0);
-      return [refusal, engine === 'firefox' ? 'The operation was aborted.' : 'Navigation was aborted'];
     }
   });
 }, 120000);

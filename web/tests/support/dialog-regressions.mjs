@@ -262,7 +262,8 @@ ${screen('Home', true)}${screen('Far', both)}`;
       expect(await p.evaluate("notice.matches(':modal')")).toBe(true);
       await press(p, '#done');
       expect(await p.evaluate('notice.open')).toBe(false);
-      await p.evaluate("notice.after(notice.cloneNode())");
+      // A turn removes a foreign node beside the dialog, but not one inside a text.
+      await p.evaluate("launch.firstElementChild.append(notice.cloneNode())");
       await press(p, '#launch');
       expect(await p.evaluate("!!document.querySelector('dialog:modal')")).toBe(false);
     });

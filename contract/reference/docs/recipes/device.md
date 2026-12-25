@@ -20,6 +20,16 @@ component App:
     text link.connection
 ```
 
+```json app.json
+{
+  "app": { "id": "com.example.network", "name": "Network" },
+  "packages": ["@exact/device"],
+  "permissions": {
+    "android.permission.ACCESS_NETWORK_STATE": "Shows whether you are online."
+  }
+}
+```
+
 A path to the network says nothing about your server. See how to
 [send again after a reconnect](../../../../modules/PACKAGES.md#send-again-after-a-reconnect)
 and how to [call an operation](../../../../modules/PACKAGES.md#call-an-operation).

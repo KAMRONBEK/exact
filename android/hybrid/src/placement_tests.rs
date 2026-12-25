@@ -330,6 +330,28 @@ fn a_late_measurement_above_the_reader_is_paid_once() {
 }
 
 #[test]
+fn a_listener_keeps_the_added_rows_mounted_when_a_drag_enters_them() {
+    let source = include_str!("../tests/fixtures/list-placement/app.contract")
+        .replace(r#"scroll-start="end" scrollFollowEnd=true"#, "scroll=moved")
+        .replace("before = before + 1", "before = before + 40")
+        .replace(
+            "  action add:",
+            "  state seen = \"\"\n  action moved(x: number, y: number, e: ScrollEvent)\n    seen = `${y}:${e.firstVisibleKey ?? \"-\"}`\n  action add:",
+        )
+        .replace(r#"button "Fill""#, "text seen testId=`seen-${seen}`\n      button \"Fill\"");
+    let mut chat = Chat::boot(&source);
+    chat.take();
+    chat.scroll(100., 7800., true);
+    chat.press("prepend");
+    assert_eq!(chat.row().map(|row| row.total), Some(1600.));
+    // The gesture has gone 800 points above its own start.
+    chat.scroll(-800., 7800., true);
+    chat.target("item-20");
+    chat.target("item-24");
+    chat.target("seen-0:-20");
+}
+
+#[test]
 fn an_authored_top_report_mounts_the_requested_window_without_a_gesture() {
     let mut chat = Chat::open(200, "scrollTop=1600");
     let feed = chat.target("feed");

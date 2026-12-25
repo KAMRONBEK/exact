@@ -15,10 +15,7 @@ const PICKER: &str = r#"component App:
 "#;
 
 fn check(app: &str, test: &str) {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    std::fs::write(dir.0.join("app.test.contract"), test).unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    let outcome = run_fixture(app, test);
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 

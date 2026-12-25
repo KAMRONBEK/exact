@@ -22,6 +22,16 @@
   turn(40)
   precondition(view.contentView.scrollPosition.y == 0)
   checkWheelFrames(view)
+
+  let parent = SceneScrollView(nodeId: 34, frame: view.frame)
+  parent.updateExtent(CGSize(width: 200, height: 600))
+  parent.flippedDoc.addSubview(view)
+  view.moveClip(to: CGPoint(x: 0, y: view.contentView.scrollRange.height))
+  for policy: UInt32 in [1, 2, 0] {
+    view.overscrollY = policy
+    turn(-1)
+    precondition(parent.contentView.scrollPosition.y == (policy == 0 ? 40 : 0))
+  }
 }
 
 private func checkWheelCurve() {

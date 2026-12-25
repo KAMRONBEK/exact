@@ -623,7 +623,8 @@ impl Packages {
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
-        if !self.can_reuse_host() {
+        // A reused link restores the executable alone.
+        if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
             return Ok(None);
         }
         for provider in &self.providers {
@@ -880,6 +881,7 @@ impl Packages {
             search.extend(graph.build(ctx, &self.lock, &mut args)?);
             args.extend_from_slice(&search);
             graph.link(ctx.resources, ctx.triple, &mut args)?;
+            graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
             return Ok((args, search));
         }
         let separate = !matches!(mode, Composition::Embedded);
@@ -908,6 +910,7 @@ impl Packages {
         }
         let mut frameworks = vec![];
         graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
+        graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
         if !separate {
             args.extend_from_slice(&search);
         }

@@ -1,8 +1,8 @@
 use super::{Requests, ANDROID};
 use exact_module_schema::android::Component;
 use exact_module_schema::BundleContribution::{
-    self, AndroidActivity, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
-    AndroidQueryAction, AndroidQueryPackage, AndroidSupportsRtl,
+    self, AndroidActivity, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata,
+    AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
 };
 use roxmltree::Node;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +20,10 @@ pub(super) struct Approvals {
     removals: BTreeMap<(String, Option<String>), Matches>,
     packages: BTreeSet<String>,
     removed_startup: bool,
-    startup: Option<Component>,
+    /// Elements that several libraries declare, with the metadata that they ask for.
+    shared: BTreeMap<String, Component>,
+    /// Elements that the app has not approved as its libraries declare them, with those libraries.
+    unapproved: BTreeMap<String, (Component, BTreeSet<String>)>,
     pub(super) protocols: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
@@ -31,31 +34,46 @@ pub(super) fn playback_permission(item: &BundleContribution) -> bool {
 }
 
 impl Approvals {
-    pub(super) fn rtl(&mut self, source: &str) -> Result<(), String> {
-        let key = "application/supportsRtl";
+    pub(super) fn application(
+        &mut self,
+        source: &str,
+        attribute: &str,
+        value: &str,
+    ) -> Result<(), String> {
+        let key = format!("application/{attribute}");
+        let item = AndroidApplication {
+            attribute: attribute.into(),
+            value: value.into(),
+        };
         if source == APP {
-            self.allowed.insert(key.into(), AndroidSupportsRtl);
-        } else if self.allowed.contains_key(key) {
-            self.selected.insert(AndroidSupportsRtl);
+            self.allowed.insert(key, item);
+        } else if self.allowed.get(&key) == Some(&item) {
+            self.selected.insert(item);
         } else {
             return Err(format!(
-                "Approve {key} with android:supportsRtl=\"true\" in {APP}."
+                "Approve {key} with android:{attribute}=\"{value}\" in {APP}."
             ));
         }
         Ok(())
     }
 
     pub(super) fn has_components(&self) -> bool {
-        self.startup.is_some()
+        !self.shared.is_empty()
             || self.selected.iter().any(|item| {
-                matches!(item, AndroidComponent(_) | AndroidSupportsRtl)
+                matches!(item, AndroidComponent(_) | AndroidApplication { .. })
                     || playback_permission(item)
             })
     }
 
     pub(super) fn check(&mut self, package: &str, errors: &mut Vec<String>) {
+        let shared = std::mem::take(&mut self.shared);
         self.selected
-            .extend(self.startup.take().map(AndroidComponent));
+            .extend(shared.into_values().map(AndroidComponent));
+        for (key, (element, sources)) in std::mem::take(&mut self.unapproved) {
+            let sources = Vec::from_iter(sources).join(", ");
+            let xml = element.xml().replace("><", ">\n<");
+            errors.push(format!("Approve {key} from {sources} with this element in {APP}, or use a library without it:\n{xml}"));
+        }
         let mut activities = BTreeSet::new();
         let mut aliases = Vec::new();
         let mut authorities = BTreeSet::new();
@@ -135,28 +153,57 @@ impl Approvals {
         }
         let tag = node.tag_name();
         let name = node.attribute((ANDROID, "name")).unwrap_or("");
-        let key = format!("{parent}{tag:?} {name}").trim_end().to_owned();
-        let unsupported = || {
-            format!("unsupported Android contribution {key}. Remove this element or use a library without it (LLP 1172.008.003 D2–D3).")
+        let own = parent.is_empty().then(|| own_permission(node)).flatten();
+        let key = if own.is_some() {
+            format!("permission {name}")
+        } else {
+            format!("{parent}{tag:?} {name}").trim_end().to_owned()
         };
-        if tag.namespace().is_some() || !identifier(name) {
+        let kind = (parent, tag.name());
+        let removable = matches!(
+            kind,
+            ("", "uses-permission" | "uses-feature")
+                | (
+                    "application/",
+                    "activity"
+                        | "meta-data"
+                        | "provider"
+                        | "receiver"
+                        | "activity-alias"
+                        | "service"
+                )
+                | ("queries/", "action" | "package")
+        );
+        let unsupported = || {
+            let remedy = if removable && !app {
+                format!("Drop it with tools:node=\"remove\" in the app's {APP}")
+            } else {
+                "Remove this element".into()
+            };
+            let open = tag.name() != "activity"
+                && node.attribute((ANDROID, "exported")) == Some("true")
+                && !node.has_attribute((ANDROID, "permission"));
+            let reason = if open {
+                " It is exported without a permission."
+            } else {
+                ""
+            };
+            format!("unsupported Android contribution {key}.{reason} {remedy} or use a library without it (LLP 1172.008.003 D2–D3).")
+        };
+        let named = if parent == "application/" {
+            class_name(name)
+        } else {
+            own.is_some() || identifier(name)
+        };
+        if tag.namespace().is_some() || !named {
             return Err(unsupported());
         }
-        let kind = (parent, tag.name());
         if app && node.attribute((TOOLS, "node")) == Some("remove") {
             let selector = node.attribute((TOOLS, "selector"));
             if node.first_element_child().is_some()
                 || node.attributes().len() != 2 + usize::from(selector.is_some())
                 || selector == Some("")
-                || !matches!(
-                    kind,
-                    ("", "uses-permission" | "uses-feature")
-                        | (
-                            "application/",
-                            "activity" | "meta-data" | "provider" | "receiver" | "activity-alias"
-                        )
-                        | ("queries/", "action" | "package")
-                )
+                || !removable
             {
                 return Err(unsupported());
             }
@@ -169,8 +216,12 @@ impl Approvals {
             }
             return Ok(());
         }
-        let contribution = parse(node, kind).ok_or_else(unsupported)?;
+        if app && own.is_some() && tag.name() == "uses-permission" {
+            return Ok(());
+        }
+        let contribution = own.or_else(|| parse(node, kind));
         if app {
+            let contribution = contribution.ok_or_else(unsupported)?;
             if let AndroidPermission { name } = &contribution {
                 requests.insert((name.clone(), source.into()));
             }
@@ -187,7 +238,9 @@ impl Approvals {
                 if label != &key || selector.as_deref().is_some_and(|s| s != package) {
                     continue;
                 }
-                if remove || matches!(contribution, AndroidFeature { required: true, .. }) {
+                let optional =
+                    matches!(&contribution, Some(AndroidFeature { required, .. }) if !required);
+                if remove || tag.name() == "uses-feature" && !optional {
                     return Err(format!("Cannot remove {key}. Keep required features and use at most one matching marker."));
                 }
                 matches.insert((digest.into(), node.range().start));
@@ -197,6 +250,7 @@ impl Approvals {
             }
         }
         if !remove {
+            let contribution = contribution.ok_or_else(unsupported)?;
             if let AndroidComponent(c) = &contribution {
                 if c.element == "provider" && c.name == STARTUP {
                     for (entry, value) in &c.metadata {
@@ -211,7 +265,20 @@ impl Approvals {
             }
             if let AndroidPermission { name } = contribution {
                 requests.insert((name, source.into()));
-            } else if !self.select(&key, contribution) {
+            } else if !self.select(&key, contribution.clone()) {
+                if let AndroidComponent(c) = contribution {
+                    let whole = match self.allowed.get(&key) {
+                        Some(AndroidComponent(approved)) if in_parts(&c) => approved.clone(),
+                        _ => c.clone(),
+                    };
+                    let (whole, sources) = self
+                        .unapproved
+                        .entry(key)
+                        .or_insert_with(|| (whole, BTreeSet::new()));
+                    join(whole, c);
+                    sources.insert(source.escape_debug().to_string());
+                    return Ok(());
+                }
                 return Err(format!("Approve {key} with matching attributes in the app's {APP}. Use a library without it if it is unwanted."));
             }
         }
@@ -243,22 +310,25 @@ impl Approvals {
             return false;
         };
         match (item, allowed) {
-            (AndroidComponent(c), AndroidComponent(approved))
-                if c.name == STARTUP && c.element == "provider" =>
-            {
-                // Each library requests a subset of the approved initializers.
+            (AndroidComponent(c), AndroidComponent(approved)) if in_parts(&c) => {
+                // Each library requests a part of the approved element, such as its initializers.
                 let mut expected = approved.clone();
                 expected
                     .metadata
                     .retain(|key, _| c.metadata.contains_key(key));
+                if c.element == "service" {
+                    expected
+                        .attributes
+                        .retain(|key, _| c.attributes.contains_key(key));
+                    expected.filters.retain(|f| c.filters.contains(f));
+                }
                 if c != expected {
                     return false;
                 }
-                if let Some(provider) = &mut self.startup {
-                    provider.metadata.extend(c.metadata);
-                } else {
-                    self.startup = Some(c);
-                }
+                self.shared
+                    .entry(key.into())
+                    .and_modify(|whole| join(whole, c.clone()))
+                    .or_insert(c);
             }
             (item, allowed) if &item == allowed => {
                 self.selected.insert(item);
@@ -267,6 +337,46 @@ impl Approvals {
         }
         true
     }
+}
+
+/// Whether several libraries may each declare a part of this element.
+fn in_parts(c: &Component) -> bool {
+    c.name == STARTUP && c.element == "provider" || c.element == "service"
+}
+
+/// Add what one library declares of an element to what the others do.
+fn join(whole: &mut Component, part: Component) {
+    whole.attributes.extend(part.attributes);
+    whole.metadata.extend(part.metadata);
+    for filter in part.filters {
+        if !whole.filters.contains(&filter) {
+            whole.filters.push(filter);
+        }
+    }
+}
+
+/// A permission under the app's own package that its signature protects, so no other app can
+/// hold it. AndroidX declares and requests one. A single approval covers both elements.
+fn own_permission(node: Node) -> Option<BundleContribution> {
+    let name = node.attribute((ANDROID, "name"))?;
+    let level = node.attribute((ANDROID, "protectionLevel"));
+    let valid = match node.tag_name().name() {
+        "permission" => level == Some("signature") && node.attributes().len() == 2,
+        "uses-permission" => node.attributes().len() == 1,
+        _ => false,
+    };
+    let own = name
+        .strip_prefix("${applicationId}.")
+        .is_some_and(identifier);
+    (valid && own && node.first_element_child().is_none()).then(|| {
+        AndroidComponent(Component {
+            element: "permission".into(),
+            name: name.into(),
+            attributes: [("protectionLevel".into(), "signature".into())].into(),
+            metadata: BTreeMap::new(),
+            filters: Vec::new(),
+        })
+    })
 }
 
 fn identifier(name: &str) -> bool {
@@ -283,8 +393,10 @@ fn identifier(name: &str) -> bool {
 fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
     let nested = node.first_element_child().is_some();
     if kind.0 == "application/"
-        && (matches!(kind.1, "provider" | "activity-alias" | "receiver")
-            || kind.1 == "activity" && nested)
+        && (matches!(
+            kind.1,
+            "provider" | "activity-alias" | "receiver" | "service"
+        ) || kind.1 == "activity" && nested)
     {
         return component(node, kind.1);
     }
@@ -298,7 +410,7 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
             || !attr
                 .value()
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._@:/-|".contains(&c))
+                .all(|c| c.is_ascii_alphanumeric() || b"._@:/-|$".contains(&c))
         {
             return None;
         }
@@ -350,8 +462,14 @@ fn address(value: &str) -> bool {
     })
 }
 
-fn component_name(name: &str) -> bool {
-    name.contains('.')
+/// A class, which can be nested in another one.
+fn class_name(name: &str) -> bool {
+    name.split('$').all(identifier)
+}
+
+pub(super) fn component_name(name: &str) -> bool {
+    class_name(name)
+        && name.contains('.')
         && !matches!(
             name,
             crate::hybrid_verify::HYBRID_ACTIVITY | crate::native_views::protocol::DOCUMENT
@@ -367,17 +485,21 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     for a in node.attributes() {
         let value = a.value();
         let valid = match (a.namespace()?, a.name()) {
-            (TOOLS, "node") if tag == "provider" && value == "merge" => continue,
-            (TOOLS, "ignore") if tag == "provider" && value == "ExportedContentProvider" => {
-                continue
-            }
+            (TOOLS, "node") if value == "merge" => continue,
+            // Only lint reads these.
+            (TOOLS, "ignore" | "targetApi") => continue,
             (ANDROID, "name") => continue,
-            (ANDROID, "exported" | "enabled") => matches!(value, "true" | "false"),
+            (ANDROID, "exported" | "enabled") if matches!(value, "true" | "false") => true,
+            // A library can enable a component from an API level on, with a boolean of its own.
+            (ANDROID, "enabled") => value.strip_prefix("@bool/").is_some_and(identifier),
             (ANDROID, "permission") => identifier(value) && value.contains('.'),
-            (ANDROID, "directBootAware") if tag == "receiver" => value == "false",
+            (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
+                matches!(value, "true" | "false")
+            }
+            (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
             (ANDROID, "grantUriPermissions") if tag == "provider" => value == "false",
             (ANDROID, "authorities") if tag == "provider" => address(value),
-            (ANDROID, "targetActivity") if tag == "activity-alias" => identifier(value),
+            (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
             (ANDROID, "theme") if tag == "activity" => identifier(
                 value
                     .strip_prefix("@style/")
@@ -391,16 +513,13 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
         attributes.insert(a.name().to_owned(), value.to_owned());
     }
     let exported = attributes.get("exported")? == "true";
+    let guarded = attributes.contains_key("permission")
+        || tag == "provider" && node.attribute((ANDROID, "enabled")) == Some("false");
+    if exported && tag != "activity" && !guarded {
+        return None;
+    }
     if tag == "provider" {
         attributes.get("authorities")?;
-        if exported
-            && !attributes.contains_key("permission")
-            && node.attribute((ANDROID, "enabled")) != Some("false")
-        {
-            return None;
-        }
-    } else if tag != "activity" && !attributes.contains_key("permission") {
-        return None;
     }
     if tag == "activity-alias" {
         attributes.get("targetActivity")?;
@@ -415,7 +534,8 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             else {
                 return None;
             };
-            if !identifier(&name) || metadata.insert(name, value).is_some() {
+            // Component registries put their own word before the class: `backend:sdk.Factory`.
+            if !name.split(':').all(class_name) || metadata.insert(name, value).is_some() {
                 return None;
             }
         } else {
@@ -425,6 +545,8 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     if tag == "activity" && (!exported || filters.is_empty()) {
         return None;
     }
+    // Two manifests can list the same filters in a different order.
+    filters.sort();
     Some(AndroidComponent(Component {
         element: tag.into(),
         name: name.into(),
@@ -435,10 +557,17 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
 }
 
 fn filter(node: Node) -> Option<String> {
-    if node.attributes().len() != 0 {
+    let priority = node.attribute((ANDROID, "priority"));
+    if node.attributes().len() != usize::from(priority.is_some()) {
         return None;
     }
-    let mut xml = String::from("<intent-filter>");
+    let mut xml = match priority {
+        Some(value) => format!(
+            r#"<intent-filter android:priority="{}">"#,
+            value.parse::<i32>().ok()?
+        ),
+        None => "<intent-filter>".into(),
+    };
     let mut action = false;
     for child in node.children().filter(Node::is_element) {
         if child.first_element_child().is_some() || child.tag_name().namespace().is_some() {

@@ -205,6 +205,45 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
 }
 
 #[test]
+fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
+    let source = r#"component App:
+  state size = "s"
+  state many = false
+  action pick(value: string):
+    size = value
+  view:
+    column:
+      text size
+      input type="radio" value="s" checked=(size == "s") change=pick aria-label="Small"
+      if many:
+        input type="radio" value="l" change=pick aria-label="Large"
+"#;
+    let (shown, _) = source.split_once("      input").unwrap();
+    let choices = r#"      select value=size change=pick aria-label="Size":
+        option "Small" value="s"
+      row role="radiogroup" aria-label="Size":
+        button "Small" role="radio" aria-checked=(size == "s") press=pick("s")
+      input type="checkbox" checked=many aria-label="Many"
+"#;
+    let key = "host.android.unpresented-control.radio";
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 9), ("app.contract", 11)]
+        );
+        let issue = finding(&out, key).unwrap();
+        assert!(issue.expected.as_deref().unwrap().contains("select"));
+        let fixed = run_app(command, &(shown.to_owned() + choices));
+        assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
 fn android_locates_both_refresh_attributes_and_accepts_the_button_alone() {
     let source = r#"keyframes breathe:
   0%, 100% opacity=1
@@ -566,7 +605,12 @@ fn android_paint_diagnostics_point_to_the_literal_and_leave_open_values_to_the_r
             let ok = run_app("exact check android", &repaired);
             assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
         }
-        let open = run_app("exact check android", &source("`0.${n}`"));
+        let open = if property == "z-index" {
+            "`${n}`"
+        } else {
+            "`0.${n}`"
+        };
+        let open = run_app("exact check android", &source(open));
         assert_eq!(open.exit_code, 0, "{:?}", open.findings);
     }
 }

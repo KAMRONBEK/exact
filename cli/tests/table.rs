@@ -22,6 +22,8 @@ mod macos;
 mod macos_build;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/platform.rs"]
+mod platform;
 #[path = "table/recipes.rs"]
 mod recipes;
 #[path = "table/reference.rs"]

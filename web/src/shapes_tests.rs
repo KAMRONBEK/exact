@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::form;
 
 const LABELS: &str = include_str!("../../apps/web-fixture/turn-startup/slots/app.contract");
 const VISITS: &str = include_str!("../../apps/web-fixture/turn-startup/8/app.contract");
@@ -126,22 +127,14 @@ fn shared_environment_layout_keeps_keyed_lists_on_ordinary_rows() {
 
 #[test]
 fn seeded_shared_inputs_repaint_when_the_site_and_key_stay_fixed() {
-    let compiled = contract::compile(LABELS).unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.binding_graph.set(true);
-    plan.facts
-        .shapes
-        .get_or_init(|| Shapes::select(&plan, &Census::default()));
     for scoped in [false, true] {
-        let bindings = kept(
-            &plan,
-            crate::bindings::runtime(scoped).unwrap(),
-            scoped,
-            false,
-        )
-        .unwrap();
-        let scopes = arguments(&plan, include_str!("binding-scopes.js").into(), SCOPE).unwrap();
-        let leaf = arguments(&plan, include_str!("leaf-updates.js").into(), LEAF).unwrap();
+        let scoped_form = if scoped { "scoped" } else { "" };
+        let bindings = form(
+            crate::bindings::RUNTIME,
+            &["shaped", scoped_form, "region", "region-cache", "derives"],
+        );
+        let scopes = form(include_str!("binding-scopes.js"), &["shaped", "locals"]);
+        let leaf = form(include_str!("leaf-updates.js"), &["shaped"]);
         let program = r#"
 const site=['site'],key='fixed',version=()=>[slot];
 let calls=0,slot=1;
@@ -335,37 +328,6 @@ fn a_column_that_uses_a_component_draws_itself() {
     // Another use keeps the component. The compiler inlines one.
     let source = format!("{source}      Badge(label=\"other\")\n{badge}");
     assert_eq!(selected(&source).sites.len(), 0, "{source}");
-}
-
-#[test]
-fn seeded_shared_cache_requires_once_per_selected_signature() {
-    for (runtime, rows) in [
-        (include_str!("binding-scopes.js"), SCOPE),
-        (include_str!("leaf-updates.js"), LEAF),
-        (include_str!("host-dev.js"), HOST),
-    ] {
-        assert!(crate::bindings::hooks(runtime, rows).is_ok());
-        for (from, _) in rows {
-            for seed in [String::new(), from.repeat(2)] {
-                assert!(crate::bindings::hooks(&runtime.replace(from, &seed), rows).is_err());
-            }
-        }
-    }
-    let compiled = contract::compile(LABELS).unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.binding_graph.set(true);
-    plan.facts
-        .shapes
-        .get_or_init(|| Shapes::select(&plan, &Census::default()));
-    for (scoped, compute) in [(false, COMPUTE), (true, COMPUTE_SCOPED)] {
-        let runtime = crate::bindings::runtime(scoped).unwrap();
-        assert!(kept(&plan, runtime.clone(), scoped, false).is_ok());
-        for (from, _) in [KEPT, SAME_INPUTS, compute, (REGION, "")] {
-            for seed in [String::new(), from.repeat(2)] {
-                assert!(kept(&plan, runtime.replacen(from, &seed, 1), scoped, false).is_err());
-            }
-        }
-    }
 }
 
 #[test]

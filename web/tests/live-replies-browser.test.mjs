@@ -649,6 +649,8 @@ component App:
     format("draft", "moveBlockDown")
   action lift:
     format("notes", "moveBlockUp")
+  action cite:
+    format("notes", "quote")
   action reorder(key: string, e: KeyboardEvent):
     if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
       if key == "ArrowUp":
@@ -671,6 +673,7 @@ component App:
         textarea id="draft" aria-label="Draft" value=body markup="markdown" data-markdown-paragraphs="true" input=edit select=inspect selectionchange=move
         textarea id="notes" aria-label="Notes" markup="markdown" keydown=reorder
       button "Lift" press=lift
+      button "Cite" press=cite
       button "Bold" press=bold
       button "Move block up" press=up aria-keyshortcuts="Control+Shift+ArrowUp"
       button "Move block down" press=down aria-keyshortcuts="Control+Shift+ArrowDown"
@@ -830,13 +833,17 @@ component LinkTool:
     await notes.evaluate(n=>n.setSelectionRange(6,6));
     const composition=await page.context().newCDPSession(page);
     await composition.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+    const cite=page.getByRole('button',{name:'Cite'});
     await lift.evaluate(n=>n.click());
+    await cite.evaluate(n=>n.click());
     expect(await readNotes()).toBe('top\n\nbにottom');
     await composition.send('Input.insertText',{text:'日本'});
     await composition.detach();
     expect(await readNotes()).toBe('top\n\nb日本ottom');
     await lift.evaluate(n=>n.click());
     expect(await readNotes()).toBe('b日本ottom\n\ntop');
+    await cite.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('> b日本ottom\n\ntop');
     const rows=Array(32).fill('🐱 &lt; <em>café</em>');
     const source='('+rows.join('\n')+')',bold='('+rows.map(s=>'**'+s+'**').join('\n')+')';
     await field.fill(source);

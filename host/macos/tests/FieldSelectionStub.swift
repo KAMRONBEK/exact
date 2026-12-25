@@ -1,3 +1,5 @@
+func macPostEdit(_: any MacTextDraft, _: SessionView, _: String) -> Bool? { nil }
+
 final class MacFieldSelection {
   var onChange: (() -> Void)?
   func selectionChanged() { onChange?() }

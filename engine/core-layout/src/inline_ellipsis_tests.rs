@@ -1,5 +1,11 @@
 use super::*;
 
+const ONE_LINE: [(StylePropId, StyleValue); 3] = [
+    (StylePropId::WHITE_SPACE, StyleValue::Keyword(2)),
+    (StylePropId::OVERFLOW_X, StyleValue::Keyword(1)),
+    (StylePropId::TEXT_OVERFLOW, StyleValue::Keyword(1)),
+];
+
 #[test]
 fn tier2_ellipsis_fits_the_resolved_content_box() {
     use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
@@ -7,12 +13,7 @@ fn tier2_ellipsis_fits_the_resolved_content_box() {
     let (mut session, root) = label_session();
     // Each glyph, including the ellipsis, advances 16 points.
     let mut check = |text: &str, extra: &[(P, V)], expected: &str, x| {
-        let nowrap = [
-            (P::WHITE_SPACE, V::Keyword(2)),
-            (P::OVERFLOW_X, V::Keyword(1)),
-            (P::TEXT_OVERFLOW, V::Keyword(1)),
-        ];
-        let rules = nowrap.into_iter().chain(extra.iter().copied());
+        let rules = ONE_LINE.into_iter().chain(extra.iter().copied());
         let slot = label(&mut session, root, text, rules);
         let wire = session.glyph_lines(slot).unwrap();
         let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
@@ -27,8 +28,11 @@ fn tier2_ellipsis_fits_the_resolved_content_box() {
         assert_eq!(shown, expected, "{extra:?}");
         assert_eq!(line.origin_x, x);
         assert_eq!(line.used, expected.chars().count() as f32 * 16.);
-        for (i, g) in glyphs.enumerate() {
+        for (i, (g, c)) in glyphs.zip(expected.chars()).enumerate() {
             assert_eq!(g.x, x + i as f32 * 16.);
+            // Selection reads these ranges: the marker selects nothing.
+            let source = &text[g.source_start as usize..g.source_end as usize];
+            assert_eq!(source.chars().next(), Some(c).filter(|c| *c != '…'));
         }
     };
     let long = "abcdefghijklmnop";
@@ -41,8 +45,27 @@ fn tier2_ellipsis_fits_the_resolved_content_box() {
     check("Coats", &[], "Coats", 0.);
     check("W", &[width(8)], "…", 0.);
     check("W", &[width(0)], "W", 0.);
-    check(hebrew, &[rtl], "תשרקצפעסנ…", -187.);
-    check(hebrew, &[rtl, width(135)], "תשרקצפע…", -217.);
+    // Chromium cuts a line at the end edge of its paragraph, whatever the direction of the text.
+    check(hebrew, &[rtl], "…טחזוהדגבא", 5.);
+    check(hebrew, &[rtl, width(135)], "…זוהדגבא", 7.);
+    check(hebrew, &[rtl, width(40)], "…א", 8.);
+    check(hebrew, &[rtl, width(40), right(8)], "…א", 0.);
+    let align_left = (P::TEXT_ALIGN, V::Keyword(1));
+    check(hebrew, &[rtl, align_left], "…טחזוהדגבא", 5.);
+    check("אבגד abc הוזחטיכ", &[rtl], "… abc דגבא", 5.);
+    check("אבג abcdefghijkl", &[rtl], "…hijkl גבא", 5.);
+    check(long, &[rtl], "…hijklmnop", 5.);
+    check(hebrew, &[], "תשרקצפעסנ…", 0.);
+    // A box too narrow for a letter and the marker keeps the first letter at its start edge.
+    check(hebrew, &[rtl, width(8)], "…א", -24.);
+    check(hebrew, &[rtl, width(38), left(30)], "…א", 6.);
+    let clamp = [
+        rtl,
+        width(200),
+        (P::WHITE_SPACE, V::Keyword(0)),
+        (P::LINE_CLAMP, V::Integer(1)),
+    ];
+    check("אבגד הוזח טיכלמנסעפצ", &clamp, "…חזוה דגבא", 40.);
     check("Coats", &[right(30)], "Coats", 0.);
     check("W", &[width(10), right(30)], "W", 0.);
     check("W", &[width(38), right(30)], "W…", 0.);
@@ -147,42 +170,18 @@ fn an_ellipsis_ends_within_the_box_after_spaced_and_larger_glyphs() {
 }
 
 #[test]
-fn unpadded_rtl_keeps_the_measured_marker_positions() {
-    // Reduce the Android line to the three spans separated by its two cuts.
-    // The last span is removed at 165 points, the last two at 135.
-    for (width, expected) in [(165., 71.984375), (135., 15.578125)] {
-        let mut line = LineRecord::default();
-        let unit = |px: f32| LayoutUnit::from_raw((px * 64.) as i32);
-        line.used = unit(241.015625);
-        line.origin.x = unit(width) - line.used;
-        let mut position = line.origin;
-        for advance in [121.59375, 26.40625, 93.015625] {
-            line.glyphs.push(LineGlyph {
-                glyph: Glyph {
-                    id: 1,
-                    advance,
-                    x_offset: 0.,
-                    y_offset: 0.,
-                    cluster: 0,
-                },
-                face: 0,
-                source: 0..0,
-                position,
-            });
-            position.x = position.x + unit(advance);
-        }
-        let marker = ClampedEllipsis {
-            face: 0,
-            gid: '…' as u16,
-            advance: 13.,
-            x_offset: 0.,
-            y_offset: 0.,
-            width,
-            inset_left: None,
-        };
-        let wire = encode_glyph_lines(&[line], 20., 0, String::new(), true, &[], Some(&marker));
-        let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
-        let last = doc.lines[0].runs.last().unwrap().glyphs.last().unwrap();
-        assert_eq!((last.gid, last.x), (marker.gid, expected));
-    }
+fn rtl_ellipsis_touches_letter_spaced_text() {
+    use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
+
+    let (mut session, root) = label_session();
+    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
+    let spacing = (P::LETTER_SPACING, V::Factor(4f32.to_bits()));
+    let rules = ONE_LINE.into_iter().chain([rtl, spacing]);
+    let slot = label(&mut session, root, "אבגדהוזחטיכלמנסעפצקרשת", rules);
+    let wire = session.glyph_lines(slot).unwrap();
+    let doc = exact_scene::exgl::decode_base64(&wire).unwrap();
+    let glyphs = doc.lines[0].runs.iter().flat_map(|r| &r.glyphs);
+    let xs: Vec<_> = glyphs.map(|g| g.x).collect();
+    // The box is 165 points wide. Each letter takes 16 points and 4 of spacing, the marker 16.
+    assert_eq!(xs, [9., 25., 45., 65., 85., 105., 125., 145.]);
 }

@@ -4,6 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::diagnostic::input_error;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
+use crate::routes::select_template;
 use crate::{plan::Plan, resource::quote};
 use exact_kernel_style::NodeType;
 use exact_plan::{NodesRow, ResourcesRow, TypeKind, TypesId};
@@ -358,28 +359,24 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
             plan.str(row.source) == exact_plan_analysis::canvas_performance::SOURCE
                 && resource(plan, &row)
         });
-        let mount =
-            crate::routes::select_template(include_str!("world-mount.js"), "metrics", metrics);
-        let mount =
-            crate::routes::select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
-        let mount =
-            crate::routes::select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
-        let mount = crate::routes::select_template(
+        let mount = select_template(include_str!("world-mount.js"), "metrics", metrics);
+        let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
+        let mount = select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
+        let mount = select_template(
             &mount,
             "late",
             bundles.values().any(|b| b.url.ends_with(".json")),
         );
-        let mount = crate::routes::select_template(&mount, "frames", development);
+        let mount = select_template(&mount, "frames", development);
         let sending = crate::commands::selected(plan).game_message;
-        js.push_str(&crate::routes::select_template(&mount, "send", sending));
+        js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));
     }
-    let world =
-        crate::routes::select_template(include_str!("world.js"), "bundle", !bundles.is_empty());
+    let world = select_template(include_str!("world.js"), "bundle", !bundles.is_empty());
     let cursor = plan
         .view_nodes()
         .any(|(_, node)| plan.facts.worlds.admits(plan, &node) && press_cursor(plan, &node));
-    js.push_str(&crate::routes::select_template(&world, "cursor", cursor));
+    js.push_str(&select_template(&world, "cursor", cursor));
     js.lines().map(str::trim).collect()
 }
 

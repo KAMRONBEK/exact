@@ -449,9 +449,10 @@ fn repeated_rows_lower_each_distinct_body_once() {
 fn arguments_and_initializers_share_bodies_with_bindings() {
     let p = contract::compile_at_tier(
         r#"component App:
+  state shown = true
   view:
     view:
-      if true:
+      if shown:
         text "one" testId="two"
         Label(value="two")
         Label(value="three")

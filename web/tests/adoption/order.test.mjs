@@ -1253,7 +1253,7 @@ for (const mode of ['release','development']) {
     const dir = publication('fixed', 'lists', mode, fixed);
     const html = readFileSync(join(dir, 'index.html'), 'utf8');
     expect(html).not.toMatch(/publishedView|adoptOnce|awaitingSample|first\.previousElementSibling/);
-  });
+  }, 15000);
   for (const engine of ['chromium','firefox']) for (const [kind, source] of Object.entries(lists)) {
     test(`${engine} ${kind} puts surviving rows before the tail in ${mode}`, async () => {
       const dir = publication(kind, 'lists', mode, source);

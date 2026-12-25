@@ -288,6 +288,7 @@ class SceneState : ToggleOwner() {
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
         if (HIT_SLOP) removeHitSlop(node)
+        if (PRESS_FEEDBACK) removePress(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -752,6 +753,7 @@ class SceneState : ToggleOwner() {
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
+                if (PRESS_FEEDBACK) readPress(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {

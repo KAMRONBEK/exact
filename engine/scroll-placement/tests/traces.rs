@@ -1363,3 +1363,50 @@ fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
     assert_eq!(next.sequence, page.sequence + 1);
     assert_eq!(next.payload, page.payload);
 }
+
+#[test]
+fn a_followed_end_carries_the_rows_into_a_newer_gesture() {
+    for (translated, displacement) in [(true, 80.), (true, 0.), (false, 80.)] {
+        let mut t = Trace::new(policy(Start::Start, true), Mutant::None);
+        t.core.set_translated(translated);
+        t.geometry.viewport = 200.;
+        t.edit(200, 8000., true, 0.);
+        t.user(Report {
+            epoch: 0,
+            offset: 7800.,
+            maximum: 7800.,
+            live: false,
+            origin: Origin::User,
+        });
+        let end = t.edit(202, 8080., true, displacement).unwrap();
+        // An idle reader goes to the new end, whatever moved.
+        assert_eq!(t.core.unapplied(), 0.);
+        t.host.begin_drag();
+        t.notice();
+        let held = t.core.pending().unwrap();
+        assert_eq!(held.sequence, end.sequence);
+        if !translated || displacement == 0. {
+            assert_eq!(end.payload, Payload::End);
+            assert_eq!(held, end);
+            continue;
+        }
+        let (run, total) = (1, displacement);
+        assert_eq!(end.payload, Payload::Follow { run, total });
+        assert_eq!(held.payload, Payload::Delta { run, total });
+        assert_eq!(t.core.unapplied(), displacement);
+        // Lift without movement still goes to the end.
+        t.notice();
+        let next = t.core.pending().unwrap();
+        assert_eq!(next.sequence, end.sequence + 1);
+        assert_eq!(next.payload, Payload::Follow { run, total });
+        t.core.acknowledge(Ack {
+            sequence: next.sequence,
+            epoch: 1,
+            run,
+            applied: total,
+            offset: 7880.,
+            cancelled: false,
+        });
+        assert_eq!((t.core.pending(), t.core.carried()), (None, 0.));
+    }
+}

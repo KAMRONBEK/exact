@@ -50,6 +50,20 @@ pub fn left_out(
     assert!(!app.join("jdk/invoked").exists());
     #[cfg(unix)]
     {
+        // The steps show while the builder runs, and its log stays out of both streams.
+        let script = "echo '[1/6] Compiling'; echo 'error: no plan' >&2; exit 1";
+        std::fs::write(toolchain.join("android/hybrid/build.sh"), script).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", app.join("bin/sh")).unwrap();
+        let build = command(&["build", "android", "--json"])
+            .env("EXACT_TOOLCHAIN_ROOT", &toolchain)
+            .output()
+            .unwrap();
+        let steps = String::from_utf8_lossy(&build.stderr);
+        assert_eq!(steps, "[1/6] Compiling\n", "{build:?}");
+        let result: serde_json::Value = serde_json::from_slice(&build.stdout).unwrap();
+        let message = result["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("error: no plan"), "{result}");
+        std::fs::remove_dir_all(app.join(".exact")).unwrap();
         let direct = direct_build_warnings(app);
         let [warning] = direct.as_slice() else {
             panic!("expected one warning: {direct:?}");

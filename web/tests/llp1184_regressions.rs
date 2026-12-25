@@ -1,5 +1,7 @@
 use exact_static_web::{build, build_with_cold_entries, Build, ColdEntries};
 use std::{fs, process::Command};
+#[path = "support/forms.rs"]
+mod forms;
 
 fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     let temp = tempfile::tempdir().unwrap();
@@ -390,18 +392,13 @@ component App:
     let proto_decodes = extract_decodes(&proto_rel);
     assert_eq!(proto_decodes.len(), 2);
 
-    let mutation_helpers = include_str!("../src/mutation.js")
+    let on = ["delivery", "decode-scalar", "decode-array"];
+    let mutation_helpers = forms::form(include_str!("../src/mutation.js"), &on)
         .lines()
         .filter(|l| {
             l.contains("function scalar(")
                 || l.contains("function array(")
                 || l.contains("function field(")
-        })
-        .map(|l| {
-            l.replace("/*delivery{*/", "")
-                .replace("/*}else{*//*}delivery*/", "")
-                .replace("/*}else{*//*finite*//*}delivery*/", "")
-                .replace("/*finite*/", "")
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -1035,7 +1032,7 @@ fn r2_063_transactional_set_tokens_leaves_no_wedged_offer_on_throw() {
 
 #[test]
 fn r2_066_style_trace_skips_cleared_declarations_on_self_and_ancestors() {
-    let dev_js = include_str!("../src/host-dev.js");
+    let dev_js = forms::form(include_str!("../src/host-dev.js"), &[]);
     // The following inspect method contains mutually exclusive template branches.
     let (style_js, _) = include_str!("../src/host-dev-style.js")
         .split_once("  inspect(id){")

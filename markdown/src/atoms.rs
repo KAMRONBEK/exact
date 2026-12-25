@@ -270,26 +270,18 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
             .iter()
             .any(|k| matches!(k.form, AtomForm::Prefix(_)));
     let is_line_start = |pos: usize| content.binary_search_by_key(&pos, |r| r.start).is_ok();
-    // The hidden markers inside a range, for a link's default label.
+    // `out.hidden` is in source order, so a label reads its own markers and the one that ends it.
     let label_of = |inner: &B| -> String {
-        if !out
-            .hidden
-            .iter()
-            .any(|(m, _)| m.start >= inner.start && m.end <= inner.end && !m.is_empty())
-        {
-            return source[inner.clone()].to_string();
-        }
-        let mut markers: Vec<&B> = out
-            .hidden
-            .iter()
-            .map(|(m, _)| m)
-            .filter(|m| m.start >= inner.start && m.end <= inner.end && !m.is_empty())
-            .collect();
-        markers.sort_unstable_by_key(|m| m.start);
+        let first = out.hidden.partition_point(|(m, _)| m.start < inner.start);
         let mut text = String::with_capacity(inner.len());
         let mut at = inner.start;
-        for m in markers {
-            if m.start >= at {
+        for (m, _) in &out.hidden[first..] {
+            #[cfg(test)]
+            tests::READ.set(tests::READ.get() + 1);
+            if m.start >= inner.end {
+                break;
+            }
+            if m.start >= at && m.end <= inner.end && !m.is_empty() {
                 text.push_str(&source[at..m.start]);
                 at = m.end;
             }

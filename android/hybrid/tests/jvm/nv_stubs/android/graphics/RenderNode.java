@@ -7,5 +7,7 @@ public final class RenderNode {
     public RenderNode(String label) {}
     public boolean setPosition(int left, int top, int right, int bottom) { return true; }
     public RecordingCanvas beginRecording() { return recorded; }
+    public RecordingCanvas beginRecording(int width, int height) { return recorded; }
+    public boolean hasDisplayList() { return true; }
     public void endRecording() {}
 }

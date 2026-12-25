@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick, select_template, CLAIM};
+use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -898,79 +898,67 @@ pub(crate) fn cache_turn(
     )
 }
 
-pub(crate) fn cache_declarations(plan: &Plan) -> &'static str {
-    if plan.facts.cache_journal.get() {
-        "const bindingCache=cacheTrack(new Map()),regionCache=cacheTrack(new Map());"
-    } else {
-        "const bindingCache=new Map(),regionCache=new Map();"
-    }
-}
-
 pub(crate) fn field_runtime(plan: &Plan, scopes: bool) -> String {
-    use crate::routes::select_template;
-    let source = select_template(include_str!("binding-journal.js"), "scopes", scopes);
-    let source = select_template(&source, "leaves", crate::leaf_updates::enabled(plan));
-    let source = select_template(&source, "journal", plan.facts.cache_journal.get());
-    select_template(&source, "commit-blur", plan.facts.route_blur.get())
+    select(
+        include_str!("binding-journal.js"),
+        &[
+            ("leaves", crate::leaf_updates::enabled(plan)),
+            ("viewport", crate::viewport_list::enabled(plan)),
+            ("scopes", scopes),
+            ("journal", plan.facts.cache_journal.get()),
+            ("commit-blur", plan.facts.route_blur.get()),
+        ],
+    )
 }
 
+/// The cache of the view. A deferred view can supply the caller of a region, which `shared` says.
 pub(crate) fn cache_runtime(
     plan: &Plan,
-    mut runtime: String,
+    scoped: bool,
+    root_only: bool,
     shared: bool,
     scopes: bool,
-) -> Result<String, String> {
-    plan.facts.binding_only.set(false);
-    // A deferred view can supply the caller. Leaf updates also wire the region store.
-    if !plan.facts.covered_regions.get()
-        && !shared
-        && !plan.facts.development
-        && !crate::leaf_updates::enabled(plan)
-    {
-        if let Some(start) = runtime.find("\nfunction region(") {
-            let length = runtime[start..]
-                .find("\nfunction cacheRefuse(")
-                .ok_or("Expected cache rollback after region")?;
-            runtime.replace_range(start..start + length, "");
-        }
-        // Retirement and rollback must agree on which caches exist.
-        if scopes
-            && plan.router.is_none()
-            && !plan.component_uses.is_empty()
-            && !plan.facts.cache_journal.get()
-            && plan.facts.derive_functions.borrow().is_empty()
-        {
-            plan.facts.binding_only.set(true);
-            runtime.patch(
-                "if(typeof deriveCache!=='undefined')deriveCache.clear();",
-                "",
-            )?;
-        }
-        if !scopes || plan.facts.binding_only.get() {
-            runtime = runtime
-                .replace(",regionCache=new Map()", "")
-                .replace("regionCache.clear();", "");
-        }
-    }
-    if !plan.facts.cache_journal.get() {
-        return Ok(runtime);
-    }
-    let runtime = hooks(
-        &runtime,
+) -> String {
+    let facts = &plan.facts;
+    let journal = facts.cache_journal.get();
+    let viewport = crate::viewport_list::enabled(plan);
+    let leaves = crate::leaf_updates::enabled(plan);
+    let shaped = crate::shapes::shared(plan);
+    // Leaf updates also wire the region store.
+    let regions = facts.covered_regions.get() || shared || facts.development || leaves;
+    // Retirement and rollback must agree on which caches exist.
+    let binding_only = !regions
+        && scopes
+        && plan.router.is_none()
+        && !plan.component_uses.is_empty()
+        && !journal
+        && facts.derive_functions.borrow().is_empty();
+    facts.binding_only.set(binding_only);
+    // The only region returned a kept group. No other cache owns it.
+    let single =
+        root_only && shaped && plan.regions.len() == 1 && facts.fixed_text_range.get() && !viewport;
+    let cache = select(
+        RUNTIME,
         &[
+            ("prior", facts.range_prior.get()),
+            ("shaped", shaped),
+            ("flat", facts.flat_view.get()),
+            ("scoped", scoped),
+            ("root", root_only && facts.flat_view.get() && !viewport),
+            ("leaves", leaves),
+            ("viewport", viewport),
+            ("derives", !binding_only),
             (
-                "const bindingCache=new Map(),regionCache=new Map();",
-                cache_declarations(plan),
+                "region-cache",
+                !single && (regions || scopes && !binding_only),
             ),
-            (
-                "function cacheRefuse(){bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();}",
-                "",
-            ),
+            ("journal", journal),
+            ("region", !single && regions),
         ],
-    )?;
+    );
+    let cache = cache.replace("/*leaf.runtime*/", &crate::leaf_updates::runtime(plan));
     // Preparation may replace cache records still owned by the accepted view.
-    let journal = field_runtime(plan, scopes);
-    Ok(format!("{journal}{runtime}"))
+    optional(journal, || field_runtime(plan, scopes)) + &cache
 }
 
 /// Finds the newest fragment sheet in the mount. `embed_build::fragment_document`
@@ -1033,81 +1021,6 @@ pub(crate) fn dom(
 #[path = "binding_tests.rs"]
 pub(crate) mod tests;
 
-pub(crate) fn runtime(scoped: bool) -> Result<String, String> {
-    if !scoped {
-        return Ok(RUNTIME.into());
-    }
-    scoped_runtime(RUNTIME)
-}
-
-pub(crate) fn region_store(flat: bool) -> String {
-    let args = if flat { "site,key" } else { "" };
-    format!(
-        "regionCache.set(identity,{{inputs,value,scope:captured.scope,memberInputs:inputs,members:members?members({args}):[]}});"
-    )
-}
-fn scoped_runtime(source: &str) -> Result<String, String> {
-    let mut runtime = source.to_owned();
-    for (from, to, count) in [
-        (
-            "return old.value;",
-            "{scopeKeep(identity,old.scope);return old.value;}",
-            2,
-        ),
-        (
-            "const value=compute();",
-            "const captured=String(id).startsWith('binding:')?{value:compute()}:scopeCapture(identity,compute),value=captured.value;",
-            2,
-        ),
-        ("{inputs,value}", "{inputs,value,scope:captured.scope}", 2),
-        (
-            "if(!visible)return old?.value||[];",
-            "if(!visible){const covered=members?scopeCovered(identity,old,version,members):old;scopeKeep(identity,covered?.scope);return covered?.value||[];}",
-            1,
-        ),
-    ] {
-        if runtime.matches(from).count() != count {
-            return Err(format!("binding scope hook needs {count} copies: {from}"));
-        }
-        runtime = runtime.replace(from, to);
-    }
-    hooks(
-        &runtime,
-        &[
-            (
-                "const identity=id+'|'+key,old=bindingCache.get(identity);",
-                "const identity=id+'|'+key;scopeUse('b',identity);const old=bindingCache.get(identity);",
-            ),
-            (
-                "const identity=id+'|'+key,old=regionCache.get(identity);",
-                "const identity=id+'|'+key;scopeUse('r',identity);const old=regionCache.get(identity);",
-            ),
-            (
-                "regionCache.set(identity,{inputs,value,scope:captured.scope});",
-                &region_store(false),
-            ),
-            (
-                "const inputs=version();if(old&&",
-                "const inputs=version();if(old&&!old.invalid&&",
-            ),
-        ],
-    )
-}
-
-const SCOPE_INSTANCE_HOOKS: &[(&str, &str)] = &[
-    (
-        "routeSeen=new Set()",
-        "routeSeen=scopeNew(),acceptedScope=null",
-    ),
-    (
-        "routeSeen.add(identity)",
-        "(routeSeen.locals??=new Set()).add(identity)",
-    ),
-    (
-        "routeLocal(slot,key).value=value;",
-        "const local=routeLocal(slot,key);if(!cacheEqual(local.value,value)){local.value=value;bindingVersions[slot]++;}",
-    ),
-];
 const RETIRE: &str = "scopeRetire(acceptedScope,routeSeen);acceptedScope=routeSeen;";
 const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
     (
@@ -1123,136 +1036,51 @@ const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
         "routeLocals=saved.instances;bindingVersions=saved.bindingVersions;",
     ),
 ];
-pub(crate) const FLAT_MEMBER_HOOKS: &[(&str, &str)] = &[
-    (
-        "scopeCovered(identity,old,version,members)",
-        "scopeCovered(identity,old,version,members,site,key)",
-    ),
-    ("members()", "members(site,key)"),
-];
-
 pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, String> {
     let mut source = source.to_owned();
     source.patch_all(rows)?;
     Ok(source)
 }
 
-const MEMBER_EQUAL: &str = "inputs.length===old.memberInputs.length&&inputs.every((v,i)=>cacheEqual(v,old.memberInputs[i]))";
-const MEMBER_EQUAL_FLAT: &str = "shapeSameInputs(inputs,old.memberInputs)";
-
-fn membership_template(source: &str, locals: bool) -> Result<String, String> {
-    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
-        if source.matches(marker).count() != 3 {
-            return Err(format!(
-                "Restore the three membership alternatives for {marker}"
-            ));
-        }
-    }
-    Ok(select_template(source, "locals", locals))
-}
-
-fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, String> {
-    let (version, equal) = match (flat, narrow) {
-        (true, true) => (
-            "version(site,key,true)",
-            "shapeSameInputs(inputs,old.memberInputs.slice(old.memberInputs.length-inputs.length))",
-        ),
-        (true, false) => ("version(site,key)", MEMBER_EQUAL_FLAT),
-        (false, true) => (
-            "version(true)",
-            "inputs.every((v,i)=>cacheEqual(v,old.memberInputs[old.memberInputs.length-inputs.length+i]))",
-        ),
-        (false, false) => return Ok(source.into()),
-    };
-    let accept = if narrow {
-        "{cacheMembership(old,inputs);return old;}"
-    } else {
-        "return old;"
-    };
-    let mut source = source.to_owned();
-    source.patch("version()", version)?;
-    source.patch(
-        &format!("if({MEMBER_EQUAL})return old;"),
-        &format!("if({equal}){accept}"),
-    )?;
-    if flat {
-        source.patch_all(FLAT_MEMBER_HOOKS)?;
-    }
-    Ok(source)
-}
-
-// Only the fixed scope templates pass through these hooks. Cache entries
-// still need owners even when no instance can read or write local state.
-const ENTRY_SCOPES: &[(&str, &str)] = &[
-    ("scopeRefs=new Map(),", ""),
-    ("locals=new Map(),", ""),
-    ("diff(a?.locals,b?.locals,locals);\n", ""),
-    ("for(const [k,n]of locals){const c=(scopeRefs.get(k)||0)+n;if(c)scopeRefs.set(k,c);else{scopeRefs.delete(k);routeLocals.delete(k);}}\n", ""),
-];
-
-pub(crate) fn scope_runtime(
-    plan: &Plan,
-    runtime: &str,
-    slots: Option<usize>,
-) -> Result<String, String> {
+/// The scopes that own cache entries, and the state of the instances in `slots`. Cache entries
+/// still need owners when no instance can read or write local state.
+pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) -> String {
+    let facts = &plan.facts;
     let locals = slots.is_some();
-    let mut membership = String::new();
-    if plan.router.is_some() {
-        let narrow = plan.facts.member_version.get();
-        let source = membership_template(include_str!("binding-members.js"), locals)?;
-        membership = membership_reader(&source, plan.facts.flat_view.get(), narrow)?;
-        if narrow {
-            membership.push_str(concat!(
-                "function cacheMembership(entry,inputs){const previous=entry.memberInputs;if(previous.length===inputs.length&&inputs.every((v,i)=>v===previous[i]))return;",
-                "cacheUndo?.push([Object.assign,entry,{memberInputs:previous}]);entry.memberInputs=inputs;}"
-            ));
-        }
-        if plan.facts.member_collection.get() && crate::viewport_list::enabled(plan) {
-            membership = viewport_members(&membership)?;
-        }
+    let viewport = crate::viewport_list::enabled(plan);
+    let source = [
+        include_str!("binding-scopes.js"),
+        include_str!("scope-retire.js"),
+        pick(plan.router.is_some(), include_str!("binding-members.js")),
+    ];
+    let scopes = select(
+        &source.concat(),
+        &[
+            ("prior", facts.range_prior.get()),
+            ("shaped", crate::shapes::shared(plan)),
+            ("narrow", facts.member_version.get()),
+            ("flat", facts.flat_view.get()),
+            ("locals", locals),
+            (
+                "fast",
+                locals && !facts.development && crate::tx_opt::fast_scopes(plan),
+            ),
+            ("binding-only", facts.binding_only.get()),
+            ("viewport", viewport),
+            (
+                "viewport-members",
+                viewport && facts.member_collection.get(),
+            ),
+            // Visiting each prepared scope includes keys created and dropped in the same turn.
+            ("blur", facts.cache_journal.get() && facts.route_blur.get()),
+        ],
+    );
+    match slots {
+        Some(slots) => format!("{scopes}let bindingVersions=Array({slots}).fill(0);{instances}"),
+        None => format!("{scopes}let routeSeen=scopeNew(),acceptedScope=null;"),
     }
-    let mut scopes = scope_header(plan, locals)?;
-    let state = if let Some(slots) = slots {
-        let runtime = hooks(runtime, SCOPE_INSTANCE_HOOKS)?;
-        format!("let bindingVersions=Array({slots}).fill(0);{runtime}")
-    } else {
-        scopes.patch_all(ENTRY_SCOPES)?;
-        "let routeSeen=scopeNew(),acceptedScope=null;".into()
-    };
-    let scopes = crate::shapes::scopes(plan, scopes)?;
-    Ok(format!("{scopes}{membership}{state}"))
 }
 
-fn scope_header(plan: &Plan, locals: bool) -> Result<String, String> {
-    let mut retire = include_str!("scope-retire.js").to_owned();
-    if plan.facts.binding_only.get() {
-        retire.patch(
-            "(k[0]==='b'?bindingCache:k[0]==='r'?regionCache:deriveCache)",
-            "bindingCache",
-        )?;
-    }
-    if locals && !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
-        retire.after(
-            "function scopeRetire(old,next){",
-            include_str!("scope-retire-fast.js").trim(),
-        )?;
-    }
-    let forget = pick(
-        crate::viewport_list::enabled(plan),
-        "if(k.startsWith('b|viewport-list:'))viewportForget(k.slice(2));",
-    );
-    // Visiting each prepared scope includes keys created and dropped in the same turn.
-    let walk = if plan.facts.cache_journal.get() && plan.facts.route_blur.get() {
-        "for(const scope of cacheUndo?.via||[]){walk(old,scope);old=scope}walk(old,next);"
-    } else {
-        "walk(old,next);"
-    };
-    retire.patch_all(&[
-        ("/*scope.entry.retired*/", forget),
-        ("walk(old,next);", walk),
-    ])?;
-    Ok(format!("{}{retire}", include_str!("binding-scopes.js")))
-}
 pub(crate) fn scope_wire(
     plan: &Plan,
     script: &str,
@@ -1270,16 +1098,6 @@ pub(crate) fn scope_wire(
         source.patch(RETIRE, &format!("if(!routeBlur.undo){{{RETIRE}}}"))?;
     }
     Ok(source)
-}
-
-const PRUNED_CHILD: &str = "if(id.startsWith('n'))b.entries?.delete('b|'+id);else{const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});}";
-
-fn viewport_members(source: &str) -> Result<String, String> {
-    crate::active::events::replace_once(
-        source,
-        PRUNED_CHILD,
-        "const entry=regionCache.get(id);if(entry)regionCache.set(id,{...entry,scope:kept,invalid:true});else{b.entries?.delete('b|'+id);if(viewportRegions.has(id)){bindingCache.delete(id);viewportForget(id);}}",
-    )
 }
 
 #[cfg(test)]

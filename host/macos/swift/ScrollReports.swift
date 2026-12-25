@@ -29,10 +29,30 @@ struct MacScrollPolicy: Equatable {
 
 struct MacWheelState {
   var unsentBegan: NSEvent?
-  var dragging = false
+  var dragging = false, held = false
   weak var parent: SceneScrollView?
   // A retired parent must not hand its remaining events to a different list.
   var parentIncarnation: UInt64?
+}
+
+extension SceneScrollView {
+  func canConsumeWheel(dx: CGFloat, dy: CGFloat, coarse: Bool = false) -> Bool {
+    let (m, vertical) = (contentView.scrollMetrics(), abs(dy) >= abs(dx))
+    let position = coarse ? lineWheel?.target ?? m.position : m.position
+    let (delta, origin, limit) =
+      vertical ? (dy, position.y, m.range.height) : (dx, position.x, m.range.width)
+    let tolerance = contentView.scrollPixel / 2
+    return limit > tolerance && (delta > 0 ? origin : limit - origin) > tolerance
+  }
+
+  func wheelRoute(dx: CGFloat, dy: CGFloat, coarse: Bool = false) -> MacWheelState {
+    if overscrollY != 0 && abs(dy) >= abs(dx) {
+      // With no travel, even a local AppKit gesture could move the document elastically.
+      return MacWheelState(held: contentView.scrollRange.height <= contentView.scrollPixel / 2)
+    }
+    let parent = canConsumeWheel(dx: dx, dy: dy, coarse: coarse) ? nil : macScrollOwner(self)
+    return MacWheelState(parent: parent, parentIncarnation: parent?.incarnation)
+  }
 }
 
 /// Sequence zero signals a gesture epoch. Sample the clip when sending the answer.

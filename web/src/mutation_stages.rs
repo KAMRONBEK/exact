@@ -1,6 +1,6 @@
 //! Stages of the mutation script that read few of the values gathered for it.
 use super::*;
-use crate::control_emission::RowHooks;
+use crate::control_emission::{select_template, RowHooks};
 use crate::regions::Edit;
 
 /// The names and origins of the sources a mutation can write to.
@@ -199,11 +199,11 @@ pub(super) fn host_session(
     } else {
         "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}"
     });
-    js.push_str(&crate::shapes::arguments(
-        plan,
-        host_runtime(plan, census, reply_cause)?,
-        crate::shapes::HOST,
-    )?);
+    js.push_str(&select_template(
+        &host_runtime(plan, census, reply_cause)?,
+        "shaped",
+        crate::shapes::shared(plan),
+    ));
     let edit_tables = host::install_inspector(census, js, inline);
     js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
     Ok(edit_tables)

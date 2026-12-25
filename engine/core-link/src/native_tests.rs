@@ -344,25 +344,20 @@ component Row
 }
 
 #[test]
-fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    input type="range" aria-label="Level"
-"#,
-    )
-    .unwrap();
-    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-        let target = NativeTarget {
-            host,
-            scene_admission: None,
-        };
-        let error = emit_for(&plan, false, false, false, Some(target), false, false)
-            .expect_err("Android has no range presenter");
-        assert!(
-            error.contains("range") && error.contains("button"),
-            "{error}"
-        );
+fn android_links_refuse_range_and_radio_inputs() {
+    for kind in ["range", "radio"] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
+        let plan = contract::compile(&source).unwrap();
+        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
+            let target = NativeTarget {
+                host,
+                scene_admission: None,
+            };
+            let error = emit_for(&plan, false, false, false, Some(target), false, false)
+                .expect_err("Android has no presenter for this control");
+            assert!(error.contains(kind) && error.contains("button"), "{error}");
+        }
     }
 }
 

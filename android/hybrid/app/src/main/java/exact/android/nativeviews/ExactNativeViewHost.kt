@@ -224,8 +224,7 @@ internal class ExactNativeViewHost private constructor(
         if (b.isHidden || b.instance == null) return ExactCanvasView.PUNCH_SKIP_HIDDEN
         b.viewport.inRow = canvasView.edges.recording
         if (b.viewport.inRow) {
-            val gesture = canvasView.gestureTransform(nodeId)?.opacity ?: 1f
-            b.drawInRow(canvas, (scene.nodes[nodeId]?.opacity ?: 1f) * gesture)
+            b.drawInRow(canvas, canvasView.gestureTransform(nodeId).drawnOpacity(scene.nodes[nodeId]?.opacity ?: 1f))
             return ExactCanvasView.PUNCH_SKIP_HIDDEN
         }
         return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
@@ -510,9 +509,12 @@ internal class ExactNativeViewHost private constructor(
         for (id in paintOrder) {
             val spec = specs[id] ?: continue
             val node = scene.nodes[id] ?: continue
-            val projection = projectNativeViewGeometry(
-                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, canvasView::gestureTransform,
-            ) ?: continue
+            fun project(transformFor: (Int) -> GestureController.TransformState?) = projectNativeViewGeometry(
+                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, transformFor,
+            )
+            var projection = project(canvasView::gestureTransform) ?: continue
+            val ownSurface = !projection.supportsSeparateSurface() && resolveFactory(spec.tag).requiresSeparateSurface()
+            if (ownSurface) projection = project(::surfaceTransform) ?: continue
             if (scene.coveredByLaterSibling(
                     id, projection.visLeft, projection.visTop, projection.visRight, projection.visBottom,
                     canvasView::gestureTransform, viewHeightDp, rootOverride = rootOverride,
@@ -529,8 +531,7 @@ internal class ExactNativeViewHost private constructor(
             )
             val effectiveAxHidden = projection.isAxHidden || isAxOccluded
 
-            val unsupported = !projection.supportsSeparateSurface() &&
-                resolveFactory(spec.tag).requiresSeparateSurface()
+            val unsupported = ownSurface && !projection.supportsSeparateSurface()
             var binding = bindings[id]
             if (binding != null && binding.generation != node.generation) {
                 binding.generation = node.generation
@@ -569,7 +570,8 @@ internal class ExactNativeViewHost private constructor(
                 if (binding.container.visibility != View.VISIBLE) {
                     binding.container.visibility = View.VISIBLE
                 }
-                if (syncGeometryAndClip(binding, node, projection, density, hiddenReorderRowId)) {
+                val transformFor = if (ownSurface) ::surfaceTransform else canvasView::gestureTransform
+                if (syncGeometryAndClip(binding, node, projection, density, hiddenReorderRowId, transformFor)) {
                     punchInvalidationNeeded = true
                 }
                 visibleIds.add(id)
@@ -954,12 +956,16 @@ internal class ExactNativeViewHost private constructor(
         }
     }
 
+    /** The transform of [id] for a widget with a separate surface, which a press or a transition cannot scale or fade. */
+    private fun surfaceTransform(id: Int) = canvasView.restingTransform(id)?.unfaded()
+
     private fun syncGeometryAndClip(
         binding: NativeBinding,
         node: SceneNode,
         projection: NativeViewProjection,
         density: Float,
         hiddenReorderRowId: Int,
+        transformFor: (Int) -> GestureController.TransformState?,
     ): Boolean {
         val leftPx = (projection.leftDp * density).roundToInt()
         val topPx = (projection.topDp * density).roundToInt()
@@ -1026,7 +1032,7 @@ internal class ExactNativeViewHost private constructor(
             hiddenReorderRowId = hiddenReorderRowId,
             cache = occlusionCache,
             isVideoUnderlay = canvasView.videoLiveSpecCheck ?: { true },
-            transformFor = canvasView::gestureTransform,
+            transformFor = transformFor,
         )
         binding.container.setBorder(
             btPx = node.borderTop * density,

@@ -101,15 +101,15 @@ pub fn compile_app(
     sources: &[String],
     release: bool,
     env: &PublicEnv,
-    actor: Option<&str>,
+    actor: &[String],
 ) -> Result<Vec<u8>, String> {
-    let publication = if let Some(name) = actor {
-        if !sources.iter().any(|s| s == name) {
-            return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
-        }
-        Publication::Actor
-    } else {
+    if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
+        return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
+    }
+    let publication = if actor.is_empty() {
         Publication::Stateless
+    } else {
+        Publication::Actor
     };
     app_bytecode_with_env(
         dir,

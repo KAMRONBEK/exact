@@ -27,7 +27,7 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
     val host = ExactFieldHost(
         context, context.packageName, root, scene, null,
         onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-        onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+        onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
     )
     val theme = ExactThemeState()

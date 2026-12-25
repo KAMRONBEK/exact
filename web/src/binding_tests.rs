@@ -19,15 +19,21 @@ fn covered_view() -> String {
     .unwrap()
 }
 
+/// The cache of a view without scopes, with every store.
+pub(crate) fn plain_runtime() -> String {
+    crate::tests::form(RUNTIME, &["region", "region-cache", "derives"])
+}
+
 fn covered_runtime(seed: &str) -> String {
+    let runtime = plain_runtime();
     if seed == "excess" {
-        assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
-        RUNTIME.replace(
+        assert_eq!(runtime.matches("const value=compute();").count(), 2);
+        runtime.replace(
             "const value=compute();",
             "const value=(compute(),compute());",
         )
     } else {
-        RUNTIME.into()
+        runtime
     }
 }
 
@@ -617,9 +623,10 @@ component Card(label: string, add: action):
     let mut census = Default::default();
     let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
     let functions = census.view_functions.take();
+    let runtime = plain_runtime();
     crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
-{EQUALITY}{RUNTIME}{functions}
+{EQUALITY}{runtime}{functions}
 const k='',turn=run=>run();
 let s0=0;
 const rows=()=>{view};

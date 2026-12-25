@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn a_timer_refresh_settles_before_the_clock_leaves_its_deadline() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"type Item = { id: number }
 source getItem() -> Item:
   url "https://fixture.example/item"
@@ -29,10 +27,6 @@ component App:
   view:
     text "Sample"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"answer fetch "https://fixture.example/item" with 200 {"id":0}
 test "single"
   clock data
@@ -65,9 +59,7 @@ test "unanswered"
   expect request GET "https://fixture.example/item"
   expect state seen == 0
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(
         outcome.text,
         "4 tests, 0 failed",
@@ -81,9 +73,7 @@ test "unanswered"
 
 #[test]
 fn clock_settle_runs_after_one_and_leaves_later_timers_pending() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state seen = 0
   task check mount:
@@ -108,9 +98,7 @@ test "advance only to deadlines within one millisecond"
   expect state seen == 2
   clock settle
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
         out.result["tests"][0]["inputs"],
@@ -120,9 +108,7 @@ test "advance only to deadlines within one millisecond"
 
 #[test]
 fn clock_settle_reports_only_work_left_after_sixteen_rounds() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state fires = 0
   task pulse when fires < 17:
@@ -139,9 +125,7 @@ test "sixteen remaining"
 test "seventeen remaining"
   clock settle
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     let ran = failures(&out);
     assert_eq!(ran.len(), 2, "{out:?}");
     assert!(ran[0].1.is_empty(), "{ran:?}");
@@ -155,9 +139,7 @@ test "seventeen remaining"
 
 #[test]
 fn the_clock_limit_counts_both_timers_and_resets_at_each_step() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"type Item = { id: number }
 source getItem() -> Item:
   url "https://fixture.example/item"
@@ -181,10 +163,6 @@ component App:
   view:
     text `time ${t}`
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"answer fetch "https://fixture.example/item" with 200 {"id":1}
 test "one day later"
   clock +86400000
@@ -198,9 +176,7 @@ test "two half days"
 test "outside the clock range"
   clock +9007199254740992
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     let ran = failures(&outcome);
     assert_eq!(ran.len(), 3, "{outcome:?}");
     assert_eq!(ran[0].1.len(), 1, "{ran:?}");
@@ -256,9 +232,7 @@ fn a_timer_action_refused_on_the_last_allowed_fire_keeps_its_cause() {
 
 #[test]
 fn seeded_committed_touch_drag_advances_time_between_pointer_handlers() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"component App:
   state trace = ""
   state movedAt = 0
@@ -276,10 +250,6 @@ fn seeded_committed_touch_drag_advances_time_between_pointer_handlers() {
   view:
     view testId="talk" width=100 height=100 pointerdown=start pointermove=move pointerup=finish
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "slide off":
   tap "talk" drag 0 -80 press 1500 over 25 hold 100
   expect state trace == "touch move up"
@@ -290,17 +260,13 @@ test "offset origin":
   tap "talk" drag 0 -80 from 5 10
   expect state y == -70
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
 fn seeded_committed_touch_drag_distinguishes_unsupported_and_unavailable_targets() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"component App:
   state live = true
   action retire(e: PointerEvent):
@@ -319,10 +285,6 @@ fn seeded_committed_touch_drag_distinguishes_unsupported_and_unavailable_targets
       if live:
         view testId="talk" pointerdown=retire
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "retired":
   tap "talk" drag 0 -80
 test "disabled":
@@ -337,9 +299,7 @@ test "covered":
 test "press only":
   tap "save" drag 0 -1 press 1500 hold 100
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(
         out.text, "6 tests, 5 failed, 1 unknown",
         "{:?}",

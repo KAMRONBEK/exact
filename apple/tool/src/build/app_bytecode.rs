@@ -68,14 +68,16 @@ pub(super) fn resolve(
             env.include_reads(dir, "share.ts")
                 .map_err(|e| format!("share.ts: {e}"))?;
         }
-        let actor = map.admitted_manifest().and_then(|(m, _)| m.data_actor());
+        let actor = map
+            .admitted_manifest()
+            .map_or_else(Vec::new, |(m, _)| m.data_actor());
         return calls::compile_app(
             dir,
             &declarations.text,
             &expected,
             !development,
             &env,
-            actor,
+            &actor,
         )
         .map(Some);
     }

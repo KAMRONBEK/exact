@@ -1,18 +1,20 @@
-import {test, expect} from 'bun:test';
-import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {afterAll, beforeAll, describe, test, expect} from 'bun:test';
+import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {extname, join, resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady} from './support/browser.mjs';
+import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
+import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
+import {prose} from './support/published-pages.mjs';
+import {fixtureReady, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 
-function instrumentColdActivation(html) {
+function instrumentColdActivation(html, before = '') {
   let done = false;
   return html.replace(/<script>([\s\S]*?)<\/script>/g, (full, body) => {
     if (body.length < 3000 || done) return full;
     done = true;
-    let out =
+    let out = before +
       'window.__TX={adoptCalls:0,adoptBails:0,coldHits:0,patchFresh:0,patchFreshHead:0,viewCalls:0,identityHits:0,attrLoops:0,preButtons:Array.from(document.querySelectorAll("button")),preArticles:Array.from(document.querySelectorAll("article"))};\n' +
       body;
     out = out.replace(
@@ -20,8 +22,8 @@ function instrumentColdActivation(html) {
       'function adopt(parent,rows){if(parent===r)window.__TX.adoptCalls++;',
     );
     out = out.replace(
-      'if(children.length!==rows.length)return;',
-      'if(children.length!==rows.length){window.__TX.adoptBails++;return;}',
+      /if\(((?:parent\.)?children\.length!==rows\.length)\)return;/,
+      'if($1){window.__TX.adoptBails++;return;}',
     );
     out = out.replace(
       'if(k.length===live.length){coldKids=k;rows=live;}',
@@ -1234,3 +1236,127 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     rmSync(dir, {recursive: true, force: true});
   }
 }, 120000);
+
+describe('Back restores a grouped card and repeated scroll boxes', () => {
+  let dir, sites, adoption;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-scroll-paths-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    sites = ['build', 'request'].map(render => publishLiteral(dir, render, `routes nav:
+  home "/"
+  other "/other" render=${render}
+  notfound render=build
+component App:
+  state total = 0
+  action count:
+    total = total + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        list listStyle="inset-grouped" role="list":
+          section role="button" press=count:
+            text \`Total \${total}\`
+            scroll height=100 testId="card":
+              text "Card" height=1000
+        for name in ["Line", "Line"] key=name:
+          column:
+            scroll height=100 testId="row":
+              text name height=1000
+        for name in ["Press"] key=name:
+          column role="button" press=count:
+            scroll height=100 testId="single":
+              text name height=1000
+${render === 'request' ? `          text \`Row \${total}\` overflow-y="auto"
+          link "Search" href=\`/other?q=\${searchParam(top(nav), "q")}\` overflow-y="auto"` : ''}
+${prose}
+      if top(nav).name == "other":
+        text#other "Other"
+${prose}
+`, cli));
+    // Reading the fragment keeps the full activation. The timer and query need a dynamic region.
+    adoption = publishLiteral(dir, 'adoption', `routes nav:
+  home "/"
+  other "/other" render=request
+  notfound render=build
+component App:
+  state total = 0
+  action count:
+    total = total + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  task timer when true:
+    after(300, count)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Panel()
+        text fragment(top(nav))
+${prose}
+      if top(nav).name == "other":
+        link "Home" href="/"
+        Panel()
+        text \`Count \${total} \${searchParam(top(nav), "q")}\`
+${prose}
+component Panel:
+  view:
+    text "${'Line '.repeat(100)}" width=100 height=60 overflow-y="auto" testId="panel"
+`, cli);
+    for (const site of [...sites, adoption]) expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+    for (const file of ['index.html', 'other/index.html']) {
+      const path = join(adoption.out, file);
+      const html = readFileSync(path, 'utf8');
+      expect(html.includes('const regionPress=')).toBe(file === 'other/index.html');
+      writeFileSync(path, instrumentColdActivation(html,
+        'document.querySelector("[data-testid=panel]").scrollTop=117;'));
+    }
+    const {out} = sites[0];
+    const boot = extractBootModule(readFileSync(join(out, 'index.html'), 'utf8'), out);
+    expect(boot?.src).toMatch(/key:'g\d+',keep:1/);
+    expect(readFileSync(join(sites[1].out, 'index.html'), 'utf8')).toContain('const regionPress=');
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, documents, errors}) => {
+        // Leave the build page asleep. The request page binds the single row by site.
+        const request = site === sites[1];
+        const path = request ? '/?q=books' : '/';
+        await open(path);
+        if (request) {
+          await page.getByTestId('single').click();
+          await page.getByText('Total 1').waitFor();
+          expect(await page.getByText('Row 1').count()).toBe(1);
+          expect(await page.getByRole('link', {name: 'Search'}).getAttribute('href')).toBe('/other?q=books');
+        }
+        const boxes = page.locator('[data-testid]');
+        const places = () => boxes.evaluateAll(nodes => nodes.map(n => n.scrollTop));
+        const offsets = [200, 350, 500, 650];
+        await boxes.evaluateAll((nodes, offsets) => nodes.forEach((n, i) => n.scrollTop = offsets[i]), offsets);
+        expect(await places()).toEqual(offsets);
+        await page.getByRole('link', {name: 'Other'}).click();
+        await page.locator('#other').waitFor();
+        await page.goBack();
+        await page.waitForFunction(() => document.querySelector('[data-testid=card]')?.scrollTop === 200);
+        expect(await places(), site.out).toEqual(offsets);
+        await page.getByTestId('card').click();
+        await page.getByText(request ? 'Total 2' : 'Total 1').waitFor();
+        expect(documents).toEqual([path]);
+        expect(errors).toEqual([]);
+      });
+      await inBrowser(browser, adoption, 'precommit', async ({page, open, errors}) => {
+        for (const path of ['/', '/other?q=books']) {
+          await open(path);
+          expect(await page.getByTestId('panel').evaluate(node => node.scrollTop), path).toBe(117);
+          expect(await page.evaluate(() => [__TX.adoptCalls, __TX.adoptBails]), path).toEqual([1, 0]);
+        }
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 30000);
+});

@@ -27,6 +27,7 @@ pub(super) struct CheckerWork {
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,
+    pub(super) secrets: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -426,6 +427,7 @@ impl Stager<'_> {
             }
             for spec in refs.specifiers {
                 self.work.http |= spec == crate::HTTP_CAPABILITY;
+                self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
                 if spec.is_empty()
                     || spec.starts_with("node:")
                     || spec.starts_with("exact:")

@@ -12,11 +12,7 @@ component BlurTwoTabs:
     main navigationKey=`${top(nav).id}`:
       button press=pick("c") testId="outer":
         text "Remove A’s field"
-      button press=pick("b") testId="b":
-        text "B"
-      button press=pick("c") testId="c":
-        text "C"
       text top(nav).url testId="route"
       text "Page extent" height=2400 min-height=2400
       if nav.tab == "a":
-        input input=edit value=draft testId="field" aria-label="Draft"
+        input input=edit blur=pick("b") value=draft testId="field" aria-label="Draft"

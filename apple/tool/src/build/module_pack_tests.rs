@@ -99,6 +99,11 @@ component App:
     fs::write(&provider, "let value = 2").unwrap();
     let edited = inputs("second").1.unwrap();
     assert!(!cache.restore(&edited, &executable).unwrap());
+    let shader = module.join("ios/Wave.metal");
+    fs::write(&shader, "").unwrap();
+    assert!(inputs("second").1.is_none());
+    fs::remove_file(shader).unwrap();
+    assert!(inputs("second").1.is_some());
     fs::create_dir(module.join("ios/Frameworks")).unwrap();
     assert!(inputs("second").1.is_none());
 }

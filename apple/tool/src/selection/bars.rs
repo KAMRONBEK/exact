@@ -84,6 +84,29 @@ pub fn header_search(plan: &Plan) -> bool {
     plan.router.is_some() && in_header(plan, search_fields(plan), false)
 }
 
+/// Whether a page can give its search field to UIKit, from its header or its bottom toolbar.
+pub fn uikit_search(plan: &Plan) -> bool {
+    header_search(plan) || plan.router.is_some() && toolbar_search(plan)
+}
+
+/// Whether a search field can be a direct child of a row that the engine's `publish_toolbar` takes.
+fn toolbar_search(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    let mut cache = ComponentCache::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let toolbar = |row: &NodesRow| {
+        !appearance_none(plan, row)
+            && last_prop(plan, row, PropId::AccessibilityRole)
+                .is_some_and(|b| names_role(plan, b.expr, &["toolbar"]))
+            && last_prop(plan, row, PropId::ToolbarPlacement)
+                .is_some_and(|b| may_return_word(plan, &b, "bottom"))
+    };
+    search_fields(plan).any(|field| {
+        let parents = mounts.ancestors_until(field.parent, field.arm, None, |_, _, _| true);
+        parents.into_iter().any(|id| toolbar(&plan.node(id)))
+    })
+}
+
 /// Whether a page's bar may have a subtitle, by the rule of `exact_schema::bars::header_shape`:
 /// a text outside the bar's items, in a header with a heading. A text counts when the plan cannot
 /// decide, because a missed subtitle would be visible nowhere.

@@ -620,6 +620,7 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                 match Stdlib::from_wire(i.args[0] as u8) {
                     Some(
                         Stdlib::FormatDate
+                        | Stdlib::FormatDateRange
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -758,6 +759,7 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                 Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
                     Some(
                         Stdlib::FormatDate
+                        | Stdlib::FormatDateRange
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal

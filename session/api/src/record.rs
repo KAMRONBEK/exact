@@ -441,26 +441,17 @@ impl Display for Why {
         match self {
             Why::Build(b) => Display::fmt(b, f),
             Why::ProvenanceExpired(e) => {
-                let status = if e.uncertain {
-                    "provenance unavailable under the {} byte bounded-retention cap (may have rotated out, or never existed); stale capability refusal remains enforced"
-                } else {
-                    "provenance expired under the {} byte bounded-retention cap (exceeded segment limit); stale capability refusal remains enforced"
-                };
-                match e.generation {
-                    Some(gen) => writeln!(
-                        f,
-                        "request {}@{}: {}",
-                        e.ticket,
-                        gen,
-                        status.replace("{}", &e.cap_bytes.to_string())
-                    ),
-                    None => writeln!(
-                        f,
-                        "request {}: {}",
-                        e.ticket,
-                        status.replace("{}", &e.cap_bytes.to_string())
-                    ),
+                write!(f, "request {}", e.ticket)?;
+                if let Some(generation) = e.generation {
+                    write!(f, "@{generation}")?;
                 }
+                let (status, reason) = if e.uncertain {
+                    ("unavailable", "may have rotated out, or never existed")
+                } else {
+                    ("expired", "exceeded segment limit")
+                };
+                let bytes = e.cap_bytes;
+                writeln!(f, ": provenance {status} under the {bytes} byte bounded-retention cap ({reason}); stale capability refusal remains enforced")
             }
             Why::Request(r) => {
                 writeln!(f, "request {}\n  issued by {}", r.ticket, r.issued)?;

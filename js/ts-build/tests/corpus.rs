@@ -826,9 +826,9 @@ if (typeof navigator !== "undefined") { agent += typeof navigator.userAgent; }
 }
 
 /// `exact:http` stays in the bundle for ibex to bind under the app's `net.fetch` lines,
-/// which the bytecode carries; any other `exact:` import still fails to resolve.
+/// which the bytecode carries. File and environment imports still fail to resolve.
 #[test]
-fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
+fn app_logic_imports_the_http_capability_under_its_fetch_grants() {
     use exact_js_ts_build::build_with_default_tools;
     let Some(_) = resolve_tools_or_skip("http_capability") else {
         return;
@@ -894,7 +894,7 @@ import { fetch as post } from "exact:http";
 export function save(): string { return post("https://api.example.test", "POST"); }"#,
     )
     .unwrap();
-    let compile = |actor| {
+    let compile = |actor: &[String]| {
         exact_js_ts_build::calls::compile_app(
             app.path(),
             "export interface TypeScriptSources { save(): string }",
@@ -904,9 +904,11 @@ export function save(): string { return post("https://api.example.test", "POST")
             actor,
         )
     };
-    let bytes = compile(None).unwrap();
+    let bytes = compile(&[]).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
-    let result = compile(Some("save"));
+    let missing = compile(&["save".into(), "load".into()]).unwrap_err();
+    assert!(missing.contains("app.ts to own `load`"), "{missing}");
+    let result = compile(&["save".into()]);
     let Err(message) = result else {
         panic!("dataActor accepted the exact:http import");
     };
@@ -1386,4 +1388,65 @@ fn native_driver_checks_public_settings_before_type_checking_and_bundling() {
             "{expr}: {refusal}"
         );
     }
+}
+
+#[test]
+fn seeded_secrets_keep_only_the_selected_grant_lines_in_sealed_bytecode() {
+    let Some(tools) = resolve_tools_or_skip("secrets") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { load(): Promise<number> }",
+        expected_sources: &["load".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let entry = app.path().join("app.ts");
+    std::fs::write(
+        &entry,
+        r#"export const grants = `clock
+net.fetch https://api.example.test
+secret.hold temporary
+secret.keep session
+secret.keep signin
+secret.keep totp.entries user-presence`;
+import { fetch } from "exact:http";
+import { read, write, remove } from "exact:secrets";
+export async function load(): Promise<number> {
+  const name = "totp.entries";
+  const s: string | null = await read(name);
+  if (s === null) await write(name, "[]");
+  else await remove(name);
+  return fetch("https://api.example.test").length;
+}"#,
+    )
+    .unwrap();
+    let bundle = build(&tools, &req).unwrap();
+    let reserved = exact_js_admit::secrets::Reservations {
+        auth: Some("signin".into()),
+        headers: ["session".into()].into(),
+    };
+    assert!(exact_js_ts_build::compile_to_ibc(&bundle).is_err());
+    let bytes = exact_js_ts_build::compile_with_reservations(&bundle, &reserved).unwrap();
+    assert!(bytes.starts_with(b"XSC1"));
+    let (body, digest) = bytes.split_at(bytes.len() - 32);
+    assert_eq!(&Sha256::digest(body)[..], digest);
+    assert!(body.ends_with(b"XG01\x01XF01\x22\0\0\0net.fetch https://api.example.testXS01\x26\0\0\0secret.keep totp.entries user-presence"));
+    let error = exact_js_ts_build::native_product(&req, &Default::default(), true).unwrap_err();
+    assert!(error.message.contains("dataActor") && error.message.contains("exact:secrets"));
+    let plain = "export async function load() { return 1 }";
+    let compile = |source: &str| {
+        std::fs::write(&entry, source).unwrap();
+        exact_js_ts_build::compile_to_ibc(&build(&tools, &req).unwrap()).unwrap()
+    };
+    assert_eq!(
+        compile(plain),
+        compile(&format!(
+            "export const grants = 'secret.keep test';\n{plain}"
+        ))
+    );
 }

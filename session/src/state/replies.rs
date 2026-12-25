@@ -117,16 +117,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     }
                 }
             }
-            if !self.test_live(ticket) {
-                table.observe_fetch(&work);
-            } else if self.subscribe(ticket, &table) {
-                work.headers
-                    .push(("Accept".into(), "text/event-stream".into()));
-                table.observe_fetch(&work);
-            } else {
+            let live = self.test_live(ticket);
+            if live && !self.subscribe(ticket, &table) {
                 served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
+            } else {
+                if live {
+                    work.headers
+                        .push(("Accept".into(), "text/event-stream".into()));
+                }
+                table.observe_fetch(&work);
             }
             self.work.push(work);
         }

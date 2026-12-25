@@ -358,7 +358,7 @@ internal fun CanvasProbe.checkFieldWheel() {
             fields = ExactFieldHost(
                 activity, activity.packageName, content, scene, canvas,
                 onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-                onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+                onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
                 onDispatchFocus = { _, _, _, _ -> },
             )
             fields.sync(false)

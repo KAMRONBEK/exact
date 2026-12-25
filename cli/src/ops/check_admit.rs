@@ -59,7 +59,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         || ctx
             .map
             .admitted_manifest()
-            .is_some_and(|(m, _)| m.data_actor().is_some())
+            .is_some_and(|(m, _)| !m.data_actor().is_empty())
     {
         return None;
     }

@@ -177,3 +177,58 @@ fn sdk_rejects_an_unloadable_framework_and_embeds_only_the_requested_slice() {
     super::super::publication::prepare_bundle(&bundle).unwrap();
     assert!(!embedded.exists());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: runs the Metal compiler"]
+fn a_module_and_its_shared_folder_give_the_app_one_shader_library() {
+    let module = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = module.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let metal = "#include <metal_stdlib>\nusing namespace metal;\n";
+    write("ios/Dot.h", "struct Dot { float x; float y; };\n");
+    write(
+        "ios/Wave.metal",
+        &format!("{metal}#include \"Dot.h\"\nvertex float4 wave(uint i [[vertex_id]], constant Dot *d [[buffer(0)]]) {{ return float4(d[i].x, d[i].y, 0, 1); }}\n"),
+    );
+    write(
+        "apple/Smooth.metal",
+        &format!("{metal}kernel void smoothLevel(device float *v [[buffer(0)]], uint i [[thread_position_in_grid]]) {{ v[i] *= 0.5; }}\n"),
+    );
+    let shade = || {
+        let mut graph = sdk::Graph::default();
+        graph.select(&module.path().join("ios"))?;
+        graph.shade(
+            module.path(),
+            "iphonesimulator",
+            "arm64-apple-ios17.0-simulator",
+        )
+    };
+    shade().unwrap();
+    let library = fs::read(module.path().join("default.metallib")).unwrap();
+    assert!(library.starts_with(b"MTLB"));
+    for name in ["wave", "smoothLevel"] {
+        assert!(
+            library.windows(name.len()).any(|w| w == name.as_bytes()),
+            "{name}"
+        );
+    }
+    write("ios/Wave.metal", "kernel void wave() { ink }\n");
+    let refused = shade().unwrap_err();
+    assert!(
+        refused.contains("Wave.metal:1:22") && refused.contains("ink"),
+        "{refused}"
+    );
+    write("notes.txt", "");
+    std::os::unix::fs::symlink("../notes.txt", module.path().join("ios/Notes.txt")).unwrap();
+    write("ios/Wave.metal", "");
+    write("ios/._Wave.metal", "Mac OS X attributes");
+    shade().unwrap();
+    std::os::unix::fs::symlink("Wave.metal", module.path().join("ios/Link.metal")).unwrap();
+    assert!(shade().unwrap_err().contains("symlink"));
+    super::super::publication::prepare_bundle(module.path()).unwrap();
+    assert!(!module.path().join("default.metallib").exists());
+}
