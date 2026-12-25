@@ -171,7 +171,7 @@ internal class PressFeedback(
         }
         if (!dropped) return
         if (held !in tracks) held = null
-        moved()
+        place()
         advance()
     }
 
@@ -197,7 +197,7 @@ internal class PressFeedback(
         }
         tracks.removeAll { it.finished(now) }
         if (changed) {
-            moved()
+            place()
             frames.draw()
         }
         when (wait) {
@@ -205,6 +205,13 @@ internal class PressFeedback(
             REST -> Unit
             else -> host.postDelayed(step, wait)
         }
+    }
+
+    /** The views over the canvas read its fills, since a native view paints them behind itself. */
+    private fun place() {
+        beginDraw()
+        moved()
+        endDraw()
     }
 
     /** Put the pressed backgrounds on the scene until [endDraw]. */

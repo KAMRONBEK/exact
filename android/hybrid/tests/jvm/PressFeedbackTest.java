@@ -23,7 +23,7 @@ final class PressFeedbackTest {
     private final SceneNode button = new SceneNode(2);
     private final SceneNode plain = new SceneNode(3);
     private final ExactCanvasView canvas;
-    private int presses, overlaySyncs;
+    private int presses, overlaySyncs, overlayFill;
     private long now = 1000;
 
     private PressFeedbackTest(int flags, float opacity, float scale, int background) {
@@ -50,7 +50,11 @@ final class PressFeedbackTest {
                 (rev, id, gen, kind, value) -> { if (kind == PressDetailKt.ACTIVATE) presses++; return Unit.INSTANCE; },
                 () -> Unit.INSTANCE);
         canvas.setSizeForTest(400, 700);
-        canvas.setVideoTransformListener$main(() -> { overlaySyncs++; return Unit.INSTANCE; });
+        canvas.setVideoTransformListener$main(() -> {
+            overlaySyncs++;
+            overlayFill = button.getBgColor();
+            return Unit.INSTANCE;
+        });
         SystemClock.setUptimeMillisForTest(now);
     }
 
@@ -131,10 +135,12 @@ final class PressFeedbackTest {
         check(t.canvas.frameForTest == null && t.canvas.delayedForTest == null, "a still press asked for frames");
         t.expect("0.900 153 ffffffff", t.after(5000, 0), "still held");
         check(t.overlaySyncs == 2, "views over the canvas saw " + t.overlaySyncs + " changes");
+        check(t.overlayFill == WHITE, "a native view over the pressed control painted the resting fill");
         t.touch(ACTION_UP, 50);
         check(t.presses == 1, "the press did not fire");
         t.expect("0.950 204 ffc0c0c0", t.after(60, 0), "halfway out");
         t.expect(RESTING, t.after(60, 0), "returned");
+        check(t.overlayFill == GREY, "a native view kept the pressed fill");
         check(t.canvas.frameForTest == null, "a finished press asked for frames");
     }
 
